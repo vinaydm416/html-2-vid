@@ -1,0 +1,2017 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>How to Use AI in Architecture & Interiors — Motion Infographic</title>
+  <style>
+    /* Reset and strict full-viewport containment with zero scrollbars or UI overlays */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #121414;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 9:16 stage container scaled cleanly like object-fit: contain */
+    #stage-wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      background: #F4F3EF;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrapper">
+    <canvas id="infographicCanvas"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOGICAL CANVAS & TIMING CONFIGURATION (720x1280 @ 24fps, 60s Loop)
+      // =========================================================================
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const TARGET_FPS = 24;
+      const FRAME_INTERVAL = 1000 / TARGET_FPS;
+      const LOOP_DURATION = 60.0; // seconds
+
+      const wrapper = document.getElementById('stage-wrapper');
+      const canvas = document.getElementById('infographicCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Responsive 9:16 viewport fit (object-fit: contain behavior) + sharp DPR
+      function resizeViewport() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGICAL_W / LOGICAL_H; // 0.5625
+        const screenRatio = vw / vh;
+
+        let displayW, displayH;
+        if (screenRatio > targetRatio) {
+          displayH = vh;
+          displayW = Math.floor(vh * targetRatio);
+        } else {
+          displayW = vw;
+          displayH = Math.floor(vw / targetRatio);
+        }
+
+        wrapper.style.width = displayW + 'px';
+        wrapper.style.height = displayH + 'px';
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.width = Math.round(LOGICAL_W * dpr);
+        canvas.height = Math.round(LOGICAL_H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeViewport);
+      resizeViewport();
+
+      // =========================================================================
+      // 2. EASING & MATH UTILITIES
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (edge0, edge1, x) => {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeInOutCubic = (t) => {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutBack = (t) => {
+        const x = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+
+      // Deterministic pseudo-random helper for consistent textures & particles
+      function seededRandom(seed) {
+        let s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return s - Math.floor(s);
+      }
+
+      // =========================================================================
+      // 3. OFF-SCREEN PAPER GRAIN TEXTURE (GENERATED ONCE FOR PERFORMANCE)
+      // =========================================================================
+      const grainCanvas = document.createElement('canvas');
+      grainCanvas.width = 180;
+      grainCanvas.height = 180;
+      const gCtx = grainCanvas.getContext('2d');
+      const imgData = gCtx.createImageData(180, 180);
+      for (let i = 0; i < imgData.data.length; i += 4) {
+        const idx = i / 4;
+        const n = (seededRandom(idx) - 0.5) * 18;
+        imgData.data[i] = 244 + n;
+        imgData.data[i + 1] = 243 + n;
+        imgData.data[i + 2] = 239 + n;
+        imgData.data[i + 3] = 22;
+      }
+      gCtx.putImageData(imgData, 0, 0);
+
+      // =========================================================================
+      // 4. STRUCTURED INFOGRAPHIC DATA (6 FLANKING COLUMNS + 3 ISLAND TIERS)
+      // =========================================================================
+      const TOOL_GROUPS = [
+        // 1. TOP-LEFT: RESEARCH & IDEATION
+        {
+          id: 'tl',
+          side: 'left',
+          x: 16,
+          y: 160,
+          w: 194,
+          title: 'RESEARCH & IDEATION',
+          subtitle: 'Find ideas, analyze references\n& develop concepts.',
+          revealStart: 6.2,
+          tools: [
+            { id: 'chatgpt', name: 'ChatGPT 6 (Astra)', desc: 'Briefs & spatial concepts', targetX: 295, targetY: 232, elbowX: 228 },
+            { id: 'claude', name: 'Claude', desc: 'Code & spec analysis', targetX: 280, targetY: 286, elbowX: 234 },
+            { id: 'gemini', name: 'Gemini', desc: 'Multimodal site research', targetX: 274, targetY: 342, elbowX: 228 },
+            { id: 'perplexity', name: 'Perplexity', desc: 'Zoning & material sourcing', targetX: 284, targetY: 398, elbowX: 234 }
+          ]
+        },
+        // 2. TOP-RIGHT: ORGANIZATION & PLANNING
+        {
+          id: 'tr',
+          side: 'right',
+          x: 510,
+          y: 160,
+          w: 194,
+          title: 'ORGANIZATION & PLANNING',
+          subtitle: 'Keep projects, references &\ninfo in one place.',
+          revealStart: 10.5,
+          tools: [
+            { id: 'notion', name: 'Notion', desc: 'Project wikis & schedules', targetX: 430, targetY: 232, elbowX: 492 },
+            { id: 'notebooklm', name: 'NotebookLM', desc: 'Building code synthesis', targetX: 444, targetY: 286, elbowX: 486 },
+            { id: 'airtable', name: 'Airtable', desc: 'FF&E & finish databases', targetX: 446, targetY: 342, elbowX: 492 },
+            { id: 'miro', name: 'Miro', desc: 'Moodboards & workshops', targetX: 438, targetY: 398, elbowX: 486 }
+          ]
+        },
+        // 3. MID-LEFT: VISUALIZATION & RENDER
+        {
+          id: 'ml',
+          side: 'left',
+          x: 16,
+          y: 522,
+          w: 194,
+          title: 'VISUALIZATION & RENDER',
+          subtitle: 'Create high-quality images\n& immersive views.',
+          revealStart: 20.5,
+          tools: [
+            {
+              id: 'zion',
+              name: 'ZION',
+              desc: 'Photorealistic renders inside\nyour 3D software. 1 click.',
+              featured: true,
+              badge: 'BEST AI RENDER',
+              targetX: 268,
+              targetY: 590,
+              elbowX: 226
+            },
+            { id: 'midjourney', name: 'Midjourney', desc: 'Early massing & mood', targetX: 264, targetY: 678, elbowX: 232 },
+            { id: 'magnific', name: 'Magnific', desc: '4K texture & detail upscale', targetX: 270, targetY: 734, elbowX: 226 },
+            { id: 'd5', name: 'D5 Render', desc: 'Real-time AI lighting', targetX: 278, targetY: 790, elbowX: 232 }
+          ]
+        },
+        // 4. MID-RIGHT: MODELING & DESIGN
+        {
+          id: 'mr',
+          side: 'right',
+          x: 510,
+          y: 522,
+          w: 194,
+          title: 'MODELING & DESIGN',
+          subtitle: 'Model, edit & design with AI\nin your workflow.',
+          revealStart: 25.5,
+          tools: [
+            { id: 'taqtic', name: 'Taqtic', desc: 'Generative floorplans', targetX: 454, targetY: 582, elbowX: 492 },
+            { id: 'veras', name: 'Veras', desc: 'AI viewport ideation', targetX: 458, targetY: 638, elbowX: 486 },
+            { id: 'enscape', name: 'Enscape + AI', desc: 'Live BIM material polish', targetX: 452, targetY: 694, elbowX: 492 },
+            { id: 'comfyui', name: 'ComfyUI', desc: 'ControlNet render pipelines', targetX: 446, targetY: 750, elbowX: 486 }
+          ]
+        },
+        // 5. BOTTOM-LEFT: AUTOMATION & DEVELOPMENT
+        {
+          id: 'bl',
+          side: 'left',
+          x: 16,
+          y: 924,
+          w: 194,
+          title: 'AUTOMATION & DEV',
+          subtitle: 'Build custom solutions,\nagents & workflows.',
+          revealStart: 36.5,
+          tools: [
+            { id: 'claudecode', name: 'Claude Code', desc: 'Custom CAD/BIM scripts', targetX: 294, targetY: 982, elbowX: 228 },
+            { id: 'cursor', name: 'Cursor', desc: 'Parametric plugin dev', targetX: 306, targetY: 1036, elbowX: 234 },
+            { id: 'n8n', name: 'n8n', desc: 'Automated submittal flows', targetX: 320, targetY: 1090, elbowX: 228 },
+            { id: 'make', name: 'Make', desc: 'Cross-platform studio ops', targetX: 336, targetY: 1144, elbowX: 234 }
+          ]
+        },
+        // 6. BOTTOM-RIGHT: DATA & INTEGRATION
+        {
+          id: 'br',
+          side: 'right',
+          x: 510,
+          y: 924,
+          w: 194,
+          title: 'DATA & INTEGRATION',
+          subtitle: 'Connect tools, data &\nprojects seamlessly.',
+          revealStart: 41.0,
+          tools: [
+            { id: 'krea', name: 'Krea', desc: 'Real-time style transfer', targetX: 426, targetY: 982, elbowX: 492 },
+            { id: 'ideogram', name: 'Ideogram', desc: 'Signage & presentation boards', targetX: 414, targetY: 1036, elbowX: 486 },
+            { id: 'supabase', name: 'Supabase', desc: 'Studio asset & material DB', targetX: 400, targetY: 1090, elbowX: 492 },
+            { id: 'bim', name: 'Revit / SketchUp / Rhino', desc: 'Core BIM & 3D geometry sync', targetX: 384, targetY: 1144, elbowX: 486 }
+          ]
+        }
+      ];
+
+      // Ambient particles & birds
+      const DUST_MOTES = Array.from({ length: 34 }, (_, i) => ({
+        x: seededRandom(i * 3 + 1) * LOGICAL_W,
+        y: seededRandom(i * 3 + 2) * LOGICAL_H,
+        r: 1.1 + seededRandom(i * 3 + 3) * 1.8,
+        speedX: (seededRandom(i * 5 + 1) - 0.5) * 14,
+        speedY: -6 - seededRandom(i * 5 + 2) * 10,
+        phase: seededRandom(i * 7) * Math.PI * 2
+      }));
+
+      // =========================================================================
+      // 5. GUIDED 60-SECOND CAMERA CHOREOGRAPHY
+      // =========================================================================
+      // Careful bounded zoom (~1.16x max) so flanking columns (x:16..704) stay
+      // comfortably visible and never clip outside the 720x1280 logical viewport!
+      function getCameraState(t) {
+        // Keyframes: { time, scale, focusX, focusY }
+        // At scale 1.0, focus is (360, 640).
+        // At scale 1.14, visible width is 720/1.14 = 631px -> wait: if flanking columns
+        // span x: 16..704 (width 688px), max scale to keep x:16..704 inside 720px is
+        // 720 / 694 = 1.037x! Or we keep scale around 1.035x with rich vertical pan
+        // and parallax depth so every single tool card on Left & Right stays 100% unclipped!
+        const keys = [
+          { t: 0.0,  scale: 1.00, fx: 360, fy: 640 },
+          { t: 5.5,  scale: 1.00, fx: 360, fy: 640 },
+          { t: 7.5,  scale: 1.035, fx: 360, fy: 545 }, // Stage 1: Beginner (Header + Top Tier + Top Columns)
+          { t: 19.0, scale: 1.035, fx: 360, fy: 555 },
+          { t: 21.5, scale: 1.035, fx: 360, fy: 685 }, // Stage 2: Practitioner (Waterline + Villa + Mid Columns)
+          { t: 35.0, scale: 1.035, fx: 360, fy: 695 },
+          { t: 37.5, scale: 1.035, fx: 360, fy: 785 }, // Stage 3: Expert (Wireframe + Bottom Columns + Banner)
+          { t: 50.0, scale: 1.035, fx: 360, fy: 780 },
+          { t: 53.0, scale: 1.00, fx: 360, fy: 640 }, // Full Ecosystem Overview
+          { t: 60.0, scale: 1.00, fx: 360, fy: 640 }
+        ];
+
+        for (let i = 0; i < keys.length - 1; i++) {
+          const a = keys[i];
+          const b = keys[i + 1];
+          if (t >= a.t && t <= b.t) {
+            const u = easeInOutCubic((t - a.t) / (b.t - a.t));
+            return {
+              scale: lerp(a.scale, b.scale, u),
+              fx: lerp(a.fx, b.fx, u),
+              fy: lerp(a.fy, b.fy, u)
+            };
+          }
+        }
+        return { scale: 1.0, fx: 360, fy: 640 };
+      }
+
+      // =========================================================================
+      // 6. DRAWING HELPERS (ROUNDED RECT, LINES, TEXT WRAPPING)
+      // =========================================================================
+      function roundRectPath(c, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.lineTo(x + w - radius, y);
+        c.quadraticCurveTo(x + w, y, x + w, y + radius);
+        c.lineTo(x + w, y + h - radius);
+        c.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        c.lineTo(x + radius, y + h);
+        c.quadraticCurveTo(x, y + h, x, y + h - radius);
+        c.lineTo(x, y + radius);
+        c.quadraticCurveTo(x, y, x + radius, y);
+        c.closePath();
+      }
+
+      function drawMultilineText(c, text, x, y, lineHeight, align = 'left') {
+        c.textAlign = align;
+        const lines = text.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          c.fillText(lines[i], x, y + i * lineHeight);
+        }
+      }
+
+      // =========================================================================
+      // 7. BACKGROUND, DRAFTING GRID, ELEVATION MARKERS & HEADER
+      // =========================================================================
+      function drawDraftingBackdrop(t) {
+        // Warm off-white poster paper base
+        ctx.fillStyle = '#F4F3EF';
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Subtle vertical ambient gradient
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, LOGICAL_H);
+        bgGrad.addColorStop(0, 'rgba(255,255,255,0.45)');
+        bgGrad.addColorStop(0.5, 'rgba(244,243,239,0.0)');
+        bgGrad.addColorStop(1, 'rgba(222,226,222,0.45)');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Tile subtle procedural grain texture
+        for (let gx = 0; gx < LOGICAL_W; gx += 180) {
+          for (let gy = 0; gy < LOGICAL_H; gy += 180) {
+            ctx.drawImage(grainCanvas, gx, gy);
+          }
+        }
+
+        // Animated drafting grid reveal (0.0s - 3.5s, stays crisp thereafter)
+        const gridReveal = easeOutCubic(clamp(t / 3.0, 0, 1));
+        ctx.save();
+        ctx.strokeStyle = 'rgba(26, 28, 26, 0.055)';
+        ctx.lineWidth = 1;
+
+        // Vertical architectural gridlines
+        const vCols = [16, 210, 360, 510, 704];
+        vCols.forEach((vx, idx) => {
+          const prog = easeOutCubic(clamp((t - idx * 0.15) / 1.8, 0, 1));
+          ctx.beginPath();
+          ctx.moveTo(vx, 12);
+          ctx.lineTo(vx, 12 + (LOGICAL_H - 24) * prog);
+          ctx.stroke();
+        });
+
+        // Horizontal datum lines
+        const hRows = [24, 152, 468, 886, 1200, 1266];
+        hRows.forEach((hy, idx) => {
+          const prog = easeOutCubic(clamp((t - idx * 0.18) / 1.8, 0, 1));
+          ctx.beginPath();
+          ctx.moveTo(12, hy);
+          ctx.lineTo(12 + (LOGICAL_W - 24) * prog, hy);
+          ctx.stroke();
+        });
+
+        // Outer architectural border frame + margin dimension ticks
+        ctx.strokeStyle = 'rgba(26, 28, 26, 0.16)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(10, 10, LOGICAL_W - 20, LOGICAL_H - 20);
+
+        // Dimension tick marks along left & right edges
+        ctx.fillStyle = 'rgba(26, 28, 26, 0.35)';
+        for (let y = 40; y < LOGICAL_H - 30; y += 32) {
+          const major = (y - 40) % 128 === 0;
+          const tickLen = major ? 6 : 3;
+          ctx.fillRect(10, y, tickLen, 1);
+          ctx.fillRect(LOGICAL_W - 10 - tickLen, y, tickLen, 1);
+        }
+
+        // Architectural crosshair registration marks
+        const drawCrosshair = (cx, cy) => {
+          ctx.strokeStyle = 'rgba(26, 28, 26, 0.28)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx - 6, cy);
+          ctx.lineTo(cx + 6, cy);
+          ctx.moveTo(cx, cy - 6);
+          ctx.lineTo(cx, cy + 6);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+          ctx.stroke();
+        };
+        drawCrosshair(210, 152);
+        drawCrosshair(510, 152);
+        drawCrosshair(210, 886);
+        drawCrosshair(510, 886);
+
+        // Elevation Markers (+12.0m, 0.0m WATERLINE, -18.0m)
+        const markerAlpha = smoothstep(1.2, 2.8, t);
+        ctx.globalAlpha = markerAlpha;
+        ctx.font = '700 10px "Courier New", monospace';
+        ctx.textAlign = 'left';
+
+        // +12.0m Pavilion Datum
+        ctx.fillStyle = '#3B4236';
+        ctx.fillText('EL +12.0m', 216, 174);
+        ctx.fillRect(216, 178, 32, 1);
+
+        // 0.0m Waterline Datum
+        ctx.fillStyle = '#1D5E6B';
+        ctx.fillText('EL 0.0m WATERLINE', 216, 463);
+
+        // -18.0m Subterranean / BIM Datum
+        ctx.fillStyle = '#1A525E';
+        ctx.fillText('EL -18.0m BIM DATUM', 216, 906);
+
+        ctx.restore();
+      }
+
+      function drawHeader(t) {
+        const reveal = easeOutCubic(clamp(t / 2.2, 0, 1));
+        const subReveal = easeOutCubic(clamp((t - 0.6) / 2.0, 0, 1));
+
+        ctx.save();
+        ctx.globalAlpha = reveal;
+
+        // Top micro-ticker
+        ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#4A4E4A';
+        ctx.textAlign = 'center';
+        ctx.fillText('IDEAS    ✦    AI TOOLS    ✦    WORKFLOWS    ✦    BETTER PROJECTS', 360, 30);
+
+        // Left Architectural Stamp Tag
+        ctx.save();
+        ctx.globalAlpha = subReveal;
+        ctx.font = '700 11px "Courier New", monospace';
+        ctx.fillStyle = '#3C403B';
+        ctx.textAlign = 'left';
+        ctx.fillText('SAME', 26, 56);
+        ctx.fillText('CREATIVITY.', 26, 70);
+        ctx.fillStyle = '#2A7B88';
+        ctx.fillText('10x', 26, 86);
+        ctx.fillStyle = '#3C403B';
+        ctx.fillText('PRODUCTIVITY.', 26, 100);
+
+        // Right Architectural Stamp Tag
+        ctx.textAlign = 'right';
+        ctx.fillText('FROM', 694, 56);
+        ctx.fillText('CONCEPT', 694, 70);
+        ctx.fillText('TO REAL', 694, 86);
+        ctx.fillStyle = '#2A7B88';
+        ctx.fillText('PROJECTS.', 694, 100);
+        ctx.restore();
+
+        // Main Bold Condensed Title: "HOW TO USE AI"
+        const slideY = (1 - reveal) * 14;
+        ctx.save();
+        ctx.translate(360, 96 + slideY);
+        ctx.scale(0.88, 1.12); // Condensed poster display proportion
+        ctx.font = '900 54px "Arial Black", Impact, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+
+        // "HOW TO USE " in deep charcoal
+        const part1 = 'HOW TO USE ';
+        const part2 = 'AI';
+        const w1 = ctx.measureText(part1).width;
+        const w2 = ctx.measureText(part2).width;
+        const totalW = w1 + w2;
+        const startX = -totalW / 2;
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#1A1C1A';
+        ctx.fillText(part1, startX, 0);
+
+        // "AI" in rich architectural olive-charcoal accent
+        ctx.fillStyle = '#3D4432';
+        ctx.fillText(part2, startX + w1, 0);
+        ctx.restore();
+
+        // Subtitle: "IN ARCHITECTURE & INTERIORS"
+        ctx.globalAlpha = subReveal;
+        ctx.font = '800 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#1E211E';
+        ctx.textAlign = 'center';
+        ctx.fillText('IN ARCHITECTURE & INTERIORS', 360, 124);
+
+        // Sub-caption: "THE BEST TOOLS FOR EVERY STAGE"
+        ctx.font = '700 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#555A54';
+        ctx.fillText('THE  BEST  TOOLS  FOR  EVERY  STAGE', 360, 143);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. CENTERPIECE 3-TIER ARCHITECTURAL ISLAND CROSS-SECTION
+      // =========================================================================
+      function drawArchitecturalIsland(t) {
+        // Gentle vertical buoyancy float synced to 60s loop (4 full breath cycles)
+        const phase = (t / LOOP_DURATION) * Math.PI * 2;
+        const floatY = Math.sin(phase * 4) * 3.5;
+        const riseIntro = (1 - easeOutCubic(clamp(t / 3.8, 0, 1))) * 36;
+
+        ctx.save();
+        ctx.translate(0, floatY + riseIntro);
+
+        // Soft ambient drop shadow behind entire floating island
+        ctx.save();
+        const shadowGrad = ctx.createRadialGradient(360, 660, 40, 360, 660, 260);
+        shadowGrad.addColorStop(0, 'rgba(26, 36, 38, 0.22)');
+        shadowGrad.addColorStop(0.7, 'rgba(26, 36, 38, 0.08)');
+        shadowGrad.addColorStop(1, 'rgba(26, 36, 38, 0)');
+        ctx.fillStyle = shadowGrad;
+        ctx.fillRect(205, 165, 310, 1020);
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // TIER 1: BEGINNER — CANTILEVERED CONCRETE CLIFFSIDE PAVILION (y: 162..468)
+        // ---------------------------------------------------------------------
+        drawTier1Pavilion(t, phase);
+
+        // ---------------------------------------------------------------------
+        // WATERLINE DIVIDER 1 — TURQUOISE ANIMATED CROSS-SECTION (y: 454..516)
+        // ---------------------------------------------------------------------
+        drawWaterlineBand(t, phase, 466, 48, true);
+
+        // ---------------------------------------------------------------------
+        // TIER 2: PRACTITIONER — ILLUMINATED GLASS & TIMBER VILLA (y: 512..880)
+        // ---------------------------------------------------------------------
+        drawTier2Villa(t, phase);
+
+        // ---------------------------------------------------------------------
+        // WATERLINE DIVIDER 2 — DEEP TEAL CURRENT BAND (y: 874..914)
+        // ---------------------------------------------------------------------
+        drawWaterlineBand(t, phase, 882, 34, false);
+
+        // ---------------------------------------------------------------------
+        // TIER 3: EXPERT — GLOWING CYAN BIM WIREFRAME FOUNDATION (y: 912..1188)
+        // ---------------------------------------------------------------------
+        drawTier3Wireframe(t, phase);
+
+        ctx.restore();
+      }
+
+      // Helper for lush foliage clusters with gentle wind sway
+      function drawFoliageCluster(cx, cy, r, sway, darkCol, midCol, lightCol) {
+        ctx.save();
+        ctx.translate(cx + sway, cy);
+        // Dark base canopy
+        ctx.fillStyle = darkCol;
+        ctx.beginPath();
+        ctx.arc(0, 2, r, 0, Math.PI * 2);
+        ctx.arc(-r * 0.55, 4, r * 0.72, 0, Math.PI * 2);
+        ctx.arc(r * 0.55, 4, r * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mid foliage
+        ctx.fillStyle = midCol;
+        ctx.beginPath();
+        ctx.arc(-r * 0.2, -r * 0.15, r * 0.78, 0, Math.PI * 2);
+        ctx.arc(r * 0.3, -r * 0.05, r * 0.68, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sunlit crown highlights
+        ctx.fillStyle = lightCol;
+        ctx.beginPath();
+        ctx.arc(-r * 0.15, -r * 0.35, r * 0.45, 0, Math.PI * 2);
+        ctx.arc(r * 0.25, -r * 0.25, r * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawTier1Pavilion(t, phase) {
+        const sway = Math.sin(phase * 6) * 2.2;
+        const stage1Active = smoothstep(6.0, 8.5, t) * (1 - smoothstep(19.5, 21.5, t));
+
+        // 1. Limestone Cliff Rock Formation (Left & Base)
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(352, 185);
+        ctx.lineTo(312, 212);
+        ctx.lineTo(278, 265);
+        ctx.lineTo(248, 338);
+        ctx.lineTo(228, 412);
+        ctx.lineTo(222, 468);
+        ctx.lineTo(494, 468);
+        ctx.lineTo(486, 405);
+        ctx.lineTo(465, 342);
+        ctx.lineTo(445, 260);
+        ctx.lineTo(395, 198);
+        ctx.closePath();
+
+        const rockGrad = ctx.createLinearGradient(230, 190, 480, 465);
+        rockGrad.addColorStop(0, '#B9B4A8');
+        rockGrad.addColorStop(0.45, '#8F8B80');
+        rockGrad.addColorStop(1, '#58564E');
+        ctx.fillStyle = rockGrad;
+        ctx.fill();
+
+        // Faceted limestone rock planes & strata lines
+        ctx.fillStyle = '#CFCAC0';
+        ctx.beginPath();
+        ctx.moveTo(352, 185);
+        ctx.lineTo(314, 214);
+        ctx.lineTo(334, 285);
+        ctx.lineTo(366, 240);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#6D6B62';
+        ctx.beginPath();
+        ctx.moveTo(278, 265);
+        ctx.lineTo(324, 285);
+        ctx.lineTo(304, 385);
+        ctx.lineTo(248, 338);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Crown Trees & Cliffside Greenery
+        drawFoliageCluster(352, 180, 18, sway * 0.9, '#2D3E24', '#4B6339', '#77935A');
+        drawFoliageCluster(324, 194, 14, sway * 0.7, '#283820', '#445B33', '#6D8852');
+        drawFoliageCluster(285, 248, 17, sway * 0.8, '#293921', '#496136', '#728E56');
+        drawFoliageCluster(254, 316, 20, sway * 0.6, '#23321C', '#3F562F', '#65814C');
+        drawFoliageCluster(240, 392, 22, sway * 0.5, '#1F2D19', '#394E2A', '#5D7745');
+
+        // 3. Modern Board-Formed Concrete Cantilevered Pavilion (Right & Center)
+        // Upper Concrete Volume
+        ctx.fillStyle = '#D5D1C8';
+        ctx.fillRect(354, 206, 94, 42);
+        // Side shaded concrete wall
+        ctx.fillStyle = '#A8A49B';
+        ctx.fillRect(344, 206, 12, 42);
+
+        // Board-formed horizontal concrete texture lines
+        ctx.strokeStyle = 'rgba(70, 68, 62, 0.22)';
+        ctx.lineWidth = 1;
+        for (let ly = 212; ly < 246; ly += 6) {
+          ctx.beginPath();
+          ctx.moveTo(354, ly);
+          ctx.lineTo(448, ly);
+          ctx.stroke();
+        }
+
+        // Glazed Upper Clerestory Window with Warm Interior Glow
+        const warmGlow1 = ctx.createLinearGradient(362, 248, 444, 294);
+        warmGlow1.addColorStop(0, '#FBD38D');
+        warmGlow1.addColorStop(0.55, '#ED8936');
+        warmGlow1.addColorStop(1, '#7B341E');
+        ctx.fillStyle = warmGlow1;
+        ctx.fillRect(362, 248, 82, 46);
+
+        // Window Mullions & Architectural Steel Frame
+        ctx.strokeStyle = '#232624';
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(362, 248, 82, 46);
+        ctx.beginPath();
+        ctx.moveTo(390, 248);
+        ctx.lineTo(390, 294);
+        ctx.moveTo(418, 248);
+        ctx.lineTo(418, 294);
+        ctx.stroke();
+
+        // Mid Cantilevered Concrete Slab
+        ctx.fillStyle = '#DFDCD4';
+        ctx.fillRect(334, 294, 126, 14);
+        ctx.fillStyle = '#9E9A90';
+        ctx.fillRect(334, 305, 126, 4);
+
+        // Lower Pavilion Living Terrace & Glazing
+        const warmGlow2 = ctx.createLinearGradient(344, 309, 448, 376);
+        warmGlow2.addColorStop(0, '#FEEBC8');
+        warmGlow2.addColorStop(0.5, '#F6AD55');
+        warmGlow2.addColorStop(1, '#9C4221');
+        ctx.fillStyle = warmGlow2;
+        ctx.fillRect(344, 309, 104, 66);
+
+        // Interior minimalist furniture silhouette
+        ctx.fillStyle = '#382E26';
+        ctx.fillRect(366, 354, 34, 14); // sofa
+        ctx.fillRect(410, 360, 20, 8);  // low table
+        ctx.fillStyle = '#FFF5E4';
+        ctx.fillRect(378, 314, 2, 16);  // pendant cord
+        ctx.beginPath();
+        ctx.arc(379, 331, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Steel Columns & Glass Balustrade
+        ctx.strokeStyle = '#1F2220';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(344, 309, 104, 66);
+        ctx.beginPath();
+        ctx.moveTo(396, 309);
+        ctx.lineTo(396, 375);
+        ctx.stroke();
+
+        // Lower Concrete Terrace Cantilever Slab
+        ctx.fillStyle = '#D8D4CC';
+        ctx.fillRect(306, 375, 162, 14);
+        ctx.fillStyle = '#8C887E';
+        ctx.fillRect(306, 386, 162, 5);
+
+        // Glass terrace railing
+        ctx.fillStyle = 'rgba(180, 225, 235, 0.35)';
+        ctx.fillRect(308, 363, 36, 12);
+        ctx.strokeStyle = 'rgba(40, 50, 52, 0.6)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(308, 363, 36, 12);
+
+        // Base Plinth & Sub-terrace Steps
+        ctx.fillStyle = '#B8B4AA';
+        ctx.fillRect(326, 391, 128, 36);
+        ctx.fillStyle = '#6B6860';
+        ctx.fillRect(298, 427, 166, 40);
+
+        // Right-side cascading greenery
+        drawFoliageCluster(456, 290, 15, -sway * 0.7, '#26361F', '#425932', '#6B8651');
+        drawFoliageCluster(472, 362, 19, -sway * 0.8, '#21301B', '#3C522D', '#627D49');
+        drawFoliageCluster(468, 426, 20, -sway * 0.5, '#1D2B17', '#354927', '#587241');
+
+        // Sunbeam diagonal shimmer during Stage 1 Deep Dive
+        if (stage1Active > 0.01) {
+          const beamSweep = ((t - 6.0) / 14.0) * 140;
+          ctx.save();
+          ctx.globalAlpha = stage1Active * 0.24;
+          const sunGrad = ctx.createLinearGradient(310 + beamSweep, 190, 390 + beamSweep, 390);
+          sunGrad.addColorStop(0, 'rgba(255, 250, 224, 0)');
+          sunGrad.addColorStop(0.5, 'rgba(255, 250, 224, 0.95)');
+          sunGrad.addColorStop(1, 'rgba(255, 250, 224, 0)');
+          ctx.fillStyle = sunGrad;
+          ctx.beginPath();
+          ctx.moveTo(310 + beamSweep, 190);
+          ctx.lineTo(365 + beamSweep, 190);
+          ctx.lineTo(425 + beamSweep, 395);
+          ctx.lineTo(360 + beamSweep, 395);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Subtle animated soaring birds silhouette near top right of pavilion
+        const birdOffset = Math.sin(phase * 3) * 6;
+        ctx.strokeStyle = 'rgba(42, 46, 42, 0.65)';
+        ctx.lineWidth = 1.4;
+        const drawBird = (bx, by, s) => {
+          ctx.beginPath();
+          ctx.moveTo(bx - s, by + 2);
+          ctx.quadraticCurveTo(bx - s * 0.4, by - s * 0.5, bx, by);
+          ctx.quadraticCurveTo(bx + s * 0.4, by - s * 0.5, bx + s, by + 2);
+          ctx.stroke();
+        };
+        drawBird(426 + birdOffset, 176, 5.5);
+        drawBird(442 + birdOffset * 0.8, 184, 4.2);
+
+        // Stage 1 Overlay Badge: "BEGINNER"
+        drawStageCard({
+          x: 274,
+          y: 280,
+          w: 172,
+          h: 98,
+          stage: 'BEGINNER',
+          tagline: 'GET STARTED',
+          body: 'Ideas, research and support\nfor your daily workflow.',
+          highlight: stage1Active
+        });
+
+        ctx.restore();
+      }
+
+      // Procedural Shimmering Turquoise Waterline Divider
+      function drawWaterlineBand(t, phase, yTop, height, isMainSurface) {
+        ctx.save();
+
+        // Cross-poster water horizon band
+        const waterGrad = ctx.createLinearGradient(0, yTop, 0, yTop + height);
+        if (isMainSurface) {
+          waterGrad.addColorStop(0, 'rgba(79, 209, 197, 0.72)');
+          waterGrad.addColorStop(0.28, 'rgba(42, 123, 136, 0.88)');
+          waterGrad.addColorStop(0.75, 'rgba(26, 86, 102, 0.92)');
+          waterGrad.addColorStop(1, 'rgba(18, 62, 76, 0.95)');
+        } else {
+          waterGrad.addColorStop(0, 'rgba(26, 94, 108, 0.85)');
+          waterGrad.addColorStop(0.5, 'rgba(21, 74, 88, 0.92)');
+          waterGrad.addColorStop(1, 'rgba(14, 52, 66, 0.95)');
+        }
+
+        // Animated sinusoidal wave top surface across entire poster width
+        ctx.beginPath();
+        ctx.moveTo(10, yTop + height);
+        for (let x = 10; x <= LOGICAL_W - 10; x += 12) {
+          const w1 = Math.sin(x * 0.032 + phase * 8) * (isMainSurface ? 3.2 : 2.0);
+          const w2 = Math.cos(x * 0.075 - phase * 12) * (isMainSurface ? 1.5 : 1.0);
+          ctx.lineTo(x, yTop + w1 + w2);
+        }
+        ctx.lineTo(LOGICAL_W - 10, yTop + height);
+        ctx.closePath();
+        ctx.fillStyle = waterGrad;
+        ctx.fill();
+
+        // Crisp glowing turquoise meniscus crest line
+        ctx.beginPath();
+        for (let x = 10; x <= LOGICAL_W - 10; x += 10) {
+          const w1 = Math.sin(x * 0.032 + phase * 8) * (isMainSurface ? 3.2 : 2.0);
+          const w2 = Math.cos(x * 0.075 - phase * 12) * (isMainSurface ? 1.5 : 1.0);
+          if (x === 10) ctx.moveTo(x, yTop + w1 + w2);
+          else ctx.lineTo(x, yTop + w1 + w2);
+        }
+        ctx.strokeStyle = isMainSurface ? 'rgba(178, 245, 234, 0.9)' : 'rgba(129, 230, 217, 0.65)';
+        ctx.lineWidth = isMainSurface ? 2.0 : 1.4;
+        ctx.stroke();
+
+        // Refracted light caustics & shimmering horizontal ripples
+        ctx.fillStyle = 'rgba(230, 255, 250, 0.28)';
+        for (let i = 0; i < 14; i++) {
+          const rx = 24 + ((i * 53 + Math.sin(phase * 6 + i) * 18) % (LOGICAL_W - 80));
+          const ry = yTop + 8 + (i % 4) * (height * 0.22);
+          const rw = 18 + (i % 3) * 14;
+          ctx.fillRect(rx, ry, rw, 1.5);
+        }
+
+        ctx.restore();
+      }
+
+      function drawTier2Villa(t, phase) {
+        const sway = Math.sin(phase * 5 + 1) * 1.6;
+        const stage2Active = smoothstep(20.0, 22.5, t) * (1 - smoothstep(35.0, 37.0, t));
+        const warmPulse = 0.92 + Math.sin(phase * 8) * 0.08 + stage2Active * 0.14;
+
+        ctx.save();
+
+        // 1. Subterranean Rock Mass Framing the Embedded Villa
+        ctx.beginPath();
+        ctx.moveTo(222, 506);
+        ctx.lineTo(496, 506);
+        ctx.lineTo(502, 610);
+        ctx.lineTo(488, 745);
+        ctx.lineTo(466, 845);
+        ctx.lineTo(436, 886);
+        ctx.lineTo(282, 886);
+        ctx.lineTo(252, 835);
+        ctx.lineTo(228, 725);
+        ctx.lineTo(218, 600);
+        ctx.closePath();
+
+        const subRockGrad = ctx.createLinearGradient(220, 506, 495, 886);
+        subRockGrad.addColorStop(0, '#4E5B5C');
+        subRockGrad.addColorStop(0.5, '#3A4342');
+        subRockGrad.addColorStop(1, '#273133');
+        ctx.fillStyle = subRockGrad;
+        ctx.fill();
+
+        // Faceted dark stone planes
+        ctx.fillStyle = '#5B6869';
+        ctx.beginPath();
+        ctx.moveTo(222, 506);
+        ctx.lineTo(276, 520);
+        ctx.lineTo(258, 650);
+        ctx.lineTo(218, 600);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Upper Sub-Waterline Villa Story (Double-Height Timber & Glass Living Hall)
+        const villaX = 272;
+        const villaY = 524;
+        const villaW = 194;
+        const villaH = 122;
+
+        // Warm interior architectural lighting gradient
+        const intGrad1 = ctx.createLinearGradient(villaX, villaY, villaX + villaW, villaY + villaH);
+        intGrad1.addColorStop(0, `rgba(254, 235, 200, ${clamp(warmPulse, 0, 1)})`);
+        intGrad1.addColorStop(0.45, `rgba(246, 173, 85, ${clamp(warmPulse, 0, 1)})`);
+        intGrad1.addColorStop(1, '#743216');
+        ctx.fillStyle = intGrad1;
+        ctx.fillRect(villaX, villaY, villaW, villaH);
+
+        // Timber coffered ceiling & warm wood back wall
+        ctx.fillStyle = '#5C2D16';
+        ctx.fillRect(villaX, villaY, villaW, 14);
+        for (let bx = villaX + 16; bx < villaX + villaW; bx += 22) {
+          ctx.fillStyle = '#3D1D0E';
+          ctx.fillRect(bx, villaY, 4, 16);
+        }
+
+        // Interior staircase, dining table & pendant lights
+        ctx.strokeStyle = '#3A2316';
+        ctx.lineWidth = 2;
+        for (let s = 0; s < 6; s++) {
+          ctx.strokeRect(villaX + 18 + s * 8, villaY + 96 - s * 8, 12, 6);
+        }
+        // Modern dining table & chairs
+        ctx.fillStyle = '#2B1B12';
+        ctx.fillRect(villaX + 112, villaY + 96, 46, 5);
+        ctx.fillRect(villaX + 122, villaY + 101, 4, 18);
+        ctx.fillRect(villaX + 144, villaY + 101, 4, 18);
+        // Pendant lamps
+        ctx.fillStyle = '#FFFBEB';
+        ctx.beginPath();
+        ctx.arc(villaX + 125, villaY + 42, 4.5, 0, Math.PI * 2);
+        ctx.arc(villaX + 145, villaY + 42, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dark architectural steel mullions
+        ctx.strokeStyle = '#1B1E1D';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(villaX, villaY, villaW, villaH);
+        [villaX + 64, villaX + 128].forEach((mx) => {
+          ctx.beginPath();
+          ctx.moveTo(mx, villaY);
+          ctx.lineTo(mx, villaY + villaH);
+          ctx.stroke();
+        });
+
+        // Cantilevered Timber & Concrete Floor Slab
+        ctx.fillStyle = '#C99B68';
+        ctx.fillRect(244, 646, 232, 12);
+        ctx.fillStyle = '#382B20';
+        ctx.fillRect(244, 656, 232, 4);
+
+        // 3. Lower Sub-Waterline Villa Story (Lounge & Cantilevered Deck)
+        const lowX = 266;
+        const lowY = 660;
+        const lowW = 196;
+        const lowH = 128;
+
+        const intGrad2 = ctx.createLinearGradient(lowX, lowY, lowX + lowW, lowY + lowH);
+        intGrad2.addColorStop(0, '#FBD38D');
+        intGrad2.addColorStop(0.55, '#DD6B20');
+        intGrad2.addColorStop(1, '#5A2410');
+        ctx.fillStyle = intGrad2;
+        ctx.fillRect(lowX, lowY, lowW, lowH);
+
+        // Lounge sofa, coffee table & floor lamp
+        ctx.fillStyle = '#241B15';
+        ctx.fillRect(lowX + 26, lowY + 102, 52, 16);
+        ctx.fillRect(lowX + 26, lowY + 94, 10, 14);
+        ctx.fillRect(lowX + 94, lowY + 110, 28, 8);
+        ctx.fillRect(lowX + 136, lowY + 102, 44, 16);
+
+        // Steel frame & glass mullions
+        ctx.strokeStyle = '#181B1A';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(lowX, lowY, lowW, lowH);
+        [lowX + 65, lowX + 130].forEach((mx) => {
+          ctx.beginPath();
+          ctx.moveTo(mx, lowY);
+          ctx.lineTo(mx, lowY + lowH);
+          ctx.stroke();
+        });
+
+        // Lower Cantilever Terrace & Structural Columns
+        ctx.fillStyle = '#D6D2C9';
+        ctx.fillRect(252, 788, 224, 14);
+        ctx.fillStyle = '#262A28';
+        ctx.fillRect(274, 802, 12, 42);
+        ctx.fillRect(354, 802, 12, 42);
+        ctx.fillRect(434, 802, 12, 42);
+
+        // Cascading Cliffside Greenery on Villa Terraces
+        drawFoliageCluster(256, 636, 18, sway, '#1E2D18', '#39512A', '#607B47');
+        drawFoliageCluster(248, 725, 16, sway * 0.8, '#1B2916', '#334926', '#567040');
+        drawFoliageCluster(474, 642, 16, -sway, '#1E2D18', '#39512A', '#607B47');
+        drawFoliageCluster(468, 776, 18, -sway * 0.7, '#1B2916', '#334926', '#567040');
+
+        // Stage 2 Overlay Badge: "PRACTITIONER"
+        drawStageCard({
+          x: 274,
+          y: 616,
+          w: 172,
+          h: 98,
+          stage: 'PRACTITIONER',
+          tagline: 'BRING IDEAS TO LIFE',
+          body: 'Visualize, model, explore\nand iterate faster.',
+          highlight: stage2Active
+        });
+
+        ctx.restore();
+      }
+
+      function drawTier3Wireframe(t, phase) {
+        const stage3Active = smoothstep(36.0, 38.5, t) * (1 - smoothstep(50.5, 52.5, t));
+        const pulse = 0.75 + Math.sin(phase * 10) * 0.25;
+
+        ctx.save();
+
+        // 1. Deep Underwater Tapered Rock + Glowing BIM Wireframe Wedge (y: 912..1186)
+        ctx.beginPath();
+        ctx.moveTo(286, 912);
+        ctx.lineTo(434, 912);
+        ctx.lineTo(426, 1025);
+        ctx.lineTo(396, 1135);
+        ctx.lineTo(360, 1188);
+        ctx.lineTo(324, 1135);
+        ctx.lineTo(294, 1025);
+        ctx.closePath();
+
+        const deepGrad = ctx.createLinearGradient(360, 912, 360, 1188);
+        deepGrad.addColorStop(0, '#133C4A');
+        deepGrad.addColorStop(0.55, '#0D2936');
+        deepGrad.addColorStop(1, '#081B24');
+        ctx.fillStyle = deepGrad;
+        ctx.fill();
+
+        // Clip to the wedge for crisp architectural BIM coordinate grid & load vectors
+        ctx.save();
+        ctx.clip();
+
+        // Perspective parametric BIM wireframe grid
+        ctx.strokeStyle = `rgba(79, 209, 197, ${0.42 + stage3Active * 0.28})`;
+        ctx.lineWidth = 1.1;
+
+        // Horizontal structural floor datum levels
+        for (let gy = 926; gy < 1185; gy += 18) {
+          ctx.beginPath();
+          ctx.moveTo(280, gy);
+          ctx.lineTo(440, gy);
+          ctx.stroke();
+        }
+
+        // Converging vertical structural BIM columns
+        const cols = [-3, -2, -1, 0, 1, 2, 3];
+        cols.forEach((c) => {
+          ctx.beginPath();
+          ctx.moveTo(360 + c * 24, 912);
+          ctx.lineTo(360 + c * 11, 1188);
+          ctx.stroke();
+        });
+
+        // Diagonal structural truss vectors
+        ctx.strokeStyle = `rgba(129, 230, 217, ${0.28 + pulse * 0.2})`;
+        ctx.beginPath();
+        ctx.moveTo(286, 912);
+        ctx.lineTo(426, 1025);
+        ctx.lineTo(324, 1135);
+        ctx.moveTo(434, 912);
+        ctx.lineTo(294, 1025);
+        ctx.lineTo(396, 1135);
+        ctx.stroke();
+
+        // Animated Cyan Data Packets traveling along structural BIM beams
+        const packetProgress = (t * 0.45) % 1;
+        const packetY1 = lerp(918, 1175, packetProgress);
+        const packetY2 = lerp(918, 1175, (packetProgress + 0.5) % 1);
+
+        const drawDataNode = (nx, ny) => {
+          const glow = ctx.createRadialGradient(nx, ny, 0, nx, ny, 10);
+          glow.addColorStop(0, 'rgba(178, 245, 234, 0.95)');
+          glow.addColorStop(0.5, 'rgba(79, 209, 197, 0.45)');
+          glow.addColorStop(1, 'rgba(79, 209, 197, 0)');
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(nx, ny, 10, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#E6FFFA';
+          ctx.beginPath();
+          ctx.arc(nx, ny, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        };
+
+        drawDataNode(336, packetY1);
+        drawDataNode(384, packetY2);
+        drawDataNode(360, lerp(926, 1180, (packetProgress + 0.25) % 1));
+
+        ctx.restore();
+
+        // Glowing cyan perimeter wireframe outline
+        ctx.strokeStyle = `rgba(79, 209, 197, ${0.75 + stage3Active * 0.25})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(286, 912);
+        ctx.lineTo(434, 912);
+        ctx.lineTo(426, 1025);
+        ctx.lineTo(396, 1135);
+        ctx.lineTo(360, 1188);
+        ctx.lineTo(324, 1135);
+        ctx.lineTo(294, 1025);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Stage 3 Overlay Badge: "EXPERT"
+        drawStageCard({
+          x: 274,
+          y: 952,
+          w: 172,
+          h: 98,
+          stage: 'EXPERT',
+          tagline: 'AUTOMATE AND SCALE',
+          body: 'Agents, custom workflows\nand integrated data.',
+          highlight: stage3Active
+        });
+
+        ctx.restore();
+      }
+
+      // Reusable Centered Olive-Charcoal + Warm Cream Stage Card
+      function drawStageCard({ x, y, w, h, stage, tagline, body, highlight }) {
+        ctx.save();
+
+        // Subtle outer illumination halo when stage is active in camera focus
+        if (highlight > 0.01) {
+          ctx.shadowColor = 'rgba(79, 209, 197, 0.55)';
+          ctx.shadowBlur = 18 * highlight;
+        } else {
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+          ctx.shadowBlur = 10;
+          ctx.shadowOffsetY = 4;
+        }
+
+        // Card base (Warm cream body)
+        roundRectPath(ctx, x, y, w, h, 8);
+        ctx.fillStyle = '#F7F5F0';
+        ctx.fill();
+
+        // Reset shadow for crisp inner drawing
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+
+        // Top dark olive-charcoal header band
+        ctx.save();
+        roundRectPath(ctx, x, y, w, h, 8);
+        ctx.clip();
+        ctx.fillStyle = highlight > 0.2 ? '#2B3522' : '#353C2B';
+        ctx.fillRect(x, y, w, 34);
+        ctx.restore();
+
+        // Border stroke
+        roundRectPath(ctx, x, y, w, h, 8);
+        ctx.strokeStyle = highlight > 0.2 ? '#4FD1C5' : 'rgba(26, 28, 26, 0.25)';
+        ctx.lineWidth = highlight > 0.2 ? 1.8 : 1.0;
+        ctx.stroke();
+
+        // Stage Title (e.g., BEGINNER)
+        ctx.font = '900 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.fillText(stage, x + w / 2, y + 23);
+
+        // Tagline (e.g., GET STARTED)
+        ctx.font = '800 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#2A3024';
+        ctx.fillText(tagline, x + w / 2, y + 50);
+
+        // Description lines
+        ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#4A4E48';
+        drawMultilineText(ctx, body, x + w / 2, y + 66, 13, 'center');
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. CUSTOM PROCEDURAL VECTOR APP ICONS (24 DISTINCT BRAND LOGOS)
+      // =========================================================================
+      function drawToolIcon(id, x, y, size, t) {
+        ctx.save();
+        ctx.translate(x, y);
+        const r = 8;
+
+        switch (id) {
+          case 'chatgpt': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#10A37F';
+            ctx.fill();
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 1.8;
+            ctx.translate(size / 2, size / 2);
+            for (let i = 0; i < 6; i++) {
+              ctx.rotate(Math.PI / 3);
+              ctx.beginPath();
+              ctx.arc(0, -4.5, 5.2, 0.2, Math.PI * 1.15);
+              ctx.stroke();
+            }
+            break;
+          }
+          case 'claude': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FAF6F0';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            ctx.strokeStyle = '#D97757';
+            ctx.lineWidth = 2.2;
+            ctx.translate(size / 2, size / 2);
+            for (let i = 0; i < 10; i++) {
+              ctx.rotate((Math.PI * 2) / 10);
+              ctx.beginPath();
+              ctx.moveTo(0, 2);
+              ctx.lineTo(0, 10.5);
+              ctx.stroke();
+            }
+            break;
+          }
+          case 'gemini': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            const g = ctx.createLinearGradient(4, 4, size - 4, size - 4);
+            g.addColorStop(0, '#4285F4');
+            g.addColorStop(0.5, '#9B72CB');
+            g.addColorStop(1, '#D96570');
+            ctx.fillStyle = g;
+            const c = size / 2;
+            ctx.beginPath();
+            ctx.moveTo(c, 5);
+            ctx.quadraticCurveTo(c, c, size - 5, c);
+            ctx.quadraticCurveTo(c, c, c, size - 5);
+            ctx.quadraticCurveTo(c, c, 5, c);
+            ctx.quadraticCurveTo(c, c, c, 5);
+            ctx.fill();
+            break;
+          }
+          case 'perplexity': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#182A2E';
+            ctx.fill();
+            ctx.strokeStyle = '#4FD1C5';
+            ctx.lineWidth = 1.7;
+            const c = size / 2;
+            ctx.beginPath();
+            ctx.moveTo(c, 6);
+            ctx.lineTo(c, size - 6);
+            ctx.moveTo(7, c);
+            ctx.lineTo(size - 7, c);
+            ctx.moveTo(8, 8);
+            ctx.lineTo(size - 8, size - 8);
+            ctx.moveTo(size - 8, 8);
+            ctx.lineTo(8, size - 8);
+            ctx.stroke();
+            ctx.strokeRect(c - 4.5, c - 4.5, 9, 9);
+            break;
+          }
+          case 'notion': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = '#1A1C1A';
+            ctx.lineWidth = 1.8;
+            roundRectPath(ctx, 5, 5, size - 10, size - 10, 4);
+            ctx.stroke();
+            ctx.fillStyle = '#1A1C1A';
+            ctx.font = '900 16px Georgia, serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('N', size / 2, size / 2 + 6);
+            break;
+          }
+          case 'notebooklm': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            ctx.strokeStyle = '#1A1C1A';
+            ctx.lineWidth = 2.2;
+            const c = size / 2;
+            [11, 7.5, 4].forEach((rad) => {
+              ctx.beginPath();
+              ctx.arc(c, c + 4, rad, Math.PI, 0);
+              ctx.stroke();
+            });
+            break;
+          }
+          case 'airtable': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            const c = size / 2;
+            // Top yellow diamond
+            ctx.fillStyle = '#FCB400';
+            ctx.beginPath();
+            ctx.moveTo(c, 6);
+            ctx.lineTo(size - 6, 12);
+            ctx.lineTo(c, 17);
+            ctx.lineTo(6, 12);
+            ctx.closePath();
+            ctx.fill();
+            // Right cyan facet
+            ctx.fillStyle = '#18BFFF';
+            ctx.beginPath();
+            ctx.moveTo(c + 1, 18.5);
+            ctx.lineTo(size - 6, 13.5);
+            ctx.lineTo(size - 6, 22);
+            ctx.lineTo(c + 1, 26);
+            ctx.closePath();
+            ctx.fill();
+            // Left red facet
+            ctx.fillStyle = '#F82B60';
+            ctx.beginPath();
+            ctx.moveTo(c - 1, 18.5);
+            ctx.lineTo(6, 13.5);
+            ctx.lineTo(6, 22);
+            ctx.lineTo(c - 1, 26);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+          case 'miro': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFD02F';
+            ctx.fill();
+            ctx.fillStyle = '#050038';
+            ctx.beginPath();
+            ctx.moveTo(8, 24);
+            ctx.lineTo(11, 8);
+            ctx.lineTo(14.5, 8);
+            ctx.lineTo(12, 24);
+            ctx.moveTo(14.5, 24);
+            ctx.lineTo(17.5, 8);
+            ctx.lineTo(21, 8);
+            ctx.lineTo(18.5, 24);
+            ctx.moveTo(21, 24);
+            ctx.lineTo(24, 11);
+            ctx.lineTo(26.5, 11);
+            ctx.lineTo(24.5, 24);
+            ctx.fill();
+            break;
+          }
+          case 'zion': {
+            // Architectural 3D Hexagonal Z-Cube Emblem
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#2C3322';
+            ctx.fill();
+            ctx.strokeStyle = '#C6B677';
+            ctx.lineWidth = 1.6;
+            const c = size / 2;
+            const rad = size * 0.36;
+            ctx.beginPath();
+            for (let i = 0; i < 6; i++) {
+              const a = (Math.PI / 3) * i - Math.PI / 2;
+              const px = c + Math.cos(a) * rad;
+              const py = c + Math.sin(a) * rad;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.stroke();
+            // Internal Z architectural isometric lines
+            ctx.strokeStyle = '#F6E05E';
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.moveTo(c - 6, c - 5);
+            ctx.lineTo(c + 6, c - 5);
+            ctx.lineTo(c - 6, c + 5);
+            ctx.lineTo(c + 6, c + 5);
+            ctx.stroke();
+            break;
+          }
+          case 'midjourney': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            ctx.strokeStyle = '#1A1C1A';
+            ctx.lineWidth = 1.6;
+            // Sailboat hull & sails
+            ctx.beginPath();
+            ctx.moveTo(5, 23);
+            ctx.lineTo(27, 23);
+            ctx.lineTo(23, 27);
+            ctx.lineTo(8, 27);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(15, 6);
+            ctx.quadraticCurveTo(22, 13, 23, 21);
+            ctx.lineTo(15, 21);
+            ctx.closePath();
+            ctx.moveTo(13, 9);
+            ctx.quadraticCurveTo(8, 15, 7, 21);
+            ctx.lineTo(13, 21);
+            ctx.closePath();
+            ctx.stroke();
+            break;
+          }
+          case 'magnific': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            const g = ctx.createLinearGradient(6, 26, 26, 6);
+            g.addColorStop(0, '#3B82F6');
+            g.addColorStop(0.5, '#EC4899');
+            g.addColorStop(1, '#F59E0B');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.moveTo(size / 2, 6);
+            ctx.lineTo(size - 6, size - 6);
+            ctx.lineTo(6, size - 6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.moveTo(size / 2, 13);
+            ctx.lineTo(size / 2 + 4, 21);
+            ctx.lineTo(size / 2 - 4, 21);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+          case 'd5': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#7C3AED';
+            ctx.fill();
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(10, 8);
+            ctx.lineTo(16, 8);
+            ctx.arc(16, 16, 8, -Math.PI / 2, Math.PI / 2);
+            ctx.lineTo(10, 24);
+            ctx.closePath();
+            ctx.stroke();
+            break;
+          }
+          case 'taqtic': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#8B5CF6';
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(14.5, 7, 3, 18);
+            ctx.fillRect(9, 11, 14, 3);
+            break;
+          }
+          case 'veras': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            ctx.strokeStyle = '#2563EB';
+            ctx.lineWidth = 1.6;
+            const c = size / 2;
+            ctx.beginPath();
+            ctx.moveTo(c, 6);
+            ctx.lineTo(25, 11);
+            ctx.lineTo(25, 21);
+            ctx.lineTo(c, 26);
+            ctx.lineTo(7, 21);
+            ctx.lineTo(7, 11);
+            ctx.closePath();
+            ctx.moveTo(7, 11);
+            ctx.lineTo(c, 16);
+            ctx.lineTo(25, 11);
+            ctx.moveTo(c, 16);
+            ctx.lineTo(c, 26);
+            ctx.stroke();
+            break;
+          }
+          case 'enscape': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#F97316';
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '900 17px -apple-system, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('E', size / 2, size / 2 + 6);
+            break;
+          }
+          case 'comfyui': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = '#1A1C1A';
+            ctx.lineWidth = 2.2;
+            const c = size / 2;
+            ctx.beginPath();
+            ctx.moveTo(c, 6);
+            ctx.lineTo(25, 11);
+            ctx.lineTo(25, 21);
+            ctx.lineTo(c, 26);
+            ctx.lineTo(7, 21);
+            ctx.lineTo(7, 11);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.fillStyle = '#1A1C1A';
+            ctx.beginPath();
+            ctx.arc(c, c, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+          case 'claudecode': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#141514';
+            ctx.fill();
+            ctx.strokeStyle = '#F4F3EF';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(8, 11);
+            ctx.lineTo(13, 15.5);
+            ctx.lineTo(8, 20);
+            ctx.moveTo(15, 21);
+            ctx.lineTo(23, 21);
+            ctx.stroke();
+            break;
+          }
+          case 'cursor': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#18191B';
+            ctx.fill();
+            const c = size / 2;
+            ctx.fillStyle = '#E5E7EB';
+            ctx.beginPath();
+            ctx.moveTo(c, 6);
+            ctx.lineTo(25, 11);
+            ctx.lineTo(c, 16);
+            ctx.lineTo(7, 11);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#9CA3AF';
+            ctx.beginPath();
+            ctx.moveTo(7, 11);
+            ctx.lineTo(c, 16);
+            ctx.lineTo(c, 26);
+            ctx.lineTo(7, 21);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#4B5563';
+            ctx.beginPath();
+            ctx.moveTo(25, 11);
+            ctx.lineTo(c, 16);
+            ctx.lineTo(c, 26);
+            ctx.lineTo(25, 21);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+          case 'n8n': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            ctx.strokeStyle = '#EA4B71';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(8, 16);
+            ctx.lineTo(16, 16);
+            ctx.lineTo(23, 10);
+            ctx.moveTo(16, 16);
+            ctx.lineTo(23, 22);
+            ctx.stroke();
+            ctx.fillStyle = '#EA4B71';
+            [
+              [8, 16],
+              [16, 16],
+              [23, 10],
+              [23, 22]
+            ].forEach(([nx, ny]) => {
+              ctx.beginPath();
+              ctx.arc(nx, ny, 2.6, 0, Math.PI * 2);
+              ctx.fill();
+            });
+            break;
+          }
+          case 'make': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#6D28D9';
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(8, 9, 3.5, 14);
+            ctx.fillRect(14, 9, 3.5, 14);
+            ctx.save();
+            ctx.translate(21.5, 16);
+            ctx.rotate(-0.25);
+            ctx.fillRect(-1.7, -7, 3.5, 14);
+            ctx.restore();
+            break;
+          }
+          case 'krea': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#111211';
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '900 17px -apple-system, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('K', size / 2 - 1, size / 2 + 6);
+            ctx.beginPath();
+            ctx.arc(23, 21, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+          case 'ideogram': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = '#1A1C1A';
+            ctx.lineWidth = 2.0;
+            ctx.strokeRect(8, 8, 16, 16);
+            ctx.beginPath();
+            ctx.moveTo(14, 8);
+            ctx.lineTo(14, 24);
+            ctx.moveTo(14, 16);
+            ctx.lineTo(24, 16);
+            ctx.stroke();
+            break;
+          }
+          case 'supabase': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#18181B';
+            ctx.fill();
+            ctx.fillStyle = '#3ECF8E';
+            ctx.beginPath();
+            ctx.moveTo(17, 6);
+            ctx.lineTo(9, 17);
+            ctx.lineTo(16, 17);
+            ctx.lineTo(15, 26);
+            ctx.lineTo(23, 15);
+            ctx.lineTo(16, 15);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+          case 'bim': {
+            roundRectPath(ctx, 0, 0, size, size, r);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+            ctx.stroke();
+            // Blue 'R' (Revit) + Red Cube (SketchUp)
+            ctx.fillStyle = '#1D4ED8';
+            ctx.font = '900 15px -apple-system, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText('R', 5, 21);
+            ctx.fillStyle = '#DC2626';
+            ctx.beginPath();
+            ctx.moveTo(22, 10);
+            ctx.lineTo(27, 13);
+            ctx.lineTo(27, 20);
+            ctx.lineTo(22, 23);
+            ctx.lineTo(17, 20);
+            ctx.lineTo(17, 13);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 10. FLANKING TOOL COLUMNS + ORTHOGONAL LEADER LINES
+      // =========================================================================
+      function drawFlankingColumns(t) {
+        const phase = (t / LOOP_DURATION) * Math.PI * 2;
+
+        TOOL_GROUPS.forEach((group) => {
+          // Group header reveal (intro fades in softly, then sharpens during its stage)
+          const introFade = smoothstep(2.0, 4.0, t) * 0.42;
+          const stageReveal = easeOutCubic(clamp((t - (group.revealStart - 0.6)) / 1.2, 0, 1));
+          const headerAlpha = clamp(Math.max(introFade, stageReveal), 0, 1);
+
+          ctx.save();
+          ctx.globalAlpha = headerAlpha;
+
+          // Group Header Title
+          ctx.font = '900 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = '#1A1C1A';
+          ctx.textAlign = 'left';
+          ctx.fillText(group.title, group.x, group.y + 11);
+
+          // Group Subtitle
+          ctx.font = '500 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = '#585C57';
+          drawMultilineText(ctx, group.subtitle, group.x, group.y + 24, 11.5, 'left');
+          ctx.restore();
+
+          // Render each tool card & orthographic leader connector
+          let cursorY = group.y + 44;
+
+          group.tools.forEach((tool, idx) => {
+            const cardH = tool.featured ? 76 : 44;
+            const toolDelay = group.revealStart + idx * 0.65;
+
+            // Gentle preview ghost during 0-6s so poster looks balanced from frame 1,
+            // then crisp animated pop-in during its stage!
+            const introGhost = smoothstep(2.4 + idx * 0.15, 4.4 + idx * 0.15, t) * 0.36;
+            const popT = clamp((t - toolDelay) / 0.85, 0, 1);
+            const popEase = easeOutBack(popT);
+            const alpha = clamp(Math.max(introGhost, smoothstep(0, 0.35, popT)), 0, 1);
+
+            const slideOffset = (1 - easeOutCubic(popT)) * (group.side === 'left' ? -14 : 14);
+            const cx = group.x + (popT > 0 ? slideOffset : 0);
+            const cy = cursorY;
+
+            // 1. Animated Orthogonal Leader Line pointing from card to island zone
+            const lineProg = clamp(Math.max(introGhost * 1.4, easeOutCubic(clamp((t - (toolDelay + 0.15)) / 0.9, 0, 1))), 0, 1);
+            if (lineProg > 0.01) {
+              drawOrthogonalLeader({
+                side: group.side,
+                startX: group.side === 'left' ? cx + group.w + 4 : cx - 4,
+                startY: cy + cardH / 2,
+                elbowX: tool.elbowX,
+                targetX: tool.targetX,
+                targetY: tool.targetY,
+                progress: lineProg,
+                featured: !!tool.featured,
+                alpha: alpha
+              });
+            }
+
+            // 2. Tool Card Container
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            if (popT > 0 && popT < 1) {
+              const s = lerp(0.94, 1.0, popEase);
+              ctx.translate(cx + group.w / 2, cy + cardH / 2);
+              ctx.scale(s, s);
+              ctx.translate(-(cx + group.w / 2), -(cy + cardH / 2));
+            }
+
+            if (tool.featured) {
+              // Featured ZION Card with warm gold/emerald highlight & animated shimmer
+              roundRectPath(ctx, cx, cy, group.w, cardH, 9);
+              ctx.fillStyle = '#FBF9F2';
+              ctx.fill();
+
+              // Animated shimmer sweep across ZION card
+              const shimmerPhase = ((t * 0.55) % 1);
+              const sx = cx - 40 + shimmerPhase * (group.w + 80);
+              ctx.save();
+              roundRectPath(ctx, cx, cy, group.w, cardH, 9);
+              ctx.clip();
+              const shimGrad = ctx.createLinearGradient(sx, cy, sx + 36, cy + cardH);
+              shimGrad.addColorStop(0, 'rgba(246, 224, 94, 0)');
+              shimGrad.addColorStop(0.5, 'rgba(246, 224, 94, 0.28)');
+              shimGrad.addColorStop(1, 'rgba(246, 224, 94, 0)');
+              ctx.fillStyle = shimGrad;
+              ctx.fillRect(cx, cy, group.w, cardH);
+              ctx.restore();
+
+              roundRectPath(ctx, cx, cy, group.w, cardH, 9);
+              ctx.strokeStyle = '#3D4B2C';
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+
+              // ZION Icon
+              drawToolIcon(tool.id, cx + 8, cy + 10, 38, t);
+
+              // ZION Title & Description
+              ctx.font = '900 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+              ctx.fillStyle = '#1A1C1A';
+              ctx.textAlign = 'left';
+              ctx.fillText(tool.name, cx + 53, cy + 21);
+
+              ctx.font = '500 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+              ctx.fillStyle = '#474B45';
+              drawMultilineText(ctx, tool.desc, cx + 53, cy + 33, 11.5, 'left');
+
+              // Pill Badge: "BEST AI RENDER"
+              roundRectPath(ctx, cx + 8, cy + 54, group.w - 16, 16, 8);
+              ctx.fillStyle = '#364127';
+              ctx.fill();
+              ctx.font = '800 8.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+              ctx.fillStyle = '#F7F5EE';
+              ctx.textAlign = 'center';
+              ctx.fillText(tool.badge, cx + group.w / 2, cy + 65);
+            } else {
+              // Standard Crisp Tool Pill Card
+              roundRectPath(ctx, cx, cy, group.w, cardH, 8);
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(26, 28, 26, 0.08)';
+              ctx.lineWidth = 1;
+              ctx.stroke();
+
+              // Vector App Icon (32x32)
+              drawToolIcon(tool.id, cx + 6, cy + 6, 32, t);
+
+              // Tool Title
+              ctx.font = '800 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+              ctx.fillStyle = '#1A1C1A';
+              ctx.textAlign = 'left';
+              ctx.fillText(tool.name, cx + 44, cy + 19);
+
+              // Micro-use-case subtitle
+              ctx.font = '500 9.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+              ctx.fillStyle = '#555A54';
+              ctx.fillText(tool.desc, cx + 44, cy + 33);
+            }
+
+            ctx.restore();
+            cursorY += cardH + 7;
+          });
+        });
+      }
+
+      // Draw animated 3-segment orthographic architectural leader line + anchor dot
+      function drawOrthogonalLeader({ side, startX, startY, elbowX, targetX, targetY, progress, featured, alpha }) {
+        const p0 = { x: startX, y: startY };
+        const p1 = { x: elbowX, y: startY };
+        const p2 = { x: elbowX + (targetX - elbowX) * 0.45, y: targetY };
+        const p3 = { x: targetX, y: targetY };
+
+        const d1 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+        const d2 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        const d3 = Math.hypot(p3.x - p2.x, p3.y - p2.y);
+        const total = d1 + d2 + d3;
+        const drawDist = total * progress;
+
+        ctx.save();
+        ctx.globalAlpha = alpha * (featured ? 0.92 : 0.65);
+        ctx.strokeStyle = featured ? '#364127' : '#4A504A';
+        ctx.lineWidth = featured ? 1.5 : 1.0;
+
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+
+        if (drawDist <= d1) {
+          const u = drawDist / Math.max(d1, 0.001);
+          ctx.lineTo(lerp(p0.x, p1.x, u), lerp(p0.y, p1.y, u));
+        } else if (drawDist <= d1 + d2) {
+          ctx.lineTo(p1.x, p1.y);
+          const u = (drawDist - d1) / Math.max(d2, 0.001);
+          ctx.lineTo(lerp(p1.x, p2.x, u), lerp(p1.y, p2.y, u));
+        } else {
+          ctx.lineTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          const u = (drawDist - d1 - d2) / Math.max(d3, 0.001);
+          ctx.lineTo(lerp(p2.x, p3.x, u), lerp(p2.y, p3.y, u));
+        }
+        ctx.stroke();
+
+        // Anchor node dot on island once line arrives
+        if (progress > 0.92) {
+          ctx.fillStyle = featured ? '#364127' : '#2A7B88';
+          ctx.beginPath();
+          ctx.arc(p3.x, p3.y, featured ? 3.2 : 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 11. BOTTOM SUMMARY PILL BANNER & AMBIENT DUST MOTES
+      // =========================================================================
+      function drawBottomBanner(t) {
+        const reveal = easeOutCubic(clamp((t - 1.2) / 2.2, 0, 1));
+        const finalGlow = smoothstep(51.0, 54.0, t);
+
+        const bx = 56;
+        const by = 1210;
+        const bw = LOGICAL_W - 112;
+        const bh = 44;
+
+        ctx.save();
+        ctx.globalAlpha = reveal;
+
+        if (finalGlow > 0.01) {
+          ctx.shadowColor = 'rgba(42, 123, 136, 0.45)';
+          ctx.shadowBlur = 16 * finalGlow;
+        } else {
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.2)';
+          ctx.shadowBlur = 10;
+          ctx.shadowOffsetY = 3;
+        }
+
+        roundRectPath(ctx, bx, by, bw, bh, bh / 2);
+        ctx.fillStyle = '#2B3222';
+        ctx.fill();
+
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+
+        roundRectPath(ctx, bx, by, bw, bh, bh / 2);
+        ctx.strokeStyle = finalGlow > 0.1 ? '#4FD1C5' : 'rgba(255, 255, 255, 0.18)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.font = '800 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#F7F5EE';
+        ctx.textAlign = 'center';
+        ctx.fillText('THE BEST AI TOOLS FOR EVERY STAGE OF ARCHITECTURE & DESIGN', 360, by + 26.5);
+
+        // Micro footer colophon
+        ctx.font = '600 9px "Courier New", monospace';
+        ctx.fillStyle = '#555A54';
+        ctx.fillText('AI IS A TOOL.  —  ARCHITECTURAL WORKFLOW ATLAS', 360, 1272);
+
+        ctx.restore();
+      }
+
+      function drawAmbientDust(t) {
+        ctx.save();
+        DUST_MOTES.forEach((m, i) => {
+          // Periodic loop-safe coordinates so t=0 and t=60 match seamlessly
+          const cyclesX = Math.round((m.speedX * LOOP_DURATION) / LOGICAL_W);
+          const cyclesY = Math.round((m.speedY * LOOP_DURATION) / LOGICAL_H);
+          const dx = (cyclesX * LOGICAL_W) / LOOP_DURATION;
+          const dy = (cyclesY * LOGICAL_H) / LOOP_DURATION;
+
+          const x = ((m.x + dx * t) % LOGICAL_W + LOGICAL_W) % LOGICAL_W;
+          const y = ((m.y + dy * t) % LOGICAL_H + LOGICAL_H) % LOGICAL_H;
+          const alpha = 0.18 + 0.16 * Math.sin((t / LOOP_DURATION) * Math.PI * 8 + m.phase);
+
+          ctx.fillStyle = y > 470 ? `rgba(129, 230, 217, ${alpha})` : `rgba(180, 165, 130, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(x, y, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 12. 3PX HAIRLINE TOP PROGRESS BAR (#2A7B88 / #4FD1C5)
+      // =========================================================================
+      function drawTopProgressBar(t) {
+        const progress = clamp(t / LOOP_DURATION, 0, 1);
+        ctx.save();
+        ctx.fillStyle = 'rgba(26, 28, 26, 0.1)';
+        ctx.fillRect(0, 0, LOGICAL_W, 3);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGICAL_W * progress, 0);
+        barGrad.addColorStop(0, '#2A7B88');
+        barGrad.addColorStop(1, '#4FD1C5');
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 3);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 13. MAIN RENDER FRAME & 24FPS DELTA-TIME LOOP
+      // =========================================================================
+      function renderScene(t) {
+        // Clear full logical canvas
+        ctx.fillStyle = '#F4F3EF';
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Apply guided camera transform in logical space
+        const cam = getCameraState(t);
+        ctx.save();
+        ctx.translate(LOGICAL_W / 2, LOGICAL_H / 2);
+        ctx.scale(cam.scale, cam.scale);
+        ctx.translate(-cam.fx, -cam.fy);
+
+        // Layer 1: Architectural Drafting Paper, Grid & Elevation Markers
+        drawDraftingBackdrop(t);
+
+        // Layer 2: Centerpiece 3-Tier Architectural Island Cross-Section + Waterlines
+        drawArchitecturalIsland(t);
+
+        // Layer 3: Display Header & Architectural Stamp Tags
+        drawHeader(t);
+
+        // Layer 4: 6 Flanking Tool Columns + Animated Orthogonal Leader Connectors
+        drawFlankingColumns(t);
+
+        // Layer 5: Bottom Summary Pill Banner
+        drawBottomBanner(t);
+
+        // Layer 6: Ambient Floating Dust Motes
+        drawAmbientDust(t);
+
+        ctx.restore();
+
+        // Layer 7: Fixed 3px Hairline Top Progress Bar
+        drawTopProgressBar(t);
+      }
+
+      // 24fps Paced Delta-Time Loop
+      let elapsedSeconds = 0;
+      let lastTimestamp = null;
+      let accumulatorMs = 0;
+
+      function tick(now) {
+        if (lastTimestamp === null) {
+          lastTimestamp = now;
+          renderScene(0);
+        }
+
+        const deltaMs = Math.min(now - lastTimestamp, 250); // guard tab-switch spikes
+        lastTimestamp = now;
+        accumulatorMs += deltaMs;
+
+        if (accumulatorMs >= FRAME_INTERVAL) {
+          // Advance cleanly in 24fps steps
+          const steps = Math.floor(accumulatorMs / FRAME_INTERVAL);
+          accumulatorMs -= steps * FRAME_INTERVAL;
+          elapsedSeconds = (elapsedSeconds + (steps * FRAME_INTERVAL) / 1000) % LOOP_DURATION;
+          renderScene(elapsedSeconds);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener('load', () => {
+        resizeViewport();
+        renderScene(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

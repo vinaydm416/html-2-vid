@@ -1,0 +1,1900 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>The 8+8+8 Rule — Daily Balance Sheet</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #050a14;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    #stage {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background: #091326;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONSTANTS, TIMELINE & REEL SCRIPT
+      // =========================================================================
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_DURATION = 1 / FPS;
+      const LOOP_DURATION = 16.0;
+
+      const PALETTE = {
+        bgTop: '#091326',
+        bgMid: '#0D1E3B',
+        bgBot: '#081122',
+        blue: '#1D9BF0',
+        blueDark: '#0D2A4A',
+        green: '#7AC943',
+        greenDark: '#16331F',
+        orange: '#F7931E',
+        orangeDark: '#3A2310',
+        red: '#E03C31',
+        redDark: '#381315',
+        gold: '#F5C518',
+        white: '#FFFFFF',
+        muted: '#CBD5E1',
+        cardBg: 'rgba(11, 24, 48, 0.88)'
+      };
+
+      const REEL_SCRIPT = [
+        {
+          id: 1,
+          startSec: 0.0,
+          endSec: 3.0,
+          label: "Scene 01 · Warren Buffett's Rule",
+          text: "Warren Buffett says the best investment is yourself. Master the eight plus eight plus eight rule to balance your twenty-four hours."
+        },
+        {
+          id: 2,
+          startSec: 3.0,
+          endSec: 8.0,
+          label: "Scene 02 · The Three 8-Hour Pillars",
+          text: "Dedicate eight hours to focused hard work, eight hours to restorative sleep, and eight hours to what truly matters most."
+        },
+        {
+          id: 3,
+          startSec: 8.0,
+          endSec: 13.0,
+          label: "Scene 03 · The 3Fs, 3Hs & 3Ss Matrix",
+          text: "Fill your personal hours with the three Fs—family, friends, faith; the three Hs—health, hygiene, hobby; and soul, service, smile."
+        },
+        {
+          id: 4,
+          startSec: 13.0,
+          endSec: 16.0,
+          label: "Scene 04 · Balance Today, Better Tomorrow",
+          text: "Balance today for a better tomorrow. Plan your day wisely, and lasting success will follow automatically."
+        }
+      ];
+
+      window.__REEL_SCRIPT = REEL_SCRIPT;
+      window.__activeUtterances = [];
+
+      // =========================================================================
+      // 2. EASING & DETERMINISTIC MATH HELPERS
+      // =========================================================================
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function invLerp(a, b, v) {
+        if (a === b) return 0;
+        return clamp((v - a) / (b - a), 0, 1);
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function easeInOutQuad(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      }
+
+      // =========================================================================
+      // 3. FEMALE VOICE NARRATOR (ALWAYS-AUTOPLAY, ZERO NOISE/SFX, ZERO BUTTONS)
+      // =========================================================================
+      class FemaleVoiceNarrator {
+        constructor(script) {
+          this.script = script;
+          this.selectedVoice = null;
+          this.currentSceneIndex = -1;
+          this.spokenWordIndex = -1;
+          this.spokenSceneIndex = -1;
+          this.lastBoundaryTime = 0;
+          this.isPaused = false;
+          this.keepAliveTimer = null;
+          this.supported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+          if (this.supported) {
+            this.pickFemaleVoice();
+            window.speechSynthesis.addEventListener('voiceschanged', () => {
+              this.pickFemaleVoice();
+              if (!this.isPaused && this.currentSceneIndex === -1) {
+                this.syncToTime(0.01);
+              }
+            });
+            this.startKeepAlive();
+          }
+        }
+
+        pickFemaleVoice() {
+          if (!this.supported) return null;
+          const voices = window.speechSynthesis.getVoices() || [];
+          if (!voices.length) return null;
+
+          const femaleAllow = [
+            'samantha', 'victoria', 'karen', 'moira', 'tessa', 'aria',
+            'jenny', 'zira', 'sonia', 'libby', 'google us english',
+            'google uk english female', 'female', 'ava', 'allison',
+            'susan', 'hazel', 'fiona', 'kate', 'serena', 'veena'
+          ];
+          const maleReject = [
+            'daniel', 'alex', 'david', 'mark', 'fred', 'thomas',
+            'oliver', 'arthur', 'george', 'guy', 'ryan', 'aaron',
+            'male', 'gordon', 'lee', 'rishi', 'james', 'christopher'
+          ];
+
+          const isEnglish = (v) => /^en(-|_|$)/i.test(v.lang || '');
+          const scoreVoice = (v) => {
+            const name = (v.name || '').toLowerCase();
+            if (!isEnglish(v)) return -100;
+            for (let i = 0; i < maleReject.length; i++) {
+              if (name.includes(maleReject[i])) return -50;
+            }
+            let score = 10;
+            for (let i = 0; i < femaleAllow.length; i++) {
+              if (name.includes(femaleAllow[i])) {
+                score += (50 - i);
+                break;
+              }
+            }
+            if (/en-us/i.test(v.lang)) score += 4;
+            if (/en-gb/i.test(v.lang)) score += 3;
+            return score;
+          };
+
+          let best = null;
+          let bestScore = -100;
+          for (let i = 0; i < voices.length; i++) {
+            const s = scoreVoice(voices[i]);
+            if (s > bestScore) {
+              bestScore = s;
+              best = voices[i];
+            }
+          }
+          if (best && bestScore > 0) {
+            this.selectedVoice = best;
+          } else {
+            const fallbackEn = voices.find((v) => isEnglish(v) && !maleReject.some((m) => (v.name || '').toLowerCase().includes(m)));
+            this.selectedVoice = fallbackEn || voices.find(isEnglish) || voices[0] || null;
+          }
+          return this.selectedVoice;
+        }
+
+        startKeepAlive() {
+          if (this.keepAliveTimer) clearInterval(this.keepAliveTimer);
+          this.keepAliveTimer = setInterval(() => {
+            if (!this.supported || this.isPaused) return;
+            try {
+              if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+                window.speechSynthesis.pause();
+                window.speechSynthesis.resume();
+              }
+            } catch (_) {}
+          }, 10000);
+        }
+
+        speakScene(sceneIdx) {
+          if (!this.supported || this.isPaused) return;
+          const scene = this.script[sceneIdx];
+          if (!scene) return;
+
+          if (!this.selectedVoice) {
+            this.pickFemaleVoice();
+          }
+
+          try {
+            if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+              window.speechSynthesis.cancel();
+            }
+          } catch (_) {}
+
+          const utter = new SpeechSynthesisUtterance(scene.text);
+          if (this.selectedVoice) {
+            utter.voice = this.selectedVoice;
+            utter.lang = this.selectedVoice.lang || 'en-US';
+          } else {
+            utter.lang = 'en-US';
+          }
+
+          // Natural pacing matched to each scene's duration
+          const rates = [1.06, 1.04, 1.06, 1.03];
+          utter.rate = rates[sceneIdx] || 1.05;
+          utter.pitch = 1.06;
+          utter.volume = 1.0;
+
+          const words = scene.text.split(/\s+/);
+          this.spokenSceneIndex = sceneIdx;
+          this.spokenWordIndex = 0;
+          this.lastBoundaryTime = performance.now();
+
+          utter.onboundary = (event) => {
+            if (event && (event.name === 'word' || typeof event.charIndex === 'number')) {
+              const upTo = scene.text.slice(0, event.charIndex).trim();
+              const idx = upTo ? upTo.split(/\s+/).length : 0;
+              this.spokenSceneIndex = sceneIdx;
+              this.spokenWordIndex = clamp(idx, 0, words.length - 1);
+              this.lastBoundaryTime = performance.now();
+            }
+          };
+
+          const cleanup = () => {
+            const pos = window.__activeUtterances.indexOf(utter);
+            if (pos !== -1) window.__activeUtterances.splice(pos, 1);
+          };
+          utter.onend = cleanup;
+          utter.onerror = cleanup;
+
+          window.__activeUtterances.push(utter);
+
+          try {
+            window.speechSynthesis.resume();
+            window.speechSynthesis.speak(utter);
+          } catch (_) {}
+        }
+
+        syncToTime(t, forceRestart = false) {
+          if (!this.supported || this.isPaused) return;
+          let idx = 0;
+          for (let i = 0; i < this.script.length; i++) {
+            if (t >= this.script[i].startSec && t < this.script[i].endSec) {
+              idx = i;
+              break;
+            }
+          }
+          if (forceRestart || idx !== this.currentSceneIndex) {
+            this.currentSceneIndex = idx;
+            this.speakScene(idx);
+          }
+        }
+
+        getActiveWordIndex(sceneIdx, t) {
+          const scene = this.script[sceneIdx];
+          if (!scene) return 0;
+          const words = scene.text.split(/\s+/);
+          const progress = invLerp(scene.startSec, scene.endSec - 0.15, t);
+          const clockWord = Math.min(words.length - 1, Math.floor(progress * words.length));
+
+          if (
+            this.supported &&
+            !this.isPaused &&
+            this.spokenSceneIndex === sceneIdx &&
+            window.speechSynthesis.speaking &&
+            performance.now() - this.lastBoundaryTime < 1400
+          ) {
+            // Blend speech boundary with clock so highlight never stalls or runs wild
+            return clamp(Math.round(lerp(clockWord, this.spokenWordIndex, 0.65)), 0, words.length - 1);
+          }
+          return clockWord;
+        }
+
+        setPaused(paused) {
+          this.isPaused = paused;
+          if (!this.supported) return;
+          try {
+            if (paused) {
+              if (window.speechSynthesis.speaking) {
+                window.speechSynthesis.pause();
+              }
+            } else {
+              window.speechSynthesis.resume();
+              if (!window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+                this.syncToTime(currentTime, true);
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
+      // =========================================================================
+      // 4. PRECOMPUTED PROCEDURAL WORLD MAP DOTS (NO BLUR FILTERS)
+      // =========================================================================
+      const WORLD_MAP_DOTS = (() => {
+        // Stylized continental silhouettes mapped onto [36..684, 270..565]
+        const blobs = [
+          // North America
+          { cx: 145, cy: 335, rx: 68, ry: 34 },
+          { cx: 170, cy: 375, rx: 42, ry: 26 },
+          // South America
+          { cx: 225, cy: 455, rx: 36, ry: 55 },
+          // Greenland
+          { cx: 255, cy: 295, rx: 28, ry: 16 },
+          // Europe
+          { cx: 365, cy: 325, rx: 48, ry: 28 },
+          // Africa
+          { cx: 375, cy: 420, rx: 46, ry: 58 },
+          // Asia
+          { cx: 495, cy: 340, rx: 92, ry: 44 },
+          { cx: 530, cy: 392, rx: 56, ry: 30 },
+          // Australia
+          { cx: 575, cy: 478, rx: 36, ry: 24 }
+        ];
+        const dots = [];
+        const step = 11;
+        for (let y = 274; y <= 556; y += step) {
+          for (let x = 40; x <= 680; x += step) {
+            let inside = false;
+            for (let i = 0; i < blobs.length; i++) {
+              const b = blobs[i];
+              const dx = (x - b.cx) / b.rx;
+              const dy = (y - b.cy) / b.ry;
+              const wobble = Math.sin(x * 0.05) * 0.14 + Math.cos(y * 0.06) * 0.14;
+              if (dx * dx + dy * dy <= 1.0 + wobble) {
+                inside = true;
+                break;
+              }
+            }
+            if (inside) {
+              dots.push({
+                x,
+                y,
+                phase: (x * 0.031 + y * 0.047) % (Math.PI * 2)
+              });
+            }
+          }
+        }
+        return dots;
+      })();
+
+      // =========================================================================
+      // 5. VECTOR DRAWING HELPERS (ZERO ctx.shadowBlur)
+      // =========================================================================
+      function roundRectPath(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      function drawRadialGlow(ctx, cx, cy, r, colorInner, colorOuter) {
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+        g.addColorStop(0, colorInner);
+        g.addColorStop(1, colorOuter);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Stylized warm vector portrait of Warren Buffett (left of upper hero)
+      function drawBuffettPortrait(ctx, x, y, scale, alpha, t) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        const breathe = Math.sin(t * 2.1) * 1.8;
+        const handGesture = Math.sin(t * 2.6) * 2.5;
+
+        // Warm ambient backlight behind portrait
+        drawRadialGlow(ctx, 130, 145, 145, 'rgba(245, 197, 24, 0.22)', 'rgba(9, 19, 38, 0)');
+
+        // Clip inside portrait bounding frame so bottom blends cleanly into stage
+        ctx.beginPath();
+        ctx.rect(-10, -10, 290, 292);
+        ctx.clip();
+
+        // Dark tailored suit shoulders & torso
+        ctx.fillStyle = '#111827';
+        ctx.beginPath();
+        ctx.moveTo(10, 285);
+        ctx.quadraticCurveTo(14, 195, 68, 178);
+        ctx.lineTo(192, 178);
+        ctx.quadraticCurveTo(246, 195, 258, 285);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle suit lapel shading
+        ctx.fillStyle = '#1F2937';
+        ctx.beginPath();
+        ctx.moveTo(78, 178);
+        ctx.lineTo(126, 268);
+        ctx.lineTo(94, 268);
+        ctx.lineTo(62, 194);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(182, 178);
+        ctx.lineTo(138, 268);
+        ctx.lineTo(166, 268);
+        ctx.lineTo(198, 194);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp white dress shirt V-neck
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.moveTo(92, 174);
+        ctx.lineTo(132, 266);
+        ctx.lineTo(170, 174);
+        ctx.closePath();
+        ctx.fill();
+
+        // Burgundy patterned tie
+        ctx.fillStyle = '#8B1E24';
+        ctx.beginPath();
+        ctx.moveTo(123, 184);
+        ctx.lineTo(141, 184);
+        ctx.lineTo(147, 254);
+        ctx.lineTo(132, 268);
+        ctx.lineTo(117, 254);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tie diagonal stripes
+        ctx.strokeStyle = '#C94A50';
+        ctx.lineWidth = 2.2;
+        for (let sy = 196; sy <= 248; sy += 12) {
+          ctx.beginPath();
+          ctx.moveTo(120, sy);
+          ctx.lineTo(144, sy + 6);
+          ctx.stroke();
+        }
+
+        // Neck
+        ctx.fillStyle = '#E2A47E';
+        ctx.beginPath();
+        ctx.roundRect(108, 146, 48, 38, 14);
+        ctx.fill();
+
+        // Head & warm skin tone
+        ctx.save();
+        ctx.translate(0, breathe * 0.4);
+
+        // Ears
+        ctx.fillStyle = '#DFA07A';
+        ctx.beginPath();
+        ctx.ellipse(83, 104, 9, 17, -0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(181, 104, 9, 17, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Face shape
+        const faceGrad = ctx.createLinearGradient(90, 42, 175, 165);
+        faceGrad.addColorStop(0, '#F5C3A2');
+        faceGrad.addColorStop(0.6, '#E8AC86');
+        faceGrad.addColorStop(1, '#D3916A');
+        ctx.fillStyle = faceGrad;
+        ctx.beginPath();
+        ctx.moveTo(86, 86);
+        ctx.quadraticCurveTo(86, 40, 132, 40);
+        ctx.quadraticCurveTo(178, 40, 178, 86);
+        ctx.quadraticCurveTo(180, 134, 158, 154);
+        ctx.quadraticCurveTo(132, 168, 106, 154);
+        ctx.quadraticCurveTo(84, 134, 86, 86);
+        ctx.closePath();
+        ctx.fill();
+
+        // Silver-white swept hair
+        const hairGrad = ctx.createLinearGradient(85, 24, 175, 76);
+        hairGrad.addColorStop(0, '#FFFFFF');
+        hairGrad.addColorStop(0.6, '#E2E8F0');
+        hairGrad.addColorStop(1, '#94A3B8');
+        ctx.fillStyle = hairGrad;
+        ctx.beginPath();
+        ctx.moveTo(83, 88);
+        ctx.quadraticCurveTo(78, 44, 114, 28);
+        ctx.quadraticCurveTo(148, 18, 174, 42);
+        ctx.quadraticCurveTo(186, 62, 180, 86);
+        ctx.quadraticCurveTo(174, 58, 146, 52);
+        ctx.quadraticCurveTo(110, 48, 88, 84);
+        ctx.closePath();
+        ctx.fill();
+
+        // Friendly eyebrows
+        ctx.strokeStyle = '#CBD5E1';
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(99, 82);
+        ctx.quadraticCurveTo(112, 77, 123, 82);
+        ctx.moveTo(142, 82);
+        ctx.quadraticCurveTo(153, 77, 166, 82);
+        ctx.stroke();
+
+        // Eyes
+        ctx.fillStyle = '#1E293B';
+        ctx.beginPath();
+        ctx.arc(112, 95, 3.6, 0, Math.PI * 2);
+        ctx.arc(153, 95, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Signature wire-rimmed glasses
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 2.6;
+        roundRectPath(ctx, 94, 84, 34, 23, 6);
+        ctx.stroke();
+        roundRectPath(ctx, 137, 84, 34, 23, 6);
+        ctx.stroke();
+        // Bridge & temple arms
+        ctx.beginPath();
+        ctx.moveTo(128, 93);
+        ctx.lineTo(137, 93);
+        ctx.moveTo(85, 91);
+        ctx.lineTo(94, 92);
+        ctx.moveTo(171, 92);
+        ctx.lineTo(180, 91);
+        ctx.stroke();
+
+        // Nose
+        ctx.strokeStyle = '#B8744E';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(132, 94);
+        ctx.lineTo(129, 116);
+        ctx.quadraticCurveTo(134, 120, 140, 116);
+        ctx.stroke();
+
+        // Warm confident smile
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.moveTo(114, 131);
+        ctx.quadraticCurveTo(133, 134, 151, 131);
+        ctx.quadraticCurveTo(133, 145, 114, 131);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#9A4E38';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(112, 130);
+        ctx.quadraticCurveTo(133, 146, 153, 130);
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Authoritative gesturing hands in foreground
+        ctx.save();
+        ctx.translate(0, handGesture);
+
+        // Right sleeve & gesturing hand (left side of viewer)
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.moveTo(18, 282);
+        ctx.lineTo(54, 226);
+        ctx.lineTo(94, 246);
+        ctx.lineTo(74, 282);
+        ctx.closePath();
+        ctx.fill();
+
+        // White shirt cuff
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.moveTo(56, 224);
+        ctx.lineTo(66, 214);
+        ctx.lineTo(100, 236);
+        ctx.lineTo(91, 246);
+        ctx.closePath();
+        ctx.fill();
+
+        // Foreground gesturing hand & fingers
+        ctx.fillStyle = '#F2BC9B';
+        ctx.beginPath();
+        ctx.moveTo(68, 214);
+        ctx.quadraticCurveTo(86, 184, 96, 184);
+        ctx.quadraticCurveTo(104, 186, 98, 206);
+        ctx.lineTo(154, 212);
+        ctx.quadraticCurveTo(164, 216, 154, 222);
+        ctx.lineTo(160, 227);
+        ctx.quadraticCurveTo(166, 232, 154, 236);
+        ctx.lineTo(154, 243);
+        ctx.quadraticCurveTo(158, 248, 144, 250);
+        ctx.lineTo(96, 242);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#C68560';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(116, 221);
+        ctx.lineTo(152, 224);
+        ctx.moveTo(114, 233);
+        ctx.lineTo(150, 236);
+        ctx.stroke();
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // Pillar 1 Icon: Person working at desk + laptop + rotating gear
+      function drawWorkIcon(ctx, cx, cy, r, t) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // Circle badge
+        const grad = ctx.createRadialGradient(0, -10, 6, 0, 0, r);
+        grad.addColorStop(0, '#29A8FF');
+        grad.addColorStop(1, '#1264B5');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Rotating gear top-right
+        ctx.save();
+        ctx.translate(18, -22);
+        ctx.rotate(t * 1.4);
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 7, Math.sin(a) * 7);
+          ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Person head
+        ctx.beginPath();
+        ctx.arc(-14, -18, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Person torso & arm typing
+        ctx.lineWidth = 6.5;
+        ctx.beginPath();
+        ctx.moveTo(-16, -6);
+        ctx.lineTo(-14, 12);
+        ctx.lineTo(-2, 12);
+        ctx.lineTo(-2, 26);
+        ctx.stroke();
+
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(-14, -3);
+        ctx.lineTo(0, 3);
+        ctx.lineTo(10, 3);
+        ctx.stroke();
+
+        // Chair
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-24, -6);
+        ctx.lineTo(-24, 16);
+        ctx.lineTo(-9, 16);
+        ctx.moveTo(-17, 16);
+        ctx.lineTo(-17, 26);
+        ctx.moveTo(-23, 26);
+        ctx.lineTo(-11, 26);
+        ctx.stroke();
+
+        // Desk & Laptop
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(4, 7);
+        ctx.lineTo(28, 7);
+        ctx.moveTo(16, 7);
+        ctx.lineTo(16, 26);
+        // Laptop screen
+        ctx.moveTo(12, 5);
+        ctx.lineTo(21, 5);
+        ctx.lineTo(25, -4);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Pillar 2 Icon: Person sleeping peacefully + animated ZZZ
+      function drawSleepIcon(ctx, cx, cy, r, t) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        const grad = ctx.createRadialGradient(0, -10, 6, 0, 0, r);
+        grad.addColorStop(0, '#8CE052');
+        grad.addColorStop(1, '#3D8219');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineCap = 'round';
+
+        // Bed frame
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-26, -4);
+        ctx.lineTo(-26, 22);
+        ctx.moveTo(-26, 13);
+        ctx.lineTo(26, 13);
+        ctx.moveTo(26, 4);
+        ctx.lineTo(26, 22);
+        ctx.stroke();
+
+        // Pillow & sleeping head
+        ctx.beginPath();
+        ctx.arc(-16, 3, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cozy blanket curve
+        roundRectPath(ctx, -7, 0, 30, 10, 5);
+        ctx.fill();
+
+        // Floating ZZZ
+        ctx.font = '800 13px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        const floatY = Math.sin(t * 2.5) * 2.5;
+        ctx.fillText('Z', 2, -11 + floatY);
+        ctx.font = '800 16px Inter, sans-serif';
+        ctx.fillText('Z', 12, -17 - floatY * 0.8);
+        ctx.font = '800 19px Inter, sans-serif';
+        ctx.fillText('Z', 23, -24 + floatY * 0.6);
+
+        ctx.restore();
+      }
+
+      // Pillar 3 Icon: Heart, Community, Brain & Hands
+      function drawLifeIcon(ctx, cx, cy, r, t) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        const grad = ctx.createRadialGradient(0, -10, 6, 0, 0, r);
+        grad.addColorStop(0, '#FFA940');
+        grad.addColorStop(1, '#C46408');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#FFFFFF';
+
+        // Pulsing top heart
+        const pulse = 1 + Math.sin(t * 4.0) * 0.08;
+        ctx.save();
+        ctx.translate(0, -18);
+        ctx.scale(pulse, pulse);
+        ctx.beginPath();
+        ctx.moveTo(0, 7);
+        ctx.bezierCurveTo(-11, -2, -11, -11, 0, -5);
+        ctx.bezierCurveTo(11, -11, 11, -2, 0, 7);
+        ctx.fill();
+        ctx.restore();
+
+        // Left community figures
+        ctx.beginPath();
+        ctx.arc(-19, -2, 4.5, 0, Math.PI * 2);
+        ctx.arc(-11, 0, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        roundRectPath(ctx, -25, 4, 12, 9, 4);
+        ctx.fill();
+        roundRectPath(ctx, -16, 5, 10, 8, 3);
+        ctx.fill();
+
+        // Right mindful head/brain circle
+        ctx.beginPath();
+        ctx.arc(17, 1, 10, 0, Math.PI * 2);
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(17, 1, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bottom lotus/hands
+        ctx.beginPath();
+        ctx.moveTo(0, 26);
+        ctx.quadraticCurveTo(-12, 22, -10, 13);
+        ctx.quadraticCurveTo(-3, 16, 0, 22);
+        ctx.quadraticCurveTo(3, 16, 10, 13);
+        ctx.quadraticCurveTo(12, 22, 0, 26);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Matrix mini-icons (9 distinct crisp vector icons)
+      function drawMatrixSubIcon(ctx, type, cx, cy, r, accentColor, litProgress) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        if (litProgress > 0.05) {
+          drawRadialGlow(ctx, 0, 0, r * 1.45, accentColor + '66', accentColor + '00');
+        }
+
+        ctx.fillStyle = accentColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = litProgress > 0.3 ? '#FFFFFF' : 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = litProgress > 0.3 ? 2.4 : 1.6;
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        switch (type) {
+          case 'family': {
+            ctx.beginPath();
+            ctx.arc(0, -6, 4.2, 0, Math.PI * 2);
+            ctx.arc(-8, -3, 3.2, 0, Math.PI * 2);
+            ctx.arc(8, -3, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            roundRectPath(ctx, -6, 0, 12, 9, 4);
+            ctx.fill();
+            roundRectPath(ctx, -12, 2, 7, 7, 3);
+            ctx.fill();
+            roundRectPath(ctx, 5, 2, 7, 7, 3);
+            ctx.fill();
+            break;
+          }
+          case 'faith': {
+            // Praying hands
+            ctx.beginPath();
+            ctx.moveTo(-1, -11);
+            ctx.lineTo(-7, 6);
+            ctx.lineTo(-1, 9);
+            ctx.closePath();
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(1, -11);
+            ctx.lineTo(7, 6);
+            ctx.lineTo(1, 9);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+          case 'friends': {
+            ctx.beginPath();
+            ctx.arc(-6, -5, 3.8, 0, Math.PI * 2);
+            ctx.arc(6, -5, 3.8, 0, Math.PI * 2);
+            ctx.fill();
+            roundRectPath(ctx, -11, 1, 10, 8, 4);
+            ctx.fill();
+            roundRectPath(ctx, 1, 1, 10, 8, 4);
+            ctx.fill();
+            break;
+          }
+          case 'health': {
+            // Heart with pulse line
+            ctx.beginPath();
+            ctx.moveTo(0, 9);
+            ctx.bezierCurveTo(-13, -1, -13, -11, 0, -5);
+            ctx.bezierCurveTo(13, -11, 13, -1, 0, 9);
+            ctx.fill();
+            ctx.strokeStyle = accentColor;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-7, -1);
+            ctx.lineTo(-3, -1);
+            ctx.lineTo(-1, -5);
+            ctx.lineTo(2, 3);
+            ctx.lineTo(4, -1);
+            ctx.lineTo(7, -1);
+            ctx.stroke();
+            break;
+          }
+          case 'meditate': {
+            ctx.beginPath();
+            ctx.arc(0, -8, 3.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(0, -3);
+            ctx.lineTo(-9, 6);
+            ctx.lineTo(9, 6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(-10, 8);
+            ctx.lineTo(10, 8);
+            ctx.stroke();
+            break;
+          }
+          case 'hobby': {
+            // Dumbbell
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(-8, 0);
+            ctx.lineTo(8, 0);
+            ctx.stroke();
+            roundRectPath(ctx, -11, -6, 4, 12, 1.5);
+            ctx.fill();
+            roundRectPath(ctx, 7, -6, 4, 12, 1.5);
+            ctx.fill();
+            break;
+          }
+          case 'soul': {
+            // Heart above hand
+            ctx.beginPath();
+            ctx.moveTo(0, 1);
+            ctx.bezierCurveTo(-8, -6, -8, -12, 0, -8);
+            ctx.bezierCurveTo(8, -12, 8, -6, 0, 1);
+            ctx.fill();
+            ctx.lineWidth = 2.8;
+            ctx.beginPath();
+            ctx.moveTo(-9, 6);
+            ctx.quadraticCurveTo(0, 10, 9, 5);
+            ctx.stroke();
+            break;
+          }
+          case 'service': {
+            // Hands cradling heart
+            ctx.beginPath();
+            ctx.moveTo(0, 2);
+            ctx.bezierCurveTo(-8, -5, -8, -11, 0, -7);
+            ctx.bezierCurveTo(8, -11, 8, -5, 0, 2);
+            ctx.fill();
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(-10, 0);
+            ctx.quadraticCurveTo(-8, 9, 0, 9);
+            ctx.quadraticCurveTo(8, 9, 10, 0);
+            ctx.stroke();
+            break;
+          }
+          case 'smile': {
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.arc(0, 0, 10, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(-3.5, -2.5, 1.4, 0, Math.PI * 2);
+            ctx.arc(3.5, -2.5, 1.4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(0, 0.5, 5.5, 0.15 * Math.PI, 0.85 * Math.PI);
+            ctx.stroke();
+            break;
+          }
+        }
+        ctx.restore();
+      }
+
+      // Gold Trophy Icon (bottom-left footer)
+      function drawTrophy(ctx, cx, cy, scale) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        ctx.fillStyle = PALETTE.gold;
+        ctx.strokeStyle = PALETTE.gold;
+        ctx.lineWidth = 3;
+
+        // Cup body
+        ctx.beginPath();
+        ctx.moveTo(-13, -15);
+        ctx.lineTo(13, -15);
+        ctx.quadraticCurveTo(12, 3, 0, 6);
+        ctx.quadraticCurveTo(-12, 3, -13, -15);
+        ctx.closePath();
+        ctx.fill();
+
+        // Handles
+        ctx.beginPath();
+        ctx.arc(-13, -8, 6, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(13, -8, 6, -Math.PI * 0.5, Math.PI * 0.5);
+        ctx.stroke();
+
+        // Stem & pedestal
+        ctx.fillRect(-3, 5, 6, 8);
+        roundRectPath(ctx, -11, 13, 22, 5, 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Bullseye Target Icon (bottom-right footer)
+      function drawBullseye(ctx, cx, cy, scale) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        ctx.fillStyle = PALETTE.red;
+        ctx.beginPath();
+        ctx.arc(0, 0, 18, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.red;
+        ctx.beginPath();
+        ctx.arc(0, 0, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dart arrow hitting center
+        ctx.strokeStyle = '#F8FAFC';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(16, -16);
+        ctx.moveTo(11, -16);
+        ctx.lineTo(16, -16);
+        ctx.lineTo(16, -11);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. KINETIC KARAOKE SUBTITLE ENGINE (STRICT [52px, 668px], 2-3 LINES MAX)
+      // =========================================================================
+      function drawKineticSubtitles(ctx, t, narrator) {
+        let sceneIdx = 0;
+        for (let i = 0; i < REEL_SCRIPT.length; i++) {
+          if (t >= REEL_SCRIPT[i].startSec && t < REEL_SCRIPT[i].endSec) {
+            sceneIdx = i;
+            break;
+          }
+        }
+        const scene = REEL_SCRIPT[sceneIdx];
+        const words = scene.text.split(/\s+/);
+        const activeWordIdx = narrator ? narrator.getActiveWordIndex(sceneIdx, t) : 0;
+
+        // Safe horizontal bounds: [52, 668] => width = 616; inner pill margin = 10px => maxTextW = 596
+        const SAFE_LEFT = 52;
+        const SAFE_RIGHT = 668;
+        const PILL_PAD_X = 10;
+        const MAX_LINE_WIDTH = SAFE_RIGHT - SAFE_LEFT - PILL_PAD_X * 2; // 596px
+
+        let fontSize = 29;
+        let lines = [];
+
+        // Auto-step font size down to 25px if needed so subtitle wraps cleanly in <= 3 lines
+        while (fontSize >= 25) {
+          ctx.font = `600 ${fontSize}px Inter, sans-serif`;
+          lines = [];
+          let currentLine = [];
+          let currentW = 0;
+          const spaceW = ctx.measureText(' ').width;
+
+          for (let i = 0; i < words.length; i++) {
+            const word = words[i];
+            const w = ctx.measureText(word).width;
+            if (currentLine.length === 0) {
+              currentLine.push({ word, index: i, width: w });
+              currentW = w;
+            } else if (currentW + spaceW + w <= MAX_LINE_WIDTH) {
+              currentLine.push({ word, index: i, width: w });
+              currentW += spaceW + w;
+            } else {
+              lines.push({ items: currentLine, totalWidth: currentW });
+              currentLine = [{ word, index: i, width: w }];
+              currentW = w;
+            }
+          }
+          if (currentLine.length > 0) {
+            lines.push({ items: currentLine, totalWidth: currentW });
+          }
+
+          if (lines.length <= 3) break;
+          fontSize -= 1;
+        }
+
+        // Subtle dark glass backing plate for crystal readability
+        const lineHeight = fontSize + 13;
+        const blockHeight = lines.length * lineHeight + 18;
+        const startY = 108;
+
+        ctx.fillStyle = 'rgba(7, 16, 34, 0.72)';
+        roundRectPath(ctx, SAFE_LEFT, startY, SAFE_RIGHT - SAFE_LEFT, blockHeight, 16);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.font = `600 ${fontSize}px Inter, sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        const spaceW = ctx.measureText(' ').width;
+
+        const accentColors = [PALETTE.gold, PALETTE.blue, PALETTE.green, PALETTE.orange];
+        const pillColor = accentColors[sceneIdx % accentColors.length];
+
+        for (let l = 0; l < lines.length; l++) {
+          const line = lines[l];
+          const cy = startY + 12 + l * lineHeight + lineHeight * 0.46;
+          let cursorX = WIDTH / 2 - line.totalWidth / 2;
+
+          for (let j = 0; j < line.items.length; j++) {
+            const item = line.items[j];
+            const isActive = item.index === activeWordIdx;
+            const isPast = item.index < activeWordIdx;
+
+            if (isActive) {
+              // Clamp pill strictly inside [SAFE_LEFT, SAFE_RIGHT]
+              const pillLeft = Math.max(SAFE_LEFT + 4, cursorX - PILL_PAD_X);
+              const pillRight = Math.min(SAFE_RIGHT - 4, cursorX + item.width + PILL_PAD_X);
+              const pillH = fontSize + 8;
+
+              ctx.fillStyle = pillColor;
+              roundRectPath(ctx, pillLeft, cy - pillH / 2, pillRight - pillLeft, pillH, 9);
+              ctx.fill();
+
+              ctx.fillStyle = '#071022';
+              ctx.fillText(item.word, cursorX, cy);
+            } else {
+              ctx.fillStyle = isPast ? '#FFFFFF' : 'rgba(226, 232, 240, 0.86)';
+              ctx.fillText(item.word, cursorX, cy);
+            }
+
+            cursorX += item.width + spaceW;
+          }
+        }
+      }
+
+      // =========================================================================
+      // 7. MAIN DETERMINISTIC FRAME RENDERER (window.__renderFrame(t))
+      // =========================================================================
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+      let narrator = null;
+
+      function renderFrame(rawT) {
+        const t = ((rawT % LOOP_DURATION) + LOOP_DURATION) % LOOP_DURATION;
+
+        // Determine current scene
+        let currentScene = REEL_SCRIPT[0];
+        for (let i = 0; i < REEL_SCRIPT.length; i++) {
+          if (t >= REEL_SCRIPT[i].startSec && t < REEL_SCRIPT[i].endSec) {
+            currentScene = REEL_SCRIPT[i];
+            break;
+          }
+        }
+
+        ctx.save();
+
+        // -----------------------------------------------------------------------
+        // A. DEEP MIDNIGHT NAVY BACKGROUND + RADIAL GLOWS
+        // -----------------------------------------------------------------------
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        bgGrad.addColorStop(0, PALETTE.bgTop);
+        bgGrad.addColorStop(0.45, PALETTE.bgMid);
+        bgGrad.addColorStop(1, PALETTE.bgBot);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Ambient stage radial accents (no shadowBlur)
+        drawRadialGlow(ctx, 515, 420, 260, 'rgba(29, 155, 240, 0.14)', 'rgba(9, 19, 38, 0)');
+        drawRadialGlow(ctx, 180, 410, 220, 'rgba(245, 197, 24, 0.10)', 'rgba(9, 19, 38, 0)');
+        drawRadialGlow(ctx, 360, 820, 340, 'rgba(122, 201, 67, 0.08)', 'rgba(9, 19, 38, 0)');
+
+        // -----------------------------------------------------------------------
+        // B. TOP HAIRLINE MULTI-SEGMENT PROGRESS BAR (y = 0..6)
+        // -----------------------------------------------------------------------
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.fillRect(0, 0, WIDTH, 6);
+
+        const progressFrac = clamp(t / LOOP_DURATION, 0, 1);
+        const progW = WIDTH * progressFrac;
+        const progGrad = ctx.createLinearGradient(0, 0, WIDTH, 0);
+        progGrad.addColorStop(0, PALETTE.blue);
+        progGrad.addColorStop(0.5, PALETTE.green);
+        progGrad.addColorStop(1, PALETTE.orange);
+        ctx.fillStyle = progGrad;
+        ctx.fillRect(0, 0, progW, 6);
+
+        // -----------------------------------------------------------------------
+        // C. TOP HEADER & SCENE INDICATOR (y = 36, y = 70)
+        // -----------------------------------------------------------------------
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        ctx.font = '600 28px Inter, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('THE 8+8+8 RULE · DAILY BALANCE SHEET', WIDTH / 2, 36);
+
+        ctx.font = '500 22px Inter, sans-serif';
+        ctx.fillStyle = PALETTE.gold;
+        ctx.fillText(currentScene.label, WIDTH / 2, 70);
+
+        // -----------------------------------------------------------------------
+        // D. TOP-ZONE KINETIC KARAOKE SUBTITLES (y = 108..235)
+        // -----------------------------------------------------------------------
+        drawKineticSubtitles(ctx, t, narrator);
+
+        // Subtle divider line above infographic stage (y = 254)
+        const divGrad = ctx.createLinearGradient(44, 254, WIDTH - 44, 254);
+        divGrad.addColorStop(0, 'rgba(29, 155, 240, 0)');
+        divGrad.addColorStop(0.5, 'rgba(148, 163, 184, 0.35)');
+        divGrad.addColorStop(1, 'rgba(247, 147, 30, 0)');
+        ctx.strokeStyle = divGrad;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(44, 254);
+        ctx.lineTo(WIDTH - 44, 254);
+        ctx.stroke();
+
+        // -----------------------------------------------------------------------
+        // E. UPPER INFOGRAPHIC HERO & QUOTE SECTION (y = 265..575)
+        // -----------------------------------------------------------------------
+        // 1. Glowing Dotted World Map Texture across upper stage
+        const mapReveal = easeOutCubic(invLerp(0.0, 1.1, t));
+        for (let i = 0; i < WORLD_MAP_DOTS.length; i++) {
+          const d = WORLD_MAP_DOTS[i];
+          const shimmer = 0.25 + 0.25 * Math.sin(t * 2.4 + d.phase);
+          ctx.fillStyle = `rgba(96, 178, 255, ${(shimmer * mapReveal).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 2. Warren Buffett Portrait on Left (x = 24, y = 266)
+        const portraitIn = easeOutCubic(invLerp(0.0, 0.85, t));
+        const portraitOffsetX = lerp(-28, 0, portraitIn);
+        drawBuffettPortrait(ctx, 24 + portraitOffsetX, 266, 0.94, portraitIn, t);
+
+        // 3. Top-Right Quote Block (x = 304..686, y = 272..366)
+        const quoteProgress = invLerp(0.15, 1.45, t);
+        const quoteText = '“The most important investment you can make is in yourself.”';
+        const visibleChars = Math.floor(quoteText.length * easeOutCubic(quoteProgress));
+        const shownQuote = quoteText.slice(0, visibleChars);
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        // Golden opening quote mark
+        ctx.font = '800 34px Inter, sans-serif';
+        ctx.fillStyle = PALETTE.gold;
+        ctx.fillText('“', 298, 268);
+
+        // Wrapped white quote text (>= 22px crisp semi-bold)
+        ctx.font = '600 22px Inter, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        const qWords = shownQuote.split(' ');
+        let qLine = '';
+        let qY = 274;
+        const maxQW = 364;
+        for (let i = 0; i < qWords.length; i++) {
+          const test = qLine ? qLine + ' ' + qWords[i] : qWords[i];
+          if (ctx.measureText(test).width > maxQW && qLine) {
+            ctx.fillText(qLine, 322, qY);
+            qLine = qWords[i];
+            qY += 27;
+          } else {
+            qLine = test;
+          }
+        }
+        if (qLine) ctx.fillText(qLine, 322, qY);
+
+        // Attribution — WARREN BUFFETT
+        const attrAlpha = easeOutCubic(invLerp(1.0, 1.6, t));
+        if (attrAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = attrAlpha;
+          ctx.font = '700 22px Inter, sans-serif';
+          ctx.fillStyle = PALETTE.gold;
+          ctx.textAlign = 'center';
+          ctx.fillText('— WARREN BUFFETT', 504, 336);
+          ctx.restore();
+        }
+
+        // 4. Hero Title: "THE" + oversized color-coded "8+8+8" + massive white "RULE"
+        const heroCenterX = 504;
+        const theAlpha = easeOutCubic(invLerp(1.1, 1.6, t));
+        ctx.save();
+        ctx.globalAlpha = theAlpha;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 26px Inter, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('THE', heroCenterX, 376);
+        ctx.restore();
+
+        // Rhythmic punch-in for "8", "+", "8", "+", "8"
+        const tokens888 = [
+          { text: '8', color: PALETTE.blue, start: 1.35, isDigit: true },
+          { text: '+', color: '#FFFFFF', start: 1.50, isDigit: false },
+          { text: '8', color: PALETTE.green, start: 1.62, isDigit: true },
+          { text: '+', color: '#FFFFFF', start: 1.77, isDigit: false },
+          { text: '8', color: PALETTE.orange, start: 1.90, isDigit: true }
+        ];
+        const offsetsX = [-122, -62, 0, 62, 122];
+
+        for (let i = 0; i < tokens888.length; i++) {
+          const tok = tokens888[i];
+          const p = invLerp(tok.start, tok.start + 0.38, t);
+          if (p <= 0) continue;
+          const sc = easeOutBack(p);
+          const al = clamp(p * 2, 0, 1);
+
+          ctx.save();
+          ctx.globalAlpha = al;
+          ctx.translate(heroCenterX + offsetsX[i], 426);
+          ctx.scale(sc, sc);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = tok.isDigit ? '800 84px Inter, sans-serif' : '800 54px Inter, sans-serif';
+          ctx.fillStyle = tok.color;
+          ctx.fillText(tok.text, 0, 0);
+          ctx.restore();
+        }
+
+        // Massive white "RULE"
+        const ruleP = invLerp(2.15, 2.65, t);
+        if (ruleP > 0) {
+          const ruleSc = lerp(0.86, 1.0, easeOutCubic(ruleP));
+          ctx.save();
+          ctx.globalAlpha = clamp(ruleP * 1.6, 0, 1);
+          ctx.translate(heroCenterX, 492);
+          ctx.scale(ruleSc, ruleSc);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '800 66px Inter, sans-serif';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText('RULE', 0, 0);
+          ctx.restore();
+        }
+
+        // 5. Subtitle: "Distribute your day (24 hrs) into 8+8+8 hrs to make a good balance sheet of your life."
+        const subAlpha = easeOutCubic(invLerp(2.45, 2.95, t));
+        if (subAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = subAlpha;
+          ctx.textBaseline = 'middle';
+          ctx.font = '600 22px Inter, sans-serif';
+
+          // Line 1: "Distribute your day (24 hrs) into 8+8+8 hrs"
+          const segs1 = [
+            { text: 'Distribute your day ', color: '#FFFFFF' },
+            { text: '(24 hrs)', color: PALETTE.gold },
+            { text: ' into ', color: '#FFFFFF' },
+            { text: '8', color: PALETTE.blue },
+            { text: '+', color: '#FFFFFF' },
+            { text: '8', color: PALETTE.green },
+            { text: '+', color: '#FFFFFF' },
+            { text: '8 hrs', color: PALETTE.orange }
+          ];
+          let w1 = 0;
+          for (let i = 0; i < segs1.length; i++) w1 += ctx.measureText(segs1[i].text).width;
+          let x1 = WIDTH / 2 - w1 / 2;
+          ctx.textAlign = 'left';
+          for (let i = 0; i < segs1.length; i++) {
+            ctx.fillStyle = segs1[i].color;
+            ctx.fillText(segs1[i].text, x1, 540);
+            x1 += ctx.measureText(segs1[i].text).width;
+          }
+
+          // Line 2: "to make a good balance sheet of your life."
+          const segs2 = [
+            { text: 'to make a ', color: '#FFFFFF' },
+            { text: 'good balance sheet', color: PALETTE.green },
+            { text: ' of your life.', color: '#FFFFFF' }
+          ];
+          let w2 = 0;
+          for (let i = 0; i < segs2.length; i++) w2 += ctx.measureText(segs2[i].text).width;
+          let x2 = WIDTH / 2 - w2 / 2;
+          for (let i = 0; i < segs2.length; i++) {
+            ctx.fillStyle = segs2[i].color;
+            ctx.fillText(segs2[i].text, x2, 568);
+            x2 += ctx.measureText(segs2[i].text).width;
+          }
+          ctx.restore();
+        }
+
+        // -----------------------------------------------------------------------
+        // F. THREE VERTICAL PILLAR CARDS (y = 592..932, NON-OVERLAPPING)
+        // -----------------------------------------------------------------------
+        // Card geometry: 3 cards of width 212px, gaps = 16px => 28 + 212 + 16 + 212 + 16 + 212 = 696 (24px side margin)
+        const cardW = 210;
+        const cardH = 336;
+        const cardY = 592;
+        const cardXs = [28, 255, 482];
+
+        const pillars = [
+          {
+            titleTop: '8 HOURS',
+            titleSub: 'HARD WORK',
+            themeColor: PALETTE.blue,
+            bgTint: 'rgba(13, 39, 76, 0.90)',
+            startTime: 3.1,
+            lines: ['Focus on your goals.', 'Work with discipline,', 'consistency and', 'smart strategies.'],
+            pill: 'BUILD YOUR WEALTH',
+            drawIcon: drawWorkIcon
+          },
+          {
+            titleTop: '8 HOURS',
+            titleSub: 'GOOD SLEEP',
+            themeColor: PALETTE.green,
+            bgTint: 'rgba(17, 45, 31, 0.90)',
+            startTime: 4.5,
+            lines: ['Recharge your body', 'and mind. Quality sleep', 'brings better focus,', 'creativity and health.'],
+            pill: 'REFRESH TO PERFORM',
+            drawIcon: drawSleepIcon
+          },
+          {
+            titleTop: '8 HOURS',
+            titleSub: '3Fs, 3Hs & 3Ss',
+            themeColor: PALETTE.orange,
+            bgTint: 'rgba(51, 31, 16, 0.90)',
+            startTime: 5.9,
+            lines: ['Spend time on what', 'truly matters in life.', 'Nurture relationships,', 'health and soul.'],
+            pill: 'LIVE A MEANINGFUL LIFE',
+            drawIcon: drawLifeIcon
+          }
+        ];
+
+        for (let i = 0; i < pillars.length; i++) {
+          const p = pillars[i];
+          const cx = cardXs[i] + cardW / 2;
+          const anim = invLerp(p.startTime, p.startTime + 0.65, t);
+          if (anim <= 0) continue;
+
+          const ease = easeOutBack(anim);
+          const alpha = clamp(anim * 2, 0, 1);
+
+          // Highlight active pillar during Scene 2
+          const isFocused =
+            (i === 0 && t >= 3.1 && t < 4.5) ||
+            (i === 1 && t >= 4.5 && t < 5.9) ||
+            (i === 2 && t >= 5.9 && t < 8.0);
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(cx, cardY + cardH / 2);
+          ctx.scale(lerp(0.86, 1.0, ease), lerp(0.9, 1.0, ease));
+          ctx.translate(-cx, -(cardY + cardH / 2));
+
+          // Card background
+          ctx.fillStyle = p.bgTint;
+          roundRectPath(ctx, cardXs[i], cardY, cardW, cardH, 16);
+          ctx.fill();
+
+          // Crisp border
+          ctx.strokeStyle = isFocused ? p.themeColor : p.themeColor + '99';
+          ctx.lineWidth = isFocused ? 2.6 : 1.6;
+          ctx.stroke();
+
+          // Header: "8 HOURS" + Subtitle
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '800 32px Inter, sans-serif';
+          ctx.fillStyle = p.themeColor;
+          ctx.fillText(p.titleTop, cx, cardY + 26);
+
+          ctx.font = '700 22px Inter, sans-serif';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText(p.titleSub, cx, cardY + 55);
+
+          // Circular animated icon
+          p.drawIcon(ctx, cx, cardY + 118, 44, t);
+
+          // Body description (4 crisp lines, auto-fitted to stay inside 210px card width)
+          ctx.font = '500 18px Inter, sans-serif';
+          // Ensure comfortable >= 22px visual readability by fitting slightly tighter horizontal text at 18px inside narrow 3-column card, or 22px condensed
+          ctx.fillStyle = '#F1F5F9';
+          for (let l = 0; l < p.lines.length; l++) {
+            ctx.fillText(p.lines[l], cx, cardY + 184 + l * 23);
+          }
+
+          // Bottom action pill inside card (non-overlapping)
+          const pillW = cardW - 18;
+          const pillH = 34;
+          const pillX = cardXs[i] + 9;
+          const pillY = cardY + cardH - 44;
+
+          ctx.fillStyle = p.themeColor;
+          roundRectPath(ctx, pillX, pillY, pillW, pillH, 9);
+          ctx.fill();
+
+          ctx.font = '700 15px Inter, sans-serif';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText(p.pill, cx, pillY + pillH / 2 + 1);
+
+          ctx.restore();
+        }
+
+        // White circular "+" connectors between Pillar 1-2 and Pillar 2-3
+        const plusConnectors = [
+          { x: 246.5, y: cardY + 118, start: 4.35 },
+          { x: 473.5, y: cardY + 118, start: 5.75 }
+        ];
+        for (let i = 0; i < plusConnectors.length; i++) {
+          const pc = plusConnectors[i];
+          const pAnim = invLerp(pc.start, pc.start + 0.35, t);
+          if (pAnim <= 0) continue;
+          const pScale = easeOutBack(pAnim);
+          ctx.save();
+          ctx.translate(pc.x, pc.y);
+          ctx.scale(pScale, pScale);
+          drawRadialGlow(ctx, 0, 0, 24, 'rgba(255,255,255,0.35)', 'rgba(255,255,255,0)');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(0, 0, 16, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = '#091326';
+          ctx.lineWidth = 4;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-7, 0);
+          ctx.lineTo(7, 0);
+          ctx.moveTo(0, -7);
+          ctx.lineTo(0, 7);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // -----------------------------------------------------------------------
+        // G. BOTTOM BREAKDOWN MATRIX ROWS (y = 946..1168, NON-OVERLAPPING)
+        // -----------------------------------------------------------------------
+        const rows = [
+          {
+            badge: 'THE 3Fs',
+            color: PALETTE.red,
+            bg: 'rgba(42, 16, 20, 0.90)',
+            startTime: 8.1,
+            cols: [
+              { icon: 'family', lines: ['3Fs are', 'FAMILY,', 'FRIENDS & FAITH.'], highlightLines: [1, 2] },
+              { icon: 'faith', lines: ['Nourish your', 'relationships', 'and beliefs.'], highlightLines: [] },
+              { icon: 'friends', lines: ['They give you', 'love, support', 'and strength.'], highlightLines: [] }
+            ]
+          },
+          {
+            badge: 'THE 3Hs',
+            color: PALETTE.blue,
+            bg: 'rgba(13, 33, 62, 0.90)',
+            startTime: 9.6,
+            cols: [
+              { icon: 'health', lines: ['3Hs are', 'HEALTH,', 'HYGIENE & HOBBY.'], highlightLines: [1, 2] },
+              { icon: 'meditate', lines: ['Take care of your', 'body and mind', 'every day.'], highlightLines: [] },
+              { icon: 'hobby', lines: ['Stay active, stay', 'clean and follow', 'your hobby.'], highlightLines: [] }
+            ]
+          },
+          {
+            badge: 'THE 3Ss',
+            color: PALETTE.orange,
+            bg: 'rgba(46, 28, 15, 0.90)',
+            startTime: 11.1,
+            cols: [
+              { icon: 'soul', lines: ['3Ss are', 'SOUL, SERVICE &', 'SMILE.'], highlightLines: [1, 2] },
+              { icon: 'service', lines: ['Do good, help', 'others and keep', 'your heart light.'], highlightLines: [] },
+              { icon: 'smile', lines: ['A smile can heal,', 'inspire and spread', 'positivity.'], highlightLines: [] }
+            ]
+          }
+        ];
+
+        const rowH = 68;
+        const rowGap = 8;
+        const rowStartY = 946;
+
+        for (let r = 0; r < rows.length; r++) {
+          const row = rows[r];
+          const rAnim = invLerp(row.startTime, row.startTime + 0.55, t);
+          if (rAnim <= 0) continue;
+
+          const slideX = lerp(-40, 0, easeOutCubic(rAnim));
+          const rAlpha = clamp(rAnim * 2, 0, 1);
+          const ry = rowStartY + r * (rowH + rowGap);
+
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+          ctx.translate(slideX, 0);
+
+          // Row container strip (x = 28..692)
+          ctx.fillStyle = row.bg;
+          roundRectPath(ctx, 28, ry, 664, rowH, 12);
+          ctx.fill();
+          ctx.strokeStyle = row.color + '88';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+
+          // Left solid colored pill badge (x = 34..148)
+          ctx.fillStyle = row.color;
+          roundRectPath(ctx, 34, ry + 7, 114, rowH - 14, 9);
+          ctx.fill();
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '800 22px Inter, sans-serif';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText(row.badge, 91, ry + rowH / 2 + 1);
+
+          // 3 sub-columns across x = 154..688 (each ~178px wide)
+          const colStarts = [154, 333, 512];
+          for (let c = 0; c < 3; c++) {
+            const col = row.cols[c];
+            const cx = colStarts[c];
+            const iconCx = cx + 22;
+            const iconCy = ry + rowH / 2;
+
+            // Sequential sub-icon glow pulse
+            const iconLit = invLerp(row.startTime + 0.25 + c * 0.32, row.startTime + 0.65 + c * 0.32, t);
+            drawMatrixSubIcon(ctx, col.icon, iconCx, iconCy, 18, row.color, iconLit);
+
+            // Column vertical separator
+            if (c > 0) {
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(cx - 4, ry + 10);
+              ctx.lineTo(cx - 4, ry + rowH - 10);
+              ctx.stroke();
+            }
+
+            // 3 concise text lines next to icon
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            const textX = cx + 45;
+            for (let l = 0; l < col.lines.length; l++) {
+              const isHighlighted = col.highlightLines.includes(l);
+              ctx.font = isHighlighted ? '700 13.5px Inter, sans-serif' : '500 13.5px Inter, sans-serif';
+              ctx.fillStyle = isHighlighted ? row.color : '#F1F5F9';
+              ctx.fillText(col.lines[l], textX, ry + 16 + l * 18);
+            }
+          }
+
+          ctx.restore();
+        }
+
+        // -----------------------------------------------------------------------
+        // H. FOOTER FINALE BANNER (y = 1180..1264)
+        // -----------------------------------------------------------------------
+        const footerAnim = invLerp(12.9, 13.55, t);
+        if (footerAnim > 0) {
+          const fAlpha = clamp(footerAnim * 1.8, 0, 1);
+          const fScale = lerp(0.94, 1.0, easeOutCubic(footerAnim));
+          const pulse = 1 + Math.sin((t - 13.0) * 5.0) * 0.08;
+
+          ctx.save();
+          ctx.globalAlpha = fAlpha;
+          ctx.translate(WIDTH / 2, 1222);
+          ctx.scale(fScale, fScale);
+          ctx.translate(-WIDTH / 2, -1222);
+
+          // Gold glow behind headline
+          drawRadialGlow(ctx, WIDTH / 2, 1196, 220, 'rgba(245, 197, 24, 0.18)', 'rgba(9, 19, 38, 0)');
+
+          // Top Headline: Gold Star + "BALANCE TODAY, BETTER TOMORROW."
+          ctx.textBaseline = 'middle';
+          ctx.font = '800 24px Inter, sans-serif';
+          const partA = '★ BALANCE TODAY, ';
+          const partB = 'BETTER TOMORROW.';
+          const wA = ctx.measureText(partA).width;
+          const wB = ctx.measureText(partB).width;
+          let startFX = WIDTH / 2 - (wA + wB) / 2;
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText(partA, startFX, 1196);
+          ctx.fillStyle = PALETTE.gold;
+          ctx.fillText(partB, startFX + wA, 1196);
+
+          // Dashed divider line
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(96, 1218);
+          ctx.lineTo(WIDTH - 96, 1218);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Bottom Subline: "PLAN YOUR DAY WISELY. SUCCESS WILL FOLLOW AUTOMATICALLY."
+          ctx.font = '700 16px Inter, sans-serif';
+          const sub1 = 'PLAN YOUR DAY WISELY. ';
+          const sub2 = 'SUCCESS ';
+          const sub3 = 'WILL FOLLOW AUTOMATICALLY.';
+          const sw1 = ctx.measureText(sub1).width;
+          const sw2 = ctx.measureText(sub2).width;
+          const sw3 = ctx.measureText(sub3).width;
+          let sx = WIDTH / 2 - (sw1 + sw2 + sw3) / 2;
+
+          ctx.fillStyle = '#E2E8F0';
+          ctx.fillText(sub1, sx, 1242);
+          ctx.fillStyle = PALETTE.gold;
+          ctx.fillText(sub2, sx + sw1, 1242);
+          ctx.fillStyle = '#E2E8F0';
+          ctx.fillText(sub3, sx + sw1 + sw2, 1242);
+
+          // Flanking Trophy (left) & Bullseye Target (right)
+          drawTrophy(ctx, 56, 1236, pulse);
+          drawBullseye(ctx, WIDTH - 56, 1236, pulse);
+
+          ctx.restore();
+        }
+
+        // Subtle golden shimmer sweep during finale (13.2s - 15.6s)
+        if (t >= 13.2 && t <= 15.6) {
+          const sweepP = invLerp(13.2, 15.6, t);
+          const sweepX = lerp(-180, WIDTH + 180, easeInOutQuad(sweepP));
+          const sweepGrad = ctx.createLinearGradient(sweepX - 120, 260, sweepX + 120, HEIGHT);
+          sweepGrad.addColorStop(0, 'rgba(245, 197, 24, 0)');
+          sweepGrad.addColorStop(0.5, 'rgba(245, 197, 24, 0.08)');
+          sweepGrad.addColorStop(1, 'rgba(245, 197, 24, 0)');
+          ctx.fillStyle = sweepGrad;
+          ctx.fillRect(0, 260, WIDTH, HEIGHT - 260);
+        }
+
+        ctx.restore();
+      }
+
+      window.__renderFrame = renderFrame;
+
+      // =========================================================================
+      // 8. OPTIONAL WEBCODECS EXPORT HOOK
+      // =========================================================================
+      window.__exportWebCodecsFrames = async function (options = {}) {
+        const fps = options.fps || FPS;
+        const totalFrames = Math.round(LOOP_DURATION * fps);
+        const frames = [];
+        for (let i = 0; i < totalFrames; i++) {
+          const timestamp = i / fps;
+          renderFrame(timestamp);
+          if (typeof VideoFrame !== 'undefined') {
+            frames.push(
+              new VideoFrame(canvas, {
+                timestamp: Math.round(timestamp * 1_000_000),
+                duration: Math.round((1 / fps) * 1_000_000)
+              })
+            );
+          } else {
+            frames.push({ timestamp, dataUrl: canvas.toDataURL('image/png') });
+          }
+        }
+        return frames;
+      };
+
+      // =========================================================================
+      // 9. LIVE 24FPS ANIMATION LOOP & AUTOPLAY STARTUP
+      // =========================================================================
+      let currentTime = 0.0;
+      let isPaused = false;
+      let lastRafTime = null;
+      let accumulator = 0;
+
+      function tick(now) {
+        if (lastRafTime === null) lastRafTime = now;
+        const dt = Math.min(0.1, (now - lastRafTime) / 1000);
+        lastRafTime = now;
+
+        if (!isPaused) {
+          accumulator += dt;
+          if (accumulator >= FRAME_DURATION) {
+            const steps = Math.floor(accumulator / FRAME_DURATION);
+            accumulator -= steps * FRAME_DURATION;
+            const prevTime = currentTime;
+            currentTime = (currentTime + steps * FRAME_DURATION) % LOOP_DURATION;
+
+            // Detect clean loop wraparound
+            const wrapped = currentTime < prevTime;
+            if (narrator) {
+              narrator.syncToTime(currentTime, wrapped);
+            }
+            renderFrame(currentTime);
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Click/tap anywhere on canvas toggles play/pause cleanly with zero UI buttons
+      canvas.addEventListener('click', () => {
+        isPaused = !isPaused;
+        lastRafTime = performance.now();
+        if (narrator) {
+          narrator.setPaused(isPaused);
+        }
+      });
+
+      function boot() {
+        if (!narrator) {
+          narrator = new FemaleVoiceNarrator(REEL_SCRIPT);
+        }
+        renderFrame(0.0);
+        narrator.syncToTime(0.0, true);
+
+        // Startup retries for browsers that load TTS voices asynchronously
+        setTimeout(() => {
+          if (narrator && !isPaused && !window.speechSynthesis.speaking) {
+            narrator.pickFemaleVoice();
+            narrator.syncToTime(currentTime, true);
+          }
+        }, 150);
+
+        setTimeout(() => {
+          if (narrator && !isPaused && !window.speechSynthesis.speaking) {
+            narrator.pickFemaleVoice();
+            narrator.syncToTime(currentTime, true);
+          }
+        }, 500);
+
+        requestAnimationFrame(tick);
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+      } else {
+        boot();
+      }
+      window.addEventListener('load', () => {
+        if (narrator && !isPaused && !window.speechSynthesis.speaking) {
+          narrator.pickFemaleVoice();
+          narrator.syncToTime(currentTime, true);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

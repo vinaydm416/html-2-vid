@@ -1,0 +1,1689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>THE ONE THING — Motion Graphics Preview</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700;9..144,800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    /* Reset and lock viewport with zero scrollbars and dark framing */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0B0A09;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Stage wrapper keeps exact 9:16 aspect ratio centered inside viewport */
+    #stage {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75);
+      border-radius: 6px;
+      overflow: hidden;
+      background-color: #F5F1E8;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Subtle hairline progress indicator across top edge */
+    #progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 3px;
+      background: rgba(30, 28, 26, 0.12);
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    #progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #B88346 0%, #8E5F2B 100%);
+      transform-origin: left center;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage" aria-label="The ONE Thing 60-Second Motion Graphics Preview">
+    <div id="progress-track">
+      <div id="progress-bar"></div>
+    </div>
+    <canvas id="reelCanvas"></canvas>
+  </div>
+
+  <script>
+    /**
+     * THE ONE THING — Deterministic 24 FPS / 60-Second Motion Graphics Reel
+     * Logical Resolution: 720 x 1280 (9:16 portrait)
+     * Total Duration: 60,000 ms (60s) = 1,440 frames at 24 FPS
+     */
+    (function () {
+      "use strict";
+
+      // Logical canvas dimensions (9:16 vertical portrait)
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+
+      // Timing constants: 24 FPS, 60s loop => 1440 frames
+      const FPS = 24;
+      const FRAME_DURATION_MS = 1000 / FPS; // ~41.6667 ms
+      const TOTAL_FRAMES = 1440;
+      const TOTAL_DURATION_MS = TOTAL_FRAMES * FRAME_DURATION_MS; // 60,000 ms
+
+      // Editorial palette tokens
+      const PALETTE = {
+        bgCream: "#F5F1E8",
+        bgWarmTop: "#EFE9DC",
+        inkCharcoal: "#1E1C1A",
+        inkMuted: "#575047",
+        inkSoft: "#7A7165",
+        accentBronze: "#B88346",
+        accentBronzeDark: "#8B5E2B",
+        accentBronzeLight: "#D7B282",
+        cardSand: "#EAE3D5",
+        cardSandDeep: "#DFD5C3",
+        bookCover: "#EFE8D8",
+        bookSpine: "#D9CEB8",
+        successGreen: "#4E6E4A",
+        hairline: "rgba(30, 28, 26, 0.12)"
+      };
+
+      // Typography helpers
+      const FONT_DISPLAY = "'Fraunces', Georgia, serif";
+      const FONT_SANS = "'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+
+      // DOM references
+      const stageEl = document.getElementById("stage");
+      const canvas = document.getElementById("reelCanvas");
+      const ctx = canvas.getContext("2d");
+      const progressBar = document.getElementById("progress-bar");
+
+      let dpr = 1;
+
+      /**
+       * Resize logical 720x1280 canvas cleanly to fit inside the viewport
+       * while preserving exact 9:16 aspect ratio and high-DPI crispness.
+       */
+      function resizeStage() {
+        try {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const aspect = LOGICAL_WIDTH / LOGICAL_HEIGHT;
+
+          let targetW = vw;
+          let targetH = vw / aspect;
+
+          if (targetH > vh) {
+            targetH = vh;
+            targetW = vh * aspect;
+          }
+
+          stageEl.style.width = `${Math.floor(targetW)}px`;
+          stageEl.style.height = `${Math.floor(targetH)}px`;
+
+          dpr = Math.min(window.devicePixelRatio || 1, 2);
+          canvas.width = Math.round(LOGICAL_WIDTH * dpr);
+          canvas.height = Math.round(LOGICAL_HEIGHT * dpr);
+        } catch (err) {
+          console.error("Resize error:", err);
+        }
+      }
+
+      // =========================================================================
+      // EASING & INTERPOLATION UTILITIES
+      // =========================================================================
+
+      function clamp01(t) {
+        return t < 0 ? 0 : t > 1 ? 1 : t;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const x = clamp01(t);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function easeOutQuart(t) {
+        const x = clamp01(t);
+        return 1 - Math.pow(1 - x, 4);
+      }
+
+      function easeOutBack(t) {
+        const x = clamp01(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      }
+
+      /**
+       * Normalized progress [0..1] within a frame range [startFrame, endFrame]
+       */
+      function segProgress(frame, startFrame, endFrame) {
+        if (endFrame <= startFrame) return frame >= endFrame ? 1 : 0;
+        return clamp01((frame - startFrame) / (endFrame - startFrame));
+      }
+
+      /**
+       * Smooth visibility envelope (fade in + optional fade out)
+       */
+      function beatAlpha(frame, inStart, inEnd, outStart, outEnd) {
+        const inA = easeOutCubic(segProgress(frame, inStart, inEnd));
+        if (outStart === undefined || outEnd === undefined) return inA;
+        const outA = 1 - easeInOutCubic(segProgress(frame, outStart, outEnd));
+        return Math.max(0, Math.min(inA, outA));
+      }
+
+      // =========================================================================
+      // DRAWING PRIMITIVES
+      // =========================================================================
+
+      function roundRectPath(c, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.arcTo(x + w, y, x + w, y + h, radius);
+        c.arcTo(x + w, y + h, x, y + h, radius);
+        c.arcTo(x, y + h, x, y, radius);
+        c.arcTo(x, y, x + w, y, radius);
+        c.closePath();
+      }
+
+      function drawCard(c, x, y, w, h, options = {}) {
+        const {
+          radius = 24,
+          fill = PALETTE.cardSand,
+          stroke = PALETTE.hairline,
+          lineWidth = 1.5,
+          shadow = true
+        } = options;
+
+        c.save();
+        if (shadow) {
+          c.shadowColor = "rgba(30, 28, 26, 0.06)";
+          c.shadowBlur = 20;
+          c.shadowOffsetY = 8;
+        }
+        roundRectPath(c, x, y, w, h, radius);
+        c.fillStyle = fill;
+        c.fill();
+
+        c.shadowColor = "transparent";
+        if (stroke && lineWidth > 0) {
+          c.strokeStyle = stroke;
+          c.lineWidth = lineWidth;
+          c.stroke();
+        }
+        c.restore();
+      }
+
+      function drawSectionKicker(c, label, x, y, align = "left") {
+        c.save();
+        c.font = `700 16px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.accentBronzeDark;
+        c.textAlign = align;
+        c.textBaseline = "middle";
+        c.fillText(label.toUpperCase(), x, y);
+        c.restore();
+      }
+
+      /**
+       * Wrap text cleanly into lines with maxWidth
+       */
+      function wrapTextLines(c, text, maxWidth) {
+        const words = text.split(/\s+/);
+        const lines = [];
+        let current = "";
+        for (let i = 0; i < words.length; i++) {
+          const test = current ? `${current} ${words[i]}` : words[i];
+          if (c.measureText(test).width <= maxWidth || !current) {
+            current = test;
+          } else {
+            lines.push(current);
+            current = words[i];
+          }
+        }
+        if (current) lines.push(current);
+        return lines;
+      }
+
+      function drawParagraph(c, text, x, y, maxWidth, lineHeight, options = {}) {
+        const {
+          font = `400 22px ${FONT_SANS}`,
+          color = PALETTE.inkMuted,
+          align = "left",
+          maxLines = 10
+        } = options;
+
+        c.save();
+        c.font = font;
+        c.fillStyle = color;
+        c.textAlign = align;
+        c.textBaseline = "top";
+
+        const lines = wrapTextLines(c, text, maxWidth).slice(0, maxLines);
+        for (let i = 0; i < lines.length; i++) {
+          c.fillText(lines[i], x, y + i * lineHeight);
+        }
+        c.restore();
+        return lines.length * lineHeight;
+      }
+
+      /**
+       * Editorial parchment background with subtle top gradient & fine paper grain dots
+       */
+      function drawEditorialBackground(c, frame) {
+        const grad = c.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, PALETTE.bgWarmTop);
+        grad.addColorStop(0.55, PALETTE.bgCream);
+        grad.addColorStop(1, "#EFE8DA");
+        c.fillStyle = grad;
+        c.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle architectural accent bar along left margin
+        c.save();
+        c.fillStyle = "rgba(184, 131, 70, 0.08)";
+        c.fillRect(0, 0, 14, LOGICAL_HEIGHT);
+
+        // Subtle warm ambient circle drift
+        const driftX = Math.sin((frame / TOTAL_FRAMES) * Math.PI * 2) * 24;
+        const driftY = Math.cos((frame / TOTAL_FRAMES) * Math.PI * 2) * 18;
+        const radial = c.createRadialGradient(
+          LOGICAL_WIDTH * 0.5 + driftX,
+          LOGICAL_HEIGHT * 0.36 + driftY,
+          30,
+          LOGICAL_WIDTH * 0.5 + driftX,
+          LOGICAL_HEIGHT * 0.36 + driftY,
+          440
+        );
+        radial.addColorStop(0, "rgba(184, 131, 70, 0.11)");
+        radial.addColorStop(1, "rgba(184, 131, 70, 0)");
+        c.fillStyle = radial;
+        c.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        c.restore();
+      }
+
+      /**
+       * Persistent top editorial header bar (subtle context during middle beats)
+       */
+      function drawPersistentHeader(c, frame, alpha) {
+        if (alpha <= 0.01) return;
+        c.save();
+        c.globalAlpha = alpha;
+
+        c.font = `800 18px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        c.fillText("THE ONE THING", 48, 54);
+
+        c.font = `500 16px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkSoft;
+        c.textAlign = "right";
+        c.fillText("Gary Keller & Jay Papasan", LOGICAL_WIDTH - 48, 54);
+
+        c.strokeStyle = PALETTE.hairline;
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(48, 82);
+        c.lineTo(LOGICAL_WIDTH - 48, 82);
+        c.stroke();
+
+        c.restore();
+      }
+
+      /**
+       * Renders the book emblem ("THE ONE THING" by Gary Keller with Jay Papasan)
+       */
+      function drawBookEmblem(c, cx, cy, scale, tiltRad, shadowAlpha = 0.22) {
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(tiltRad);
+        c.scale(scale, scale);
+
+        const bw = 270;
+        const bh = 370;
+        const x = -bw / 2;
+        const y = -bh / 2;
+
+        // Book drop shadow
+        c.save();
+        c.shadowColor = `rgba(30, 28, 26, ${shadowAlpha})`;
+        c.shadowBlur = 28;
+        c.shadowOffsetX = 0;
+        c.shadowOffsetY = 16;
+        roundRectPath(c, x, y, bw, bh, 12);
+        c.fillStyle = PALETTE.bookCover;
+        c.fill();
+        c.restore();
+
+        // Spine strip on left edge
+        roundRectPath(c, x, y, 22, bh, 10);
+        c.fillStyle = PALETTE.bookSpine;
+        c.fill();
+
+        // Subtle spine crease line
+        c.strokeStyle = "rgba(30, 28, 26, 0.14)";
+        c.lineWidth = 1.5;
+        c.beginPath();
+        c.moveTo(x + 22, y + 6);
+        c.lineTo(x + 22, y + bh - 6);
+        c.stroke();
+
+        // Outer border
+        roundRectPath(c, x, y, bw, bh, 12);
+        c.strokeStyle = "rgba(184, 131, 70, 0.35)";
+        c.lineWidth = 2;
+        c.stroke();
+
+        // Cover typography
+        const textCenterX = x + 22 + (bw - 22) / 2;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+
+        c.font = `800 34px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.accentBronzeDark;
+        c.fillText("THE", textCenterX, y + 68);
+
+        c.font = `800 70px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.accentBronze;
+        c.fillText("ONE", textCenterX, y + 128);
+        c.fillText("THING", textCenterX, y + 196);
+
+        // Divider rule
+        c.strokeStyle = PALETTE.accentBronzeLight;
+        c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(textCenterX - 65, y + 234);
+        c.lineTo(textCenterX + 65, y + 234);
+        c.stroke();
+
+        // Subtitle
+        c.font = `500 13px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkMuted;
+        c.fillText("The Surprisingly Simple Truth", textCenterX, y + 258);
+        c.fillText("Behind Extraordinary Results", textCenterX, y + 276);
+
+        // Authors
+        c.font = `800 17px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.fillText("GARY KELLER", textCenterX, y + 314);
+
+        c.font = `600 12px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkSoft;
+        c.fillText("WITH JAY PAPASAN", textCenterX, y + 335);
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // BEAT 1 (0s–10s | Frames 0–240):
+      // Opening title zoom, book cover emblem, and "What Is 'The One Thing'?" focus ring
+      // =========================================================================
+      function renderBeat1(c, frame) {
+        const alpha = beatAlpha(frame, 0, 18, 216, 240);
+        if (alpha <= 0.01) return;
+
+        c.save();
+        c.globalAlpha = alpha;
+
+        // Subtle camera zoom/pan across Beat 1
+        const camP = easeInOutCubic(segProgress(frame, 0, 240));
+        const camZoom = lerp(1.03, 0.985, camP);
+        const camY = lerp(-12, 8, camP);
+        c.translate(LOGICAL_WIDTH / 2, LOGICAL_HEIGHT / 2 + camY);
+        c.scale(camZoom, camZoom);
+        c.translate(-LOGICAL_WIDTH / 2, -LOGICAL_HEIGHT / 2);
+
+        // Top Title Block
+        const titleP = easeOutCubic(segProgress(frame, 4, 38));
+        c.save();
+        c.globalAlpha = titleP;
+        c.translate(0, lerp(28, 0, titleP));
+
+        c.font = `800 66px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText("THE ONE THING", LOGICAL_WIDTH / 2, 112);
+
+        c.font = `600 28px ${FONT_DISPLAY}`;
+        c.fillStyle = PALETTE.accentBronzeDark;
+        c.fillText("Gary Keller  ·  with Jay Papasan", LOGICAL_WIDTH / 2, 166);
+
+        c.font = `500 21px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkMuted;
+        c.fillText("The Surprisingly Simple Truth Behind Extraordinary Results", LOGICAL_WIDTH / 2, 208);
+        c.restore();
+
+        // Book Cover Emblem with animated focus ring around it
+        const bookP = easeOutBack(segProgress(frame, 18, 65));
+        const bookScale = lerp(0.76, 0.96, bookP);
+        const bookTilt = Math.sin(frame * 0.035) * 0.015;
+        const bookCenterX = LOGICAL_WIDTH / 2;
+        const bookCenterY = 448;
+
+        // Focus ring animation around book emblem
+        const ringP = easeOutCubic(segProgress(frame, 36, 95));
+        if (ringP > 0) {
+          c.save();
+          const pulse = Math.sin(frame * 0.08) * 6;
+          const ringRadius = 215 + pulse;
+          c.strokeStyle = PALETTE.accentBronze;
+          c.lineWidth = 3;
+          c.globalAlpha = 0.55 * ringP;
+          c.beginPath();
+          c.arc(bookCenterX, bookCenterY, ringRadius, 0, Math.PI * 2 * ringP);
+          c.stroke();
+
+          // Outer dashed orbit ring
+          c.setLineDash([10, 10]);
+          c.lineDashOffset = -frame * 0.6;
+          c.lineWidth = 2;
+          c.globalAlpha = 0.35 * ringP;
+          c.beginPath();
+          c.arc(bookCenterX, bookCenterY, ringRadius + 18, 0, Math.PI * 2);
+          c.stroke();
+          c.restore();
+        }
+
+        c.save();
+        c.globalAlpha = easeOutCubic(segProgress(frame, 18, 48));
+        drawBookEmblem(c, bookCenterX, bookCenterY, bookScale, bookTilt);
+        c.restore();
+
+        // Lower Card: "What Is 'The One Thing'?" + rotating focus ring emblem
+        const cardP = easeOutCubic(segProgress(frame, 68, 112));
+        if (cardP > 0) {
+          c.save();
+          c.globalAlpha = cardP;
+          const cardY = 716 + lerp(36, 0, cardP);
+          drawCard(c, 52, cardY, LOGICAL_WIDTH - 104, 440, { radius: 28 });
+
+          // Left side: Circular focus ring & directional arrow
+          const ringCx = 166;
+          const ringCy = cardY + 148;
+          const rotAngle = (frame - 68) * 0.04;
+
+          c.save();
+          c.translate(ringCx, ringCy);
+
+          // Concentric focus rings
+          c.strokeStyle = "rgba(184, 131, 70, 0.22)";
+          c.lineWidth = 10;
+          c.beginPath();
+          c.arc(0, 0, 74, 0, Math.PI * 2);
+          c.stroke();
+
+          // Rotating bronze arc
+          c.rotate(rotAngle);
+          c.strokeStyle = PALETTE.accentBronze;
+          c.lineWidth = 10;
+          c.lineCap = "round";
+          c.beginPath();
+          c.arc(0, 0, 74, -Math.PI * 0.75, Math.PI * 0.45);
+          c.stroke();
+
+          // Arrowhead at arc tip
+          const tipAngle = Math.PI * 0.45;
+          const tx = Math.cos(tipAngle) * 74;
+          const ty = Math.sin(tipAngle) * 74;
+          c.save();
+          c.translate(tx, ty);
+          c.rotate(tipAngle + Math.PI / 2);
+          c.fillStyle = PALETTE.accentBronze;
+          c.beginPath();
+          c.moveTo(0, -10);
+          c.lineTo(10, 8);
+          c.lineTo(-10, 8);
+          c.closePath();
+          c.fill();
+          c.restore();
+
+          c.restore();
+
+          // Center bullseye core
+          const corePulse = 1 + Math.sin(frame * 0.1) * 0.06;
+          c.save();
+          c.translate(ringCx, ringCy);
+          c.scale(corePulse, corePulse);
+          c.fillStyle = PALETTE.accentBronzeDark;
+          c.beginPath();
+          c.arc(0, 0, 26, 0, Math.PI * 2);
+          c.fill();
+
+          c.fillStyle = PALETTE.bgCream;
+          c.beginPath();
+          c.arc(0, 0, 9, 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+
+          // Right side: Headline & explanation
+          const textX = 276;
+          const textW = LOGICAL_WIDTH - 104 - (textX - 52) - 28;
+
+          drawSectionKicker(c, "Core Concept", textX, cardY + 58);
+
+          c.font = `800 34px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.textAlign = "left";
+          c.textBaseline = "top";
+          c.fillText("What Is", textX, cardY + 82);
+          c.fillText("‘The One Thing’?", textX, cardY + 122);
+
+          drawParagraph(
+            c,
+            "Focusing on your most important task, creating a domino effect of success.",
+            textX,
+            cardY + 178,
+            textW,
+            32,
+            { font: `500 22px ${FONT_SANS}`, color: PALETTE.inkMuted }
+          );
+
+          // Focusing Question prompt strip at bottom of card
+          const promptP = easeOutCubic(segProgress(frame, 118, 165));
+          c.save();
+          c.globalAlpha = promptP;
+          const boxY = cardY + 296;
+          roundRectPath(c, 84, boxY, LOGICAL_WIDTH - 168, 112, 18);
+          c.fillStyle = PALETTE.bgCream;
+          c.fill();
+          c.strokeStyle = "rgba(184, 131, 70, 0.35)";
+          c.lineWidth = 1.5;
+          c.stroke();
+
+          c.font = `700 14px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.accentBronzeDark;
+          c.textAlign = "left";
+          c.textBaseline = "top";
+          c.fillText("THE FOCUSING QUESTION", 108, boxY + 16);
+
+          c.font = `600 19px ${FONT_DISPLAY}`;
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.fillText(
+            "“What’s the ONE Thing I can do such that by doing it",
+            108,
+            boxY + 42
+          );
+          c.fillText(
+            "everything else will be easier or unnecessary?”",
+            108,
+            boxY + 68
+          );
+          c.restore();
+
+          c.restore();
+        }
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // BEAT 2 (10s–20s | Frames 240–480):
+      // "The Power of Domino Effect" chain reaction and rising "31x" exponential curve
+      // =========================================================================
+      function renderBeat2(c, frame) {
+        const alpha = beatAlpha(frame, 232, 256, 456, 480);
+        if (alpha <= 0.01) return;
+
+        c.save();
+        c.globalAlpha = alpha;
+        drawPersistentHeader(c, frame, alpha);
+
+        // Camera gentle pan
+        const panP = easeInOutCubic(segProgress(frame, 240, 480));
+        c.translate(0, lerp(10, -8, panP));
+
+        // Section Heading
+        const headP = easeOutCubic(segProgress(frame, 242, 272));
+        c.save();
+        c.globalAlpha = headP;
+        drawSectionKicker(c, "Exponential Leverage", 52, 126);
+        c.font = `800 44px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.textAlign = "left";
+        c.textBaseline = "top";
+        c.fillText("The Power of Domino Effect", 52, 150);
+
+        drawParagraph(
+          c,
+          "A single small action can lead to exponentially larger outcomes.",
+          52,
+          208,
+          LOGICAL_WIDTH - 104,
+          30,
+          { font: `500 22px ${FONT_SANS}`, color: PALETTE.inkMuted }
+        );
+        c.restore();
+
+        // Top Card: Domino Chain Reaction (progressively larger dominoes toppling)
+        drawCard(c, 52, 286, LOGICAL_WIDTH - 104, 370, { radius: 28 });
+
+        const dominoCount = 7;
+        const baseGroundY = 596;
+        const startX = 112;
+        const spanW = LOGICAL_WIDTH - 224;
+        const stepX = spanW / (dominoCount - 1);
+
+        // Ground line
+        c.strokeStyle = "rgba(30, 28, 26, 0.22)";
+        c.lineWidth = 2.5;
+        c.beginPath();
+        c.moveTo(84, baseGroundY);
+        c.lineTo(LOGICAL_WIDTH - 84, baseGroundY);
+        c.stroke();
+
+        // Toppling sequence starts at frame 275, spreads across dominoes
+        for (let i = 0; i < dominoCount; i++) {
+          const growthRatio = i / (dominoCount - 1); // 0 -> 1
+          const dWidth = lerp(18, 42, Math.pow(growthRatio, 1.25));
+          const dHeight = lerp(46, 152, Math.pow(growthRatio, 1.35));
+          const dx = startX + i * stepX;
+
+          // Trigger frame for each domino toppling
+          const triggerFrame = 280 + i * 22;
+          const fallP = easeOutCubic(segProgress(frame, triggerFrame, triggerFrame + 20));
+          // Cap angle so each domino leans against or topples cleanly without wild overlap
+          const maxLeanAngle = i < dominoCount - 1 ? 0.34 : 0.62;
+          const angle = fallP * maxLeanAngle;
+
+          c.save();
+          c.translate(dx, baseGroundY);
+          c.rotate(angle);
+
+          roundRectPath(c, -dWidth / 2, -dHeight, dWidth, dHeight, 6);
+          c.fillStyle = i === 0
+            ? PALETTE.accentBronzeDark
+            : i === dominoCount - 1
+              ? PALETTE.accentBronze
+              : PALETTE.inkCharcoal;
+          c.fill();
+
+          // Pip dot on domino
+          c.fillStyle = PALETTE.bgCream;
+          c.beginPath();
+          c.arc(0, -dHeight * 0.72, Math.max(2.5, dWidth * 0.14), 0, Math.PI * 2);
+          c.fill();
+
+          c.restore();
+
+          // Label under first and last domino
+          if (i === 0) {
+            c.font = `700 14px ${FONT_SANS}`;
+            c.fillStyle = PALETTE.accentBronzeDark;
+            c.textAlign = "center";
+            c.fillText("SMALL ACTION", dx, baseGroundY + 24);
+          } else if (i === dominoCount - 1) {
+            c.font = `800 15px ${FONT_SANS}`;
+            c.fillStyle = PALETTE.inkCharcoal;
+            c.textAlign = "center";
+            c.fillText("OUTSIZED IMPACT", dx, baseGroundY + 24);
+          }
+        }
+
+        // Bottom Card: Rising "31x" Exponential Growth Curve Chart
+        drawCard(c, 52, 686, LOGICAL_WIDTH - 104, 474, { radius: 28 });
+
+        const chartP = easeOutCubic(segProgress(frame, 310, 435));
+        const chartLeft = 128;
+        const chartRight = LOGICAL_WIDTH - 112;
+        const chartTop = 768;
+        const chartBottom = 1054;
+        const chartW = chartRight - chartLeft;
+        const chartH = chartBottom - chartTop;
+
+        drawSectionKicker(c, "Compound Trajectory", 86, 728);
+
+        // Axes
+        c.strokeStyle = "rgba(30, 28, 26, 0.25)";
+        c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(chartLeft, chartTop);
+        c.lineTo(chartLeft, chartBottom);
+        c.lineTo(chartRight, chartBottom);
+        c.stroke();
+
+        // Horizontal subtle grid lines
+        c.strokeStyle = "rgba(30, 28, 26, 0.07)";
+        c.lineWidth = 1;
+        for (let g = 1; g <= 3; g++) {
+          const gy = chartBottom - (chartH * g) / 3;
+          c.beginPath();
+          c.moveTo(chartLeft, gy);
+          c.lineTo(chartRight, gy);
+          c.stroke();
+        }
+
+        // Exponential curve path: y grows exponentially with x
+        const steps = 60;
+        const drawSteps = Math.max(1, Math.floor(steps * chartP));
+
+        // Shaded area under curve
+        c.save();
+        c.beginPath();
+        c.moveTo(chartLeft, chartBottom);
+        for (let s = 0; s <= drawSteps; s++) {
+          const u = s / steps;
+          const px = chartLeft + u * chartW;
+          // Exponential curve from ~0.04 to 1.0
+          const expVal = (Math.pow(2.15, u * 5) - 1) / (Math.pow(2.15, 5) - 1);
+          const py = chartBottom - expVal * (chartH - 24);
+          c.lineTo(px, py);
+        }
+        const lastU = drawSteps / steps;
+        const lastX = chartLeft + lastU * chartW;
+        const lastExp = (Math.pow(2.15, lastU * 5) - 1) / (Math.pow(2.15, 5) - 1);
+        const lastY = chartBottom - lastExp * (chartH - 24);
+        c.lineTo(lastX, chartBottom);
+        c.closePath();
+
+        const areaGrad = c.createLinearGradient(0, chartTop, 0, chartBottom);
+        areaGrad.addColorStop(0, "rgba(184, 131, 70, 0.34)");
+        areaGrad.addColorStop(1, "rgba(184, 131, 70, 0.02)");
+        c.fillStyle = areaGrad;
+        c.fill();
+        c.restore();
+
+        // Stroke exponential curve
+        c.save();
+        c.strokeStyle = PALETTE.accentBronze;
+        c.lineWidth = 5;
+        c.lineCap = "round";
+        c.lineJoin = "round";
+        c.beginPath();
+        for (let s = 0; s <= drawSteps; s++) {
+          const u = s / steps;
+          const px = chartLeft + u * chartW;
+          const expVal = (Math.pow(2.15, u * 5) - 1) / (Math.pow(2.15, 5) - 1);
+          const py = chartBottom - expVal * (chartH - 24);
+          if (s === 0) c.moveTo(px, py);
+          else c.lineTo(px, py);
+        }
+        c.stroke();
+
+        // End marker dot & "31x" callout badge
+        if (chartP > 0.15) {
+          c.fillStyle = PALETTE.accentBronzeDark;
+          c.beginPath();
+          c.arc(lastX, lastY, 8, 0, Math.PI * 2);
+          c.fill();
+        }
+
+        const badgeP = easeOutBack(segProgress(frame, 385, 435));
+        if (badgeP > 0) {
+          c.save();
+          c.globalAlpha = badgeP;
+          const bx = chartRight - 132;
+          const by = chartTop + 6;
+          roundRectPath(c, bx, by, 126, 68, 16);
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.fill();
+
+          c.font = `800 32px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.accentBronzeLight;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText("31x", bx + 63, by + 26);
+
+          c.font = `600 12px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.bgCream;
+          c.fillText("EXPONENTIAL LIFT", bx + 63, by + 52);
+          c.restore();
+        }
+
+        // Axis labels: Day 1 small dominoes -> 31x
+        c.font = `700 16px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkMuted;
+        c.textAlign = "left";
+        c.textBaseline = "top";
+        c.fillText("Day 1 (Small Dominoes)", chartLeft, chartBottom + 14);
+
+        c.textAlign = "right";
+        c.fillStyle = PALETTE.accentBronzeDark;
+        c.fillText("31x Compounded Growth", chartRight, chartBottom + 14);
+
+        c.restore();
+        c.restore();
+      }
+
+      // =========================================================================
+      // BEAT 3 (20s–30s | Frames 480–720):
+      // "The 4 Thieves of Productivity" numbered cards (1–4) & "Priority & Productivity" checklist
+      // =========================================================================
+      function renderBeat3(c, frame) {
+        const alpha = beatAlpha(frame, 472, 496, 696, 720);
+        if (alpha <= 0.01) return;
+
+        c.save();
+        c.globalAlpha = alpha;
+        drawPersistentHeader(c, frame, alpha);
+
+        const thieves = [
+          { num: "1", title: "Inability to Say ‘No’", desc: "Saying yes to everything dilutes your focus." },
+          { num: "2", title: "Fear of Chaos", desc: "Messiness happens while prioritizing what matters." },
+          { num: "3", title: "Poor Health Habits", desc: "Low energy sabotages high-leverage work." },
+          { num: "4", title: "Environment Undermines Goals", desc: "Clutter and cues pull you off track." }
+        ];
+
+        // Top section: The 4 Thieves of Productivity
+        const headP = easeOutCubic(segProgress(frame, 482, 512));
+        c.save();
+        c.globalAlpha = headP;
+        drawSectionKicker(c, "What Steals Focus", 52, 114);
+        c.font = `800 38px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.textAlign = "left";
+        c.textBaseline = "top";
+        c.fillText("The 4 Thieves of Productivity", 52, 136);
+        c.restore();
+
+        const gridX = 52;
+        const gridY = 190;
+        const gridW = LOGICAL_WIDTH - 104;
+        const gap = 18;
+        const cellW = (gridW - gap) / 2;
+        const cellH = 166;
+
+        for (let i = 0; i < thieves.length; i++) {
+          const item = thieves[i];
+          const col = i % 2;
+          const row = Math.floor(i / 2);
+          const itemStart = 502 + i * 24;
+          const p = easeOutCubic(segProgress(frame, itemStart, itemStart + 32));
+          if (p <= 0) continue;
+
+          const x = gridX + col * (cellW + gap);
+          const y = gridY + row * (cellH + gap) + lerp(22, 0, p);
+
+          c.save();
+          c.globalAlpha = p;
+          drawCard(c, x, y, cellW, cellH, { radius: 22 });
+
+          // Number badge
+          c.fillStyle = PALETTE.accentBronze;
+          c.beginPath();
+          c.arc(x + 36, y + 38, 19, 0, Math.PI * 2);
+          c.fill();
+
+          c.font = `800 18px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.bgCream;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText(item.num, x + 36, y + 39);
+
+          // Thief Title
+          c.font = `700 20px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.textAlign = "left";
+          c.textBaseline = "top";
+          drawParagraph(c, item.title, x + 66, y + 20, cellW - 82, 24, {
+            font: `700 19px ${FONT_SANS}`,
+            color: PALETTE.inkCharcoal,
+            maxLines: 2
+          });
+
+          // Thief Description
+          drawParagraph(c, item.desc, x + 22, y + 88, cellW - 44, 22, {
+            font: `400 16px ${FONT_SANS}`,
+            color: PALETTE.inkMuted,
+            maxLines: 3
+          });
+
+          c.restore();
+        }
+
+        // Bottom section: Priority & Productivity checklist
+        const prioP = easeOutCubic(segProgress(frame, 575, 615));
+        if (prioP > 0) {
+          c.save();
+          c.globalAlpha = prioP;
+          const pCardY = 562 + lerp(28, 0, prioP);
+          drawCard(c, 52, pCardY, LOGICAL_WIDTH - 104, 598, { radius: 28 });
+
+          drawSectionKicker(c, "Clarity Over Busyness", 84, pCardY + 42);
+          c.font = `800 34px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.textAlign = "left";
+          c.textBaseline = "top";
+          c.fillText("Priority & Productivity", 84, pCardY + 66);
+
+          drawParagraph(
+            c,
+            "Focus your priority for maximum productivity — one checked high-priority item leads the day.",
+            84,
+            pCardY + 112,
+            LOGICAL_WIDTH - 168,
+            26,
+            { font: `500 19px ${FONT_SANS}`, color: PALETTE.inkMuted }
+          );
+
+          // Checklist rows
+          const checklistItems = [
+            { label: "THE ONE THING: Deep Strategic Block", priority: true },
+            { label: "Answer non-urgent inbox threads", priority: false },
+            { label: "Attend routine status check-ins", priority: false },
+            { label: "Browse secondary task lists", priority: false }
+          ];
+
+          const checkAnim = easeOutCubic(segProgress(frame, 615, 665));
+
+          for (let r = 0; r < checklistItems.length; r++) {
+            const rowItem = checklistItems[r];
+            const ry = pCardY + 186 + r * 86;
+            const isTop = rowItem.priority;
+
+            roundRectPath(c, 84, ry, LOGICAL_WIDTH - 168, 72, 16);
+            c.fillStyle = isTop ? "rgba(184, 131, 70, 0.16)" : PALETTE.bgCream;
+            c.fill();
+            c.strokeStyle = isTop ? PALETTE.accentBronze : "rgba(30, 28, 26, 0.1)";
+            c.lineWidth = isTop ? 2 : 1.2;
+            c.stroke();
+
+            // Checkbox square
+            const boxX = 108;
+            const boxY = ry + 18;
+            const boxSize = 36;
+            roundRectPath(c, boxX, boxY, boxSize, boxSize, 8);
+            c.fillStyle = isTop && checkAnim > 0.2 ? PALETTE.accentBronzeDark : "#FFFFFF";
+            c.fill();
+            c.strokeStyle = isTop ? PALETTE.accentBronzeDark : "rgba(30, 28, 26, 0.25)";
+            c.lineWidth = 2;
+            c.stroke();
+
+            // Animated checkmark for the single high-priority item
+            if (isTop && checkAnim > 0) {
+              c.save();
+              c.strokeStyle = PALETTE.bgCream;
+              c.lineWidth = 3.5;
+              c.lineCap = "round";
+              c.lineJoin = "round";
+              c.beginPath();
+              const p1 = Math.min(1, checkAnim * 2);
+              const p2 = Math.max(0, (checkAnim - 0.5) * 2);
+              c.moveTo(boxX + 9, boxY + 19);
+              c.lineTo(boxX + 16, boxY + 26);
+              if (p2 > 0) {
+                c.lineTo(boxX + 16 + p2 * 12, boxY + 26 - p2 * 15);
+              }
+              c.stroke();
+              c.restore();
+            }
+
+            // Item text
+            c.font = `${isTop ? "700" : "500"} 20px ${FONT_SANS}`;
+            c.fillStyle = isTop ? PALETTE.inkCharcoal : PALETTE.inkSoft;
+            c.textAlign = "left";
+            c.textBaseline = "middle";
+            c.fillText(rowItem.label, boxX + 52, ry + 36);
+
+            if (isTop) {
+              roundRectPath(c, LOGICAL_WIDTH - 224, ry + 18, 118, 36, 10);
+              c.fillStyle = PALETTE.inkCharcoal;
+              c.fill();
+              c.font = `700 13px ${FONT_SANS}`;
+              c.fillStyle = PALETTE.bgCream;
+              c.textAlign = "center";
+              c.fillText("PRIORITY #1", LOGICAL_WIDTH - 165, ry + 36);
+            }
+          }
+
+          c.restore();
+        }
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // BEAT 4 (30s–40s | Frames 720–960):
+      // "Environment Design" house/workspace scene & "Removing Distractions & Removing Options"
+      // =========================================================================
+      function renderBeat4(c, frame) {
+        const alpha = beatAlpha(frame, 712, 736, 936, 960);
+        if (alpha <= 0.01) return;
+
+        c.save();
+        c.globalAlpha = alpha;
+        drawPersistentHeader(c, frame, alpha);
+
+        const headP = easeOutCubic(segProgress(frame, 722, 752));
+        c.save();
+        c.globalAlpha = headP;
+        drawSectionKicker(c, "Shape Your Surroundings", 52, 114);
+        c.font = `800 38px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.textAlign = "left";
+        c.textBaseline = "top";
+        c.fillText("Environment Design", 52, 136);
+
+        drawParagraph(
+          c,
+          "Adjust environment to make good habits easier by removing distractions and removing options.",
+          52,
+          184,
+          LOGICAL_WIDTH - 104,
+          28,
+          { font: `500 20px ${FONT_SANS}`, color: PALETTE.inkMuted }
+        );
+        c.restore();
+
+        // Main Scene Card: Focused House / Workspace Illustration
+        drawCard(c, 52, 256, LOGICAL_WIDTH - 104, 520, { radius: 28 });
+
+        const sceneP = easeOutCubic(segProgress(frame, 736, 786));
+        c.save();
+        c.globalAlpha = sceneP;
+
+        // House roof & walls
+        const houseCenterX = LOGICAL_WIDTH / 2;
+        const houseBaseY = 678;
+
+        // House wall box
+        roundRectPath(c, houseCenterX - 220, houseBaseY - 210, 440, 210, 14);
+        c.fillStyle = PALETTE.bgCream;
+        c.fill();
+        c.strokeStyle = PALETTE.inkCharcoal;
+        c.lineWidth = 3;
+        c.stroke();
+
+        // Pitched roof
+        c.fillStyle = PALETTE.accentBronze;
+        c.beginPath();
+        c.moveTo(houseCenterX - 252, houseBaseY - 206);
+        c.lineTo(houseCenterX, houseBaseY - 332);
+        c.lineTo(houseCenterX + 252, houseBaseY - 206);
+        c.closePath();
+        c.fill();
+        c.strokeStyle = PALETTE.inkCharcoal;
+        c.lineWidth = 3;
+        c.stroke();
+
+        // Calm window with warm light
+        roundRectPath(c, houseCenterX - 180, houseBaseY - 172, 92, 76, 10);
+        c.fillStyle = "rgba(184, 131, 70, 0.22)";
+        c.fill();
+        c.strokeStyle = PALETTE.inkCharcoal;
+        c.lineWidth = 2.5;
+        c.stroke();
+
+        // Workspace desk & focused person
+        const deskX = houseCenterX - 26;
+        const deskY = houseBaseY - 76;
+        roundRectPath(c, deskX, deskY, 186, 16, 6);
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.fill();
+        c.fillRect(deskX + 18, deskY + 16, 10, 60);
+        c.fillRect(deskX + 158, deskY + 16, 10, 60);
+
+        // Focused notebook & lamp on desk
+        roundRectPath(c, deskX + 34, deskY - 22, 48, 22, 4);
+        c.fillStyle = PALETTE.accentBronzeLight;
+        c.fill();
+        c.strokeStyle = PALETTE.inkCharcoal;
+        c.lineWidth = 2;
+        c.stroke();
+
+        // Desk lamp glow
+        const lampGlow = 0.25 + Math.sin(frame * 0.08) * 0.06;
+        c.fillStyle = `rgba(184, 131, 70, ${lampGlow})`;
+        c.beginPath();
+        c.arc(deskX + 138, deskY - 48, 42, 0, Math.PI * 2);
+        c.fill();
+
+        // Lamp stand
+        c.strokeStyle = PALETTE.inkCharcoal;
+        c.lineWidth = 3;
+        c.beginPath();
+        c.moveTo(deskX + 142, deskY);
+        c.lineTo(deskX + 142, deskY - 46);
+        c.lineTo(deskX + 122, deskY - 56);
+        c.stroke();
+
+        // Seated person silhouette
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.beginPath();
+        c.arc(deskX + 24, deskY - 74, 18, 0, Math.PI * 2);
+        c.fill();
+        roundRectPath(c, deskX + 6, deskY - 52, 36, 46, 12);
+        c.fill();
+
+        // Ground line beneath house
+        c.strokeStyle = PALETTE.inkCharcoal;
+        c.lineWidth = 3;
+        c.beginPath();
+        c.moveTo(100, houseBaseY);
+        c.lineTo(LOGICAL_WIDTH - 100, houseBaseY);
+        c.stroke();
+
+        c.font = `700 16px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkMuted;
+        c.textAlign = "center";
+        c.fillText("INTENTIONAL WORKSPACE · DESIGNED FOR DEEP FOCUS", houseCenterX, houseBaseY + 34);
+
+        c.restore();
+
+        // Two Action Pills below: Removing Distractions & Removing Options
+        const pill1P = easeOutCubic(segProgress(frame, 790, 835));
+        const pill2P = easeOutCubic(segProgress(frame, 830, 875));
+
+        const drawActionPill = (p, yPos, title, subtitle, badgeText) => {
+          if (p <= 0) return;
+          c.save();
+          c.globalAlpha = p;
+          const py = yPos + lerp(22, 0, p);
+          drawCard(c, 52, py, LOGICAL_WIDTH - 104, 152, { radius: 24 });
+
+          // Left icon circle
+          c.fillStyle = PALETTE.accentBronze;
+          c.beginPath();
+          c.arc(108, py + 76, 32, 0, Math.PI * 2);
+          c.fill();
+
+          c.strokeStyle = PALETTE.bgCream;
+          c.lineWidth = 3;
+          c.lineCap = "round";
+          c.beginPath();
+          c.moveTo(96, py + 76);
+          c.lineTo(120, py + 76);
+          c.stroke();
+
+          c.font = `700 24px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.textAlign = "left";
+          c.textBaseline = "top";
+          c.fillText(title, 158, py + 32);
+
+          c.font = `500 18px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkMuted;
+          c.fillText(subtitle, 158, py + 68);
+
+          c.font = `700 13px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.accentBronzeDark;
+          c.fillText(badgeText, 158, py + 104);
+
+          c.restore();
+        };
+
+        drawActionPill(
+          pill1P,
+          804,
+          "Removing Distractions",
+          "Silence notifications and clear visual clutter before you start.",
+          "CLEAR THE SIGNAL"
+        );
+
+        drawActionPill(
+          pill2P,
+          976,
+          "Removing Options",
+          "Commit to one path so energy isn’t spent deciding.",
+          "NARROW THE CHOICE"
+        );
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // BEAT 5 (40s–50s | Frames 960–1200):
+      // "Living a Focused Life" (Identity, Processes, Outcomes) & "Identity Change" (Old Me -> New Me)
+      // =========================================================================
+      function renderBeat5(c, frame) {
+        const alpha = beatAlpha(frame, 952, 976, 1176, 1200);
+        if (alpha <= 0.01) return;
+
+        c.save();
+        c.globalAlpha = alpha;
+        drawPersistentHeader(c, frame, alpha);
+
+        // Top Card: Living a Focused Life (Identity -> Processes -> Outcomes)
+        const topP = easeOutCubic(segProgress(frame, 962, 1002));
+        c.save();
+        c.globalAlpha = topP;
+        drawCard(c, 52, 112, LOGICAL_WIDTH - 104, 514, { radius: 28 });
+
+        drawSectionKicker(c, "Alignment & Purpose", 84, 152);
+        c.font = `800 36px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.textAlign = "left";
+        c.textBaseline = "top";
+        c.fillText("Living a Focused Life", 84, 176);
+
+        drawParagraph(
+          c,
+          "Aligning your daily actions, processes, and purpose around your ‘One Thing’.",
+          84,
+          222,
+          LOGICAL_WIDTH - 168,
+          26,
+          { font: `500 19px ${FONT_SANS}`, color: PALETTE.inkMuted }
+        );
+
+        // Three-tier alignment stack: Identity (foundation) -> Processes -> Outcomes
+        const layers = [
+          { label: "OUTCOMES", sub: "Extraordinary results follow naturally", w: 340, fill: PALETTE.cardSandDeep, textColor: PALETTE.inkCharcoal },
+          { label: "PROCESSES", sub: "Daily systems & focused habits", w: 450, fill: PALETTE.accentBronzeLight, textColor: PALETTE.inkCharcoal },
+          { label: "IDENTITY", sub: "Who you choose to become", w: 560, fill: PALETTE.inkCharcoal, textColor: PALETTE.bgCream }
+        ];
+
+        for (let i = 0; i < layers.length; i++) {
+          const layer = layers[i];
+          const lP = easeOutCubic(segProgress(frame, 995 + i * 24, 1030 + i * 24));
+          const ly = 296 + i * 102 + lerp(16, 0, lP);
+          const lx = LOGICAL_WIDTH / 2 - layer.w / 2;
+
+          c.save();
+          c.globalAlpha = lP;
+          roundRectPath(c, lx, ly, layer.w, 86, 18);
+          c.fillStyle = layer.fill;
+          c.fill();
+
+          c.font = `800 18px ${FONT_SANS}`;
+          c.fillStyle = layer.textColor;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText(layer.label, LOGICAL_WIDTH / 2, ly + 30);
+
+          c.font = `500 15px ${FONT_SANS}`;
+          c.fillStyle = i === 2 ? "rgba(245, 241, 232, 0.8)" : PALETTE.inkMuted;
+          c.fillText(layer.sub, LOGICAL_WIDTH / 2, ly + 58);
+          c.restore();
+        }
+
+        c.restore();
+
+        // Bottom Card: Identity Change ("Old Me" -> "New Me")
+        const idP = easeOutCubic(segProgress(frame, 1055, 1095));
+        if (idP > 0) {
+          c.save();
+          c.globalAlpha = idP;
+          const idCardY = 652 + lerp(26, 0, idP);
+          drawCard(c, 52, idCardY, LOGICAL_WIDTH - 104, 508, { radius: 28 });
+
+          drawSectionKicker(c, "Deep Transformation", 84, idCardY + 42);
+          c.font = `800 34px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.textAlign = "left";
+          c.textBaseline = "top";
+          c.fillText("Identity Change", 84, idCardY + 66);
+
+          drawParagraph(
+            c,
+            "A focused life reshapes who you are.",
+            84,
+            idCardY + 112,
+            LOGICAL_WIDTH - 168,
+            26,
+            { font: `500 20px ${FONT_SANS}`, color: PALETTE.inkMuted }
+          );
+
+          // Helper to draw profile bust ("Old Me" vs "New Me")
+          const drawProfileBust = (cx, cy, isNew) => {
+            c.save();
+            c.translate(cx, cy);
+
+            // Head circle
+            c.fillStyle = isNew ? PALETTE.accentBronzeLight : PALETTE.cardSandDeep;
+            c.strokeStyle = PALETTE.inkCharcoal;
+            c.lineWidth = 3;
+            c.beginPath();
+            c.arc(0, 0, 56, 0, Math.PI * 2);
+            c.fill();
+            c.stroke();
+
+            // Inner mind visualization: tangled lines for Old Me, clear focused core for New Me
+            if (!isNew) {
+              c.strokeStyle = PALETTE.inkMuted;
+              c.lineWidth = 2;
+              c.beginPath();
+              for (let a = 0; a < 18; a++) {
+                const ang = a * 0.75;
+                const rad = 12 + (a % 4) * 7;
+                const px = Math.cos(ang) * rad;
+                const py = Math.sin(ang) * rad;
+                if (a === 0) c.moveTo(px, py);
+                else c.lineTo(px, py);
+              }
+              c.stroke();
+            } else {
+              const glow = 1 + Math.sin(frame * 0.09) * 0.08;
+              c.fillStyle = PALETTE.accentBronzeDark;
+              c.beginPath();
+              c.arc(0, 0, 22 * glow, 0, Math.PI * 2);
+              c.fill();
+
+              c.fillStyle = PALETTE.bgCream;
+              c.beginPath();
+              c.arc(0, 0, 8, 0, Math.PI * 2);
+              c.fill();
+            }
+
+            // Shoulders
+            roundRectPath(c, -74, 68, 148, 66, 28);
+            c.fillStyle = isNew ? PALETTE.inkCharcoal : PALETTE.inkMuted;
+            c.fill();
+
+            c.restore();
+          };
+
+          const leftX = 196;
+          const rightX = LOGICAL_WIDTH - 196;
+          const bustY = idCardY + 244;
+
+          drawProfileBust(leftX, bustY, false);
+          drawProfileBust(rightX, bustY, true);
+
+          // Animated arrow between Old Me and New Me
+          const arrowP = easeOutCubic(segProgress(frame, 1090, 1145));
+          c.save();
+          c.strokeStyle = PALETTE.accentBronzeDark;
+          c.lineWidth = 4;
+          c.lineCap = "round";
+          const startAX = leftX + 92;
+          const endAX = rightX - 92;
+          const curAX = lerp(startAX, endAX, arrowP);
+          c.beginPath();
+          c.moveTo(startAX, bustY + 26);
+          c.lineTo(curAX, bustY + 26);
+          c.stroke();
+
+          if (arrowP > 0.85) {
+            c.beginPath();
+            c.moveTo(endAX - 12, bustY + 14);
+            c.lineTo(endAX, bustY + 26);
+            c.lineTo(endAX - 12, bustY + 38);
+            c.stroke();
+          }
+          c.restore();
+
+          // Labels below busts
+          c.font = `700 22px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkMuted;
+          c.textAlign = "center";
+          c.textBaseline = "top";
+          c.fillText("Old Me", leftX, bustY + 146);
+
+          c.fillStyle = PALETTE.accentBronzeDark;
+          c.font = `800 22px ${FONT_SANS}`;
+          c.fillText("New Me", rightX, bustY + 146);
+
+          c.restore();
+        }
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // BEAT 6 (50s–60s | Frames 1200–1440):
+      // "The 2-Minute Rule" & "Starting Small / Prioritizing Good Activity",
+      // closing into a full recap & clean loop hold.
+      // =========================================================================
+      function renderBeat6(c, frame) {
+        // Seamless loop hold into frame 1440 (wraps cleanly to frame 0)
+        const alpha = beatAlpha(frame, 1192, 1216, 1424, 1440);
+        if (alpha <= 0.01) return;
+
+        c.save();
+        c.globalAlpha = alpha;
+        drawPersistentHeader(c, frame, alpha);
+
+        // Top Card: The 2-Minute Rule + Clock icon
+        const topP = easeOutCubic(segProgress(frame, 1202, 1242));
+        c.save();
+        c.globalAlpha = topP;
+        drawCard(c, 52, 112, LOGICAL_WIDTH - 104, 340, { radius: 28 });
+
+        // Animated 2-Minute Clock Emblem on left
+        const clockCx = 158;
+        const clockCy = 282;
+        const clockR = 72;
+
+        c.fillStyle = PALETTE.bgCream;
+        c.beginPath();
+        c.arc(clockCx, clockCy, clockR, 0, Math.PI * 2);
+        c.fill();
+        c.strokeStyle = PALETTE.inkCharcoal;
+        c.lineWidth = 4;
+        c.stroke();
+
+        // Sweeping minute wedge
+        const sweepP = easeInOutCubic(segProgress(frame, 1215, 1340));
+        c.fillStyle = "rgba(184, 131, 70, 0.35)";
+        c.beginPath();
+        c.moveTo(clockCx, clockCy);
+        c.arc(clockCx, clockCy, clockR - 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sweepP);
+        c.closePath();
+        c.fill();
+
+        // Clock hand
+        const handAngle = -Math.PI / 2 + Math.PI * 2 * sweepP;
+        c.strokeStyle = PALETTE.accentBronzeDark;
+        c.lineWidth = 4;
+        c.lineCap = "round";
+        c.beginPath();
+        c.moveTo(clockCx, clockCy);
+        c.lineTo(clockCx + Math.cos(handAngle) * (clockR - 16), clockCy + Math.sin(handAngle) * (clockR - 16));
+        c.stroke();
+
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.beginPath();
+        c.arc(clockCx, clockCy, 6, 0, Math.PI * 2);
+        c.fill();
+
+        // Right text: The 2-Minute Rule
+        const tx = 262;
+        const tw = LOGICAL_WIDTH - 104 - (tx - 52) - 24;
+        drawSectionKicker(c, "Frictionless Start", tx, 152);
+
+        c.font = `800 34px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.inkCharcoal;
+        c.textAlign = "left";
+        c.textBaseline = "top";
+        c.fillText("The 2-Minute Rule", tx, 178);
+
+        drawParagraph(
+          c,
+          "Start new habits with an activity that takes less than 2 minutes.",
+          tx,
+          228,
+          tw,
+          28,
+          { font: `500 20px ${FONT_SANS}`, color: PALETTE.inkMuted }
+        );
+
+        c.restore();
+
+        // Middle Card: Starting Small & Prioritizing Good Activity
+        const midP = easeOutCubic(segProgress(frame, 1245, 1288));
+        if (midP > 0) {
+          c.save();
+          c.globalAlpha = midP;
+          drawCard(c, 52, 478, LOGICAL_WIDTH - 104, 326, { radius: 28 });
+
+          drawSectionKicker(c, "Sustainable Momentum", 84, 516);
+          c.font = `800 32px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.textAlign = "left";
+          c.textBaseline = "top";
+          c.fillText("Starting Small & Prioritizing Good Activity", 84, 542);
+
+          drawParagraph(
+            c,
+            "Prioritizing Good Activity builds daily momentum while protecting your energy so poor health never undermines your goals.",
+            84,
+            594,
+            LOGICAL_WIDTH - 168,
+            28,
+            { font: `500 19px ${FONT_SANS}`, color: PALETTE.inkMuted }
+          );
+
+          // Two safeguard pills
+          roundRectPath(c, 84, 694, 268, 72, 16);
+          c.fillStyle = "rgba(78, 110, 74, 0.14)";
+          c.fill();
+          c.font = `700 16px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.successGreen;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText("✓  Prioritizing Good Activity", 218, 730);
+
+          roundRectPath(c, 368, 694, 268, 72, 16);
+          c.fillStyle = PALETTE.bgCream;
+          c.fill();
+          c.font = `700 16px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.inkCharcoal;
+          c.fillText("◆  Guard Energy & Health", 502, 730);
+
+          c.restore();
+        }
+
+        // Closing Recap Card (1310–1440): Full loop summary
+        const recapP = easeOutCubic(segProgress(frame, 1300, 1345));
+        if (recapP > 0) {
+          c.save();
+          c.globalAlpha = recapP;
+          drawCard(c, 52, 830, LOGICAL_WIDTH - 104, 330, {
+            radius: 28,
+            fill: PALETTE.inkCharcoal,
+            stroke: "rgba(215, 178, 130, 0.25)"
+          });
+
+          c.font = `700 15px ${FONT_SANS}`;
+          c.fillStyle = PALETTE.accentBronzeLight;
+          c.textAlign = "center";
+          c.textBaseline = "top";
+          c.fillText("THE ONE THING · SUMMARY RECAP", LOGICAL_WIDTH / 2, 864);
+
+          const recapPoints = [
+            "1. Focus on your #1 domino task",
+            "2. Guard against the 4 productivity thieves",
+            "3. Design your environment & start in 2 minutes"
+          ];
+
+          for (let k = 0; k < recapPoints.length; k++) {
+            c.font = `600 20px ${FONT_SANS}`;
+            c.fillStyle = PALETTE.bgCream;
+            c.textAlign = "left";
+            c.fillText(recapPoints[k], 96, 908 + k * 42);
+          }
+
+          c.font = `600 16px ${FONT_DISPLAY}`;
+          c.fillStyle = PALETTE.accentBronzeLight;
+          c.textAlign = "center";
+          c.fillText("Gary Keller & Jay Papasan", LOGICAL_WIDTH / 2, 1054);
+
+          c.font = `500 14px ${FONT_SANS}`;
+          c.fillStyle = "rgba(245, 241, 232, 0.65)";
+          c.fillText("Extraordinary results are found by narrowing concentration.", LOGICAL_WIDTH / 2, 1094);
+
+          c.restore();
+        }
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDERER & DETERMINISTIC 24 FPS LOOP
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const safeFrame = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        // Clear and draw editorial canvas background
+        ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        drawEditorialBackground(ctx, safeFrame);
+
+        // Render active beat(s) across the 60-second / 1440-frame timeline
+        if (safeFrame < 245) {
+          renderBeat1(ctx, safeFrame);
+        }
+        if (safeFrame >= 230 && safeFrame < 485) {
+          renderBeat2(ctx, safeFrame);
+        }
+        if (safeFrame >= 470 && safeFrame < 725) {
+          renderBeat3(ctx, safeFrame);
+        }
+        if (safeFrame >= 710 && safeFrame < 965) {
+          renderBeat4(ctx, safeFrame);
+        }
+        if (safeFrame >= 950 && safeFrame < 1205) {
+          renderBeat5(ctx, safeFrame);
+        }
+        if (safeFrame >= 1190 || safeFrame < 20) {
+          renderBeat6(ctx, safeFrame);
+        }
+
+        ctx.restore();
+
+        // Update top hairline progress bar deterministically
+        const progressPct = ((safeFrame + 1) / TOTAL_FRAMES) * 100;
+        progressBar.style.width = `${progressPct.toFixed(3)}%`;
+      }
+
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function tick(nowMs) {
+        try {
+          if (startTimeMs === null) {
+            startTimeMs = nowMs;
+          }
+          const elapsedMs = (nowMs - startTimeMs) % TOTAL_DURATION_MS;
+          const currentFrame = Math.floor(elapsedMs / FRAME_DURATION_MS) % TOTAL_FRAMES;
+
+          if (currentFrame !== lastRenderedFrame) {
+            lastRenderedFrame = currentFrame;
+            renderFrame(currentFrame);
+          }
+        } catch (err) {
+          console.error("Animation loop error:", err);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Initialize sizing and start deterministic loop
+      window.addEventListener("resize", () => {
+        resizeStage();
+        renderFrame(Math.max(0, lastRenderedFrame));
+      });
+
+      resizeStage();
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

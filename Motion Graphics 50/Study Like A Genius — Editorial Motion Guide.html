@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Study Like A Genius — 7-Minute Genius Mode Study</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,700;0,800;1,700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #EAE9E4;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    #stage-frame {
+      position: relative;
+      aspect-ratio: 9 / 16;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background: #F7F7F5;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.12);
+      overflow: hidden;
+    }
+    canvas {
+      background: #F7F7F5;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    /* 4px Hairline Top Progress Bar */
+    #progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: #DCDCD6;
+      z-index: 10;
+      pointer-events: none;
+    }
+    #progress-fill {
+      width: 0%;
+      height: 100%;
+      background: #1C1C1C;
+      transform-origin: left center;
+      will-change: width;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-frame">
+    <div id="progress-track">
+      <div id="progress-fill"></div>
+    </div>
+    <canvas id="editorialCanvas" width="1080" height="1920"></canvas>
+  </div>
+
+  <script>
+    /**
+     * STUDY LIKE A GENIUS — 7-MINUTE GENIUS MODE STUDY
+     * Minimalist Monochrome Editorial 9:16 Motion-Graphics Video (1080 x 1920)
+     * 18.0-second seamless loop, pure procedural Canvas 2D rendering, zero external assets
+     */
+    (function () {
+      var W = 1080;
+      var H = 1920;
+      var LOOP_DURATION = 18.0;
+
+      var C = {
+        paper: '#F7F7F5',
+        paperTint: '#F2F1ED',
+        vignetteBg: '#ECECE8',
+        ink: '#1C1C1C',
+        charcoal: '#2E2E2C',
+        slate: '#4E4E4A',
+        muted: '#787872',
+        rule: '#D8D7D2',
+        ruleDark: '#B8B7B0',
+        white: '#FFFFFF'
+      };
+
+      // Interpolation & Easing Utilities
+      function clamp(v, min, max) {
+        return v < min ? min : (v > max ? max : v);
+      }
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+      function smoothstep(e0, e1, x) {
+        var t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+      function easeOutCubic(t) {
+        var c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+      function easeInOutCubic(t) {
+        var c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      // Universal Rounded Rectangle Path Helper
+      function roundRectPath(ctx, x, y, w, h, r) {
+        var rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+
+      // Gentle Virtual Camera Choreography (scale <= 1.04x centered at cx = 540 for zero side cropping)
+      function getCamera(t) {
+        var keyframes = [
+          { t: 0.0,  scale: 1.015, cy: 920 },
+          { t: 2.3,  scale: 1.000, cy: 930 },
+          { t: 2.9,  scale: 1.032, cy: 880 },
+          { t: 6.2,  scale: 1.032, cy: 910 },
+          { t: 7.0,  scale: 1.035, cy: 1030 },
+          { t: 10.3, scale: 1.035, cy: 1060 },
+          { t: 11.1, scale: 1.032, cy: 1170 },
+          { t: 14.2, scale: 1.032, cy: 1190 },
+          { t: 15.0, scale: 1.000, cy: 960 },
+          { t: 18.0, scale: 1.000, cy: 960 }
+        ];
+
+        for (var i = 0; i < keyframes.length - 1; i++) {
+          var k0 = keyframes[i];
+          var k1 = keyframes[i + 1];
+          if (t >= k0.t && t <= k1.t) {
+            var u = easeInOutCubic((t - k0.t) / (k1.t - k0.t));
+            return {
+              scale: lerp(k0.scale, k1.scale, u),
+              cx: 540,
+              cy: lerp(k0.cy, k1.cy, u)
+            };
+          }
+        }
+        return { scale: 1.0, cx: 540, cy: 960 };
+      }
+
+      // 1. Paper Background & Subtle Editorial Grid Structure
+      function drawEditorialPaper(ctx, grainPattern) {
+        ctx.save();
+        ctx.fillStyle = C.paper;
+        ctx.fillRect(-120, -120, W + 240, H + 240);
+
+        if (grainPattern) {
+          ctx.fillStyle = grainPattern;
+          ctx.fillRect(-120, -120, W + 240, H + 240);
+        }
+
+        // Subtle outer registration hairline
+        ctx.strokeStyle = 'rgba(28, 28, 28, 0.11)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(28, 28, W - 56, H - 56);
+        ctx.restore();
+      }
+
+      // 2. Four-Point Editorial Sparkle Star
+      function drawSparkleStar(ctx, cx, cy, outerR, innerR, rotation, alpha) {
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(cx, cy);
+        ctx.rotate(rotation);
+        ctx.fillStyle = C.ink;
+        ctx.beginPath();
+        for (var i = 0; i < 8; i++) {
+          var r = i % 2 === 0 ? outerR : innerR;
+          var ang = (i * Math.PI) / 4;
+          var px = Math.cos(ang) * r;
+          var py = Math.sin(ang) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 3. Top Header Band: "STUDY LIKE A GENIUS" & "7-MINUTE GENIUS MODE STUDY"
+      function drawHeader(ctx, t) {
+        // Immediate visibility on frame 0 with smooth mask reveal over 0.0s - 2.2s
+        var titleMask = easeOutCubic(smoothstep(0.0, 1.35, t));
+        var ruleExpand = easeOutCubic(smoothstep(0.55, 1.75, t));
+        var subAlpha = easeOutCubic(smoothstep(0.45, 1.55, t));
+        var starPop = easeOutCubic(smoothstep(0.3, 1.4, t));
+
+        ctx.save();
+
+        // Main Serif Title with vertical clip-mask wipe
+        var titleY = 134;
+        ctx.save();
+        ctx.beginPath();
+        var revealH = 110 * Math.max(0.28, titleMask);
+        ctx.rect(56, titleY - 82 + (110 - revealH), 968, revealH + 14);
+        ctx.clip();
+
+        ctx.fillStyle = C.ink;
+        ctx.font = '800 84px "Playfair Display", Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('STUDY LIKE A GENIUS', W / 2, titleY);
+        ctx.restore();
+
+        // Flanking 4-point editorial sparkle stars (inside x = 56..1024 safe margins)
+        var twinkle1 = 0.85 + 0.15 * Math.sin(t * 2.8);
+        var twinkle2 = 0.85 + 0.15 * Math.cos(t * 2.8 + 0.8);
+        var starScale1 = (0.65 + 0.35 * starPop) * twinkle1;
+        var starScale2 = (0.65 + 0.35 * starPop) * twinkle2;
+        var rot1 = Math.sin(t * 1.4) * 0.12;
+        var rot2 = -Math.sin(t * 1.4 + 0.6) * 0.12;
+
+        drawSparkleStar(ctx, 84, 102, 22 * starScale1, 5.2 * starScale1, rot1, 0.55 + 0.45 * starPop);
+        drawSparkleStar(ctx, 996, 102, 22 * starScale2, 5.2 * starScale2, rot2, 0.55 + 0.45 * starPop);
+
+        // Tracked-out Uppercase Sans Subtitle: "7-MINUTE GENIUS MODE STUDY"
+        var subY = 186;
+        var subText = '7 - M I N U T E   G E N I U S   M O D E   S T U D Y';
+        ctx.globalAlpha = Math.max(0.35, subAlpha);
+        ctx.fillStyle = C.charcoal;
+        ctx.font = '700 22px "Inter", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(subText, W / 2, subY);
+
+        // Left & Right Horizontal Framing Rules expanding outward
+        var textHalfW = 312;
+        var maxRuleW = (W / 2 - 56) - textHalfW - 18;
+        var curRuleW = maxRuleW * Math.max(0.25, ruleExpand);
+
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        // Left rule
+        ctx.moveTo(W / 2 - textHalfW - 18, subY - 7);
+        ctx.lineTo(W / 2 - textHalfW - 18 - curRuleW, subY - 7);
+        // Right rule
+        ctx.moveTo(W / 2 + textHalfW + 18, subY - 7);
+        ctx.lineTo(W / 2 + textHalfW + 18 + curRuleW, subY - 7);
+        ctx.stroke();
+
+        // Full-width bottom header hairline divider at y = 222
+        ctx.strokeStyle = C.ruleDark;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(56, 222);
+        ctx.lineTo(1024, 222);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // 4. Numbered Section Block Renderer (Large 48px Serif Numeral + 24px Header + 21px Bullets)
+      function drawNumberedStep(ctx, opts, t) {
+        var reveal = easeOutCubic(smoothstep(opts.startTime, opts.startTime + 0.85, t));
+        var slideY = (1 - reveal) * 16;
+        var alpha = Math.max(0.18, reveal);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(opts.x, opts.y + slideY);
+
+        // Large Serif Numeral ("1." through "7.")
+        ctx.fillStyle = C.ink;
+        ctx.font = '800 48px "Playfair Display", Georgia, serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        var numStr = opts.num + '.';
+        ctx.fillText(numStr, 0, 42);
+
+        var numW = ctx.measureText(numStr).width;
+        var titleX = numW + 14;
+
+        // Bold 24px Uppercase Sans Header
+        ctx.font = '800 24px "Inter", sans-serif';
+        ctx.fillStyle = C.ink;
+        ctx.fillText(opts.title, titleX, 36);
+
+        // Crisp hairline underline under header
+        var ruleProgress = easeOutCubic(smoothstep(opts.startTime + 0.15, opts.startTime + 0.95, t));
+        ctx.strokeStyle = C.ruleDark;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 56);
+        ctx.lineTo(opts.w * Math.max(0.2, ruleProgress), 56);
+        ctx.stroke();
+
+        // Staggered 21px Bullet Points
+        var bulletStartY = 92;
+        var lineSpacing = opts.lineSpacing || 36;
+        for (var i = 0; i < opts.bullets.length; i++) {
+          var bStart = opts.startTime + 0.25 + i * 0.22;
+          var bReveal = easeOutCubic(smoothstep(bStart, bStart + 0.65, t));
+          var by = bulletStartY + i * lineSpacing + (1 - bReveal) * 8;
+
+          ctx.save();
+          ctx.globalAlpha = alpha * Math.max(0.15, bReveal);
+
+          // Minimalist square/dot bullet marker
+          ctx.fillStyle = C.ink;
+          ctx.fillRect(4, by - 11, 6, 6);
+
+          // 21px crisp sans-serif text
+          ctx.fillStyle = C.charcoal;
+          ctx.font = '500 21px "Inter", sans-serif';
+          ctx.fillText(opts.bullets[i], 22, by);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // 5. Step 1 Interactive Live 7-Second Breathing Cadence Indicator (4s Inhale / 1s Hold / 2s Exhale)
+      function drawBreathingWidget(ctx, x, y, w, t) {
+        var reveal = easeOutCubic(smoothstep(2.9, 3.8, t));
+        var cycle = t % 7.0;
+        var phaseName = 'INHALE  4s';
+        var progress = 0;
+        var ringScale = 0.55;
+
+        if (cycle < 4.0) {
+          phaseName = 'INHALE  4s';
+          progress = cycle / 4.0;
+          ringScale = 0.52 + 0.48 * easeInOutCubic(progress);
+        } else if (cycle < 5.0) {
+          phaseName = 'HOLD  1s';
+          progress = (cycle - 4.0) / 1.0;
+          ringScale = 1.0;
+        } else {
+          phaseName = 'EXHALE  2s';
+          progress = (cycle - 5.0) / 2.0;
+          ringScale = 1.0 - 0.48 * easeInOutCubic(progress);
+        }
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.22, reveal);
+
+        // Subtle pill container
+        roundRectPath(ctx, x, y, w, 66, 33);
+        ctx.fillStyle = C.paperTint;
+        ctx.fill();
+        ctx.strokeStyle = C.ruleDark;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Concentric breathing pulse orb on left of pill
+        var cx = x + 36;
+        var cy = y + 33;
+        ctx.strokeStyle = 'rgba(28, 28, 28, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = C.ink;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 18 * ringScale, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Phase label + cadence timeline bar
+        ctx.fillStyle = C.ink;
+        ctx.font = '700 17px "Inter", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(phaseName, x + 70, y + 30);
+
+        ctx.fillStyle = C.slate;
+        ctx.font = '500 15px "Inter", sans-serif';
+        ctx.fillText('4s Inhale  •  1s Hold  •  2s Exhale', x + 70, y + 51);
+
+        // Mini segmented cadence bar on right
+        var barX = x + w - 126;
+        var barY = y + 26;
+        var segs = [52, 16, 28]; // 4 : 1 : 2 ratio
+        var curX = barX;
+        for (var s = 0; s < 3; s++) {
+          ctx.fillStyle = '#D5D4CE';
+          ctx.fillRect(curX, barY, segs[s], 6);
+          curX += segs[s] + 4;
+        }
+        // Active cursor dot along bar
+        var totalBarW = 104;
+        var dotX = barX + (cycle / 7.0) * totalBarW;
+        ctx.fillStyle = C.ink;
+        ctx.beginPath();
+        ctx.arc(dotX, barY + 3, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // 6. Vignette #1 (Row 1 Right): Overhead Open Lined Notebook, Fountain Pen & Coffee Mug
+      function drawVignetteNotebookCoffee(ctx, x, y, w, h, t) {
+        var reveal = easeOutCubic(smoothstep(3.1, 4.1, t));
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.22, reveal);
+
+        // Editorial frame
+        roundRectPath(ctx, x, y, w, h, 14);
+        ctx.fillStyle = C.vignetteBg;
+        ctx.fill();
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.save();
+        roundRectPath(ctx, x, y, w, h, 14);
+        ctx.clip();
+
+        // Soft diagonal morning window light beam
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.25, y);
+        ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w, y + h * 0.72);
+        ctx.lineTo(x + w * 0.05, y + h * 0.35);
+        ctx.closePath();
+        ctx.fill();
+
+        // Desk shadow under notebook
+        ctx.fillStyle = 'rgba(28, 28, 28, 0.12)';
+        roundRectPath(ctx, x + 32, y + 48, 232, 186, 6);
+        ctx.fill();
+
+        // Open Lined Notebook (Left & Right Pages)
+        var nbX = x + 26;
+        var nbY = y + 42;
+        var nbW = 232;
+        var nbH = 186;
+
+        // Hardcover backing
+        ctx.fillStyle = '#2C2C2A';
+        roundRectPath(ctx, nbX - 5, nbY - 4, nbW + 10, nbH + 8, 6);
+        ctx.fill();
+
+        // Left page
+        ctx.fillStyle = '#FAF9F6';
+        ctx.fillRect(nbX, nbY, nbW / 2 - 1, nbH);
+        // Right page
+        ctx.fillStyle = '#F3F2EE';
+        ctx.fillRect(nbX + nbW / 2 + 1, nbY, nbW / 2 - 1, nbH);
+
+        // Center spine crease
+        ctx.strokeStyle = '#9E9E98';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(nbX + nbW / 2, nbY);
+        ctx.lineTo(nbX + nbW / 2, nbY + nbH);
+        ctx.stroke();
+
+        // Ruled lines & minimalist handwritten notes
+        ctx.strokeStyle = '#D2D1CB';
+        ctx.lineWidth = 1;
+        for (var ly = nbY + 24; ly < nbY + nbH - 14; ly += 15) {
+          ctx.beginPath();
+          ctx.moveTo(nbX + 12, ly);
+          ctx.lineTo(nbX + nbW / 2 - 10, ly);
+          ctx.moveTo(nbX + nbW / 2 + 10, ly);
+          ctx.lineTo(nbX + nbW - 12, ly);
+          ctx.stroke();
+        }
+
+        // Ink strokes simulating clean study notes
+        ctx.strokeStyle = '#383835';
+        ctx.lineWidth = 1.8;
+        var noteLengths = [72, 86, 58, 80, 64];
+        for (var nl = 0; nl < noteLengths.length; nl++) {
+          var ny = nbY + 38 + nl * 15;
+          ctx.beginPath();
+          ctx.moveTo(nbX + 16, ny);
+          ctx.lineTo(nbX + 16 + noteLengths[nl], ny);
+          ctx.stroke();
+        }
+        // Right page sketch diagram box
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(nbX + nbW / 2 + 18, nbY + 34, 78, 48);
+        ctx.beginPath();
+        ctx.moveTo(nbX + nbW / 2 + 57, nbY + 82);
+        ctx.lineTo(nbX + nbW / 2 + 57, nbY + 105);
+        ctx.stroke();
+
+        // Fountain Pen resting diagonally across notebook
+        ctx.save();
+        ctx.translate(nbX + 178, nbY + 112);
+        ctx.rotate(-0.42);
+        ctx.fillStyle = C.ink;
+        roundRectPath(ctx, -6, -78, 12, 138, 4);
+        ctx.fill();
+        // Metallic silver band & nib
+        ctx.fillStyle = '#D4D3CE';
+        ctx.fillRect(-6, 36, 12, 6);
+        ctx.beginPath();
+        ctx.moveTo(-5, 60);
+        ctx.lineTo(5, 60);
+        ctx.lineTo(0, 78);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Ceramic Coffee Mug on Top-Right of Desk
+        var mugX = x + 332;
+        var mugY = y + 92;
+
+        // Mug shadow
+        ctx.fillStyle = 'rgba(28, 28, 28, 0.14)';
+        ctx.beginPath();
+        ctx.arc(mugX + 6, mugY + 8, 44, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mug handle
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(mugX + 38, mugY, 18, -Math.PI * 0.45, Math.PI * 0.45);
+        ctx.stroke();
+
+        // Ceramic rim
+        ctx.fillStyle = '#FAF9F6';
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(mugX, mugY, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Dark espresso surface
+        ctx.fillStyle = '#2A2826';
+        ctx.beginPath();
+        ctx.arc(mugX, mugY, 33, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle crema crescent
+        ctx.strokeStyle = 'rgba(235, 232, 224, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(mugX - 4, mugY - 4, 22, Math.PI * 0.8, Math.PI * 1.65);
+        ctx.stroke();
+
+        // Animated gentle steam wisps rising from mug
+        for (var st = 0; st < 2; st++) {
+          var wave = Math.sin(t * 2.4 + st * 2.1) * 5;
+          ctx.strokeStyle = 'rgba(28, 28, 28, 0.28)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(mugX - 10 + st * 18, mugY - 12);
+          ctx.bezierCurveTo(
+            mugX - 16 + st * 18 + wave, mugY - 34,
+            mugX - 2 + st * 18 - wave, mugY - 52,
+            mugX - 10 + st * 18 + wave * 0.5, mugY - 72
+          );
+          ctx.stroke();
+        }
+
+        // Editorial caption tag inside bottom corner
+        ctx.fillStyle = C.slate;
+        ctx.font = '600 13px "Inter", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('FIG. 01 — CALM WORKSPACE', x + w - 16, y + h - 14);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // 7. Vignette #2 (Row 2 Left): Minimalist Analog Desk Clock at 10:30 & Hardcover Book
+      function drawVignetteClockBook(ctx, x, y, w, h, t) {
+        var reveal = easeOutCubic(smoothstep(4.3, 5.3, t));
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.22, reveal);
+
+        roundRectPath(ctx, x, y, w, h, 14);
+        ctx.fillStyle = C.vignetteBg;
+        ctx.fill();
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.save();
+        roundRectPath(ctx, x, y, w, h, 14);
+        ctx.clip();
+
+        // Horizon desk surface line
+        var deskY = y + h - 44;
+        ctx.fillStyle = '#E1E0DA';
+        ctx.fillRect(x, deskY, w, 44);
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x, deskY);
+        ctx.lineTo(x + w, deskY);
+        ctx.stroke();
+
+        // Stacked Hardcover Study Books on Left
+        var bx = x + 34;
+        // Bottom book
+        ctx.fillStyle = '#2C2C2A';
+        roundRectPath(ctx, bx, deskY - 28, 168, 28, 3);
+        ctx.fill();
+        ctx.fillStyle = '#F7F7F5';
+        ctx.fillRect(bx + 10, deskY - 23, 152, 18);
+
+        // Top book
+        ctx.fillStyle = '#52524E';
+        roundRectPath(ctx, bx + 12, deskY - 52, 148, 24, 3);
+        ctx.fill();
+        ctx.fillStyle = '#FAF9F6';
+        ctx.fillRect(bx + 20, deskY - 48, 134, 16);
+
+        // Minimalist Analog Desk Clock set at 10:30 on Right
+        var cx = x + 286;
+        var cy = deskY - 78;
+        var r = 68;
+
+        // Clock stand legs
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(cx - 34, cy + 56);
+        ctx.lineTo(cx - 46, deskY);
+        ctx.moveTo(cx + 34, cy + 56);
+        ctx.lineTo(cx + 46, deskY);
+        ctx.stroke();
+
+        // Outer clock bezel
+        ctx.fillStyle = '#FAF9F6';
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner dial ring
+        ctx.strokeStyle = '#C8C7C0';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - 9, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Hour tick marks
+        for (var m = 0; m < 12; m++) {
+          var ang = (m * Math.PI) / 6;
+          var r0 = m % 3 === 0 ? r - 18 : r - 13;
+          var r1 = r - 7;
+          ctx.strokeStyle = C.ink;
+          ctx.lineWidth = m % 3 === 0 ? 2.4 : 1.3;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+          ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+          ctx.stroke();
+        }
+
+        // Hour hand at 10:30 (315 deg -> -135 deg in canvas coords)
+        var hourAng = ((10.5 / 12) * Math.PI * 2) - Math.PI / 2;
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(hourAng) * 34, cy + Math.sin(hourAng) * 34);
+        ctx.stroke();
+
+        // Minute hand at :30 (pointing straight down, +PI/2)
+        var minAng = Math.PI / 2;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(minAng) * 48, cy + Math.sin(minAng) * 48);
+        ctx.stroke();
+
+        // Subtle ticking second hand
+        var secTick = Math.floor(t * 2) * (Math.PI / 30);
+        ctx.strokeStyle = C.slate;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(secTick) * 10, cy - Math.sin(secTick) * 10);
+        ctx.lineTo(cx + Math.cos(secTick) * 52, cy + Math.sin(secTick) * 52);
+        ctx.stroke();
+
+        // Center pin
+        ctx.fillStyle = C.ink;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Caption tag
+        ctx.fillStyle = C.slate;
+        ctx.font = '600 13px "Inter", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('FIG. 02 — TIMED FOCUS (10:30)', x + 16, y + 26);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // 8. Vignette #3 (Row 3 Right): Open Book with Wire-Rimmed Eyeglasses & Sunlight Stripes
+      function drawVignetteBookGlasses(ctx, x, y, w, h, t) {
+        var reveal = easeOutCubic(smoothstep(7.1, 8.1, t));
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.22, reveal);
+
+        roundRectPath(ctx, x, y, w, h, 14);
+        ctx.fillStyle = C.vignetteBg;
+        ctx.fill();
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.save();
+        roundRectPath(ctx, x, y, w, h, 14);
+        ctx.clip();
+
+        // Open Classic Hardcover Book
+        var bx = x + 36;
+        var by = y + 48;
+        var bw = w - 72;
+        var bh = h - 92;
+
+        // Book cover shadow
+        ctx.fillStyle = 'rgba(28, 28, 28, 0.14)';
+        roundRectPath(ctx, bx + 5, by + 7, bw, bh, 8);
+        ctx.fill();
+
+        // Dark charcoal book boards
+        ctx.fillStyle = '#242422';
+        roundRectPath(ctx, bx - 6, by - 4, bw + 12, bh + 10, 8);
+        ctx.fill();
+
+        // Curved open pages (Left & Right)
+        ctx.fillStyle = '#FAF9F6';
+        ctx.beginPath();
+        ctx.moveTo(bx, by + 6);
+        ctx.quadraticCurveTo(bx + bw * 0.25, by - 6, bx + bw * 0.5, by + 8);
+        ctx.lineTo(bx + bw * 0.5, by + bh);
+        ctx.quadraticCurveTo(bx + bw * 0.25, by + bh - 10, bx, by + bh + 2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#F2F1EC';
+        ctx.beginPath();
+        ctx.moveTo(bx + bw * 0.5, by + 8);
+        ctx.quadraticCurveTo(bx + bw * 0.75, by - 6, bx + bw, by + 6);
+        ctx.lineTo(bx + bw, by + bh + 2);
+        ctx.quadraticCurveTo(bx + bw * 0.75, by + bh - 10, bx + bw * 0.5, by + bh);
+        ctx.closePath();
+        ctx.fill();
+
+        // Center gutter crease
+        ctx.strokeStyle = '#8C8C86';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(bx + bw * 0.5, by + 8);
+        ctx.lineTo(bx + bw * 0.5, by + bh);
+        ctx.stroke();
+
+        // Printed typography lines on both pages
+        ctx.strokeStyle = '#C4C3BC';
+        ctx.lineWidth = 1.5;
+        for (var row = 0; row < 9; row++) {
+          var py = by + 26 + row * 16;
+          ctx.beginPath();
+          ctx.moveTo(bx + 18, py);
+          ctx.lineTo(bx + bw * 0.5 - 16, py);
+          ctx.moveTo(bx + bw * 0.5 + 16, py);
+          ctx.lineTo(bx + bw - 18, py);
+          ctx.stroke();
+        }
+
+        // Thin Wire-Rimmed Eyeglasses resting across open pages
+        ctx.save();
+        ctx.translate(bx + bw * 0.52, by + bh * 0.54);
+        ctx.rotate(-0.14);
+
+        // Lens glass subtle tint
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.6;
+
+        // Left lens
+        ctx.beginPath();
+        ctx.arc(-44, 0, 29, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Right lens
+        ctx.beginPath();
+        ctx.arc(44, 0, 29, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Nose bridge
+        ctx.beginPath();
+        ctx.arc(0, -4, 16, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.stroke();
+
+        // Folded temple arms
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(-73, -4);
+        ctx.lineTo(-104, -36);
+        ctx.moveTo(73, -4);
+        ctx.lineTo(96, -38);
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Warm diagonal window sunlight stripes drifting gently across pages
+        var drift = Math.sin(t * 0.9) * 8;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+        for (var s = 0; s < 3; s++) {
+          var sx = x + 40 + s * 115 + drift;
+          ctx.beginPath();
+          ctx.moveTo(sx, y);
+          ctx.lineTo(sx + 48, y);
+          ctx.lineTo(sx - 35, y + h);
+          ctx.lineTo(sx - 83, y + h);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Caption tag
+        ctx.fillStyle = C.slate;
+        ctx.font = '600 13px "Inter", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('FIG. 03 — ACTIVE RECALL', x + w - 16, y + h - 14);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // 9. Bottom Boxed Callout: "BONUS TIPS" with Vector Lightbulb & 5 Checkmarked Habits
+      function drawBonusTipsBox(ctx, t) {
+        var boxX = 56;
+        var boxY = 1656;
+        var boxW = 968;
+        var boxH = 212;
+        var radius = 16;
+
+        // Border perimeter draw-in from 14.3s to 15.6s (also visible subtly at start for clean preview)
+        var boxReveal = easeOutCubic(smoothstep(14.2, 15.4, t));
+        var baseVisibility = Math.max(0.28, boxReveal);
+
+        ctx.save();
+        ctx.globalAlpha = baseVisibility;
+
+        // Subtle tinted card background
+        roundRectPath(ctx, boxX, boxY, boxW, boxH, radius);
+        ctx.fillStyle = C.paperTint;
+        ctx.fill();
+
+        // Crisp 2px rounded-rectangle outline
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+
+        // Header Badge Pill centered on top border: Lightbulb Icon + "BONUS TIPS"
+        var pillW = 248;
+        var pillH = 42;
+        var pillX = W / 2 - pillW / 2;
+        var pillY = boxY - pillH / 2;
+
+        roundRectPath(ctx, pillX, pillY, pillW, pillH, 21);
+        ctx.fillStyle = C.paper;
+        ctx.fill();
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+
+        // Vector Lightbulb Line Icon with gentle filament glow
+        var bulbX = pillX + 34;
+        var bulbY = pillY + 20;
+        var glowPulse = 0.5 + 0.5 * Math.sin(t * 4.0);
+
+        if (boxReveal > 0.3) {
+          ctx.fillStyle = 'rgba(28, 28, 28, ' + (0.08 + 0.12 * glowPulse).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(bulbX, bulbY - 2, 13, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 1.9;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(bulbX, bulbY - 3, 7.5, Math.PI * 0.78, Math.PI * 2.22);
+        ctx.lineTo(bulbX + 4, bulbY + 7);
+        ctx.lineTo(bulbX - 4, bulbY + 7);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Bulb base & rays
+        ctx.beginPath();
+        ctx.moveTo(bulbX - 3.5, bulbY + 10);
+        ctx.lineTo(bulbX + 3.5, bulbY + 10);
+        ctx.moveTo(bulbX, bulbY - 14);
+        ctx.lineTo(bulbX, bulbY - 11.5);
+        ctx.moveTo(bulbX - 10, bulbY - 9);
+        ctx.lineTo(bulbX - 8, bulbY - 7.5);
+        ctx.moveTo(bulbX + 10, bulbY - 9);
+        ctx.lineTo(bulbX + 8, bulbY - 7.5);
+        ctx.stroke();
+
+        // "BONUS TIPS" 24px Bold Uppercase Header
+        ctx.fillStyle = C.ink;
+        ctx.font = '800 23px "Inter", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('BONUS TIPS', pillX + 54, pillY + pillH / 2 + 1);
+        ctx.textBaseline = 'alphabetic';
+
+        // Two Clean Columns of Checkmarked Habits (20px sans-serif)
+        var habits = [
+          { col: 0, row: 0, text: 'Stay hydrated', time: 14.85 },
+          { col: 0, row: 1, text: 'Study in a distraction-free space', time: 15.15 },
+          { col: 0, row: 2, text: 'Sleep 7–8 hours', time: 15.45 },
+          { col: 1, row: 0, text: 'Move your body', time: 15.75 },
+          { col: 1, row: 1, text: 'Be consistent, not perfect', time: 16.05 }
+        ];
+
+        // Vertical subtle divider between the two columns
+        ctx.strokeStyle = C.rule;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(W / 2 + 24, boxY + 42);
+        ctx.lineTo(W / 2 + 24, boxY + boxH - 24);
+        ctx.stroke();
+
+        for (var hi = 0; hi < habits.length; hi++) {
+          var hItem = habits[hi];
+          var hProg = easeOutCubic(smoothstep(hItem.time, hItem.time + 0.45, t));
+          var hx = hItem.col === 0 ? boxX + 44 : W / 2 + 58;
+          var hy = boxY + 66 + hItem.row * 50;
+
+          ctx.save();
+          ctx.globalAlpha = baseVisibility * Math.max(0.2, hProg);
+
+          // Checkmark circle badge
+          ctx.strokeStyle = C.ink;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(hx + 11, hy - 7, 11, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Animated SVG-style stroke checkmark
+          var checkDraw = clamp(hProg * 1.2, 0.25, 1);
+          ctx.strokeStyle = C.ink;
+          ctx.lineWidth = 2.2;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(hx + 6, hy - 7);
+          if (checkDraw < 0.5) {
+            var u1 = checkDraw * 2;
+            ctx.lineTo(lerp(hx + 6, hx + 10, u1), lerp(hy - 7, hy - 3, u1));
+          } else {
+            ctx.lineTo(hx + 10, hy - 3);
+            var u2 = (checkDraw - 0.5) * 2;
+            ctx.lineTo(lerp(hx + 10, hx + 17, u2), lerp(hy - 3, hy - 11, u2));
+          }
+          ctx.stroke();
+
+          // 20px Crisp Habit Label
+          ctx.fillStyle = C.charcoal;
+          ctx.font = '600 20px "Inter", sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(hItem.text, hx + 32, hy);
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // 10. Editorial Row Hairline Dividers
+      function drawGridHairlines(ctx) {
+        ctx.save();
+        ctx.strokeStyle = C.rule;
+        ctx.lineWidth = 1.1;
+
+        var rowDividers = [556, 866, 1186, 1416];
+        for (var i = 0; i < rowDividers.length; i++) {
+          ctx.beginPath();
+          ctx.moveTo(56, rowDividers[i]);
+          ctx.lineTo(1024, rowDividers[i]);
+          ctx.stroke();
+        }
+
+        // Subtle center column divider for Rows 4 & 5
+        ctx.beginPath();
+        ctx.moveTo(540, 1204);
+        ctx.lineTo(540, 1398);
+        ctx.moveTo(540, 1434);
+        ctx.lineTo(540, 1624);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // 11. Main Scene Composition & Animation Loop Initialization
+      function initEditorialMotionGuide() {
+        var canvas = document.getElementById('editorialCanvas');
+        var progressFill = document.getElementById('progress-fill');
+        if (!canvas) return;
+
+        var ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) return;
+
+        function resizeCanvas() {
+          var dpr = Math.min(window.devicePixelRatio || 1, 2);
+          canvas.width = W * dpr;
+          canvas.height = H * dpr;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // Subtle organic off-white editorial paper grain texture
+        var grainPattern = null;
+        try {
+          var gCanvas = document.createElement('canvas');
+          gCanvas.width = 256;
+          gCanvas.height = 256;
+          var gCtx = gCanvas.getContext('2d');
+          if (gCtx) {
+            var img = gCtx.createImageData(256, 256);
+            for (var i = 0; i < img.data.length; i += 4) {
+              var n = 238 + Math.floor(Math.random() * 16);
+              img.data[i] = n;
+              img.data[i + 1] = n;
+              img.data[i + 2] = n - 3;
+              img.data[i + 3] = 12;
+            }
+            gCtx.putImageData(img, 0, 0);
+            grainPattern = ctx.createPattern(gCanvas, 'repeat');
+          }
+        } catch (err) {
+          grainPattern = null;
+        }
+
+        // All 7 Numbered Editorial Sections configured strictly inside x = 56..1024
+        var STEPS = [
+          {
+            num: 1,
+            title: 'THE 7-SECOND RESET',
+            x: 56,
+            y: 250,
+            w: 520,
+            startTime: 2.5,
+            lineSpacing: 35,
+            bullets: [
+              'Close your eyes & sit tall',
+              'Inhale 4s • Hold 1s • Exhale 2s',
+              'Clear mental clutter before starting'
+            ]
+          },
+          {
+            num: 2,
+            title: 'THE BRAIN-WAKE TAP',
+            x: 496,
+            y: 586,
+            w: 528,
+            startTime: 4.5,
+            lineSpacing: 40,
+            bullets: [
+              'Tap fingertips lightly on desk for 15s',
+              'Roll shoulders back & unclench jaw',
+              'Signals alertness to your nervous system'
+            ]
+          },
+          {
+            num: 3,
+            title: '60-SECOND MEMORY FLASH',
+            x: 56,
+            y: 896,
+            w: 520,
+            startTime: 6.6,
+            lineSpacing: 40,
+            bullets: [
+              'Write everything you already know',
+              'No notes allowed — pure active recall',
+              'Identifies knowledge gaps immediately'
+            ]
+          },
+          {
+            num: 4,
+            title: '1-PAGE RULE',
+            x: 56,
+            y: 1212,
+            w: 458,
+            startTime: 8.6,
+            lineSpacing: 38,
+            bullets: [
+              'Summarize the topic on a single page',
+              'Use simple words as if teaching a friend'
+            ]
+          },
+          {
+            num: 5,
+            title: 'POMODORO POWER',
+            x: 566,
+            y: 1212,
+            w: 458,
+            startTime: 9.6,
+            lineSpacing: 38,
+            bullets: [
+              '25 minutes deep single-task focus',
+              '5 minutes screen-free movement break'
+            ]
+          },
+          {
+            num: 6,
+            title: 'ACTIVE NOTES',
+            x: 56,
+            y: 1442,
+            w: 458,
+            startTime: 11.2,
+            lineSpacing: 38,
+            bullets: [
+              'Turn headings into test questions',
+              'Draw quick diagrams & arrows'
+            ]
+          },
+          {
+            num: 7,
+            title: 'REVIEW & REFLECT',
+            x: 566,
+            y: 1442,
+            w: 458,
+            startTime: 12.4,
+            lineSpacing: 38,
+            bullets: [
+              'Test yourself 24 hours later',
+              'Rate confidence from 1 to 5 per topic'
+            ]
+          }
+        ];
+
+        function renderFrame(loopTime) {
+          try {
+            if (progressFill) {
+              var pct = (loopTime / LOOP_DURATION) * 100;
+              progressFill.style.width = pct.toFixed(3) + '%';
+            }
+
+            ctx.save();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = C.paper;
+            ctx.fillRect(0, 0, W, H);
+
+            // Apply gentle camera motion (scale <= 1.035x centered at cx = 540)
+            var cam = getCamera(loopTime);
+            ctx.translate(W / 2, H / 2);
+            ctx.scale(cam.scale, cam.scale);
+            ctx.translate(-cam.cx, -cam.cy);
+
+            drawEditorialPaper(ctx, grainPattern);
+            drawHeader(ctx, loopTime);
+            drawGridHairlines(ctx);
+
+            // Row 1: Step 1 + Breathing Widget + Notebook/Coffee Vignette
+            drawNumberedStep(ctx, STEPS[0], loopTime);
+            drawBreathingWidget(ctx, 56, 464, 512, loopTime);
+            drawVignetteNotebookCoffee(ctx, 604, 252, 420, 276, loopTime);
+
+            // Row 2: 10:30 Clock/Book Vignette + Step 2
+            drawVignetteClockBook(ctx, 56, 582, 410, 258, loopTime);
+            drawNumberedStep(ctx, STEPS[1], loopTime);
+
+            // Row 3: Step 3 + Eyeglasses-on-Book Vignette
+            drawNumberedStep(ctx, STEPS[2], loopTime);
+            drawVignetteBookGlasses(ctx, 604, 892, 420, 266, loopTime);
+
+            // Row 4: Step 4 + Step 5
+            drawNumberedStep(ctx, STEPS[3], loopTime);
+            drawNumberedStep(ctx, STEPS[4], loopTime);
+
+            // Row 5: Step 6 + Step 7
+            drawNumberedStep(ctx, STEPS[5], loopTime);
+            drawNumberedStep(ctx, STEPS[6], loopTime);
+
+            // Bottom Boxed Callout: BONUS TIPS
+            drawBonusTipsBox(ctx, loopTime);
+
+            ctx.restore();
+          } catch (err) {
+            ctx.restore();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = C.paper;
+            ctx.fillRect(0, 0, W, H);
+          }
+        }
+
+        // Immediate synchronous first-frame draw on load
+        renderFrame(0);
+
+        var startTime = null;
+        function animate(timestamp) {
+          if (startTime === null) {
+            startTime = timestamp;
+          }
+          var elapsed = (timestamp - startTime) / 1000;
+          var loopTime = elapsed % LOOP_DURATION;
+          renderFrame(loopTime);
+          requestAnimationFrame(animate);
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initEditorialMotionGuide);
+      } else {
+        initEditorialMotionGuide();
+      }
+    })();
+  </script>
+</body>
+</html>

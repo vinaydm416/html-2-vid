@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>How To Use AI In Architecture & Interiors — Motion Infographic</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      min-height: 100vh;
+      background: #EAE7DF;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    #stage {
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      min-width: 270px;
+      min-height: 480px;
+      aspect-ratio: 9 / 16;
+      position: relative;
+      background: #F4F3EF;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.14);
+      overflow: hidden;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #F4F3EF;
+    }
+    /* Hairline 4px top progress bar */
+    #progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: rgba(26, 28, 26, 0.12);
+      z-index: 10;
+      pointer-events: none;
+    }
+    #progress-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #2A7B88 0%, #4FD1C5 55%, #E86A33 100%);
+      transform-origin: left center;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="progress-track">
+      <div id="progress-fill"></div>
+    </div>
+    <canvas id="c" width="1080" height="1920"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var W = 1080;
+      var H = 1920;
+      var LOOP_DURATION = 18.0;
+
+      var PALETTE = {
+        bg: '#F4F3EF',
+        grid: '#E3E1DA',
+        charcoal: '#1A1C1A',
+        muted: '#3E423F',
+        tealDeep: '#0D2630',
+        tealMid: '#1C5663',
+        waterTop: '#2A7B88',
+        waterHighlight: '#4FD1C5',
+        cyanGlow: '#00F0FF',
+        amberWarm: '#FFAE42',
+        coralGold: '#E86A33',
+        cardBg: '#FFFFFF',
+        cardBorder: '#D8D5CC'
+      };
+
+      // Math & Easing Helpers
+      function clamp(v, min, max) {
+        return v < min ? min : (v > max ? max : v);
+      }
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+      function smoothstep(e0, e1, x) {
+        var t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+      function easeOutCubic(t) {
+        var c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+      function easeInOutCubic(t) {
+        var c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+      function easeOutBack(t) {
+        var c = clamp(t, 0, 1);
+        var c1 = 1.70158;
+        var c3 = c1 + 1;
+        return 1 + c3 * Math.pow(c - 1, 3) + c1 * Math.pow(c - 1, 2);
+      }
+
+      // Pure beginPath + moveTo/lineTo/quadraticCurveTo rounded-rect helper
+      function rr(ctx, x, y, w, h, r) {
+        var rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+
+      // 6 Flanking Tool Columns strictly inside x = 40..1040 safe margins
+      var TOOL_COLUMNS = [
+        {
+          id: 'research',
+          tier: 1,
+          side: 'left',
+          category: 'RESEARCH & IDEATION',
+          accent: '#2A7B88',
+          x: 40,
+          y: 356,
+          w: 315,
+          startTime: 2.75,
+          anchor: { x: 400, y: 525 },
+          elbowX: 365,
+          tools: [
+            { name: 'ChatGPT 6 (Astra)', icon: 'chatgpt' },
+            { name: 'Claude', icon: 'claude' },
+            { name: 'Gemini', icon: 'gemini' },
+            { name: 'Perplexity', icon: 'perplexity' }
+          ]
+        },
+        {
+          id: 'org',
+          tier: 1,
+          side: 'right',
+          category: 'ORGANIZATION & PLANNING',
+          accent: '#2A7B88',
+          x: 725,
+          y: 356,
+          w: 315,
+          startTime: 3.3,
+          anchor: { x: 680, y: 532 },
+          elbowX: 715,
+          tools: [
+            { name: 'Notion', icon: 'notion' },
+            { name: 'NotebookLM', icon: 'notebooklm' },
+            { name: 'Airtable', icon: 'airtable' },
+            { name: 'Miro', icon: 'miro' }
+          ]
+        },
+        {
+          id: 'viz',
+          tier: 2,
+          side: 'left',
+          category: 'VISUALIZATION & RENDER',
+          accent: '#E86A33',
+          x: 40,
+          y: 804,
+          w: 315,
+          startTime: 6.8,
+          anchor: { x: 392, y: 985 },
+          elbowX: 365,
+          tools: [
+            { name: 'ZION', icon: 'zion', highlight: 'BEST AI RENDER' },
+            { name: 'Midjourney', icon: 'midjourney' },
+            { name: 'Magnific', icon: 'magnific' },
+            { name: 'D5 Render', icon: 'd5' }
+          ]
+        },
+        {
+          id: 'modeling',
+          tier: 2,
+          side: 'right',
+          category: 'MODELING & DESIGN',
+          accent: '#E86A33',
+          x: 725,
+          y: 804,
+          w: 315,
+          startTime: 7.35,
+          anchor: { x: 688, y: 992 },
+          elbowX: 715,
+          tools: [
+            { name: 'Taqtic', icon: 'taqtic' },
+            { name: 'Veras', icon: 'veras' },
+            { name: 'Enscape + AI', icon: 'enscape' },
+            { name: 'ComfyUI', icon: 'comfyui' }
+          ]
+        },
+        {
+          id: 'auto',
+          tier: 3,
+          side: 'left',
+          category: 'AUTOMATION & DEVELOPMENT',
+          accent: '#0E9F9A',
+          x: 40,
+          y: 1254,
+          w: 315,
+          startTime: 11.3,
+          anchor: { x: 420, y: 1410 },
+          elbowX: 365,
+          tools: [
+            { name: 'Claude Code', icon: 'claudecode' },
+            { name: 'Cursor', icon: 'cursor' },
+            { name: 'n8n', icon: 'n8n' },
+            { name: 'Make', icon: 'make' }
+          ]
+        },
+        {
+          id: 'data',
+          tier: 3,
+          side: 'right',
+          category: 'DATA & INTEGRATION',
+          accent: '#0E9F9A',
+          x: 725,
+          y: 1254,
+          w: 315,
+          startTime: 11.85,
+          anchor: { x: 660, y: 1418 },
+          elbowX: 715,
+          tools: [
+            { name: 'Krea', icon: 'krea' },
+            { name: 'Ideogram', icon: 'ideogram' },
+            { name: 'Supabase', icon: 'supabase' },
+            { name: 'Revit / SketchUp / Rhino', icon: 'bim', multiLine: ['Revit / SketchUp', '/ Rhino'] }
+          ]
+        }
+      ];
+
+      // Telemetry particles inside Tier 3 wireframe
+      var DATA_NODES = [];
+      for (var ni = 0; ni < 24; ni++) {
+        DATA_NODES.push({
+          x: 424 + ((ni * 59) % 232),
+          y: 1225 + ((ni * 97) % 455),
+          r: 2.2 + (ni % 3),
+          phase: ni * 1.1
+        });
+      }
+
+      // Guided 18.0-second Camera Choreography (cx = 540, scale <= 1.04x so sides never crop)
+      function getCameraState(t) {
+        var keys = [
+          { time: 0.0,  scale: 1.035, cx: 540, cy: 780 },
+          { time: 2.0,  scale: 1.015, cx: 540, cy: 840 },
+          { time: 2.5,  scale: 1.040, cx: 540, cy: 860 },
+          { time: 6.1,  scale: 1.040, cx: 540, cy: 870 },
+          { time: 6.8,  scale: 1.040, cx: 540, cy: 965 },
+          { time: 10.6, scale: 1.040, cx: 540, cy: 975 },
+          { time: 11.3, scale: 1.040, cx: 540, cy: 1060 },
+          { time: 15.1, scale: 1.040, cx: 540, cy: 1070 },
+          { time: 16.0, scale: 1.000, cx: 540, cy: 960 },
+          { time: 18.0, scale: 1.000, cx: 540, cy: 960 }
+        ];
+
+        for (var i = 0; i < keys.length - 1; i++) {
+          var k0 = keys[i];
+          var k1 = keys[i + 1];
+          if (t >= k0.time && t <= k1.time) {
+            var raw = (t - k0.time) / (k1.time - k0.time);
+            var e = easeInOutCubic(raw);
+            return {
+              scale: lerp(k0.scale, k1.scale, e),
+              cx: 540,
+              cy: lerp(k0.cy, k1.cy, e)
+            };
+          }
+        }
+        return { scale: 1.0, cx: 540, cy: 960 };
+      }
+
+      // Editorial Paper Background & Architectural Grid
+      function drawBackground(ctx, paperPattern) {
+        ctx.save();
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(-160, -160, W + 320, H + 320);
+
+        if (paperPattern) {
+          ctx.fillStyle = paperPattern;
+          ctx.fillRect(-160, -160, W + 320, H + 320);
+        }
+
+        ctx.strokeStyle = PALETTE.grid;
+        ctx.lineWidth = 1;
+        var step = 60;
+        ctx.beginPath();
+        for (var x = 0; x <= W; x += step) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, H);
+        }
+        for (var y = 0; y <= H; y += step) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+        }
+        ctx.stroke();
+
+        // Outer editorial frame border
+        ctx.strokeStyle = 'rgba(26, 28, 26, 0.16)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(20, 20, W - 40, H - 40);
+        ctx.restore();
+      }
+
+      // Top Header & Corner Micro Tags
+      function drawHeader(ctx, t) {
+        var titleReveal = easeOutCubic(smoothstep(0.0, 0.85, t));
+        var subReveal = easeOutCubic(smoothstep(0.25, 1.15, t));
+        var tagReveal = easeOutCubic(smoothstep(0.45, 1.35, t));
+
+        ctx.save();
+
+        // Top Left Micro Tag
+        ctx.globalAlpha = clamp(tagReveal, 0.55, 1);
+        ctx.fillStyle = PALETTE.charcoal;
+        ctx.font = '800 17px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('SAME CREATIVITY.', 40, 62);
+        ctx.fillStyle = PALETTE.waterTop;
+        ctx.fillText('10x PRODUCTIVITY.', 40, 86);
+
+        // Top Right Micro Tag
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.charcoal;
+        ctx.fillText('FROM CONCEPT TO', 1040, 62);
+        ctx.fillStyle = PALETTE.coralGold;
+        ctx.fillText('REAL PROJECTS.', 1040, 86);
+
+        // Horizontal editorial rule
+        ctx.strokeStyle = 'rgba(26, 28, 26, 0.22)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(40, 106);
+        ctx.lineTo(1040, 106);
+        ctx.stroke();
+
+        // Main Condensed Display Headline: "HOW TO USE AI"
+        ctx.globalAlpha = clamp(titleReveal, 0.65, 1);
+        ctx.save();
+        ctx.translate(0, (1 - titleReveal) * 14);
+        ctx.fillStyle = PALETTE.charcoal;
+        ctx.font = '800 84px "Anton", Impact, "Arial Narrow", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('HOW TO USE AI', W / 2, 192);
+        ctx.restore();
+
+        // Subtitle: "IN ARCHITECTURE & INTERIORS"
+        ctx.globalAlpha = clamp(subReveal, 0.65, 1);
+        var subY = 238 + (1 - subReveal) * 8;
+        ctx.fillStyle = PALETTE.waterTop;
+        ctx.font = '800 33px "Inter", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('IN ARCHITECTURE & INTERIORS', W / 2, subY);
+
+        // Flanking accent ticks around subtitle
+        ctx.strokeStyle = PALETTE.charcoal;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(56, subY - 11);
+        ctx.lineTo(116, subY - 11);
+        ctx.moveTo(W - 116, subY - 11);
+        ctx.lineTo(W - 56, subY - 11);
+        ctx.stroke();
+
+        // Top Subtitle Pill: "THE BEST TOOLS FOR EVERY STAGE"
+        var pillY = 262 + (1 - subReveal) * 8;
+        var topPillW = 496;
+        var topPillH = 38;
+        rr(ctx, (W - topPillW) / 2, pillY, topPillW, topPillH, 19);
+        ctx.fillStyle = PALETTE.charcoal;
+        ctx.fill();
+        ctx.fillStyle = '#F4F3EF';
+        ctx.font = '800 17px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('THE BEST TOOLS FOR EVERY STAGE', W / 2, pillY + 25);
+
+        ctx.restore();
+      }
+
+      // Draw Tier Card Overlay centered over each island tier
+      function drawTierHeaderBadge(ctx, cx, topY, pillText, titleText, descText, activeAmount, pillBg, pillFg, darkMode) {
+        ctx.save();
+        var scale = 0.97 + activeAmount * 0.03;
+        ctx.translate(cx, topY + 50);
+        ctx.scale(scale, scale);
+        ctx.translate(-cx, -(topY + 50));
+
+        var plateW = 318;
+        var plateH = 112;
+        rr(ctx, cx - plateW / 2, topY - 8, plateW, plateH, 16);
+        ctx.fillStyle = darkMode
+          ? 'rgba(8, 25, 33, ' + (0.93 + activeAmount * 0.06).toFixed(3) + ')'
+          : 'rgba(252, 250, 245, ' + (0.96 + activeAmount * 0.03).toFixed(3) + ')';
+        ctx.fill();
+        ctx.strokeStyle = darkMode
+          ? 'rgba(79, 209, 197, ' + (0.55 + activeAmount * 0.45).toFixed(3) + ')'
+          : 'rgba(26, 28, 26, ' + (0.24 + activeAmount * 0.45).toFixed(3) + ')';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // Bold Tier Pill Header
+        ctx.font = '800 22px "JetBrains Mono", monospace';
+        var pillW = ctx.measureText(pillText).width + 34;
+        var pillH = 35;
+        rr(ctx, cx - pillW / 2, topY, pillW, pillH, 17.5);
+        ctx.fillStyle = pillBg;
+        ctx.fill();
+
+        ctx.fillStyle = pillFg;
+        ctx.textAlign = 'center';
+        ctx.fillText(pillText, cx, topY + 25);
+
+        // Action Title
+        ctx.fillStyle = darkMode ? '#FFFFFF' : '#141615';
+        ctx.font = '800 16.5px "Inter", sans-serif';
+        ctx.fillText(titleText, cx, topY + 63);
+
+        // Subtitle
+        ctx.fillStyle = darkMode ? '#D4EFF2' : '#353936';
+        ctx.font = '600 14.5px "Inter", sans-serif';
+        ctx.fillText(descText, cx, topY + 88);
+
+        ctx.restore();
+      }
+
+      // Draw Centerpiece 3-Tier Architectural Floating Island
+      function drawArchitecturalIsland(ctx, t) {
+        var islandRise = easeOutCubic(smoothstep(0.0, 1.8, t));
+        var riseOffsetY = (1 - islandRise) * 42;
+
+        var s1Active = smoothstep(2.3, 3.0, t) * (1 - smoothstep(6.2, 6.9, t) * 0.55);
+        var s2Active = smoothstep(6.4, 7.1, t) * (1 - smoothstep(10.7, 11.4, t) * 0.55);
+        var s3Active = smoothstep(10.9, 11.6, t) * (1 - smoothstep(15.2, 16.0, t) * 0.55);
+        var fullPoster = smoothstep(15.4, 16.3, t);
+
+        var b1 = Math.max(s1Active, fullPoster * 0.9);
+        var b2 = Math.max(s2Active, fullPoster * 0.9);
+        var b3 = Math.max(s3Active, fullPoster * 0.9);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(islandRise, 0.65, 1);
+        ctx.translate(0, riseOffsetY);
+
+        // Ambient elevation shadow behind island
+        var shadowGrad = ctx.createRadialGradient(540, 990, 50, 540, 990, 320);
+        shadowGrad.addColorStop(0, 'rgba(13, 38, 48, 0.22)');
+        shadowGrad.addColorStop(0.65, 'rgba(13, 38, 48, 0.08)');
+        shadowGrad.addColorStop(1, 'rgba(13, 38, 48, 0)');
+        ctx.fillStyle = shadowGrad;
+        ctx.beginPath();
+        ctx.ellipse(540, 1000, 225, 670, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // ============================================================
+        // TIER 3 (BOTTOM): EXPERT — GLOWING CYAN ARCHITECTURAL WIREFRAME
+        // ============================================================
+        ctx.save();
+        var deepWaterGrad = ctx.createLinearGradient(540, 1210, 540, 1745);
+        deepWaterGrad.addColorStop(0, '#123845');
+        deepWaterGrad.addColorStop(0.45, '#0C2530');
+        deepWaterGrad.addColorStop(1, '#07161D');
+
+        ctx.beginPath();
+        ctx.moveTo(400, 1215);
+        ctx.lineTo(680, 1215);
+        ctx.lineTo(656, 1360);
+        ctx.lineTo(612, 1530);
+        ctx.lineTo(540, 1745);
+        ctx.lineTo(468, 1530);
+        ctx.lineTo(424, 1360);
+        ctx.closePath();
+        ctx.fillStyle = deepWaterGrad;
+        ctx.fill();
+
+        var pulse = 0.65 + 0.35 * Math.sin(t * 4.2);
+        var wireAlpha = 0.46 + b3 * 0.50 * pulse;
+
+        ctx.save();
+        ctx.clip();
+
+        // Horizontal contour planes tapering down
+        for (var y = 1232; y <= 1735; y += 26) {
+          var progress = (y - 1215) / 530;
+          var halfW = 142 * (1 - progress * 0.92);
+          ctx.strokeStyle = 'rgba(79, 209, 197, ' + (wireAlpha * (1 - progress * 0.42)).toFixed(3) + ')';
+          ctx.lineWidth = y % 52 === 0 ? 1.7 : 0.95;
+          ctx.beginPath();
+          ctx.moveTo(540 - halfW, y);
+          ctx.lineTo(540, y + 15 * (1 - progress * 0.5));
+          ctx.lineTo(540 + halfW, y);
+          ctx.stroke();
+        }
+
+        // Converging structural plumb lines to apex (540, 1745)
+        var ribs = [-134, -100, -66, -33, 0, 33, 66, 100, 134];
+        for (var ri = 0; ri < ribs.length; ri++) {
+          var rx = ribs[ri];
+          ctx.strokeStyle = ri === 4
+            ? 'rgba(0, 240, 255, ' + (0.68 + b3 * 0.32).toFixed(3) + ')'
+            : 'rgba(79, 209, 197, ' + (wireAlpha * 0.85).toFixed(3) + ')';
+          ctx.lineWidth = ri === 4 ? 2.2 : 1.2;
+          ctx.beginPath();
+          ctx.moveTo(540 + rx, 1215);
+          ctx.lineTo(540 + rx * 0.42, 1480);
+          ctx.lineTo(540, 1745);
+          ctx.stroke();
+        }
+
+        // Diagonal truss cross-bracing
+        ctx.strokeStyle = 'rgba(0, 240, 255, ' + (wireAlpha * 0.48).toFixed(3) + ')';
+        ctx.lineWidth = 1.0;
+        for (var ti = 0; ti < 6; ti++) {
+          var y0 = 1240 + ti * 74;
+          var y1 = y0 + 74;
+          var w0 = 134 * (1 - (y0 - 1215) / 545);
+          var w1 = 134 * (1 - (y1 - 1215) / 545);
+          ctx.beginPath();
+          ctx.moveTo(540 - w0, y0);
+          ctx.lineTo(540 + w1, y1);
+          ctx.moveTo(540 + w0, y0);
+          ctx.lineTo(540 - w1, y1);
+          ctx.stroke();
+        }
+
+        // Animated scanning laser plane
+        var scanY = 1230 + ((t * 110) % 485);
+        var scanGrad = ctx.createLinearGradient(0, scanY - 24, 0, scanY + 6);
+        scanGrad.addColorStop(0, 'rgba(0, 240, 255, 0)');
+        scanGrad.addColorStop(1, 'rgba(0, 240, 255, ' + (0.28 + b3 * 0.35).toFixed(3) + ')');
+        ctx.fillStyle = scanGrad;
+        ctx.fillRect(390, scanY - 24, 300, 30);
+
+        // Floating cyan telemetry nodes
+        for (var dni = 0; dni < DATA_NODES.length; dni++) {
+          var node = DATA_NODES[dni];
+          var ny = node.y + Math.sin(t * 2.2 + node.phase) * 6;
+          var glow = 0.5 + 0.5 * Math.sin(t * 3.5 + node.phase);
+          ctx.fillStyle = 'rgba(0, 240, 255, ' + ((0.45 + b3 * 0.55) * glow).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(node.x, ny, node.r + b3 * 1.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore(); // End Tier 3 clip
+
+        // Outer glowing wireframe silhouette edge
+        ctx.strokeStyle = 'rgba(79, 209, 197, ' + (0.68 + b3 * 0.32).toFixed(3) + ')';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(400, 1215);
+        ctx.lineTo(424, 1360);
+        ctx.lineTo(468, 1530);
+        ctx.lineTo(540, 1745);
+        ctx.lineTo(612, 1530);
+        ctx.lineTo(656, 1360);
+        ctx.lineTo(680, 1215);
+        ctx.stroke();
+        ctx.restore();
+
+        // ============================================================
+        // TIER 2 (MIDDLE): PRACTITIONER — SUBMERGED GLASS & TIMBER VILLA
+        // ============================================================
+        ctx.save();
+        var rockSubGrad = ctx.createLinearGradient(540, 765, 540, 1215);
+        rockSubGrad.addColorStop(0, '#1B4954');
+        rockSubGrad.addColorStop(0.35, '#19363F');
+        rockSubGrad.addColorStop(1, '#122B35');
+
+        ctx.beginPath();
+        ctx.moveTo(382, 772);
+        ctx.lineTo(698, 772);
+        ctx.lineTo(705, 940);
+        ctx.lineTo(680, 1215);
+        ctx.lineTo(400, 1215);
+        ctx.lineTo(375, 940);
+        ctx.closePath();
+        ctx.fillStyle = rockSubGrad;
+        ctx.fill();
+
+        // Faceted rock cliffs left & right of recessed villa
+        ctx.fillStyle = '#224752';
+        ctx.beginPath();
+        ctx.moveTo(382, 772);
+        ctx.lineTo(440, 810);
+        ctx.lineTo(426, 1080);
+        ctx.lineTo(400, 1215);
+        ctx.lineTo(375, 940);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#15323B';
+        ctx.beginPath();
+        ctx.moveTo(698, 772);
+        ctx.lineTo(640, 810);
+        ctx.lineTo(654, 1080);
+        ctx.lineTo(680, 1215);
+        ctx.lineTo(705, 940);
+        ctx.closePath();
+        ctx.fill();
+
+        // Multi-Story Warm Glowing Glass & Timber Villa
+        var villaX = 434;
+        var villaY = 890;
+        var villaW = 212;
+        var villaH = 290;
+
+        var warmAura = ctx.createRadialGradient(540, 1030, 16, 540, 1030, 165);
+        warmAura.addColorStop(0, 'rgba(255, 174, 66, ' + (0.34 + b2 * 0.28).toFixed(3) + ')');
+        warmAura.addColorStop(1, 'rgba(255, 174, 66, 0)');
+        ctx.fillStyle = warmAura;
+        ctx.fillRect(380, 840, 320, 360);
+
+        ctx.fillStyle = '#2C241E';
+        rr(ctx, villaX, villaY, villaW, villaH, 6);
+        ctx.fill();
+
+        var floors = [
+          { y: 899, h: 80, cols: [0.36, 0.32, 0.32] },
+          { y: 991, h: 84, cols: [0.48, 0.52] },
+          { y: 1087, h: 80, cols: [0.30, 0.40, 0.30] }
+        ];
+
+        for (var fIdx = 0; fIdx < floors.length; fIdx++) {
+          var fl = floors[fIdx];
+          var curX = villaX + 9;
+          var innerW = villaW - 18;
+          for (var cIdx = 0; cIdx < fl.cols.length; cIdx++) {
+            var ratio = fl.cols[cIdx];
+            var cw = innerW * ratio - 5;
+            var shimmer = 0.88 + 0.12 * Math.sin(t * 2.6 + fIdx * 1.7 + cIdx);
+            var winGrad = ctx.createLinearGradient(curX, fl.y, curX, fl.y + fl.h);
+            winGrad.addColorStop(0, 'rgba(255, 226, 158, ' + shimmer.toFixed(3) + ')');
+            winGrad.addColorStop(0.55, 'rgba(255, 178, 72, ' + (0.95 * shimmer).toFixed(3) + ')');
+            winGrad.addColorStop(1, 'rgba(217, 114, 40, ' + (0.92 * shimmer).toFixed(3) + ')');
+
+            ctx.fillStyle = winGrad;
+            ctx.fillRect(curX, fl.y, cw, fl.h);
+
+            // Subtle interior architectural silhouettes
+            ctx.fillStyle = 'rgba(44, 30, 20, 0.34)';
+            if ((fIdx + cIdx) % 2 === 0) {
+              ctx.beginPath();
+              ctx.moveTo(curX + 6, fl.y + fl.h);
+              ctx.lineTo(curX + cw * 0.65, fl.y + fl.h * 0.32);
+              ctx.lineTo(curX + cw, fl.y + fl.h * 0.32);
+              ctx.lineTo(curX + cw, fl.y + fl.h * 0.40);
+              ctx.lineTo(curX + cw * 0.68, fl.y + fl.h * 0.40);
+              ctx.lineTo(curX + 14, fl.y + fl.h);
+              ctx.closePath();
+              ctx.fill();
+            } else {
+              ctx.fillRect(curX + cw * 0.5 - 1, fl.y, 2, 18);
+              ctx.beginPath();
+              ctx.arc(curX + cw * 0.5, fl.y + 20, 5, Math.PI, 0);
+              ctx.fill();
+              ctx.fillRect(curX + 10, fl.y + fl.h - 14, cw - 20, 14);
+            }
+
+            // Glass specular highlight
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+            ctx.beginPath();
+            ctx.moveTo(curX, fl.y);
+            ctx.lineTo(curX + cw * 0.45, fl.y);
+            ctx.lineTo(curX + cw * 0.15, fl.y + fl.h);
+            ctx.lineTo(curX, fl.y + fl.h);
+            ctx.closePath();
+            ctx.fill();
+
+            curX += cw + 7;
+          }
+
+          // Cantilevered timber floor slab
+          ctx.fillStyle = '#8B5A2B';
+          ctx.fillRect(villaX - 8, fl.y + fl.h, villaW + 16, 8);
+          ctx.fillStyle = '#D49A5A';
+          ctx.fillRect(villaX - 8, fl.y + fl.h, villaW + 16, 2.5);
+        }
+        ctx.restore();
+
+        // ============================================================
+        // WATERLINE DIVIDER: SHIMMERING TURQUOISE-BLUE WATER SURFACE
+        // ============================================================
+        ctx.save();
+        var waterY = 762;
+        var causticGrad = ctx.createLinearGradient(540, waterY - 12, 540, waterY + 50);
+        causticGrad.addColorStop(0, 'rgba(79, 209, 197, 0.85)');
+        causticGrad.addColorStop(0.35, 'rgba(42, 123, 136, 0.78)');
+        causticGrad.addColorStop(1, 'rgba(27, 73, 84, 0)');
+        ctx.fillStyle = causticGrad;
+        ctx.beginPath();
+        ctx.ellipse(540, waterY + 12, 185, 28, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        var waveLeft = 368;
+        var waveRight = 712;
+        ctx.moveTo(waveLeft, waterY);
+        for (var wx = waveLeft; wx <= waveRight; wx += 8) {
+          var dy = Math.sin(wx * 0.036 + t * 3.4) * 3.5 + Math.cos(wx * 0.07 - t * 2.1) * 2.0;
+          ctx.lineTo(wx, waterY + dy);
+        }
+        for (var wx2 = waveRight; wx2 >= waveLeft; wx2 -= 8) {
+          var dy2 = Math.sin(wx2 * 0.036 + t * 3.4 + 1.2) * 3.5 + 14;
+          ctx.lineTo(wx2, waterY + dy2);
+        }
+        ctx.closePath();
+
+        var waterSurfaceGrad = ctx.createLinearGradient(waveLeft, waterY, waveRight, waterY);
+        waterSurfaceGrad.addColorStop(0, 'rgba(42, 123, 136, 0.15)');
+        waterSurfaceGrad.addColorStop(0.18, 'rgba(79, 209, 197, 0.92)');
+        waterSurfaceGrad.addColorStop(0.5, 'rgba(182, 248, 242, 0.98)');
+        waterSurfaceGrad.addColorStop(0.82, 'rgba(79, 209, 197, 0.92)');
+        waterSurfaceGrad.addColorStop(1, 'rgba(42, 123, 136, 0.15)');
+        ctx.fillStyle = waterSurfaceGrad;
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (var wx3 = waveLeft + 18; wx3 <= waveRight - 18; wx3 += 8) {
+          var dy3 = Math.sin(wx3 * 0.036 + t * 3.4) * 3.5 + Math.cos(wx3 * 0.07 - t * 2.1) * 2.0;
+          if (wx3 === waveLeft + 18) ctx.moveTo(wx3, waterY + dy3);
+          else ctx.lineTo(wx3, waterY + dy3);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // ============================================================
+        // TIER 1 (TOP): BEGINNER — MODERN CLIFFSIDE PAVILION & FOLIAGE
+        // ============================================================
+        ctx.save();
+        var cliffGrad = ctx.createLinearGradient(540, 585, 540, 762);
+        cliffGrad.addColorStop(0, '#C7B8A1');
+        cliffGrad.addColorStop(0.55, '#9E8E78');
+        cliffGrad.addColorStop(1, '#6E695F');
+
+        ctx.beginPath();
+        ctx.moveTo(400, 650);
+        ctx.lineTo(442, 608);
+        ctx.lineTo(638, 608);
+        ctx.lineTo(680, 655);
+        ctx.lineTo(698, 762);
+        ctx.lineTo(382, 762);
+        ctx.closePath();
+        ctx.fillStyle = cliffGrad;
+        ctx.fill();
+
+        // Chiseled rock facets
+        ctx.fillStyle = '#867763';
+        ctx.beginPath();
+        ctx.moveTo(400, 650);
+        ctx.lineTo(468, 640);
+        ctx.lineTo(448, 762);
+        ctx.lineTo(382, 762);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#B3A38C';
+        ctx.beginPath();
+        ctx.moveTo(615, 630);
+        ctx.lineTo(680, 655);
+        ctx.lineTo(698, 762);
+        ctx.lineTo(628, 762);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lush hillside lawn terrace
+        ctx.fillStyle = '#5B8C4A';
+        ctx.beginPath();
+        ctx.moveTo(410, 632);
+        ctx.quadraticCurveTo(540, 604, 670, 632);
+        ctx.lineTo(656, 650);
+        ctx.quadraticCurveTo(540, 628, 424, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        // Modernist Cantilevered Concrete & Glass Cliffside Pavilion
+        ctx.fillStyle = '#EAE8E1';
+        ctx.beginPath();
+        ctx.moveTo(442, 514);
+        ctx.lineTo(638, 514);
+        ctx.lineTo(648, 528);
+        ctx.lineTo(432, 528);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#B8B5AA';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = '#B0743B';
+        ctx.fillRect(444, 528, 192, 6);
+
+        var pavGlass = ctx.createLinearGradient(456, 534, 624, 606);
+        pavGlass.addColorStop(0, '#365863');
+        pavGlass.addColorStop(0.5, '#689AA6');
+        pavGlass.addColorStop(1, '#F6C87A');
+        ctx.fillStyle = pavGlass;
+        ctx.fillRect(456, 534, 168, 72);
+
+        ctx.fillStyle = 'rgba(255, 214, 130, 0.72)';
+        ctx.fillRect(498, 544, 84, 62);
+
+        ctx.fillStyle = '#222524';
+        var mullions = [456, 498, 540, 582, 620];
+        for (var mi = 0; mi < mullions.length; mi++) {
+          ctx.fillRect(mullions[mi], 534, 3.5, 72);
+        }
+
+        ctx.fillStyle = '#F7F6F2';
+        ctx.fillRect(428, 605, 224, 11);
+        ctx.fillStyle = '#9D9A90';
+        ctx.fillRect(438, 616, 204, 6);
+
+        // Lush Multi-Toned Trees & Shrubs
+        var sway = Math.sin(t * 2.1) * 3.0;
+        var trees = [
+          { x: 418, y: 574, r: 28, c: '#3C6E37' },
+          { x: 434, y: 558, r: 23, c: '#548C46' },
+          { x: 406, y: 600, r: 22, c: '#2E572B' },
+          { x: 662, y: 570, r: 30, c: '#3C6E37' },
+          { x: 644, y: 554, r: 22, c: '#659E54' },
+          { x: 674, y: 598, r: 23, c: '#2D542A' },
+          { x: 465, y: 616, r: 15, c: '#4B803F' },
+          { x: 615, y: 616, r: 16, c: '#4B803F' }
+        ];
+        for (var tri = 0; tri < trees.length; tri++) {
+          var tr = trees[tri];
+          var dx = sway * (tri % 2 === 0 ? 1 : 0.7);
+          ctx.fillStyle = tr.c;
+          ctx.beginPath();
+          ctx.arc(tr.x + dx, tr.y, tr.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(176, 224, 134, 0.25)';
+          ctx.beginPath();
+          ctx.arc(tr.x + dx - tr.r * 0.25, tr.y - tr.r * 0.25, tr.r * 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // ============================================================
+        // TIER HEADER BADGES CENTERED OVER EACH TIER
+        // ============================================================
+        drawTierHeaderBadge(
+          ctx,
+          540, 356,
+          'BEGINNER',
+          'GET STARTED',
+          'Ideas & workflow support',
+          b1,
+          '#2A7B88',
+          '#FFFFFF',
+          false
+        );
+
+        drawTierHeaderBadge(
+          ctx,
+          540, 770,
+          'PRACTITIONER',
+          'BRING IDEAS TO LIFE',
+          'Visualize, model & iterate faster',
+          b2,
+          '#E86A33',
+          '#FFFFFF',
+          false
+        );
+
+        drawTierHeaderBadge(
+          ctx,
+          540, 1212,
+          'EXPERT',
+          'AUTOMATE & SCALE',
+          'Agents, workflows & BIM data',
+          b3,
+          '#00F0FF',
+          '#0D2630',
+          true
+        );
+
+        ctx.restore();
+      }
+
+      // Custom crisp 46x46 vector app icons for all 24 AI & Architecture tools
+      function drawToolIcon(ctx, iconId, x, y, size) {
+        ctx.save();
+        rr(ctx, x, y, size, size, 12);
+
+        var configs = {
+          chatgpt:    { bg: '#10A37F', fg: '#FFFFFF', label: 'G6' },
+          claude:     { bg: '#D97757', fg: '#FFFFFF', label: '✳' },
+          gemini:     { bg: '#1D4ED8', fg: '#93C5FD', label: '✦' },
+          perplexity: { bg: '#1F2937', fg: '#38BDF8', label: '❖' },
+          notion:     { bg: '#FFFFFF', fg: '#1A1C1A', label: 'N', border: '#CBD5E1' },
+          notebooklm: { bg: '#0F172A', fg: '#34D399', label: 'NB' },
+          airtable:   { bg: '#FCB400', fg: '#1A1C1A', label: 'AT' },
+          miro:       { bg: '#FFD02F', fg: '#050038', label: 'M' },
+          zion:       { bg: '#1A1C1A', fg: '#FFB703', label: 'Z' },
+          midjourney: { bg: '#0B132B', fg: '#E0FBFC', label: 'MJ' },
+          magnific:   { bg: '#6D28D9', fg: '#F3E8FF', label: '4K' },
+          d5:         { bg: '#0284C7', fg: '#FFFFFF', label: 'D5' },
+          taqtic:     { bg: '#115E59', fg: '#5EEAD4', label: 'TQ' },
+          veras:      { bg: '#BE123C', fg: '#FFE4E6', label: 'V' },
+          enscape:    { bg: '#EA580C', fg: '#FFFFFF', label: 'EN' },
+          comfyui:    { bg: '#1E293B', fg: '#38BDF8', label: 'UI' },
+          claudecode: { bg: '#292524', fg: '#FB923C', label: '>_ ' },
+          cursor:     { bg: '#090D16', fg: '#F8FAFC', label: '⌘' },
+          n8n:        { bg: '#EA4B71', fg: '#FFFFFF', label: 'n8n' },
+          make:       { bg: '#6D00CC', fg: '#F5D0FE', label: 'MK' },
+          krea:       { bg: '#18181B', fg: '#A3E635', label: 'KR' },
+          ideogram:   { bg: '#1E1B4B', fg: '#C7D2FE', label: 'ID' },
+          supabase:   { bg: '#1C1C1C', fg: '#3ECF8E', label: '⚡' },
+          bim:        { bg: '#0369A1', fg: '#E0F2FE', label: '3D' }
+        };
+
+        var cfg = configs[iconId] || { bg: '#2A7B88', fg: '#FFFFFF', label: 'AI' };
+        ctx.fillStyle = cfg.bg;
+        ctx.fill();
+
+        if (cfg.border) {
+          ctx.strokeStyle = cfg.border;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+
+        // Top gloss highlight
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        rr(ctx, x + 2, y + 2, size - 4, size * 0.44, 10);
+        ctx.fill();
+
+        ctx.fillStyle = cfg.fg;
+        var labelStr = cfg.label.trim();
+        var fontSize = labelStr.length > 2 ? 15 : 19;
+        ctx.font = '800 ' + fontSize + 'px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labelStr, x + size / 2, y + size / 2 + 1);
+        ctx.restore();
+      }
+
+      // Fit tool label cleanly inside the available card text width
+      function drawFittedToolLabel(ctx, text, x, y, maxWidth, baseSize) {
+        var size = baseSize;
+        ctx.font = '800 ' + size + 'px "Inter", sans-serif';
+        while (ctx.measureText(text).width > maxWidth && size > 20) {
+          size -= 0.5;
+          ctx.font = '800 ' + size + 'px "Inter", sans-serif';
+        }
+        ctx.fillText(text, x, y);
+      }
+
+      // Draw all 6 Flanking Tool Columns & Animated Leader Lines
+      function drawToolColumns(ctx, t) {
+        var s1Active = smoothstep(2.3, 3.0, t) * (1 - smoothstep(6.2, 6.9, t));
+        var s2Active = smoothstep(6.4, 7.1, t) * (1 - smoothstep(10.7, 11.4, t));
+        var s3Active = smoothstep(10.9, 11.6, t) * (1 - smoothstep(15.2, 16.0, t));
+
+        for (var ci = 0; ci < TOOL_COLUMNS.length; ci++) {
+          var col = TOOL_COLUMNS[ci];
+          var colProgress = smoothstep(col.startTime, col.startTime + 0.65, t);
+          if (colProgress <= 0.001) continue;
+
+          var tierGlow = col.tier === 1 ? s1Active : (col.tier === 2 ? s2Active : s3Active);
+          var easeCol = easeOutCubic(colProgress);
+          var isLeft = col.side === 'left';
+          var cardEdgeX = isLeft ? col.x + col.w : col.x;
+          var headerH = 44;
+          var headerY = col.y + headerH / 2;
+
+          // 1. Animated Orthogonal Leader Line from Island Tier to Column Header
+          var lineProg = easeOutCubic(smoothstep(col.startTime, col.startTime + 0.55, t));
+          var p0 = col.anchor;
+          var p1 = { x: col.elbowX, y: col.anchor.y };
+          var p2 = { x: col.elbowX, y: headerY };
+          var p3 = { x: cardEdgeX, y: headerY };
+
+          var d1 = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+          var d2 = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+          var d3 = Math.hypot(p3.x - p2.x, p3.y - p2.y);
+          var totalLen = d1 + d2 + d3;
+          var drawLen = totalLen * lineProg;
+
+          ctx.save();
+          ctx.strokeStyle = tierGlow > 0.2 ? col.accent : PALETTE.charcoal;
+          ctx.lineWidth = tierGlow > 0.2 ? 2.6 : 2.0;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+
+          if (drawLen <= d1) {
+            var r1 = drawLen / (d1 || 1);
+            ctx.lineTo(lerp(p0.x, p1.x, r1), lerp(p0.y, p1.y, r1));
+          } else if (drawLen <= d1 + d2) {
+            ctx.lineTo(p1.x, p1.y);
+            var r2 = (drawLen - d1) / (d2 || 1);
+            ctx.lineTo(lerp(p1.x, p2.x, r2), lerp(p1.y, p2.y, r2));
+          } else {
+            ctx.lineTo(p1.x, p1.y);
+            ctx.lineTo(p2.x, p2.y);
+            var r3 = (drawLen - d1 - d2) / (d3 || 1);
+            ctx.lineTo(lerp(p2.x, p3.x, r3), lerp(p2.y, p3.y, r3));
+          }
+          ctx.stroke();
+
+          // Glowing terminal anchor node on the island
+          ctx.fillStyle = col.accent;
+          ctx.beginPath();
+          ctx.arc(p0.x, p0.y, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(p0.x, p0.y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // 2. Column Category Pill Header
+          ctx.save();
+          ctx.globalAlpha = clamp(easeCol, 0, 1);
+          var slideX = (isLeft ? -12 : 12) * (1 - easeCol);
+          ctx.translate(slideX, 0);
+
+          rr(ctx, col.x, col.y, col.w, headerH, 11);
+          ctx.fillStyle = PALETTE.charcoal;
+          ctx.fill();
+
+          // Colored left accent bar inside header
+          rr(ctx, col.x + 7, col.y + 8, 6, headerH - 16, 3);
+          ctx.fillStyle = col.accent;
+          ctx.fill();
+
+          if (tierGlow > 0.1) {
+            ctx.strokeStyle = col.accent;
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+          }
+
+          ctx.fillStyle = '#F4F3EF';
+          var catFontSize = 20.5;
+          ctx.font = '800 ' + catFontSize + 'px "Inter", sans-serif';
+          var maxHeaderW = col.w - 28;
+          while (ctx.measureText(col.category).width > maxHeaderW && catFontSize > 16.5) {
+            catFontSize -= 0.5;
+            ctx.font = '800 ' + catFontSize + 'px "Inter", sans-serif';
+          }
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(col.category, col.x + col.w / 2 + 4, col.y + headerH / 2 + 1);
+          ctx.textBaseline = 'alphabetic';
+
+          // 3. Individual Tool Cards
+          var cardH = 66;
+          var cardGap = 11;
+          for (var idx = 0; idx < col.tools.length; idx++) {
+            var tool = col.tools[idx];
+            var itemStart = col.startTime + 0.15 + idx * 0.13;
+            var itemProg = smoothstep(itemStart, itemStart + 0.45, t);
+            if (itemProg <= 0.001) continue;
+
+            var pop = easeOutBack(itemProg);
+            var cy = col.y + headerH + 12 + idx * (cardH + cardGap);
+
+            ctx.save();
+            ctx.globalAlpha = clamp(itemProg * 1.4, 0, 1);
+            var cardCenterX = col.x + col.w / 2;
+            var cardCenterY = cy + cardH / 2;
+            ctx.translate(cardCenterX, cardCenterY);
+            ctx.scale(0.94 + 0.06 * pop, 0.94 + 0.06 * pop);
+            ctx.translate(-cardCenterX, -cardCenterY);
+
+            // Card elevation shadow
+            ctx.fillStyle = tool.highlight
+              ? 'rgba(232, 106, 51, 0.25)'
+              : (tierGlow > 0.2 ? 'rgba(42, 123, 136, 0.14)' : 'rgba(26, 28, 26, 0.08)');
+            rr(ctx, col.x, cy + 4, col.w, cardH, 14);
+            ctx.fill();
+
+            // Crisp White Card Body
+            rr(ctx, col.x, cy, col.w, cardH, 14);
+            ctx.fillStyle = tool.highlight ? '#FFFDF5' : PALETTE.cardBg;
+            ctx.fill();
+
+            ctx.strokeStyle = tool.highlight
+              ? '#E59400'
+              : (tierGlow > 0.25 ? '#94B8BE' : '#D8D5CC');
+            ctx.lineWidth = tool.highlight ? 2.6 : 1.6;
+            ctx.stroke();
+
+            // 46x46px Crisp Custom Vector App Icon
+            var iconSize = 46;
+            var iconX = col.x + 10;
+            var iconY = cy + (cardH - iconSize) / 2;
+            drawToolIcon(ctx, tool.icon, iconX, iconY, iconSize);
+
+            // Bold Dark Charcoal (#1A1C1A) Tool Name
+            ctx.fillStyle = '#1A1C1A';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            var textX = iconX + iconSize + 12;
+
+            if (tool.highlight) {
+              var badgeText = tool.highlight;
+              ctx.font = '800 15px "JetBrains Mono", monospace';
+              var badgeW = ctx.measureText(badgeText).width + 20;
+              var badgeH = 28;
+              var bx = col.x + col.w - badgeW - 9;
+              var by = cy + (cardH - badgeH) / 2;
+
+              var maxTextW = bx - textX - 8;
+              drawFittedToolLabel(ctx, tool.name, textX, cy + cardH / 2 + 1, maxTextW, 24.5);
+
+              var badgeGrad = ctx.createLinearGradient(bx, by, bx + badgeW, by);
+              badgeGrad.addColorStop(0, '#D97706');
+              badgeGrad.addColorStop(1, '#F59E0B');
+
+              rr(ctx, bx, by, badgeW, badgeH, 14);
+              ctx.fillStyle = badgeGrad;
+              ctx.fill();
+
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = '800 15px "JetBrains Mono", monospace';
+              ctx.textAlign = 'center';
+              ctx.fillText(badgeText, bx + badgeW / 2, cy + cardH / 2 + 1);
+            } else if (tool.multiLine) {
+              ctx.font = '800 20px "Inter", sans-serif';
+              ctx.fillText(tool.multiLine[0], textX, cy + cardH / 2 - 11);
+              ctx.fillText(tool.multiLine[1], textX, cy + cardH / 2 + 13);
+            } else {
+              var maxW = col.w - (iconSize + 28);
+              drawFittedToolLabel(ctx, tool.name, textX, cy + cardH / 2 + 1, maxW, 24);
+            }
+
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+      }
+
+      // Draw Bottom Banner Pill inside x = 40..1040
+      function drawFooterBanner(ctx, t) {
+        var reveal = easeOutCubic(smoothstep(0.3, 1.5, t));
+        var finalEmphasis = smoothstep(15.4, 16.3, t);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(reveal, 0.65, 1);
+        var bannerW = 1000;
+        var bannerH = 66;
+        var bx = (W - bannerW) / 2;
+        var by = 1796 + (1 - reveal) * 14;
+
+        rr(ctx, bx, by + 4, bannerW, bannerH, bannerH / 2);
+        ctx.fillStyle = 'rgba(26, 28, 26, 0.20)';
+        ctx.fill();
+
+        rr(ctx, bx, by, bannerW, bannerH, bannerH / 2);
+        ctx.fillStyle = PALETTE.charcoal;
+        ctx.fill();
+
+        if (finalEmphasis > 0.01) {
+          ctx.strokeStyle = 'rgba(79, 209, 197, ' + (finalEmphasis * 0.9).toFixed(3) + ')';
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = PALETTE.waterHighlight;
+        ctx.beginPath();
+        ctx.arc(bx + 28, by + bannerH / 2, 5.5, 0, Math.PI * 2);
+        ctx.arc(bx + bannerW - 28, by + bannerH / 2, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#F4F3EF';
+        ctx.font = '800 24px "Inter", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('THE COMPLETE AI STACK FOR MODERN ARCHITECTS & DESIGNERS', W / 2, by + 41);
+
+        ctx.restore();
+      }
+
+      // Bootstrap Canvas & Dual Render Loop (rAF + 33ms setInterval fallback)
+      var canvas = document.getElementById('c');
+      var progressFill = document.getElementById('progress-fill');
+      var ctx = canvas ? canvas.getContext('2d') : null;
+
+      function resizeCanvas() {
+        if (!canvas) return;
+        // Keep deterministic 1080x1920 logical resolution regardless of CSS viewport size
+        if (canvas.width !== W) canvas.width = W;
+        if (canvas.height !== H) canvas.height = H;
+      }
+
+      // Optional subtle paper grain pattern
+      var paperPattern = null;
+      if (ctx) {
+        try {
+          var grainCanvas = document.createElement('canvas');
+          grainCanvas.width = 256;
+          grainCanvas.height = 256;
+          var gCtx = grainCanvas.getContext('2d');
+          if (gCtx) {
+            var imgData = gCtx.createImageData(256, 256);
+            for (var i = 0; i < imgData.data.length; i += 4) {
+              var v = 235 + Math.floor(Math.random() * 20);
+              imgData.data[i] = v;
+              imgData.data[i + 1] = v - 2;
+              imgData.data[i + 2] = v - 7;
+              imgData.data[i + 3] = 14;
+            }
+            gCtx.putImageData(imgData, 0, 0);
+            paperPattern = ctx.createPattern(grainCanvas, 'repeat');
+          }
+        } catch (e) {
+          paperPattern = null;
+        }
+      }
+
+      function drawFrame(loopTime) {
+        if (!ctx) return;
+        var t = ((loopTime % LOOP_DURATION) + LOOP_DURATION) % LOOP_DURATION;
+
+        if (progressFill) {
+          progressFill.style.width = ((t / LOOP_DURATION) * 100).toFixed(3) + '%';
+        }
+
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        var cam = getCameraState(t);
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(cam.scale, cam.scale);
+        ctx.translate(-cam.cx, -cam.cy);
+
+        drawBackground(ctx, paperPattern);
+        drawHeader(ctx, t);
+        drawArchitecturalIsland(ctx, t);
+        drawToolColumns(ctx, t);
+        drawFooterBanner(ctx, t);
+
+        ctx.restore();
+      }
+
+      // 1. Resize & synchronously paint initial frame immediately on script execution
+      resizeCanvas();
+      drawFrame(0);
+      window.addEventListener('resize', function () {
+        resizeCanvas();
+        drawFrame(currentElapsed);
+      });
+
+      // 2. Run requestAnimationFrame + 33ms setInterval fallback for sandboxed/backgrounded iframes
+      var startMs = Date.now();
+      var currentElapsed = 0;
+      var lastRafMs = 0;
+
+      function tick(nowMs) {
+        currentElapsed = (nowMs - startMs) / 1000;
+        drawFrame(currentElapsed);
+      }
+
+      function rafLoop(timestamp) {
+        lastRafMs = Date.now();
+        tick(lastRafMs);
+        window.requestAnimationFrame(rafLoop);
+      }
+
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(rafLoop);
+      }
+
+      // 33ms fallback if requestAnimationFrame is throttled or hasn't fired
+      window.setInterval(function () {
+        var now = Date.now();
+        if (now - lastRafMs > 60) {
+          tick(now);
+        }
+      }, 33);
+    })();
+  </script>
+</body>
+</html>

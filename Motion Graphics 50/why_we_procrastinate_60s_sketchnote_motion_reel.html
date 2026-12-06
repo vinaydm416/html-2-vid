@@ -1,0 +1,1851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why We Procrastinate — And How to Finally Take Action</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #090C10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    #reel-frame {
+      position: relative;
+      height: 100vh;
+      max-height: 100%;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #FAF8F3;
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.08),
+        0 28px 80px rgba(0, 0, 0, 0.78);
+      overflow: hidden;
+    }
+
+    #motion-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background-color: #FAF8F3;
+    }
+  </style>
+</head>
+<body>
+  <div id="reel-frame">
+    <canvas id="motion-canvas" width="720" height="1280"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // 1. DETERMINISTIC 24FPS TIMELINE & PALETTE CONFIGURATION
+      // =========================================================================
+      const canvas = document.getElementById("motion-canvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const W = LOGICAL_W;
+      const H = LOGICAL_H;
+      const FPS = 24;
+      const TOTAL_DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION_SEC; // 1,440 frames
+
+      const PALETTE = {
+        paper: "#FAF8F3",
+        paperWarm: "#F3EFE4",
+        ink: "#18181B",
+        slate: "#1E293B",
+        muted: "#475569",
+        teal: "#0F766E",
+        tealSoft: "#CCFBF1",
+        gold: "#F59E0B",
+        goldBright: "#FBBF24",
+        goldWash: "rgba(245, 158, 11, 0.24)",
+        coral: "#E11D48",
+        coralSoft: "#FDA4AF",
+        coralWash: "rgba(225, 29, 72, 0.14)",
+        white: "#FFFFFF"
+      };
+
+      // Six deterministic beats spanning 60s (1,440 frames at 24fps)
+      const BEATS = [
+        {
+          id: 0,
+          startFrame: 0,
+          endFrame: 216, // 0s - 9s
+          title: "HERO & CORE TRAP",
+          narration:
+            "Why do we procrastinate? It isn't laziness. It's how our brain, emotions, and environment are wired—choosing temporary pleasure over long-term purpose."
+        },
+        {
+          id: 1,
+          startFrame: 216,
+          endFrame: 432, // 9s - 18s
+          title: "THE CORE TRUTH",
+          narration:
+            "You're not lazy, you're conditioned. Modern apps hijack attention, your brain craves instant rewards, and hard tasks feel painful so we avoid them."
+        },
+        {
+          id: 2,
+          startFrame: 432,
+          endFrame: 672, // 18s - 28s
+          title: "3 HIDDEN REASONS",
+          narration:
+            "Three hidden drivers keep us stuck: instant gratification addiction, a weak why without personal meaning, and negative emotions like stress, boredom, or pressure."
+        },
+        {
+          id: 3,
+          startFrame: 672,
+          endFrame: 888, // 28s - 37s
+          title: "THE REAL COST",
+          narration:
+            "Every delay trades your future for temporary comfort—leaving dreams on hold, missing opportunities, fading confidence, and growing regret."
+        },
+        {
+          id: 4,
+          startFrame: 888,
+          endFrame: 1152, // 37s - 48s
+          title: "BREAK THE CYCLE",
+          narration:
+            "Break the cycle: reduce distractions, find your real reason because action beats motivation, make work feel better, and take clear action at a specific time and place."
+        },
+        {
+          id: 5,
+          startFrame: 1152,
+          endFrame: 1440, // 48s - 60s
+          title: "SMART REMINDER & ACTION",
+          narration:
+            "Pause on purpose to rest, reflect, and plan with clarity. Start small, act today, and change your life—your future self is counting on you."
+        }
+      ];
+
+      // =========================================================================
+      // 2. NON-BLOCKING FEMALE ENGLISH SPEECH SYNTHESIS CONTROLLER
+      // =========================================================================
+      window.__procrastinationUtterances = [];
+
+      const speechEngine = {
+        supported: typeof window !== "undefined" && "speechSynthesis" in window,
+        voice: null,
+        activeBeat: -1,
+        debounceTimer: null,
+        unlocked: false
+      };
+
+      function selectFemaleEnglishVoice() {
+        if (!speechEngine.supported) return null;
+        let voices = [];
+        try {
+          voices = window.speechSynthesis.getVoices() || [];
+        } catch (err) {
+          return null;
+        }
+        if (!voices.length) return null;
+
+        const preferredHints = [
+          "Google UK English Female",
+          "Google US English Female",
+          "Microsoft Aria",
+          "Microsoft Jenny",
+          "Microsoft Zira",
+          "Samantha",
+          "Victoria",
+          "Karen",
+          "Tessa",
+          "Moira",
+          "Fiona",
+          "Ava",
+          "Allison",
+          "Susan",
+          "Veena"
+        ];
+
+        const maleNamePattern = /\b(david|mark|george|daniel|alex|fred|tom|oliver|arthur|male|guy|ryan|christopher|eric|steffan|roger|james)\b/i;
+
+        for (const hint of preferredHints) {
+          const match = voices.find(
+            (v) =>
+              v.lang &&
+              v.lang.toLowerCase().startsWith("en") &&
+              v.name.toLowerCase().includes(hint.toLowerCase())
+          );
+          if (match) return match;
+        }
+
+        const explicitFemale = voices.find(
+          (v) =>
+            v.lang &&
+            v.lang.toLowerCase().startsWith("en") &&
+            /\b(female|woman|girl)\b/i.test(v.name)
+        );
+        if (explicitFemale) return explicitFemale;
+
+        const englishNonMale = voices.find(
+          (v) =>
+            v.lang &&
+            /^en-(US|GB|AU|CA|IN)/i.test(v.lang) &&
+            !maleNamePattern.test(v.name)
+        );
+        if (englishNonMale) return englishNonMale;
+
+        return voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en")) || voices[0];
+      }
+
+      function syncVoiceCatalog() {
+        try {
+          const v = selectFemaleEnglishVoice();
+          if (v) speechEngine.voice = v;
+        } catch (err) {}
+      }
+
+      if (speechEngine.supported) {
+        syncVoiceCatalog();
+        try {
+          if ("onvoiceschanged" in window.speechSynthesis) {
+            window.speechSynthesis.onvoiceschanged = syncVoiceCatalog;
+          }
+        } catch (err) {}
+
+        // Gentle periodic keep-alive so long 60s timelines do not stall speech synthesis
+        setInterval(() => {
+          try {
+            if (
+              speechEngine.supported &&
+              window.speechSynthesis.speaking &&
+              !window.speechSynthesis.paused
+            ) {
+              window.speechSynthesis.resume();
+            }
+          } catch (err) {}
+        }, 4000);
+      }
+
+      function speakBeat(beatIndex) {
+        if (!speechEngine.supported) return;
+        const beat = BEATS[beatIndex];
+        if (!beat) return;
+
+        if (speechEngine.debounceTimer) {
+          clearTimeout(speechEngine.debounceTimer);
+          speechEngine.debounceTimer = null;
+        }
+
+        speechEngine.debounceTimer = setTimeout(() => {
+          try {
+            window.speechSynthesis.cancel();
+            syncVoiceCatalog();
+
+            const utter = new SpeechSynthesisUtterance(beat.narration);
+            if (speechEngine.voice) {
+              utter.voice = speechEngine.voice;
+            }
+            utter.lang = (speechEngine.voice && speechEngine.voice.lang) || "en-US";
+            utter.pitch = 1.05;
+            utter.rate = 1.02;
+            utter.volume = 1.0;
+
+            utter.onend = () => {
+              const idx = window.__procrastinationUtterances.indexOf(utter);
+              if (idx > -1) window.__procrastinationUtterances.splice(idx, 1);
+            };
+            utter.onerror = () => {
+              const idx = window.__procrastinationUtterances.indexOf(utter);
+              if (idx > -1) window.__procrastinationUtterances.splice(idx, 1);
+            };
+
+            window.__procrastinationUtterances.push(utter);
+            if (window.__procrastinationUtterances.length > 6) {
+              window.__procrastinationUtterances.shift();
+            }
+
+            window.speechSynthesis.speak(utter);
+            speechEngine.unlocked = true;
+          } catch (err) {
+            // Never throw or block canvas rendering
+          }
+        }, 120);
+      }
+
+      // Optional gesture unlock when user interacts with viewport
+      function onOptionalGesture() {
+        if (!speechEngine.supported) return;
+        syncVoiceCatalog();
+        if (!speechEngine.unlocked || !window.speechSynthesis.speaking) {
+          speechEngine.unlocked = true;
+          speakBeat(Math.max(0, speechEngine.activeBeat));
+        }
+      }
+
+      ["pointerdown", "click", "touchstart", "keydown"].forEach((evtName) => {
+        window.addEventListener(evtName, onOptionalGesture, { passive: true });
+      });
+
+      // =========================================================================
+      // 3. OFF-SCREEN PAPER GRAIN & SKETCHNOTE HELPERS
+      // =========================================================================
+      const paperTile = document.createElement("canvas");
+      paperTile.width = 256;
+      paperTile.height = 256;
+      const pCtx = paperTile.getContext("2d");
+
+      (function buildPaperGrain() {
+        pCtx.fillStyle = PALETTE.paper;
+        pCtx.fillRect(0, 0, 256, 256);
+        let seed = 1337;
+        const nextRand = () => {
+          seed = (seed * 48271) % 2147483647;
+          return (seed - 1) / 2147483646;
+        };
+        for (let i = 0; i < 2600; i++) {
+          const x = nextRand() * 256;
+          const y = nextRand() * 256;
+          const dark = nextRand() > 0.45;
+          pCtx.fillStyle = dark
+            ? `rgba(24, 24, 27, ${0.012 + nextRand() * 0.022})`
+            : `rgba(255, 255, 255, ${0.02 + nextRand() * 0.03})`;
+          pCtx.fillRect(x, y, 1.5, 1.5);
+        }
+      })();
+
+      const paperPattern = ctx.createPattern(paperTile, "repeat");
+
+      function clamp(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function prog(localFrame, start, dur) {
+        return clamp((localFrame - start) / Math.max(1, dur), 0, 1);
+      }
+
+      function roundRect(c, x, y, w, h, r) {
+        const rad = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+        c.beginPath();
+        c.moveTo(x + rad, y);
+        c.arcTo(x + w, y, x + w, y + h, rad);
+        c.arcTo(x + w, y + h, x, y + h, rad);
+        c.arcTo(x, y + h, x, y, rad);
+        c.arcTo(x, y, x + w, y, rad);
+        c.closePath();
+      }
+
+      function drawCard(x, y, w, h, opts = {}) {
+        const {
+          fill = PALETTE.white,
+          stroke = PALETTE.ink,
+          lineWidth = 3,
+          radius = 18,
+          shadowX = 4,
+          shadowY = 5,
+          shadowColor = "rgba(24, 24, 27, 0.12)"
+        } = opts;
+
+        ctx.save();
+        if (shadowX || shadowY) {
+          ctx.fillStyle = shadowColor;
+          roundRect(ctx, x + shadowX, y + shadowY, w, h, radius);
+          ctx.fill();
+        }
+        ctx.fillStyle = fill;
+        roundRect(ctx, x, y, w, h, radius);
+        ctx.fill();
+
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawMarkerBrush(x, y, w, h, color = PALETTE.goldBright, angle = -0.012) {
+        ctx.save();
+        ctx.translate(x + w / 2, y + h / 2);
+        ctx.rotate(angle);
+        ctx.fillStyle = color;
+        roundRect(ctx, -w / 2, -h / 2, w, h, 8);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawSectionBanner(label, x, y, w, h = 44, fill = PALETTE.slate) {
+        drawCard(x, y, w, h, {
+          fill,
+          stroke: PALETTE.ink,
+          lineWidth: 2.8,
+          radius: 10,
+          shadowX: 3,
+          shadowY: 3
+        });
+        ctx.save();
+        ctx.fillStyle = PALETTE.white;
+        ctx.font = "900 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, x + w / 2, y + h / 2 + 1);
+        ctx.restore();
+      }
+
+      function drawNumberCircle(num, cx, cy, r = 20, fill = PALETTE.ink) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.white;
+        ctx.font = "900 19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(num), cx, cy + 1);
+        ctx.restore();
+      }
+
+      function drawRichRuns(runs, x, y, align = "left") {
+        ctx.save();
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        let totalW = 0;
+        runs.forEach((run) => {
+          ctx.font = run.font;
+          totalW += ctx.measureText(run.text).width;
+        });
+
+        let curX = x;
+        if (align === "center") curX = x - totalW / 2;
+        else if (align === "right") curX = x - totalW;
+
+        runs.forEach((run) => {
+          ctx.font = run.font;
+          if (run.highlight) {
+            const w = ctx.measureText(run.text).width;
+            drawMarkerBrush(curX - 4, y - 20, w + 8, 25, run.highlight, -0.01);
+          }
+          ctx.fillStyle = run.color || PALETTE.ink;
+          ctx.fillText(run.text, curX, y);
+          curX += ctx.measureText(run.text).width;
+        });
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. BEAT RENDERERS (BEATS 1 TO 6)
+      // =========================================================================
+
+      // -----------------------------------------------------------------------
+      // BEAT 1 (0s–9s | Frames 0–216): Hero Title & Core Trap
+      // -----------------------------------------------------------------------
+      function renderBeat1(lf, gf) {
+        const pTitle = easeOutCubic(prog(lf, 0, 26));
+        const pIntro = easeOutCubic(prog(lf, 18, 24));
+        const pTrap = easeOutBack(prog(lf, 36, 30));
+        const pFocus = easeOutBack(prog(lf, 62, 30));
+
+        // Hero Title Block
+        ctx.save();
+        ctx.globalAlpha = pTitle;
+        ctx.translate(0, (1 - pTitle) * -18);
+
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 58px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("WHY WE", 44, 122);
+        ctx.fillText("PROCRASTINATE", 44, 180);
+
+        drawMarkerBrush(40, 198, 450, 38, PALETTE.goldBright, -0.014);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "800 28px Georgia, 'Times New Roman', serif";
+        ctx.fillText("And How to Finally Take Action", 48, 226);
+        ctx.restore();
+
+        // Intro Statement
+        ctx.save();
+        ctx.globalAlpha = pIntro;
+        ctx.translate(0, (1 - pIntro) * 14);
+        drawRichRuns(
+          [
+            { text: "Procrastination isn't about laziness.", font: "700 22px sans-serif", color: PALETTE.ink }
+          ],
+          44,
+          278
+        );
+        drawRichRuns(
+          [
+            { text: "It's about how our ", font: "700 22px sans-serif", color: PALETTE.ink },
+            { text: "brain", font: "900 22px sans-serif", color: PALETTE.teal, highlight: PALETTE.tealSoft },
+            { text: ", ", font: "700 22px sans-serif", color: PALETTE.ink },
+            { text: "emotions", font: "900 22px sans-serif", color: PALETTE.coral, highlight: PALETTE.coralWash },
+            { text: ",", font: "700 22px sans-serif", color: PALETTE.ink }
+          ],
+          44,
+          310
+        );
+        drawRichRuns(
+          [
+            { text: "and ", font: "700 22px sans-serif", color: PALETTE.ink },
+            { text: "environment", font: "900 22px sans-serif", color: PALETTE.ink, highlight: PALETTE.goldWash },
+            { text: " are wired.", font: "700 22px sans-serif", color: PALETTE.ink }
+          ],
+          44,
+          342
+        );
+        ctx.restore();
+
+        // Contrast Split: Temporary Pleasure vs. Long-Term Purpose
+        const leftX = 44;
+        const rightX = 376;
+        const boxY = 382;
+        const boxW = 300;
+        const boxH = 445;
+
+        // Left Card: Distracted person & thought bubble ("I'LL DO IT TOMORROW...")
+        ctx.save();
+        ctx.globalAlpha = pTrap;
+        ctx.translate(0, (1 - pTrap) * 20);
+        drawCard(leftX, boxY, boxW, boxH, {
+          fill: PALETTE.white,
+          stroke: PALETTE.ink,
+          lineWidth: 3,
+          radius: 18
+        });
+
+        // Thought bubble
+        drawCard(leftX + 34, boxY + 22, 232, 54, {
+          fill: PALETTE.paper,
+          stroke: PALETTE.ink,
+          lineWidth: 2.5,
+          radius: 26,
+          shadowX: 2,
+          shadowY: 3
+        });
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 17px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("“I'LL DO IT TOMORROW...”", leftX + 150, boxY + 55);
+
+        // Floating distraction icons (video, heart, game)
+        const floatA = Math.sin(gf * 0.14) * 4;
+        const floatB = Math.cos(gf * 0.14) * 4;
+        drawCard(leftX + 36, boxY + 94 + floatA, 44, 34, { fill: PALETTE.coralWash, lineWidth: 2, radius: 8, shadowX: 0, shadowY: 0 });
+        ctx.fillStyle = PALETTE.coral;
+        ctx.font = "900 14px sans-serif";
+        ctx.fillText("▶", leftX + 58, boxY + 116 + floatA);
+
+        drawCard(leftX + 128, boxY + 86 + floatB, 44, 34, { fill: PALETTE.goldWash, lineWidth: 2, radius: 8, shadowX: 0, shadowY: 0 });
+        ctx.fillStyle = PALETTE.gold;
+        ctx.fillText("♥", leftX + 150, boxY + 108 + floatB);
+
+        drawCard(leftX + 216, boxY + 98 + floatA, 46, 34, { fill: PALETTE.tealSoft, lineWidth: 2, radius: 8, shadowX: 0, shadowY: 0 });
+        ctx.fillStyle = PALETTE.teal;
+        ctx.fillText("🎮", leftX + 239, boxY + 120 + floatA);
+
+        // Reclined character + phone
+        const lx = leftX + 145;
+        const ly = boxY + 245;
+        // Chair
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(lx - 55, ly - 55);
+        ctx.lineTo(lx - 42, ly + 45);
+        ctx.lineTo(lx + 46, ly + 45);
+        ctx.moveTo(lx - 26, ly + 45);
+        ctx.lineTo(lx - 30, ly + 72);
+        ctx.moveTo(lx + 28, ly + 45);
+        ctx.lineTo(lx + 32, ly + 72);
+        ctx.stroke();
+
+        // Person head & torso
+        ctx.fillStyle = PALETTE.white;
+        ctx.beginPath();
+        ctx.arc(lx, ly - 32, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(lx, ly - 14);
+        ctx.lineTo(lx - 4, ly + 28);
+        ctx.lineTo(lx + 28, ly + 34);
+        // Phone held up
+        ctx.moveTo(lx - 2, ly + 2);
+        ctx.lineTo(lx + 22, ly - 10);
+        ctx.stroke();
+
+        drawCard(lx + 18, ly - 28, 22, 34, { fill: PALETTE.slate, lineWidth: 2.2, radius: 4, shadowX: 0, shadowY: 0 });
+
+        // Bottom badge: TEMPORARY PLEASURE
+        drawCard(leftX + 18, boxY + 356, boxW - 36, 68, {
+          fill: PALETTE.slate,
+          stroke: PALETTE.ink,
+          lineWidth: 2.5,
+          radius: 12,
+          shadowX: 2,
+          shadowY: 3
+        });
+        ctx.fillStyle = PALETTE.coralSoft;
+        ctx.font = "900 15px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("TEMPORARY PLEASURE", leftX + boxW / 2, boxY + 383);
+        ctx.fillStyle = PALETTE.white;
+        ctx.font = "800 13px sans-serif";
+        ctx.fillText("SHORT-TERM COMFORT", leftX + boxW / 2, boxY + 406);
+        ctx.restore();
+
+        // Transition arrow between cards
+        const arrowP = easeOutCubic(prog(lf, 54, 18));
+        ctx.save();
+        ctx.globalAlpha = arrowP;
+        ctx.fillStyle = PALETTE.gold;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(346, boxY + 196);
+        ctx.lineTo(364, boxY + 196);
+        ctx.lineTo(364, boxY + 188);
+        ctx.lineTo(376, boxY + 202);
+        ctx.lineTo(364, boxY + 216);
+        ctx.lineTo(364, boxY + 208);
+        ctx.lineTo(346, boxY + 208);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Right Card: Focused builder at laptop
+        ctx.save();
+        ctx.globalAlpha = pFocus;
+        ctx.translate(0, (1 - pFocus) * 20);
+        drawCard(rightX, boxY, boxW, boxH, {
+          fill: PALETTE.white,
+          stroke: PALETTE.ink,
+          lineWidth: 3,
+          radius: 18
+        });
+
+        // Checkmark goal frame on wall
+        drawCard(rightX + 195, boxY + 24, 72, 72, {
+          fill: PALETTE.tealSoft,
+          stroke: PALETTE.ink,
+          lineWidth: 2.5,
+          radius: 12,
+          shadowX: 2,
+          shadowY: 2
+        });
+        ctx.strokeStyle = PALETTE.teal;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(rightX + 214, boxY + 62);
+        ctx.lineTo(rightX + 227, boxY + 75);
+        ctx.lineTo(rightX + 250, boxY + 46);
+        ctx.stroke();
+
+        // Focused person at desk
+        const fx = rightX + 118;
+        const fy = boxY + 210;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.fillStyle = PALETTE.white;
+        ctx.beginPath();
+        ctx.arc(fx, fy - 24, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(fx, fy - 6);
+        ctx.lineTo(fx, fy + 45);
+        ctx.lineTo(fx + 26, fy + 45);
+        ctx.lineTo(fx + 28, fy + 82);
+        // Writing arm
+        ctx.moveTo(fx, fy + 10);
+        ctx.lineTo(fx + 26, fy + 26);
+        ctx.stroke();
+
+        // Desk & Laptop
+        ctx.fillStyle = PALETTE.paperWarm;
+        ctx.fillRect(rightX + 28, fy + 38, 240, 12);
+        ctx.strokeRect(rightX + 28, fy + 38, 240, 12);
+
+        drawCard(rightX + 148, fy - 12, 86, 50, {
+          fill: PALETTE.tealSoft,
+          stroke: PALETTE.ink,
+          lineWidth: 2.5,
+          radius: 6,
+          shadowX: 0,
+          shadowY: 0
+        });
+
+        // Bottom badge: LONG-TERM PURPOSE
+        drawCard(rightX + 18, boxY + 356, boxW - 36, 68, {
+          fill: PALETTE.goldBright,
+          stroke: PALETTE.ink,
+          lineWidth: 2.5,
+          radius: 12,
+          shadowX: 2,
+          shadowY: 3
+        });
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 15px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("LONG-TERM PURPOSE", rightX + boxW / 2, boxY + 383);
+        ctx.font = "800 13px sans-serif";
+        ctx.fillText("BIG RESULTS", rightX + boxW / 2, boxY + 406);
+        ctx.restore();
+
+        // Supporting insight strip below split cards
+        const pNote = easeOutCubic(prog(lf, 92, 24));
+        ctx.save();
+        ctx.globalAlpha = pNote;
+        drawCard(44, 856, 632, 126, {
+          fill: PALETTE.paperWarm,
+          stroke: PALETTE.ink,
+          lineWidth: 2.6,
+          radius: 16
+        });
+        drawRichRuns(
+          [
+            { text: "Why does the trap win so easily?", font: "900 22px sans-serif", color: PALETTE.teal }
+          ],
+          72,
+          902
+        );
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = "700 19px sans-serif";
+        ctx.fillText("Immediate relief feels vivid right now, while future rewards", 72, 936);
+        ctx.fillText("require patience, friction tolerance, and deliberate structure.", 72, 964);
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 2 (9s–18s | Frames 216–432): The Core Truth (3 Conditioning Cards)
+      // -----------------------------------------------------------------------
+      function renderBeat2(lf, gf) {
+        const pHead = easeOutCubic(prog(lf, 0, 22));
+        ctx.save();
+        ctx.globalAlpha = pHead;
+        drawSectionBanner("THE CORE TRUTH", 44, 96, 256, 44, PALETTE.slate);
+
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 44px sans-serif";
+        ctx.fillText("You’re Not Lazy.", 44, 196);
+
+        drawMarkerBrush(40, 212, 378, 44, PALETTE.goldBright, -0.01);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 44px sans-serif";
+        ctx.fillText("You’re Conditioned.", 46, 248);
+        ctx.restore();
+
+        const cards = [
+          {
+            delay: 20,
+            kind: "apps",
+            lines: ["Modern apps are", "designed to hijack", "your attention."],
+            accentWord: "hijack"
+          },
+          {
+            delay: 52,
+            kind: "reward",
+            lines: ["Your brain gets used", "to instant rewards."],
+            accentWord: "instant rewards."
+          },
+          {
+            delay: 84,
+            kind: "pain",
+            lines: ["Hard tasks feel", "painful → you", "avoid them."],
+            accentWord: "painful"
+          }
+        ];
+
+        const cardW = 198;
+        const cardH = 385;
+        const gap = 19;
+        const startX = 44;
+        const cardY = 296;
+
+        cards.forEach((c, idx) => {
+          const p = easeOutBack(prog(lf, c.delay, 28));
+          if (p <= 0.01) return;
+
+          const x = startX + idx * (cardW + gap);
+          const cx = x + cardW / 2;
+          const cy = cardY + 115;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(p * 1.2, 0, 1);
+          ctx.translate(0, (1 - p) * 26);
+
+          drawCard(x, cardY, cardW, cardH, {
+            fill: PALETTE.white,
+            stroke: PALETTE.ink,
+            lineWidth: 2.8,
+            radius: 18
+          });
+
+          // Custom illustration per card
+          if (c.kind === "apps") {
+            // Brain with heart bubble
+            ctx.fillStyle = PALETTE.paperWarm;
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.arc(cx - 12, cy, 34, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            const pulse = 1 + 0.08 * Math.sin(gf * 0.22);
+            ctx.save();
+            ctx.translate(cx + 42, cy - 26);
+            ctx.scale(pulse, pulse);
+            drawCard(-22, -20, 44, 36, { fill: PALETTE.coralWash, lineWidth: 2.2, radius: 12, shadowX: 0, shadowY: 0 });
+            ctx.fillStyle = PALETTE.coral;
+            ctx.font = "900 18px sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("♥", 0, 5);
+            ctx.restore();
+          } else if (c.kind === "reward") {
+            // Dopamine / neural molecule motif
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 3;
+            const pts = [
+              [cx - 36, cy - 12],
+              [cx - 6, cy - 28],
+              [cx + 22, cy - 8],
+              [cx + 48, cy - 24]
+            ];
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+            ctx.stroke();
+
+            pts.forEach((pt, i) => {
+              ctx.beginPath();
+              ctx.arc(pt[0], pt[1], i % 2 === 0 ? 11 : 9, 0, Math.PI * 2);
+              ctx.fillStyle = i === 2 ? PALETTE.goldBright : PALETTE.tealSoft;
+              ctx.fill();
+              ctx.stroke();
+            });
+          } else {
+            // Frowning face + friction motion lines
+            ctx.fillStyle = PALETTE.coralWash;
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 2.8;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 38, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = PALETTE.ink;
+            ctx.beginPath();
+            ctx.arc(cx - 13, cy - 8, 4, 0, Math.PI * 2);
+            ctx.arc(cx + 13, cy - 8, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(cx, cy + 20, 14, Math.PI * 1.15, Math.PI * 1.85);
+            ctx.stroke();
+          }
+
+          // Card text lines
+          ctx.textAlign = "center";
+          c.lines.forEach((line, li) => {
+            const ty = cardY + 236 + li * 30;
+            if (line.includes(c.accentWord)) {
+              const parts = line.split(c.accentWord);
+              drawRichRuns(
+                [
+                  { text: parts[0], font: "700 18px sans-serif", color: PALETTE.ink },
+                  {
+                    text: c.accentWord,
+                    font: "900 18px sans-serif",
+                    color: PALETTE.ink,
+                    highlight: PALETTE.goldBright
+                  },
+                  { text: parts[1] || "", font: "700 18px sans-serif", color: PALETTE.ink }
+                ],
+                cx,
+                ty,
+                "center"
+              );
+            } else {
+              ctx.fillStyle = PALETTE.ink;
+              ctx.font = "700 18px sans-serif";
+              ctx.fillText(line, cx, ty);
+            }
+          });
+
+          ctx.restore();
+        });
+
+        // Bottom takeaway box
+        const pBot = easeOutCubic(prog(lf, 118, 24));
+        ctx.save();
+        ctx.globalAlpha = pBot;
+        drawCard(44, 720, 632, 240, {
+          fill: PALETTE.paperWarm,
+          stroke: PALETTE.ink,
+          lineWidth: 2.8,
+          radius: 18
+        });
+        ctx.fillStyle = PALETTE.teal;
+        ctx.font = "900 22px sans-serif";
+        ctx.fillText("CONDITIONING CAN BE REWIRED", 74, 770);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "700 20px sans-serif";
+        ctx.fillText("When a habit loop is repeated thousands of times, it feels", 74, 810);
+        ctx.fillText("like your personality—but it is just learned circuitry.", 74, 842);
+
+        drawRichRuns(
+          [
+            { text: "Awareness + small friction shifts ", font: "800 19px sans-serif", color: PALETTE.ink },
+            { text: "break the autopilot.", font: "900 19px sans-serif", color: PALETTE.teal, highlight: PALETTE.tealSoft }
+          ],
+          74,
+          896
+        );
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 3 (18s–28s | Frames 432–672): 3 Hidden Reasons We Procrastinate
+      // -----------------------------------------------------------------------
+      function renderBeat3(lf, gf) {
+        const pHead = easeOutCubic(prog(lf, 0, 22));
+        ctx.save();
+        ctx.globalAlpha = pHead;
+        drawRichRuns(
+          [
+            { text: "3 HIDDEN REASONS ", font: "900 32px sans-serif", color: PALETTE.ink },
+            { text: "WE PROCRASTINATE", font: "900 32px sans-serif", color: PALETTE.ink, highlight: PALETTE.goldBright }
+          ],
+          W / 2,
+          126,
+          "center"
+        );
+        ctx.restore();
+
+        const reasons = [
+          {
+            num: 1,
+            title: "INSTANT GRATIFICATION ADDICTION",
+            kind: "phone",
+            bullets: [
+              "Apps, videos, games, social media…",
+              "all give quick dopamine with zero effort.",
+              "Our brain chooses easy pleasure over",
+              "long-term goals."
+            ],
+            delay: 16
+          },
+          {
+            num: 2,
+            title: "WEAK “WHY”",
+            kind: "mountain",
+            bullets: [
+              "Big goals feel far away and unclear.",
+              "Without a deep, personal reason,",
+              "it's easy to quit or delay."
+            ],
+            delay: 52
+          },
+          {
+            num: 3,
+            title: "NEGATIVE EMOTIONS ABOUT TASKS",
+            kind: "storm",
+            bullets: [
+              "We associate important tasks with",
+              "stress, boredom, pressure, or exhaustion.",
+              "So we avoid them."
+            ],
+            delay: 88
+          }
+        ];
+
+        const rowH = 258;
+        const rowGap = 20;
+        const startY = 166;
+
+        reasons.forEach((r, idx) => {
+          const p = easeOutCubic(prog(lf, r.delay, 26));
+          if (p <= 0.01) return;
+
+          const y = startY + idx * (rowH + rowGap);
+
+          ctx.save();
+          ctx.globalAlpha = p;
+          ctx.translate((1 - p) * 24, 0);
+
+          drawCard(44, y, 632, rowH, {
+            fill: PALETTE.white,
+            stroke: PALETTE.ink,
+            lineWidth: 2.8,
+            radius: 18
+          });
+
+          drawNumberCircle(r.num, 82, y + 40, 20, PALETTE.ink);
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = "900 22px sans-serif";
+          ctx.fillText(r.title, 114, y + 48);
+
+          // Left custom illustration inside card
+          const ix = 126;
+          const iy = y + 150;
+
+          if (r.kind === "phone") {
+            drawCard(ix - 34, iy - 56, 68, 112, {
+              fill: PALETTE.paperWarm,
+              stroke: PALETTE.ink,
+              lineWidth: 2.8,
+              radius: 12,
+              shadowX: 2,
+              shadowY: 3
+            });
+            // Play icon
+            ctx.fillStyle = PALETTE.coral;
+            ctx.beginPath();
+            ctx.moveTo(ix - 10, iy - 16);
+            ctx.lineTo(ix + 14, iy);
+            ctx.lineTo(ix - 10, iy + 16);
+            ctx.closePath();
+            ctx.fill();
+
+            const pulse = 0.85 + 0.15 * Math.sin(gf * 0.25);
+            ctx.save();
+            ctx.translate(ix + 46, iy - 22);
+            ctx.scale(pulse, pulse);
+            ctx.fillStyle = PALETTE.coral;
+            ctx.font = "900 24px sans-serif";
+            ctx.fillText("♥", -8, 8);
+            ctx.restore();
+          } else if (r.kind === "mountain") {
+            // Distant mountain with flag & question mark
+            ctx.fillStyle = PALETTE.paperWarm;
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(ix - 54, iy + 54);
+            ctx.lineTo(ix + 6, iy - 34);
+            ctx.lineTo(ix + 58, iy + 54);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Flag
+            ctx.beginPath();
+            ctx.moveTo(ix + 6, iy - 34);
+            ctx.lineTo(ix + 6, iy - 64);
+            ctx.stroke();
+            ctx.fillStyle = PALETTE.goldBright;
+            ctx.beginPath();
+            ctx.moveTo(ix + 6, iy - 64);
+            ctx.lineTo(ix + 34, iy - 54);
+            ctx.lineTo(ix + 6, iy - 44);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = PALETTE.muted;
+            ctx.font = "900 28px sans-serif";
+            ctx.fillText("?", ix - 48, iy - 14);
+          } else {
+            // Storm cloud + raindrops
+            ctx.fillStyle = PALETTE.paperWarm;
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.arc(ix - 20, iy - 14, 20, 0, Math.PI * 2);
+            ctx.arc(ix + 4, iy - 24, 25, 0, Math.PI * 2);
+            ctx.arc(ix + 28, iy - 12, 18, 0, Math.PI * 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.strokeStyle = PALETTE.teal;
+            ctx.lineWidth = 2.5;
+            for (let d = 0; d < 4; d++) {
+              const dropOffset = ((gf * 2 + d * 11) % 28);
+              const dx = ix - 22 + d * 16;
+              const dy = iy + 14 + dropOffset;
+              ctx.beginPath();
+              ctx.moveTo(dx, dy);
+              ctx.lineTo(dx - 3, dy + 10);
+              ctx.stroke();
+            }
+          }
+
+          // Bullet points on right
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = "700 18px sans-serif";
+          r.bullets.forEach((b, bi) => {
+            const by = y + 92 + bi * 32;
+            ctx.fillStyle = PALETTE.gold;
+            ctx.fillText("•", 214, by);
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillText(b, 234, by);
+          });
+
+          ctx.restore();
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 4 (28s–37s | Frames 672–888): The Real Cost
+      // -----------------------------------------------------------------------
+      function renderBeat4(lf, gf) {
+        const pHead = easeOutCubic(prog(lf, 0, 22));
+        ctx.save();
+        ctx.globalAlpha = pHead;
+        drawSectionBanner("THE REAL COST", 44, 102, 240, 46, PALETTE.slate);
+        ctx.restore();
+
+        // Main Cost Card with Animated Hourglass + Coin
+        const pMain = easeOutBack(prog(lf, 14, 28));
+        ctx.save();
+        ctx.globalAlpha = clamp(pMain * 1.2, 0, 1);
+        ctx.translate(0, (1 - pMain) * 20);
+
+        drawCard(44, 174, 632, 238, {
+          fill: PALETTE.white,
+          stroke: PALETTE.ink,
+          lineWidth: 3,
+          radius: 18
+        });
+
+        // Animated Hourglass (x: 118, y: 292)
+        const hx = 118;
+        const hy = 292;
+        const sandPhase = (gf % 72) / 72;
+
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.2;
+        // Top & bottom caps
+        ctx.beginPath();
+        ctx.moveTo(hx - 34, hy - 54);
+        ctx.lineTo(hx + 34, hy - 54);
+        ctx.moveTo(hx - 34, hy + 54);
+        ctx.lineTo(hx + 34, hy + 54);
+        ctx.stroke();
+
+        // Glass bulbs
+        ctx.fillStyle = PALETTE.paperWarm;
+        ctx.beginPath();
+        ctx.moveTo(hx - 28, hy - 54);
+        ctx.lineTo(hx + 28, hy - 54);
+        ctx.lineTo(hx, hy);
+        ctx.lineTo(hx + 28, hy + 54);
+        ctx.lineTo(hx - 28, hy + 54);
+        ctx.lineTo(hx, hy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Falling sand stream
+        ctx.strokeStyle = PALETTE.gold;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(hx, hy);
+        ctx.lineTo(hx, hy + 48);
+        ctx.stroke();
+
+        // Bottom accumulating sand mound
+        const moundH = lerp(8, 30, sandPhase);
+        ctx.fillStyle = PALETTE.goldBright;
+        ctx.beginPath();
+        ctx.moveTo(hx - 24, hy + 52);
+        ctx.lineTo(hx, hy + 52 - moundH);
+        ctx.lineTo(hx + 24, hy + 52);
+        ctx.closePath();
+        ctx.fill();
+
+        // Dollar Coin beside hourglass
+        const coinBob = Math.sin(gf * 0.15) * 4;
+        ctx.beginPath();
+        ctx.arc(hx + 58, hy + 28 + coinBob, 24, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.goldBright;
+        ctx.fill();
+        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.stroke();
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 24px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("$", hx + 58, hy + 36 + coinBob);
+
+        // Formula Copy
+        ctx.textAlign = "left";
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 26px sans-serif";
+        ctx.fillText("Every delay =", 242, 258);
+
+        drawRichRuns(
+          [
+            { text: "trading your ", font: "800 22px sans-serif", color: PALETTE.ink },
+            { text: "future", font: "900 22px sans-serif", color: PALETTE.coral, highlight: PALETTE.coralWash }
+          ],
+          242,
+          298
+        );
+        drawRichRuns(
+          [
+            { text: "for ", font: "800 22px sans-serif", color: PALETTE.ink },
+            { text: "temporary comfort.", font: "900 22px sans-serif", color: PALETTE.ink, highlight: PALETTE.goldBright }
+          ],
+          242,
+          332
+        );
+        ctx.restore();
+
+        // Secondary Cost List + Trophy Motif
+        const pList = easeOutCubic(prog(lf, 48, 28));
+        ctx.save();
+        ctx.globalAlpha = pList;
+        ctx.translate(0, (1 - pList) * 18);
+
+        drawCard(44, 440, 632, 345, {
+          fill: PALETTE.paperWarm,
+          stroke: PALETTE.ink,
+          lineWidth: 2.8,
+          radius: 18
+        });
+
+        const costItems = [
+          { label: "Dreams stay on hold", delay: 56 },
+          { label: "Opportunities are missed", delay: 72 },
+          { label: "Confidence slowly fades", delay: 88 },
+          { label: "Regret grows stronger", delay: 104 }
+        ];
+
+        costItems.forEach((item, i) => {
+          const ip = easeOutCubic(prog(lf, item.delay, 18));
+          const iy = 504 + i * 64;
+          ctx.save();
+          ctx.globalAlpha = ip;
+
+          // Red/coral X badge
+          ctx.beginPath();
+          ctx.arc(92, iy - 6, 15, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.coralWash;
+          ctx.fill();
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.stroke();
+
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(86, iy - 12);
+          ctx.lineTo(98, iy);
+          ctx.moveTo(98, iy - 12);
+          ctx.lineTo(86, iy);
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = "800 22px sans-serif";
+          ctx.fillText(item.label, 122, iy + 2);
+          ctx.restore();
+        });
+
+        // Trophy motif on right side of cost card
+        const tx = 568;
+        const ty = 610 + Math.sin(gf * 0.12) * 3;
+        ctx.fillStyle = PALETTE.goldBright;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(tx - 34, ty - 42);
+        ctx.lineTo(tx + 34, ty - 42);
+        ctx.quadraticCurveTo(tx + 30, ty + 10, tx, ty + 16);
+        ctx.quadraticCurveTo(tx - 30, ty + 10, tx - 34, ty - 42);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Pedestal
+        ctx.fillStyle = PALETTE.slate;
+        ctx.fillRect(tx - 10, ty + 16, 20, 22);
+        ctx.strokeRect(tx - 10, ty + 16, 20, 22);
+        ctx.fillRect(tx - 26, ty + 38, 52, 12);
+        ctx.strokeRect(tx - 26, ty + 38, 52, 12);
+
+        ctx.restore();
+
+        // Bottom closing line for Beat 4
+        const pEnd4 = easeOutCubic(prog(lf, 126, 24));
+        ctx.save();
+        ctx.globalAlpha = pEnd4;
+        drawCard(44, 816, 632, 120, {
+          fill: PALETTE.white,
+          stroke: PALETTE.ink,
+          lineWidth: 2.8,
+          radius: 16
+        });
+        drawRichRuns(
+          [
+            { text: "Closing the gap starts with ", font: "800 21px sans-serif", color: PALETTE.ink },
+            { text: "one small action today.", font: "900 21px sans-serif", color: PALETTE.teal, highlight: PALETTE.tealSoft }
+          ],
+          76,
+          872
+        );
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = "700 18px sans-serif";
+        ctx.fillText("Next up: four practical levers to break the cycle.", 76, 906);
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 5 (37s–48s | Frames 888–1,152): How to Break the Procrastination Cycle
+      // -----------------------------------------------------------------------
+      function renderBeat5(lf, gf) {
+        const pHead = easeOutCubic(prog(lf, 0, 22));
+        ctx.save();
+        ctx.globalAlpha = pHead;
+        drawRichRuns(
+          [
+            { text: "HOW TO ", font: "900 30px sans-serif", color: PALETTE.ink },
+            { text: "BREAK THE PROCRASTINATION CYCLE", font: "900 30px sans-serif", color: PALETTE.ink, highlight: PALETTE.goldBright }
+          ],
+          W / 2,
+          122,
+          "center"
+        );
+        ctx.restore();
+
+        const steps = [
+          {
+            num: 1,
+            title: "REDUCE DISTRACTIONS",
+            kind: "phoneOff",
+            bullets: [
+              "Turn off unnecessary notifications",
+              "Limit social media",
+              "Create “clean” focus time"
+            ],
+            delay: 14
+          },
+          {
+            num: 2,
+            title: "FIND YOUR REAL REASON",
+            kind: "target",
+            bullets: [
+              "Make it personal • Make it emotional",
+              "Remind yourself why it matters every day"
+            ],
+            delay: 52
+          },
+          {
+            num: 3,
+            title: "MAKE WORK FEEL BETTER",
+            kind: "headphones",
+            bullets: [
+              "Enjoy the process • Better workspace",
+              "Celebrate small wins"
+            ],
+            delay: 90
+          },
+          {
+            num: 4,
+            title: "TAKE CLEAR ACTION",
+            kind: "checklist",
+            bullets: [
+              "Make a simple plan • Set a specific time",
+              "“I will do X at time Y in place Z.”"
+            ],
+            delay: 128
+          }
+        ];
+
+        const stepH = 186;
+        const stepGap = 14;
+        const startY = 154;
+
+        steps.forEach((s, idx) => {
+          const p = easeOutCubic(prog(lf, s.delay, 22));
+          if (p <= 0.01) return;
+
+          const y = startY + idx * (stepH + stepGap);
+          ctx.save();
+          ctx.globalAlpha = p;
+          ctx.translate((1 - p) * 20, 0);
+
+          drawCard(44, y, 632, stepH, {
+            fill: PALETTE.white,
+            stroke: PALETTE.ink,
+            lineWidth: 2.6,
+            radius: 16
+          });
+
+          drawNumberCircle(s.num, 82, y + 36, 18, PALETTE.gold);
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = "900 20px sans-serif";
+          ctx.fillText(s.title, 112, y + 43);
+
+          // Left icon badge
+          const icx = 96;
+          const icy = y + 114;
+          if (s.kind === "phoneOff") {
+            drawCard(icx - 22, icy - 34, 44, 68, { fill: PALETTE.paperWarm, lineWidth: 2.4, radius: 8, shadowX: 0, shadowY: 0 });
+            ctx.strokeStyle = PALETTE.coral;
+            ctx.lineWidth = 3.5;
+            ctx.beginPath();
+            ctx.arc(icx, icy, 22, 0, Math.PI * 2);
+            ctx.moveTo(icx - 15, icy - 15);
+            ctx.lineTo(icx + 15, icy + 15);
+            ctx.stroke();
+          } else if (s.kind === "target") {
+            [28, 18, 8].forEach((rad, ri) => {
+              ctx.beginPath();
+              ctx.arc(icx, icy, rad, 0, Math.PI * 2);
+              ctx.fillStyle = ri === 1 ? PALETTE.white : PALETTE.coral;
+              ctx.fill();
+              ctx.strokeStyle = PALETTE.ink;
+              ctx.lineWidth = 2.2;
+              ctx.stroke();
+            });
+          } else if (s.kind === "headphones") {
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(icx, icy + 4, 24, Math.PI, 0);
+            ctx.stroke();
+            ctx.fillStyle = PALETTE.teal;
+            ctx.fillRect(icx - 28, icy - 2, 10, 22);
+            ctx.strokeRect(icx - 28, icy - 2, 10, 22);
+            ctx.fillRect(icx + 18, icy - 2, 10, 22);
+            ctx.strokeRect(icx + 18, icy - 2, 10, 22);
+          } else {
+            drawCard(icx - 24, icy - 32, 48, 64, { fill: PALETTE.paperWarm, lineWidth: 2.4, radius: 8, shadowX: 0, shadowY: 0 });
+            ctx.strokeStyle = PALETTE.teal;
+            ctx.lineWidth = 3;
+            for (let k = 0; k < 3; k++) {
+              const cy = icy - 14 + k * 16;
+              ctx.beginPath();
+              ctx.moveTo(icx - 14, cy);
+              ctx.lineTo(icx - 9, cy + 5);
+              ctx.lineTo(icx - 2, cy - 4);
+              ctx.stroke();
+            }
+          }
+
+          // Bullets
+          s.bullets.forEach((b, bi) => {
+            const by = y + 82 + bi * 28;
+            const isQuote = b.startsWith("“");
+            if (isQuote) {
+              drawRichRuns(
+                [{ text: b, font: "900 17px sans-serif", color: PALETTE.teal, highlight: PALETTE.tealSoft }],
+                144,
+                by
+              );
+            } else {
+              ctx.fillStyle = PALETTE.ink;
+              ctx.font = "700 17px sans-serif";
+              ctx.fillText("• " + b, 144, by);
+            }
+          });
+
+          ctx.restore();
+        });
+
+        // Callout line below step 4: "Action beats motivation every time."
+        const pMotto = easeOutCubic(prog(lf, 166, 22));
+        ctx.save();
+        ctx.globalAlpha = pMotto;
+        drawRichRuns(
+          [
+            { text: "★  ", font: "900 22px sans-serif", color: PALETTE.gold },
+            { text: "Action beats motivation every time.", font: "800 22px Georgia, serif", color: PALETTE.ink, highlight: PALETTE.goldWash }
+          ],
+          W / 2,
+          944,
+          "center"
+        );
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 6 (48s–60s | Frames 1,152–1,440): Smart Reminder & Closing Callout
+      // -----------------------------------------------------------------------
+      function renderBeat6(lf, gf) {
+        const pSmart = easeOutCubic(prog(lf, 0, 24));
+        ctx.save();
+        ctx.globalAlpha = pSmart;
+
+        drawSectionBanner("SMART REMINDER", 44, 102, 250, 46, PALETTE.slate);
+
+        drawCard(44, 168, 632, 254, {
+          fill: PALETTE.white,
+          stroke: PALETTE.ink,
+          lineWidth: 2.8,
+          radius: 18
+        });
+
+        // Mindful calm figure on left
+        const mx = 128;
+        const my = 295 + Math.sin(gf * 0.08) * 3;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.8;
+        ctx.fillStyle = PALETTE.tealSoft;
+        ctx.beginPath();
+        ctx.arc(mx, my - 34, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Calm lotus posture
+        ctx.fillStyle = PALETTE.paperWarm;
+        ctx.beginPath();
+        ctx.moveTo(mx, my - 16);
+        ctx.lineTo(mx, my + 24);
+        ctx.moveTo(mx - 28, my + 4);
+        ctx.quadraticCurveTo(mx, my + 14, mx + 28, my + 4);
+        ctx.moveTo(mx - 34, my + 28);
+        ctx.quadraticCurveTo(mx, my + 16, mx + 34, my + 28);
+        ctx.stroke();
+
+        // Copy inside Smart Reminder card
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 22px sans-serif";
+        ctx.fillText("Not all procrastination is bad.", 224, 224);
+
+        drawRichRuns(
+          [
+            { text: "Sometimes you need to ", font: "700 18px sans-serif", color: PALETTE.ink },
+            { text: "pause", font: "900 18px sans-serif", color: PALETTE.ink, highlight: PALETTE.goldBright },
+            { text: " on purpose—", font: "700 18px sans-serif", color: PALETTE.ink }
+          ],
+          224,
+          258
+        );
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = "700 18px sans-serif";
+        ctx.fillText("to rest, reflect, and plan better.", 224, 286);
+
+        // PLAN checklist card + script line
+        drawCard(224, 308, 122, 92, {
+          fill: PALETTE.paperWarm,
+          stroke: PALETTE.ink,
+          lineWidth: 2.4,
+          radius: 10,
+          shadowX: 2,
+          shadowY: 2
+        });
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 15px sans-serif";
+        ctx.fillText("PLAN", 262, 332);
+        ctx.strokeStyle = PALETTE.teal;
+        ctx.lineWidth = 2.5;
+        for (let r = 0; r < 3; r++) {
+          const ry = 348 + r * 15;
+          ctx.beginPath();
+          ctx.moveTo(238, ry);
+          ctx.lineTo(242, ry + 4);
+          ctx.lineTo(248, ry - 3);
+          ctx.moveTo(256, ry + 1);
+          ctx.lineTo(330, ry + 1);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "800 21px Georgia, serif";
+        ctx.fillText("Pause to plan,", 372, 344);
+        ctx.fillText("then act with", 372, 370);
+        ctx.fillStyle = PALETTE.teal;
+        ctx.fillText("clarity.", 372, 396);
+        ctx.restore();
+
+        // Closing Finale Banner: Rocket + Summit Climber + Motto
+        const pFinale = easeOutBack(prog(lf, 54, 30));
+        ctx.save();
+        ctx.globalAlpha = clamp(pFinale * 1.2, 0, 1);
+        ctx.translate(0, (1 - pFinale) * 20);
+
+        drawCard(44, 446, 632, 476, {
+          fill: PALETTE.white,
+          stroke: PALETTE.ink,
+          lineWidth: 3,
+          radius: 20
+        });
+
+        // Rocket launching on left
+        const rLift = Math.sin(gf * 0.16) * 6;
+        const rx = 122;
+        const ry = 556 - rLift;
+        ctx.save();
+        ctx.translate(rx, ry);
+        ctx.rotate(0.45);
+
+        // Exhaust flame
+        ctx.fillStyle = PALETTE.goldBright;
+        ctx.beginPath();
+        ctx.moveTo(-12, 24);
+        ctx.lineTo(0, 48 + Math.sin(gf * 0.4) * 5);
+        ctx.lineTo(12, 24);
+        ctx.closePath();
+        ctx.fill();
+
+        // Rocket hull
+        ctx.fillStyle = PALETTE.paperWarm;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(0, -34);
+        ctx.quadraticCurveTo(18, -8, 14, 24);
+        ctx.lineTo(-14, 24);
+        ctx.quadraticCurveTo(-18, -8, 0, -34);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Porthole window
+        ctx.beginPath();
+        ctx.arc(0, -6, 7, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.tealSoft;
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Summit peak with flag on right
+        const px = 564;
+        const py = 594;
+        ctx.fillStyle = PALETTE.paperWarm;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(px - 68, py + 26);
+        ctx.lineTo(px + 6, py - 58);
+        ctx.lineTo(px + 72, py + 26);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(px + 6, py - 58);
+        ctx.lineTo(px + 6, py - 92);
+        ctx.stroke();
+        ctx.fillStyle = PALETTE.goldBright;
+        ctx.beginPath();
+        ctx.moveTo(px + 6, py - 92);
+        ctx.lineTo(px + 38, py - 81);
+        ctx.lineTo(px + 6, py - 70);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Center Motto Typography
+        ctx.textAlign = "center";
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 42px sans-serif";
+        ctx.fillText("START SMALL.", W / 2, 514);
+
+        drawMarkerBrush(W / 2 - 135, 526, 270, 44, PALETTE.goldBright, -0.01);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 42px sans-serif";
+        ctx.fillText("ACT TODAY.", W / 2, 562);
+
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "900 38px sans-serif";
+        ctx.fillText("CHANGE YOUR LIFE.", W / 2, 610);
+
+        // Star + Future Self Note
+        drawCard(150, 646, 420, 114, {
+          fill: PALETTE.paperWarm,
+          stroke: PALETTE.ink,
+          lineWidth: 2.4,
+          radius: 14,
+          shadowX: 2,
+          shadowY: 3
+        });
+        ctx.fillStyle = PALETTE.gold;
+        ctx.font = "900 24px sans-serif";
+        ctx.fillText("★", 184, 686);
+
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "800 19px Georgia, serif";
+        ctx.fillText("Your future self is counting on", W / 2 + 12, 686);
+        ctx.fillText("the decisions you make today.", W / 2 + 12, 714);
+
+        // Brand Footer Strip
+        drawCard(92, 792, 536, 56, {
+          fill: PALETTE.slate,
+          stroke: PALETTE.ink,
+          lineWidth: 2.6,
+          radius: 12,
+          shadowX: 2,
+          shadowY: 3
+        });
+
+        drawCard(114, 804, 32, 32, {
+          fill: PALETTE.white,
+          stroke: PALETTE.ink,
+          lineWidth: 2,
+          radius: 6,
+          shadowX: 0,
+          shadowY: 0
+        });
+        ctx.fillStyle = PALETTE.slate;
+        ctx.font = "900 20px sans-serif";
+        ctx.fillText("J", 130, 827);
+
+        ctx.fillStyle = PALETTE.white;
+        ctx.font = "800 17px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("JamesTheMarketer.com", 158, 826);
+
+        ctx.fillStyle = PALETTE.goldBright;
+        ctx.font = "700 14px sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillText("Better Focus. Better Actions. Better Life.", 606, 825);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. SUBTLE HAIRLINE PROGRESS BAR & DETERMINISTIC 24FPS RENDER ENGINE
+      // =========================================================================
+      function renderHairlineProgress(frame) {
+        const ratio = clamp(frame / (TOTAL_FRAMES - 1), 0, 1);
+        const barH = 3;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(24, 24, 27, 0.08)";
+        ctx.fillRect(0, 0, LOGICAL_W, barH);
+
+        const fillW = LOGICAL_W * ratio;
+        ctx.fillStyle = PALETTE.teal;
+        ctx.fillRect(0, 0, fillW, barH);
+
+        if (fillW > 2) {
+          const tipW = Math.min(44, fillW);
+          ctx.fillStyle = PALETTE.goldBright;
+          ctx.fillRect(fillW - tipW, 0, tipW, barH);
+        }
+        ctx.restore();
+      }
+
+      let lastRenderedFrame = -1;
+      let startTimeMs = null;
+
+      function renderFrame(globalFrame) {
+        const wrapped = ((globalFrame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const beat = BEATS.find((b) => wrapped >= b.startFrame && wrapped < b.endFrame) || BEATS[BEATS.length - 1];
+        const localFrame = wrapped - beat.startFrame;
+
+        if (beat.id !== speechEngine.activeBeat) {
+          speechEngine.activeBeat = beat.id;
+          speakBeat(beat.id);
+        }
+
+        // Base off-white sketchnote paper background
+        ctx.fillStyle = paperPattern || PALETTE.paper;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Subtle camera pan/zoom per beat
+        const beatDur = beat.endFrame - beat.startFrame;
+        const beatProgress = clamp(localFrame / beatDur, 0, 1);
+        const zoom = lerp(1.0, 1.022, easeInOutCubic(beatProgress));
+        const panX = Math.sin(beatProgress * Math.PI) * (beat.id % 2 === 0 ? -7 : 7);
+        const panY = (beatProgress - 0.5) * -10;
+
+        // Smooth fade-in at beat transition + clean hold near end of beat
+        const enterAlpha = clamp(localFrame / 10, 0, 1);
+        const isFinalHold = beat.id === BEATS.length - 1 && localFrame > beatDur - 24;
+        const exitAlpha = beat.id < BEATS.length - 1 && localFrame > beatDur - 8
+          ? clamp((beatDur - localFrame) / 8, 0, 1)
+          : 1;
+        const sceneAlpha = isFinalHold ? 1 : enterAlpha * exitAlpha;
+
+        ctx.save();
+        ctx.translate(LOGICAL_W / 2 + panX, LOGICAL_H / 2 + panY);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-LOGICAL_W / 2, -LOGICAL_H / 2);
+        ctx.globalAlpha = sceneAlpha;
+
+        switch (beat.id) {
+          case 0:
+            renderBeat1(localFrame, wrapped);
+            break;
+          case 1:
+            renderBeat2(localFrame, wrapped);
+            break;
+          case 2:
+            renderBeat3(localFrame, wrapped);
+            break;
+          case 3:
+            renderBeat4(localFrame, wrapped);
+            break;
+          case 4:
+            renderBeat5(localFrame, wrapped);
+            break;
+          case 5:
+            renderBeat6(localFrame, wrapped);
+            break;
+        }
+
+        ctx.restore();
+
+        // Top 3px hairline progress indicator
+        renderHairlineProgress(wrapped);
+      }
+
+      function tick(now) {
+        if (startTimeMs === null) {
+          startTimeMs = now;
+        }
+        const elapsedMs = Math.max(0, now - startTimeMs);
+        const frame = Math.floor((elapsedMs / 1000) * FPS) % TOTAL_FRAMES;
+
+        if (frame !== lastRenderedFrame) {
+          lastRenderedFrame = frame;
+          renderFrame(frame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("load", () => {
+        syncVoiceCatalog();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

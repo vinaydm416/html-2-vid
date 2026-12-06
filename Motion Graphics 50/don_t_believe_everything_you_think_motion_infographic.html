@@ -1,0 +1,1874 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Don't Believe Everything You Think — Motion Infographic</title>
+  <style>
+    /* Full-screen dark theater backdrop with zero scrollbars or UI overlays */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #101113;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 9:16 stage container scaled like object-fit: contain */
+    #stage-wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #F7F5F0;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrapper">
+    <canvas id="sceneCanvas"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOGICAL RESOLUTION & 24FPS LOOP TIMING (720x1280, 60.0s CYCLE)
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const DURATION = 60.0;
+
+      const wrapper = document.getElementById('stage-wrapper');
+      const canvas = document.getElementById('sceneCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const currentRatio = vw / vh;
+
+        let displayW, displayH;
+        if (currentRatio > targetRatio) {
+          displayH = vh;
+          displayW = Math.floor(vh * targetRatio);
+        } else {
+          displayW = vw;
+          displayH = Math.floor(vw / targetRatio);
+        }
+
+        wrapper.style.width = displayW + 'px';
+        wrapper.style.height = displayH + 'px';
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // =========================================================================
+      // 2. COLOR PALETTE & MATH / EASING HELPERS
+      // =========================================================================
+      const COLORS = {
+        paper: '#F7F5F0',
+        paperWarm: '#EFECE4',
+        cardBg: '#FFFFFF',
+        ink: '#111214',
+        inkSoft: '#44474C',
+        inkMuted: '#6A6E75',
+        vermilion: '#D94E28',
+        vermilionLight: '#FCEAE4',
+        vermilionDark: '#B33918',
+        gold: '#E5A93B',
+        grid: 'rgba(17, 18, 20, 0.055)'
+      };
+
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeInOutCubic = (t) => {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutBack = (t) => {
+        const x = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+
+      function seededRandom(seed) {
+        const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return s - Math.floor(s);
+      }
+
+      // =========================================================================
+      // 3. OFF-SCREEN EDITORIAL PAPER GRAIN TEXTURE
+      // =========================================================================
+      const grainCanvas = document.createElement('canvas');
+      grainCanvas.width = 180;
+      grainCanvas.height = 180;
+      const gCtx = grainCanvas.getContext('2d');
+      const gData = gCtx.createImageData(180, 180);
+      for (let i = 0; i < gData.data.length; i += 4) {
+        const idx = i / 4;
+        const n = (seededRandom(idx) - 0.5) * 16;
+        gData.data[i] = 247 + n;
+        gData.data[i + 1] = 245 + n;
+        gData.data[i + 2] = 240 + n;
+        gData.data[i + 3] = 22;
+      }
+      gCtx.putImageData(gData, 0, 0);
+
+      // =========================================================================
+      // 4. TOP KINETIC KARAOKE SUBTITLE TIMELINE (STRICTLY y: 18px .. 145px)
+      // =========================================================================
+      // Each cue spans a window [start, end] with word-level weights for live sweep
+      const KARAOKE_CUES = [
+        // Section 1: 0.0s - 12.0s
+        {
+          start: 0.2,
+          end: 5.8,
+          lines: [
+            ['DON’T', 'BELIEVE', 'EVERYTHING', 'YOU', 'THINK:'],
+            ['THE', 'ROOT', 'OF', 'SUFFERING']
+          ],
+          accentWords: ['BELIEVE', 'THINK:', 'SUFFERING']
+        },
+        {
+          start: 5.8,
+          end: 12.0,
+          lines: [
+            ['YOUR', 'THOUGHTS', 'ARE', 'JUST', 'THOUGHTS—'],
+            ['NOT', 'ALWAYS', 'THE', 'TRUTH.']
+          ],
+          accentWords: ['THOUGHTS—', 'NOT', 'TRUTH.']
+        },
+
+        // Section 2: 12.0s - 24.0s
+        {
+          start: 12.0,
+          end: 16.2,
+          lines: [
+            ['LESSON', 'ONE:', 'THOUGHTS', 'ARE', 'NOISE,'],
+            ['NOT', 'REALITY.', 'QUESTION', 'THEM.']
+          ],
+          accentWords: ['ONE:', 'NOISE,', 'QUESTION']
+        },
+        {
+          start: 16.2,
+          end: 20.1,
+          lines: [
+            ['LESSON', 'TWO:', 'YOU', 'ARE', 'THE', 'OBSERVER,'],
+            ['NOT', 'THE', 'VOICE', 'IN', 'YOUR', 'HEAD.']
+          ],
+          accentWords: ['TWO:', 'OBSERVER,', 'NOT']
+        },
+        {
+          start: 20.1,
+          end: 24.0,
+          lines: [
+            ['LESSON', 'THREE:', 'BELIEVING', 'EVERY', 'STORY'],
+            ['GIVES', 'YOUR', 'THOUGHTS', 'POWER.']
+          ],
+          accentWords: ['THREE:', 'BELIEVING', 'POWER.']
+        },
+
+        // Section 3: 24.0s - 38.0s
+        {
+          start: 24.0,
+          end: 28.8,
+          lines: [
+            ['LESSON', 'FOUR:', 'DON’T', 'FIGHT', 'THOUGHTS—'],
+            ['LET', 'THEM', 'DRIFT', 'LIKE', 'CLOUDS.']
+          ],
+          accentWords: ['FOUR:', 'DRIFT', 'CLOUDS.']
+        },
+        {
+          start: 28.8,
+          end: 33.4,
+          lines: [
+            ['LESSON', 'FIVE:', 'STILLNESS', 'BRINGS', 'CLARITY'],
+            ['WHEN', 'THE', 'MIND', 'GROWS', 'QUIET.']
+          ],
+          accentWords: ['FIVE:', 'STILLNESS', 'CLARITY']
+        },
+        {
+          start: 33.4,
+          end: 38.0,
+          lines: [
+            ['LESSON', 'SIX:', 'CHOOSE', 'YOUR', 'FOCUS—'],
+            ['WHERE', 'ATTENTION', 'GOES,', 'LIFE', 'FLOWS.']
+          ],
+          accentWords: ['SIX:', 'FOCUS—', 'FLOWS.']
+        },
+
+        // Section 4: 38.0s - 50.0s
+        {
+          start: 38.0,
+          end: 44.0,
+          lines: [
+            ['GAIN', 'MENTAL', 'CLARITY,', 'INNER', 'PEACE,'],
+            ['AND', 'EMOTIONAL', 'FREEDOM.']
+          ],
+          accentWords: ['CLARITY,', 'PEACE,', 'FREEDOM.']
+        },
+        {
+          start: 44.0,
+          end: 50.0,
+          lines: [
+            ['BUILT', 'FOR', 'OVERTHINKERS', 'SEEKING', 'CALM'],
+            ['AND', 'CONSCIOUS', 'LIVING.']
+          ],
+          accentWords: ['OVERTHINKERS', 'CALM', 'CONSCIOUS']
+        },
+
+        // Section 5: 50.0s - 60.0s
+        {
+          start: 50.0,
+          end: 60.0,
+          lines: [
+            ['REMEMBER', 'THE', 'CORE', 'RULE:'],
+            ['OBSERVE.', 'DON’T', 'ATTACH.', 'CHOOSE', 'PEACE.']
+          ],
+          accentWords: ['OBSERVE.', 'ATTACH.', 'PEACE.']
+        }
+      ];
+
+      // =========================================================================
+      // 5. INFOGRAPHIC DATA MODELS (EXTRACTED FROM REFERENCE IMAGE)
+      // =========================================================================
+      const TAKEAWAYS_PART1 = [
+        {
+          num: '1',
+          title: 'THOUGHTS ARE NOT TRUTH',
+          highlight: 'NOT TRUTH',
+          body: 'Most of your thoughts are just mental noise, not reality. Question them.',
+          icon: 'tangle'
+        },
+        {
+          num: '2',
+          title: 'YOU ARE NOT YOUR THOUGHTS',
+          highlight: 'NOT',
+          body: 'You are the observer, not the voice in your head. Step back and watch.',
+          icon: 'observer'
+        },
+        {
+          num: '3',
+          title: 'BELIEVING GIVES THOUGHTS POWER',
+          highlight: 'THOUGHTS POWER',
+          body: "Pain comes when you believe every thought. Don't buy into every story.",
+          icon: 'thoughtX'
+        }
+      ];
+
+      const TAKEAWAYS_PART2 = [
+        {
+          num: '4',
+          title: 'LET THOUGHTS PASS',
+          highlight: 'PASS',
+          body: "Don't fight or suppress them. Let them come and go like clouds in the sky.",
+          icon: 'cloud'
+        },
+        {
+          num: '5',
+          title: 'STILLNESS BRINGS CLARITY',
+          highlight: 'CLARITY',
+          body: 'When the mind is quiet, the truth becomes clear. Solutions come in stillness, not stress.',
+          icon: 'meditate'
+        },
+        {
+          num: '6',
+          title: 'CHOOSE YOUR FOCUS',
+          highlight: 'FOCUS',
+          body: "Where your attention goes, your life flows. Focus on what's real, not what's loud.",
+          icon: 'target'
+        }
+      ];
+
+      const GAINS_LIST = [
+        {
+          title: 'MENTAL CLARITY',
+          desc: 'See things as they really are.',
+          icon: 'brain'
+        },
+        {
+          title: 'EMOTIONAL FREEDOM',
+          desc: 'Break free from anxiety, worry and overthinking.',
+          icon: 'shield'
+        },
+        {
+          title: 'INNER PEACE',
+          desc: 'Live with more calm, presence and ease.',
+          icon: 'lotus'
+        },
+        {
+          title: 'BETTER DECISIONS',
+          desc: 'Think less, choose wiser, act better.',
+          icon: 'radiant'
+        },
+        {
+          title: 'A BETTER LIFE',
+          desc: 'Less suffering, more purpose, more you.',
+          icon: 'growth'
+        }
+      ];
+
+      const AUDIENCE_LIST = [
+        'Overthinkers and worriers',
+        'People dealing with anxiety or stress',
+        'Anyone feeling stuck or overwhelmed',
+        'Anyone seeking inner peace and clarity',
+        'Anyone who wants to live more consciously'
+      ];
+
+      // Ambient floating paper/mind particles (loop-periodic)
+      const MOTES = Array.from({ length: 24 }, (_, i) => ({
+        x: seededRandom(i * 3 + 1) * W,
+        y: 170 + seededRandom(i * 3 + 2) * (H - 220),
+        r: 1.5 + seededRandom(i * 3 + 3) * 2.2,
+        vx: (seededRandom(i * 5 + 1) - 0.5) * 10,
+        vy: -5 - seededRandom(i * 5 + 2) * 8,
+        phase: seededRandom(i * 7) * Math.PI * 2,
+        isOrange: i % 3 === 0
+      }));
+
+      // =========================================================================
+      // 6. DRAWING PRIMITIVES (ROUNDED RECT, ORGANIC BRUSH BANNER, TEXT)
+      // =========================================================================
+      function roundRect(c, x, y, w, h, r) {
+        const rad = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + rad, y);
+        c.lineTo(x + w - rad, y);
+        c.quadraticCurveTo(x + w, y, x + w, y + rad);
+        c.lineTo(x + w, y + h - rad);
+        c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        c.lineTo(x + rad, y + h);
+        c.quadraticCurveTo(x, y + h, x, y + h - rad);
+        c.lineTo(x, y + rad);
+        c.quadraticCurveTo(x, y, x + rad, y);
+        c.closePath();
+      }
+
+      // Organic distressed ink brush-stroke banner matching reference poster
+      function drawBrushBanner(x, y, w, h, seed = 1) {
+        ctx.save();
+        ctx.fillStyle = COLORS.ink;
+
+        // Core solid ink bar
+        roundRect(ctx, x + 12, y + 3, w - 24, h - 6, 4);
+        ctx.fill();
+
+        // Jagged dry-brush bristles on left & right ends
+        const teeth = 9;
+        const step = h / teeth;
+        for (let i = 0; i < teeth; i++) {
+          const ty = y + i * step;
+          const leftExt = 4 + seededRandom(seed * 31 + i) * 14;
+          const rightExt = 4 + seededRandom(seed * 47 + i) * 14;
+          const thick = step * (0.55 + seededRandom(seed * 19 + i) * 0.4);
+
+          ctx.fillRect(x + 14 - leftExt, ty, leftExt + 4, thick);
+          ctx.fillRect(x + w - 18, ty, rightExt + 4, thick);
+        }
+        ctx.restore();
+      }
+
+      // Word-wrap paragraph helper returning final Y
+      function drawWrappedText(text, x, y, maxWidth, lineHeight, align = 'left') {
+        ctx.textAlign = align;
+        const words = text.split(' ');
+        let line = '';
+        let curY = y;
+
+        for (let i = 0; i < words.length; i++) {
+          const testLine = line ? line + ' ' + words[i] : words[i];
+          const metrics = ctx.measureText(testLine);
+          if (metrics.width > maxWidth && line) {
+            ctx.fillText(line, x, curY);
+            line = words[i];
+            curY += lineHeight;
+          } else {
+            line = testLine;
+          }
+        }
+        if (line) {
+          ctx.fillText(line, x, curY);
+          curY += lineHeight;
+        }
+        return curY;
+      }
+
+      // Draw title with a highlighted vermilion substring
+      function drawHighlightedTitle(fullText, highlightSub, x, y, font, baseColor, accentColor) {
+        ctx.save();
+        ctx.font = font;
+        ctx.textAlign = 'left';
+
+        const idx = highlightSub ? fullText.indexOf(highlightSub) : -1;
+        if (idx === -1) {
+          ctx.fillStyle = baseColor;
+          ctx.fillText(fullText, x, y);
+        } else {
+          const before = fullText.slice(0, idx);
+          const mid = highlightSub;
+          const after = fullText.slice(idx + mid.length);
+
+          const wBefore = ctx.measureText(before).width;
+          const wMid = ctx.measureText(mid).width;
+
+          ctx.fillStyle = baseColor;
+          ctx.fillText(before, x, y);
+          ctx.fillStyle = accentColor;
+          ctx.fillText(mid, x + wBefore, y);
+          ctx.fillStyle = baseColor;
+          ctx.fillText(after, x + wBefore + wMid, y);
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. EDITORIAL PAPER BACKGROUND & TOP KARAOKE SUBTITLE ZONE
+      // =========================================================================
+      function drawPaperBackdrop(t) {
+        ctx.fillStyle = COLORS.paper;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle warm paper grain tiling
+        for (let gx = 0; gx < W; gx += 180) {
+          for (let gy = 0; gy < H; gy += 180) {
+            ctx.drawImage(grainCanvas, gx, gy);
+          }
+        }
+
+        // Faint editorial grid hairlines below the top subtitle zone (y >= 160)
+        ctx.save();
+        ctx.strokeStyle = COLORS.grid;
+        ctx.lineWidth = 1;
+
+        [36, 360, 684].forEach((vx) => {
+          ctx.beginPath();
+          ctx.moveTo(vx, 160);
+          ctx.lineTo(vx, H - 24);
+          ctx.stroke();
+        });
+
+        [160, 290, 560, 860, 1140, 1256].forEach((hy) => {
+          ctx.beginPath();
+          ctx.moveTo(24, hy);
+          ctx.lineTo(W - 24, hy);
+          ctx.stroke();
+        });
+
+        // Subtle decorative concentric ripples in bottom-left corner (matching poster)
+        ctx.strokeStyle = 'rgba(217, 78, 40, 0.22)';
+        ctx.lineWidth = 1.4;
+        [36, 58, 80].forEach((rad) => {
+          ctx.beginPath();
+          ctx.arc(36, H - 24, rad, -Math.PI * 0.55, 0.15);
+          ctx.stroke();
+        });
+
+        ctx.restore();
+      }
+
+      // STRICT TOP KINETIC KARAOKE SUBTITLES (y: 18px to 145px)
+      function drawTopKaraokeSubtitles(t) {
+        ctx.save();
+
+        // Dedicated crisp Top Subtitle Zone container (y: 16..146)
+        roundRect(ctx, 24, 16, W - 48, 130, 14);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowColor = 'rgba(17, 18, 20, 0.08)';
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 4;
+        ctx.fill();
+
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+
+        roundRect(ctx, 24, 16, W - 48, 130, 14);
+        ctx.strokeStyle = 'rgba(17, 18, 20, 0.10)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Small live audio/narration waveform indicator pill in top-left of subtitle box
+        const wavePhase = t * 9.0;
+        ctx.fillStyle = COLORS.vermilion;
+        for (let b = 0; b < 4; b++) {
+          const bh = 5 + Math.abs(Math.sin(wavePhase + b * 1.3)) * 10;
+          roundRect(ctx, 42 + b * 5, 34 - bh / 2, 3, bh, 1.5);
+          ctx.fill();
+        }
+
+        // Find active cue
+        let activeCue = KARAOKE_CUES[0];
+        for (let i = 0; i < KARAOKE_CUES.length; i++) {
+          if (t >= KARAOKE_CUES[i].start && t < KARAOKE_CUES[i].end) {
+            activeCue = KARAOKE_CUES[i];
+            break;
+          }
+        }
+
+        const cueDur = Math.max(0.1, activeCue.end - activeCue.start);
+        const cueProg = clamp((t - activeCue.start) / cueDur, 0, 1);
+
+        // Smooth fade in/out at cue boundaries
+        const cueAlpha = smoothstep(0.0, 0.06, cueProg) * (1 - smoothstep(0.94, 1.0, cueProg));
+        ctx.globalAlpha = clamp(cueAlpha, 0.15, 1.0);
+
+        // Flatten words to compute exact active word index & sweep progress
+        const allWords = [];
+        activeCue.lines.forEach((lineWords, lineIdx) => {
+          lineWords.forEach((word, wIdx) => {
+            allWords.push({ word, lineIdx, wIdx });
+          });
+        });
+
+        const totalWords = allWords.length;
+        const exactWordPos = cueProg * totalWords;
+        const activeWordIdx = Math.min(totalWords - 1, Math.floor(exactWordPos));
+        const wordLocalProg = exactWordPos - activeWordIdx;
+
+        // Render 2 balanced lines centered inside y: 16..146
+        ctx.font = '900 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        const lineYs = activeCue.lines.length === 1 ? [88] : [68, 114];
+        const wordGap = 11;
+
+        let flatCounter = 0;
+        activeCue.lines.forEach((lineWords, lineIdx) => {
+          // Measure total line width for clean centering
+          const widths = lineWords.map((w) => ctx.measureText(w).width);
+          const totalLineW = widths.reduce((a, b) => a + b, 0) + wordGap * (lineWords.length - 1);
+          let cursorX = (W - totalLineW) / 2;
+          const baseY = lineYs[lineIdx];
+
+          lineWords.forEach((word, wIdx) => {
+            const idx = flatCounter++;
+            const ww = widths[wIdx];
+            const isPast = idx < activeWordIdx;
+            const isCurrent = idx === activeWordIdx;
+            const isKeyAccent = activeCue.accentWords.includes(word);
+
+            // Spring scale pop on currently spoken word (1.0 -> 1.08)
+            const pop = isCurrent ? 1.0 + Math.sin(clamp(wordLocalProg, 0, 1) * Math.PI) * 0.08 : 1.0;
+
+            ctx.save();
+            ctx.translate(cursorX + ww / 2, baseY - 9);
+            ctx.scale(pop, pop);
+
+            // Live vermilion highlight pill behind currently spoken word
+            if (isCurrent) {
+              roundRect(ctx, -ww / 2 - 8, -21, ww + 16, 34, 8);
+              ctx.fillStyle = COLORS.vermilion;
+              ctx.fill();
+            } else if (isPast && isKeyAccent) {
+              roundRect(ctx, -ww / 2 - 6, -20, ww + 12, 32, 7);
+              ctx.fillStyle = COLORS.vermilionLight;
+              ctx.fill();
+            }
+
+            // Text color & live horizontal sweep
+            if (isCurrent) {
+              ctx.fillStyle = '#FFFFFF';
+            } else if (isPast) {
+              ctx.fillStyle = isKeyAccent ? COLORS.vermilion : COLORS.ink;
+            } else {
+              ctx.fillStyle = 'rgba(17, 18, 20, 0.36)';
+            }
+
+            ctx.textAlign = 'center';
+            ctx.fillText(word, 0, 9);
+            ctx.restore();
+
+            cursorX += ww + wordGap;
+          });
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. SHARED PAL HEADER BRANDING BLOCK (TOP OF POSTER SCENE, y: 168..276)
+      // =========================================================================
+      function drawPALHeader(x, y, alpha, scale = 1) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Left Rounded Box with Question-Mark Head & Oscillating Brainwave Pulse
+        roundRect(ctx, 0, 0, 92, 96, 12);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.strokeStyle = COLORS.vermilion;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Head silhouette inside question-mark curve
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        // Top hook of question mark / head crown
+        ctx.arc(46, 36, 23, Math.PI * 0.85, Math.PI * 0.18, false);
+        ctx.quadraticCurveTo(64, 52, 52, 62);
+        ctx.lineTo(52, 70);
+        ctx.lineTo(39, 70);
+        ctx.lineTo(39, 58);
+        // Facial nose/chin profile on left
+        ctx.lineTo(29, 54);
+        ctx.lineTo(33, 47);
+        ctx.lineTo(28, 42);
+        ctx.quadraticCurveTo(25, 36, 25, 32);
+        ctx.closePath();
+        ctx.fill();
+
+        // Dot of the question mark
+        ctx.beginPath();
+        ctx.arc(45.5, 81, 6.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // White cutout brain area + animated vermilion ECG brainwave pulse
+        ctx.fillStyle = '#FFFFFF';
+        roundRect(ctx, 32, 26, 28, 16, 6);
+        ctx.fill();
+
+        ctx.strokeStyle = COLORS.vermilion;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        const waveShift = performance.now() * 0.008;
+        for (let px = 33; px <= 59; px += 2) {
+          const norm = (px - 33) / 26;
+          const env = Math.sin(norm * Math.PI);
+          const spike = Math.sin(norm * 18 - waveShift) * 6 * env;
+          if (px === 33) ctx.moveTo(px, 34 + spike);
+          else ctx.lineTo(px, 34 + spike);
+        }
+        ctx.stroke();
+
+        // "PAL" + "PSYCHOLOGICAL ASSESSMENT LAB"
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '900 44px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('PAL', 106, 44);
+
+        ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = COLORS.inkSoft;
+        ctx.fillText('PSYCHOLOGICAL', 108, 66);
+        ctx.fillText('ASSESSMENT LAB', 108, 83);
+
+        // Vertical Vermilion Divider
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillRect(256, 4, 3, 88);
+
+        // Right Tagline: "UNDERSTAND THE MIND, ENHANCE WELL-BEING."
+        ctx.font = '900 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText('UNDERSTAND THE MIND,', 274, 28);
+
+        drawHighlightedTitle(
+          'ENHANCE WELL-BEING.',
+          'WELL-BEING.',
+          274,
+          54,
+          '900 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          COLORS.ink,
+          COLORS.vermilion
+        );
+
+        ctx.font = '500 14.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = COLORS.inkSoft;
+        ctx.fillText('Dedicated to the science of psychological', 274, 76);
+        ctx.fillText('assessment and personal well-being.', 274, 94);
+
+        // Horizontal rule below PAL header
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillRect(0, 108, 648, 2);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. PROCEDURAL 3D BOOK COVER WITH ANIMATED TANGLED-THOUGHT HEAD ART
+      // =========================================================================
+      function draw3DBookMockup(x, y, scale, t, untangleFactor = 0) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        const floatY = Math.sin((t / DURATION) * Math.PI * 8) * 4;
+        ctx.translate(0, floatY);
+
+        // Ambient ground shadow under 3D book
+        const shGrad = ctx.createRadialGradient(135, 388, 12, 135, 388, 145);
+        shGrad.addColorStop(0, 'rgba(17, 18, 20, 0.34)');
+        shGrad.addColorStop(1, 'rgba(17, 18, 20, 0)');
+        ctx.fillStyle = shGrad;
+        ctx.fillRect(-10, 360, 290, 56);
+
+        // Book Spine (Left angled 3D face)
+        ctx.beginPath();
+        ctx.moveTo(10, 16);
+        ctx.lineTo(44, 4);
+        ctx.lineTo(44, 376);
+        ctx.lineTo(10, 362);
+        ctx.closePath();
+        const spineGrad = ctx.createLinearGradient(10, 0, 44, 0);
+        spineGrad.addColorStop(0, '#0C0D0E');
+        spineGrad.addColorStop(0.6, '#232528');
+        spineGrad.addColorStop(1, '#111214');
+        ctx.fillStyle = spineGrad;
+        ctx.fill();
+
+        // Spine vertical text
+        ctx.save();
+        ctx.translate(29, 190);
+        ctx.rotate(Math.PI / 2);
+        ctx.font = '800 10.5px -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#F7F5F0';
+        ctx.fillText("DON'T BELIEVE EVERYTHING ", -26, 3);
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('YOU THINK', 84, 3);
+        ctx.restore();
+
+        // Front Cover (Slightly perspective-angled quadrilateral)
+        ctx.beginPath();
+        ctx.moveTo(44, 4);
+        ctx.lineTo(268, 20);
+        ctx.lineTo(268, 362);
+        ctx.lineTo(44, 376);
+        ctx.closePath();
+
+        const coverGrad = ctx.createLinearGradient(44, 4, 268, 362);
+        coverGrad.addColorStop(0, '#1C1E21');
+        coverGrad.addColorStop(0.5, '#121315');
+        coverGrad.addColorStop(1, '#0A0B0C');
+        ctx.fillStyle = coverGrad;
+        ctx.fill();
+
+        // Subtle spine crease highlight
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(48, 5);
+        ctx.lineTo(48, 375);
+        ctx.stroke();
+
+        // Cover Typography (Skewed subtly to match front cover plane)
+        ctx.save();
+        ctx.transform(1, 0.045, 0, 1, 156, 54);
+        ctx.textAlign = 'center';
+
+        ctx.font = '900 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = '#F7F5F0';
+        ctx.fillText("DON'T", 0, 0);
+        ctx.fillText('BELIEVE', 0, 31);
+        ctx.fillText('EVERYTHING', 0, 62);
+
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('YOU THINK', 0, 94);
+
+        ctx.font = '600 9.5px -apple-system, sans-serif';
+        ctx.fillStyle = '#D5D2CA';
+        ctx.fillText('WHY YOUR THINKING IS THE', 0, 118);
+        ctx.fillText('BEGINNING & END OF SUFFERING', 0, 131);
+
+        // White Line-Art Profile Head + Swirling Tangled Thought Lines
+        ctx.save();
+        ctx.translate(0, 210);
+
+        // Serene sleeping/closed-eye face contour below the tangled cloud
+        ctx.strokeStyle = 'rgba(247, 245, 240, 0.72)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        // Left cheek -> chin -> jawline -> neck
+        ctx.moveTo(-36, -4);
+        ctx.quadraticCurveTo(-38, 22, -26, 38);
+        ctx.quadraticCurveTo(-12, 54, 4, 52);
+        ctx.quadraticCurveTo(22, 48, 30, 32);
+        ctx.lineTo(32, 64);
+        ctx.moveTo(-22, 43);
+        ctx.lineTo(-22, 64);
+        // Closed peaceful eyes & nose bridge
+        ctx.moveTo(-20, 12);
+        ctx.quadraticCurveTo(-13, 16, -6, 12);
+        ctx.moveTo(6, 12);
+        ctx.quadraticCurveTo(13, 16, 20, 12);
+        ctx.moveTo(0, 8);
+        ctx.lineTo(-2, 24);
+        ctx.lineTo(3, 26);
+        // Gentle mouth
+        ctx.moveTo(-8, 35);
+        ctx.quadraticCurveTo(0, 38, 8, 35);
+        ctx.stroke();
+
+        // Swirling tangled thought loops above the brow (untangles softly when untangleFactor > 0)
+        const chaos = 1 - untangleFactor * 0.75;
+        ctx.strokeStyle = untangleFactor > 0.5 ? '#4FD1C5' : 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = 1.15;
+
+        for (let loop = 0; loop < 14; loop++) {
+          ctx.beginPath();
+          const baseRx = (18 + (loop % 5) * 7) * (0.6 + chaos * 0.4);
+          const baseRy = (11 + (loop % 4) * 5) * (0.6 + chaos * 0.4);
+          const rot = loop * 0.45 + t * 0.25 * (loop % 2 === 0 ? 1 : -1) * chaos;
+          const ox = Math.sin(loop * 2.1 + t * 0.4) * 8 * chaos;
+          const oy = -26 + Math.cos(loop * 1.7) * 6 * chaos;
+
+          ctx.save();
+          ctx.translate(ox, oy);
+          ctx.rotate(rot);
+          ctx.ellipse(0, 0, baseRx, baseRy, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Author name at bottom of cover
+        ctx.font = '800 13.5px -apple-system, sans-serif';
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('JOSEPH NGUYEN', 0, 294);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 10. CUSTOM PROCEDURAL VECTOR ICONS FOR ALL TAKEAWAYS & GAINS
+      // =========================================================================
+      function drawVectorIcon(type, cx, cy, radius, t) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        switch (type) {
+          case 'tangle': {
+            // Circular medallion with dense tangled black line-art ball
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 1.5;
+            for (let i = 0; i < 11; i++) {
+              ctx.save();
+              ctx.rotate(i * 0.58 + t * 0.3);
+              ctx.beginPath();
+              ctx.ellipse(
+                Math.sin(i * 2) * 3,
+                Math.cos(i * 3) * 3,
+                radius * 0.56,
+                radius * (0.25 + (i % 3) * 0.12),
+                0,
+                0,
+                Math.PI * 2
+              );
+              ctx.stroke();
+              ctx.restore();
+            }
+            break;
+          }
+
+          case 'observer': {
+            // Circular medallion with calm observer silhouette + dotted awareness aura
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+
+            // Dotted awareness halo
+            ctx.save();
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 2.2;
+            ctx.setLineDash([2.5, 4]);
+            ctx.beginPath();
+            ctx.arc(0, -2, radius * 0.56, Math.PI * 0.9, Math.PI * 2.1);
+            ctx.stroke();
+            ctx.restore();
+
+            // Calm figure head & shoulders
+            ctx.fillStyle = COLORS.ink;
+            ctx.beginPath();
+            ctx.arc(0, -4, 6.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(0, 16, 13, Math.PI, 0);
+            ctx.fill();
+            break;
+          }
+
+          case 'thoughtX': {
+            // Circular medallion with thought cloud containing vermilion 'X'
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+
+            // Thought cloud outline
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(-7, -2, 7, Math.PI * 0.5, Math.PI * 1.45);
+            ctx.arc(0, -7, 8, Math.PI * 1.1, Math.PI * 1.9);
+            ctx.arc(8, -2, 7, Math.PI * 1.55, Math.PI * 0.5);
+            ctx.closePath();
+            ctx.stroke();
+
+            // Thought trail dots
+            ctx.beginPath();
+            ctx.arc(6, 10, 2.2, 0, Math.PI * 2);
+            ctx.arc(10, 15, 1.4, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Vermilion X inside cloud
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(-4, -6);
+            ctx.lineTo(4, 2);
+            ctx.moveTo(4, -6);
+            ctx.lineTo(-4, 2);
+            ctx.stroke();
+            break;
+          }
+
+          case 'cloud': {
+            // Circular medallion with gently drifting cloud
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+
+            const drift = Math.sin(t * 1.6) * 3.5;
+            ctx.translate(drift, 2);
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 2.1;
+            ctx.beginPath();
+            ctx.moveTo(-12, 6);
+            ctx.lineTo(12, 6);
+            ctx.arc(11, 0, 6, Math.PI * 0.5, Math.PI * 1.5, true);
+            ctx.arc(2, -4, 8.5, 0, Math.PI, true);
+            ctx.arc(-9, 0, 6, Math.PI * 1.5, Math.PI * 0.5, true);
+            ctx.closePath();
+            ctx.stroke();
+            break;
+          }
+
+          case 'meditate': {
+            // Circular medallion with meditating lotus silhouette
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+
+            // Subtle stillness aura ring
+            const pulse = 1 + Math.sin(t * 2.4) * 0.06;
+            ctx.strokeStyle = 'rgba(217, 78, 40, 0.28)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius * 0.72 * pulse, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Meditating figure
+            ctx.fillStyle = COLORS.ink;
+            ctx.beginPath();
+            ctx.arc(0, -10, 5.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(0, -3);
+            ctx.lineTo(-11, 8);
+            ctx.lineTo(-15, 13);
+            ctx.lineTo(15, 13);
+            ctx.lineTo(11, 8);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+
+          case 'target': {
+            // Circular medallion with bullseye target + vermilion arrow
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fill();
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 1.8;
+            ctx.stroke();
+
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(-2, 2, 13, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(-2, 2, 7.5, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = COLORS.vermilion;
+            ctx.beginPath();
+            ctx.arc(-2, 2, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Arrow hitting center
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 2.3;
+            ctx.beginPath();
+            ctx.moveTo(14, -14);
+            ctx.lineTo(-1, 1);
+            ctx.stroke();
+            break;
+          }
+
+          // 5 Gains Vermilion Line Icons
+          case 'brain': {
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 2.4;
+            // Left & right brain hemispheres
+            ctx.beginPath();
+            ctx.arc(-6, -4, 8, Math.PI * 0.5, Math.PI * 1.6);
+            ctx.arc(-5, 6, 7, Math.PI * 0.3, Math.PI * 1.4);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(6, -4, 8, -Math.PI * 0.6, Math.PI * 0.5);
+            ctx.arc(5, 6, 7, -Math.PI * 0.4, Math.PI * 0.7);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(0, -12);
+            ctx.lineTo(0, 13);
+            ctx.stroke();
+            break;
+          }
+
+          case 'shield': {
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(0, -15);
+            ctx.lineTo(13, -10);
+            ctx.lineTo(13, 1);
+            ctx.quadraticCurveTo(13, 11, 0, 16);
+            ctx.quadraticCurveTo(-13, 11, -13, 1);
+            ctx.lineTo(-13, -10);
+            ctx.closePath();
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(-5, 0);
+            ctx.lineTo(-1, 4);
+            ctx.lineTo(6, -4);
+            ctx.stroke();
+            break;
+          }
+
+          case 'lotus': {
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 2.2;
+            // Center petal
+            ctx.beginPath();
+            ctx.moveTo(0, -14);
+            ctx.quadraticCurveTo(7, -3, 0, 10);
+            ctx.quadraticCurveTo(-7, -3, 0, -14);
+            ctx.stroke();
+            // Side petals
+            [-1, 1].forEach((dir) => {
+              ctx.beginPath();
+              ctx.moveTo(0, 10);
+              ctx.quadraticCurveTo(dir * 16, 4, dir * 13, -7);
+              ctx.quadraticCurveTo(dir * 5, -2, 0, 10);
+              ctx.stroke();
+
+              ctx.beginPath();
+              ctx.moveTo(0, 10);
+              ctx.quadraticCurveTo(dir * 20, 11, dir * 18, 2);
+              ctx.stroke();
+            });
+            break;
+          }
+
+          case 'radiant': {
+            ctx.fillStyle = COLORS.vermilion;
+            ctx.beginPath();
+            ctx.arc(0, -2, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(0, 14, 11, Math.PI, 0);
+            ctx.fill();
+
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 2.2;
+            [-0.7, 0, 0.7].forEach((ang) => {
+              ctx.beginPath();
+              ctx.moveTo(Math.sin(ang) * 10, -2 - Math.cos(ang) * 10);
+              ctx.lineTo(Math.sin(ang) * 15, -2 - Math.cos(ang) * 15);
+              ctx.stroke();
+            });
+            break;
+          }
+
+          case 'growth': {
+            ctx.fillStyle = COLORS.vermilion;
+            ctx.fillRect(-13, 6, 5, 8);
+            ctx.fillRect(-5, 1, 5, 13);
+            ctx.fillRect(3, -4, 5, 18);
+            ctx.fillRect(11, -9, 5, 23);
+
+            ctx.strokeStyle = COLORS.vermilion;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(-14, 2);
+            ctx.lineTo(12, -14);
+            ctx.lineTo(6, -14);
+            ctx.moveTo(12, -14);
+            ctx.lineTo(12, -8);
+            ctx.stroke();
+            break;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 11. FIVE CHOREOGRAPHED SECTIONS (y: 162 .. 1260)
+      // =========================================================================
+
+      // SECTION 1 (0.0s - 12.0s): Opening, PAL Header, Book Title, 3D Cover & Quote
+      function renderSection1(t) {
+        const localT = clamp(t, 0, 12);
+        const fadeOut = 1 - smoothstep(11.1, 12.0, t);
+        if (fadeOut <= 0.001) return;
+
+        ctx.save();
+        ctx.globalAlpha = fadeOut;
+
+        // 1. PAL Header Block (y: 170)
+        const palProg = easeOutCubic(clamp(localT / 1.2, 0, 1));
+        drawPALHeader(36, 170 + (1 - palProg) * 14, palProg);
+
+        // 2. Hero Book Title Display (y: 308..532)
+        const titleProg = easeOutCubic(clamp((localT - 0.6) / 1.4, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = titleProg * fadeOut;
+        const ty = 342 + (1 - titleProg) * 18;
+
+        ctx.font = '900 58px "Arial Black", Impact, -apple-system, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText("DON'T BELIEVE", 36, ty);
+        ctx.fillText('EVERYTHING', 36, ty + 62);
+
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('YOU THINK', 36, ty + 124);
+
+        // Subtitle
+        ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        drawWrappedText(
+          'Why your thinking is the beginning and end of suffering.',
+          36,
+          ty + 162,
+          648,
+          31,
+          'left'
+        );
+
+        // Author line
+        ctx.font = '800 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('BY JOSEPH NGUYEN', 36, ty + 236);
+        ctx.fillRect(36, ty + 246, 220, 2.5);
+        ctx.restore();
+
+        // 3. Centerpiece 3D Book Cover Mockup (Left, y: 615)
+        const bookProg = easeOutBack(clamp((localT - 1.8) / 1.5, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = clamp(bookProg * 1.4, 0, 1) * fadeOut;
+        draw3DBookMockup(36, 616 + (1 - bookProg) * 28, 1.28, t, 0);
+        ctx.restore();
+
+        // 4. Core Quote Card (Right of 3D Book, y: 632)
+        const quoteProg = easeOutCubic(clamp((localT - 4.2) / 1.4, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = quoteProg * fadeOut;
+        const qx = 408 + (1 - quoteProg) * 20;
+        const qy = 638;
+
+        roundRect(ctx, qx, qy, 276, 444, 16);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowColor = 'rgba(17, 18, 20, 0.08)';
+        ctx.shadowBlur = 20;
+        ctx.shadowOffsetY = 8;
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+
+        roundRect(ctx, qx, qy, 276, 444, 16);
+        ctx.strokeStyle = 'rgba(17, 18, 20, 0.1)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Giant Vermilion Opening Quotation Marks
+        ctx.font = '900 84px Georgia, serif';
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.textAlign = 'left';
+        ctx.fillText('“', qx + 22, qy + 76);
+
+        // Quote Body (25px crisp editorial serif/sans)
+        ctx.font = '600 25.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        drawWrappedText(
+          'Your thoughts are just thoughts.\n\nThey are not always true.\n\nYou don’t have to believe everything you think.',
+          qx + 26,
+          qy + 114,
+          224,
+          34,
+          'left'
+        );
+
+        // Bottom signature accent bar
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillRect(qx + 26, qy + 408, 110, 3);
+        ctx.restore();
+
+        // 5. Bottom Stage Indicator Pill (y: 1168)
+        const pillProg = easeOutCubic(clamp((localT - 2.5) / 1.2, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = pillProg * fadeOut;
+        drawBrushBanner(36, 1164, 648, 56, 11);
+        ctx.font = '900 23px -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('THE CORE PREMISE  •  JOSEPH NGUYEN', 360, 1200);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // SECTION 2 (12.0s - 24.0s): Key Takeaways Part 1 (Lessons 1 to 3)
+      function renderSection2(t) {
+        if (t < 11.4 || t > 24.6) return;
+        const fadeIn = smoothstep(11.4, 12.3, t);
+        const fadeOut = 1 - smoothstep(23.6, 24.5, t);
+        const alpha = fadeIn * fadeOut;
+        const localT = t - 12.0;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Compact PAL Header at top of scene
+        drawPALHeader(36, 168, 1.0);
+
+        // Brush-Stroke Section Header: "KEY TAKEAWAYS — PART I"
+        const hdrProg = easeOutCubic(clamp((localT + 0.3) / 0.9, 0, 1));
+        drawBrushBanner(36, 298, 648, 58, 22);
+        ctx.font = '900 26px -apple-system, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.fillText('KEY TAKEAWAYS  •  PART I (1 – 3)', 360, 336);
+
+        // Vertical Vermilion Timeline Rail connecting Lessons 1 -> 2 -> 3
+        const railProg = easeOutCubic(clamp(localT / 1.4, 0, 1));
+        ctx.strokeStyle = COLORS.vermilion;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(86, 420);
+        ctx.lineTo(86, 420 + 500 * railProg);
+        ctx.stroke();
+
+        // Render Lessons 1, 2, 3 with sequential staggered entrance
+        TAKEAWAYS_PART1.forEach((item, idx) => {
+          const delay = idx * 3.6;
+          const cardProg = easeOutCubic(clamp((localT - delay + 0.3) / 1.0, 0, 1));
+          const isFocused = localT >= delay - 0.2 && localT < delay + 3.8;
+          const cy = 382 + idx * 212 + (1 - cardProg) * 20;
+
+          ctx.save();
+          ctx.globalAlpha = alpha * cardProg;
+
+          // Card background
+          roundRect(ctx, 138, cy, 546, 186, 16);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.shadowColor = isFocused ? 'rgba(217, 78, 40, 0.16)' : 'rgba(17, 18, 20, 0.06)';
+          ctx.shadowBlur = isFocused ? 24 : 12;
+          ctx.shadowOffsetY = 6;
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+
+          roundRect(ctx, 138, cy, 546, 186, 16);
+          ctx.strokeStyle = isFocused ? COLORS.vermilion : 'rgba(17, 18, 20, 0.1)';
+          ctx.lineWidth = isFocused ? 2.2 : 1.2;
+          ctx.stroke();
+
+          // Left Circular Icon Medallion on Timeline Rail
+          drawVectorIcon(item.icon, 86, cy + 93, 38, t);
+
+          // Horizontal connector tick from medallion to card
+          ctx.strokeStyle = COLORS.vermilion;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(124, cy + 93);
+          ctx.lineTo(138, cy + 93);
+          ctx.stroke();
+
+          // Lesson Title (24px bold with vermilion highlight)
+          drawHighlightedTitle(
+            `${item.num}. ${item.title}`,
+            item.highlight,
+            162,
+            cy + 48,
+            '900 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            COLORS.ink,
+            COLORS.vermilion
+          );
+
+          // Lesson Body (23px high-contrast legible copy)
+          ctx.font = '500 23px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = COLORS.inkSoft;
+          drawWrappedText(item.body, 162, cy + 88, 498, 32, 'left');
+
+          ctx.restore();
+        });
+
+        // Bottom Core Rule Callout Banner (y: 1034..1220)
+        const ruleProg = easeOutCubic(clamp((localT - 1.2) / 1.2, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = alpha * ruleProg;
+        roundRect(ctx, 36, 1036, 648, 176, 16);
+        ctx.fillStyle = COLORS.paperWarm;
+        ctx.fill();
+        ctx.strokeStyle = COLORS.vermilion;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.font = '900 20px -apple-system, sans-serif';
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.textAlign = 'left';
+        ctx.fillText('CORE PRINCIPLE  •  SEPARATE NOISE FROM TRUTH', 64, 1076);
+
+        ctx.font = '700 24px -apple-system, sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        drawWrappedText(
+          'A thought only has the power you give it through belief. Step back into the seat of the calm observer.',
+          64,
+          1114,
+          592,
+          33,
+          'left'
+        );
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // SECTION 3 (24.0s - 38.0s): Key Takeaways Part 2 (Lessons 4 to 6)
+      function renderSection3(t) {
+        if (t < 23.5 || t > 38.6) return;
+        const fadeIn = smoothstep(23.5, 24.4, t);
+        const fadeOut = 1 - smoothstep(37.6, 38.5, t);
+        const alpha = fadeIn * fadeOut;
+        const localT = t - 24.0;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawPALHeader(36, 168, 1.0);
+
+        // Brush-Stroke Section Header: "KEY TAKEAWAYS — PART II"
+        drawBrushBanner(36, 298, 648, 58, 33);
+        ctx.font = '900 26px -apple-system, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.fillText('KEY TAKEAWAYS  •  PART II (4 – 6)', 360, 336);
+
+        // Vertical Vermilion Timeline Rail
+        const railProg = easeOutCubic(clamp(localT / 1.4, 0, 1));
+        ctx.strokeStyle = COLORS.vermilion;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(86, 420);
+        ctx.lineTo(86, 420 + 500 * railProg);
+        ctx.stroke();
+
+        // Render Lessons 4, 5, 6
+        TAKEAWAYS_PART2.forEach((item, idx) => {
+          const delay = idx * 4.3;
+          const cardProg = easeOutCubic(clamp((localT - delay + 0.3) / 1.0, 0, 1));
+          const isFocused = localT >= delay - 0.2 && localT < delay + 4.5;
+          const cy = 382 + idx * 212 + (1 - cardProg) * 20;
+
+          ctx.save();
+          ctx.globalAlpha = alpha * cardProg;
+
+          roundRect(ctx, 138, cy, 546, 186, 16);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.shadowColor = isFocused ? 'rgba(217, 78, 40, 0.16)' : 'rgba(17, 18, 20, 0.06)';
+          ctx.shadowBlur = isFocused ? 24 : 12;
+          ctx.shadowOffsetY = 6;
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+
+          roundRect(ctx, 138, cy, 546, 186, 16);
+          ctx.strokeStyle = isFocused ? COLORS.vermilion : 'rgba(17, 18, 20, 0.1)';
+          ctx.lineWidth = isFocused ? 2.2 : 1.2;
+          ctx.stroke();
+
+          drawVectorIcon(item.icon, 86, cy + 93, 38, t);
+
+          ctx.strokeStyle = COLORS.vermilion;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(124, cy + 93);
+          ctx.lineTo(138, cy + 93);
+          ctx.stroke();
+
+          drawHighlightedTitle(
+            `${item.num}. ${item.title}`,
+            item.highlight,
+            162,
+            cy + 48,
+            '900 24px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+            COLORS.ink,
+            COLORS.vermilion
+          );
+
+          ctx.font = '500 23px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = COLORS.inkSoft;
+          drawWrappedText(item.body, 162, cy + 88, 498, 32, 'left');
+
+          ctx.restore();
+        });
+
+        // Bottom Daily Practice Callout Card
+        const ruleProg = easeOutCubic(clamp((localT - 1.2) / 1.2, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = alpha * ruleProg;
+        roundRect(ctx, 36, 1036, 648, 176, 16);
+        ctx.fillStyle = COLORS.paperWarm;
+        ctx.fill();
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.font = '900 20px -apple-system, sans-serif';
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.textAlign = 'left';
+        ctx.fillText('DAILY PRACTICE  •  NON-RESISTANCE & STILLNESS', 64, 1076);
+
+        ctx.font = '700 24px -apple-system, sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        drawWrappedText(
+          'When you stop wrestling with passing clouds, your natural clarity effortlessly returns.',
+          64,
+          1114,
+          592,
+          33,
+          'left'
+        );
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // SECTION 4 (38.0s - 50.0s): What You Gain & Who Should Read This
+      function renderSection4(t) {
+        if (t < 37.5 || t > 50.6) return;
+        const fadeIn = smoothstep(37.5, 38.4, t);
+        const fadeOut = 1 - smoothstep(49.6, 50.5, t);
+        const alpha = fadeIn * fadeOut;
+        const localT = t - 38.0;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // 1. Brush Banner Header: "WHAT YOU GAIN FROM THIS BOOK"
+        drawBrushBanner(36, 168, 648, 56, 44);
+        ctx.font = '900 25px -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('WHAT ', 214, 204);
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('YOU GAIN ', 320, 204);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('FROM THIS BOOK', 486, 204);
+
+        // 2. 5 Gains Cards arranged in a spacious 2 + 3 balanced grid (y: 242..680)
+        // Row 1: 2 wide cards (width 312 each, gap 24)
+        // Row 2: 3 cards (width 202 each, gap 21)
+        const cardLayouts = [
+          { x: 36,  y: 242, w: 312, h: 204 },
+          { x: 372, y: 242, w: 312, h: 204 },
+          { x: 36,  y: 466, w: 202, h: 234 },
+          { x: 259, y: 466, w: 202, h: 234 },
+          { x: 482, y: 466, w: 202, h: 234 }
+        ];
+
+        GAINS_LIST.forEach((gain, idx) => {
+          const prog = easeOutBack(clamp((localT - idx * 0.45) / 0.95, 0, 1));
+          const box = cardLayouts[idx];
+
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp(prog * 1.4, 0, 1);
+          const cy = box.y + (1 - prog) * 18;
+
+          roundRect(ctx, box.x, cy, box.w, box.h, 14);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.shadowColor = 'rgba(17, 18, 20, 0.07)';
+          ctx.shadowBlur = 14;
+          ctx.shadowOffsetY = 5;
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+
+          roundRect(ctx, box.x, cy, box.w, box.h, 14);
+          ctx.strokeStyle = 'rgba(17, 18, 20, 0.1)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+
+          // Vermilion Vector Icon centered near top of card
+          drawVectorIcon(gain.icon, box.x + box.w / 2, cy + 42, 22, t);
+
+          // Card Title (22px bold vermilion)
+          ctx.font = '900 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = COLORS.vermilion;
+          ctx.textAlign = 'center';
+          const nextY = drawWrappedText(gain.title, box.x + box.w / 2, cy + 86, box.w - 22, 25, 'center');
+
+          // Card Description (21px-22px high-contrast ink)
+          ctx.font = '500 21px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = COLORS.inkSoft;
+          drawWrappedText(gain.desc, box.x + box.w / 2, nextY + 6, box.w - 22, 26, 'center');
+
+          ctx.restore();
+        });
+
+        // 3. "WHO SHOULD READ THIS?" Checklist Card (y: 726..1224)
+        const listProg = easeOutCubic(clamp((localT - 3.2) / 1.1, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = alpha * listProg;
+
+        roundRect(ctx, 36, 726, 648, 496, 18);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowColor = 'rgba(17, 18, 20, 0.08)';
+        ctx.shadowBlur = 18;
+        ctx.shadowOffsetY = 6;
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+
+        roundRect(ctx, 36, 726, 648, 496, 18);
+        ctx.strokeStyle = 'rgba(17, 18, 20, 0.12)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Brush Header inside checklist card
+        drawBrushBanner(64, 748, 592, 54, 55);
+        ctx.font = '900 25px -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('WHO SHOULD ', 290, 783);
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('READ THIS?', 454, 783);
+
+        // Sequential Vermilion Checkmark Items
+        AUDIENCE_LIST.forEach((item, idx) => {
+          const itemProg = easeOutCubic(clamp((localT - (4.2 + idx * 0.7)) / 0.75, 0, 1));
+          const iy = 846 + idx * 72;
+
+          ctx.save();
+          ctx.globalAlpha = alpha * itemProg;
+          const slideX = (1 - itemProg) * 18;
+
+          // Vermilion circle badge with crisp white checkmark
+          ctx.fillStyle = COLORS.vermilion;
+          ctx.beginPath();
+          ctx.arc(92 + slideX, iy - 7, 15, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.moveTo(85 + slideX, iy - 7);
+          ctx.lineTo(90 + slideX, iy - 2);
+          ctx.lineTo(99 + slideX, iy - 12);
+          ctx.stroke();
+
+          // Checklist label (24.5px crisp dark ink)
+          ctx.font = '600 24.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = COLORS.ink;
+          ctx.textAlign = 'left';
+          ctx.fillText(item, 122 + slideX, iy + 1);
+
+          // Subtle divider hairline
+          if (idx < AUDIENCE_LIST.length - 1) {
+            ctx.fillStyle = 'rgba(17, 18, 20, 0.07)';
+            ctx.fillRect(76, iy + 28, 568, 1);
+          }
+
+          ctx.restore();
+        });
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // SECTION 5 (50.0s - 60.0s): Bottom Line Synthesis & Seamless Loop
+      function renderSection5(t) {
+        if (t < 49.5) return;
+        const fadeIn = smoothstep(49.5, 50.5, t);
+        const loopFadeOut = 1 - smoothstep(58.8, 60.0, t);
+        const alpha = fadeIn * loopFadeOut;
+        const localT = t - 50.0;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // 1. PAL Header at top
+        drawPALHeader(36, 168, 1.0);
+
+        // 2. Synthesis Hero Card uniting the Untangling Mind Book + 6 Pillars Summary
+        const cardProg = easeOutCubic(clamp(localT / 1.2, 0, 1));
+        const untangle = smoothstep(1.0, 6.0, localT);
+
+        roundRect(ctx, 36, 300, 648, 434, 18);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowColor = 'rgba(17, 18, 20, 0.08)';
+        ctx.shadowBlur = 20;
+        ctx.shadowOffsetY = 8;
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+
+        roundRect(ctx, 36, 300, 648, 434, 18);
+        ctx.strokeStyle = 'rgba(17, 18, 20, 0.1)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // 3D Book Mockup on left gradually untangling its mind lines into calm clarity
+        draw3DBookMockup(56, 326, 0.96, t, untangle);
+
+        // Right-hand 6-Takeaway Compact Summary Ladder
+        ctx.font = '900 22px -apple-system, sans-serif';
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.textAlign = 'left';
+        ctx.fillText('THE 6 CORE SHIFTS', 344, 348);
+
+        const shortTakeaways = [
+          '1. Thoughts are not truth',
+          '2. You are the observer',
+          '3. Belief gives thoughts power',
+          '4. Let passing clouds drift',
+          '5. Stillness reveals clarity',
+          '6. Choose your focus wisely'
+        ];
+
+        shortTakeaways.forEach((line, i) => {
+          const itemP = easeOutCubic(clamp((localT - i * 0.28) / 0.7, 0, 1));
+          const ly = 394 + i * 54;
+          ctx.save();
+          ctx.globalAlpha = alpha * itemP;
+          ctx.fillStyle = COLORS.vermilion;
+          ctx.beginPath();
+          ctx.arc(352, ly - 7, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = '700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(line, 368, ly);
+          ctx.restore();
+        });
+
+        // 3. Five Gains Horizontal Pill Strip (y: 758..922)
+        const gainsProg = easeOutCubic(clamp((localT - 1.4) / 1.1, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = alpha * gainsProg;
+        roundRect(ctx, 36, 758, 648, 166, 16);
+        ctx.fillStyle = COLORS.paperWarm;
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(17, 18, 20, 0.1)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.font = '900 20px -apple-system, sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        ctx.textAlign = 'center';
+        ctx.fillText('WHAT YOU GAIN FROM THIS BOOK', 360, 792);
+
+        const colW = 620 / 5;
+        GAINS_LIST.forEach((g, idx) => {
+          const gx = 50 + idx * colW + colW / 2;
+          drawVectorIcon(g.icon, gx, 836, 18, t);
+          ctx.font = '800 13.5px -apple-system, sans-serif';
+          ctx.fillStyle = COLORS.vermilion;
+          drawWrappedText(g.title, gx, 876, colW - 8, 16, 'center');
+        });
+        ctx.restore();
+
+        // 4. Prominent Closing Brush Banner: "OBSERVE. DON'T ATTACH. CHOOSE PEACE."
+        const closeProg = easeOutBack(clamp((localT - 2.0) / 1.1, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = alpha * clamp(closeProg * 1.4, 0, 1);
+
+        drawBrushBanner(36, 962, 648, 174, 77);
+
+        ctx.font = '900 42px "Arial Black", Impact, -apple-system, sans-serif';
+        ctx.textAlign = 'center';
+
+        // Line 1: OBSERVE. DON'T ATTACH.
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('OBSERVE. ', 216, 1034);
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText("DON'T ATTACH.", 480, 1034);
+
+        // Line 2: CHOOSE PEACE.
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText('CHOOSE ', 286, 1094);
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('PEACE.', 464, 1094);
+
+        // Footer Domain
+        ctx.font = '700 22px "Courier New", monospace';
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('p s y c h o l o g i c a l a s s e s s m e n t l a b . c o m', 360, 1188);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 12. AMBIENT MOTES & 3PX HAIRLINE TOP PROGRESS BAR
+      // =========================================================================
+      function drawAmbientMotes(t) {
+        ctx.save();
+        MOTES.forEach((m) => {
+          const cyclesX = Math.round((m.vx * DURATION) / W);
+          const cyclesY = Math.round((m.vy * DURATION) / (H - 180));
+          const dx = (cyclesX * W) / DURATION;
+          const dy = (cyclesY * (H - 180)) / DURATION;
+
+          const x = ((m.x + dx * t) % W + W) % W;
+          const y = 170 + ((((m.y - 170) + dy * t) % (H - 180) + (H - 180)) % (H - 180));
+          const a = 0.14 + 0.12 * Math.sin((t / DURATION) * Math.PI * 8 + m.phase);
+
+          ctx.fillStyle = m.isOrange ? `rgba(217, 78, 40, ${a})` : `rgba(17, 18, 20, ${a * 0.7})`;
+          ctx.beginPath();
+          ctx.arc(x, y, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+      }
+
+      function drawTopProgressBar(t) {
+        const progress = clamp(t / DURATION, 0, 1);
+        ctx.save();
+        // 3px hairline track across very top edge
+        ctx.fillStyle = 'rgba(17, 18, 20, 0.14)';
+        ctx.fillRect(0, 0, W, 3);
+
+        const grad = ctx.createLinearGradient(0, 0, W * progress, 0);
+        grad.addColorStop(0, COLORS.ink);
+        grad.addColorStop(1, COLORS.vermilion);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W * progress, 3);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 13. MAIN SCENE COMPOSITOR & 24FPS DELTA-TIME ENGINE
+      // =========================================================================
+      function renderFrame(t) {
+        // 1. Warm Editorial Paper Backdrop & Grid
+        drawPaperBackdrop(t);
+
+        // 2. Five Choreographed Content Sections (strictly below y=160px)
+        renderSection1(t);
+        renderSection2(t);
+        renderSection3(t);
+        renderSection4(t);
+        renderSection5(t);
+
+        // 3. Subtle Ambient Dust Motes
+        drawAmbientMotes(t);
+
+        // 4. Dedicated TOP Kinetic Karaoke Subtitles (y: 16..146)
+        drawTopKaraokeSubtitles(t);
+
+        // 5. 3px Hairline Top Progress Bar (y: 0..3)
+        drawTopProgressBar(t);
+      }
+
+      let elapsed = 0;
+      let lastTime = null;
+      let accumulator = 0;
+
+      function animate(now) {
+        if (lastTime === null) {
+          lastTime = now;
+          renderFrame(0);
+        }
+
+        const dt = Math.min(now - lastTime, 250);
+        lastTime = now;
+        accumulator += dt;
+
+        if (accumulator >= FRAME_MS) {
+          const steps = Math.floor(accumulator / FRAME_MS);
+          accumulator -= steps * FRAME_MS;
+          elapsed = (elapsed + (steps * FRAME_MS) / 1000) % DURATION;
+          renderFrame(elapsed);
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      window.addEventListener('load', () => {
+        resizeCanvas();
+        renderFrame(0);
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>

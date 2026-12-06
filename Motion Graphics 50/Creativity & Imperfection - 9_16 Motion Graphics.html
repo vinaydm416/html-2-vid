@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Creativity &amp; Imperfection — 9:16 Motion Graphics</title>
+  <!-- Load Google Fonts: Plus Jakarta Sans & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* Reset and dark cinema surround */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #020203;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    /* Strict 9:16 vertical container fitted cleanly into viewport */
+    #reel-frame {
+      position: relative;
+      height: 100vh;
+      width: calc(100vh * (9 / 16));
+      max-width: 100vw;
+      max-height: calc(100vw * (16 / 9));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #050505;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.92), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    /* Single HTML5 Canvas element rendering 100% of graphics, typography, and captions */
+    canvas#stage {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="reel-frame">
+    <canvas id="stage" width="720" height="1280"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. STAGE DIMENSIONS, TIMELINE & SCRIPT SPECIFICATION (720x1280 @ 24fps)
+      // =========================================================================
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const LOOP_DURATION = 10.0; // Seamless 10-second loop
+
+      // Safe horizontal bounds [52px, 668px] for header & top-zone karaoke captions
+      const SAFE_LEFT = 52;
+      const SAFE_RIGHT = 668;
+      const SAFE_WIDTH = SAFE_RIGHT - SAFE_LEFT; // 616px
+
+      // Main downward-shifted stage viewport bounds (y >= 290px, >=56px gap below karaoke)
+      const STAGE_TOP = 294;
+      const STAGE_BOTTOM = 1236;
+      const STAGE_LEFT = 42;
+      const STAGE_RIGHT = 678;
+      const STAGE_W = STAGE_RIGHT - STAGE_LEFT; // 636px
+      const STAGE_H = STAGE_BOTTOM - STAGE_TOP; // 942px
+      const STAGE_CX = WIDTH / 2;               // 360px
+      const STAGE_CY = STAGE_TOP + STAGE_H / 2; // 765px
+
+      // Color palette tokens
+      const PALETTE = {
+        voidBlack: '#050505',
+        headerWhite: '#F4F6FA',
+        slateMuted: '#8E96AA',
+        hairline: 'rgba(255, 255, 255, 0.11)',
+        silverText: '#D8D8D8',
+        pureWhite: '#FFFFFF',
+        amberAi: '#FF9A00',
+        amberDark: '#2A1802',
+        bluePs: '#31A8FF',
+        blueDark: '#041E36',
+        indigoAe: '#9999FF',
+        indigoDark: '#131338'
+      };
+
+      // Global deterministic script array
+      window.__REEL_SCRIPT = [
+        {
+          id: 0,
+          startSec: 0.0,
+          endSec: 2.5,
+          sceneLabel: 'Scene 01 · Depth & Bokeh',
+          accentColor: PALETTE.amberAi,
+          text: 'Out of the quiet dark, raw creative energy begins to drift into view.'
+        },
+        {
+          id: 1,
+          startSec: 2.5,
+          endSec: 5.0,
+          sceneLabel: 'Scene 02 · Rack Focus Pull',
+          accentColor: PALETTE.bluePs,
+          text: 'True creativity is not rigid control; it emerges when you let ideas breathe.'
+        },
+        {
+          id: 2,
+          startSec: 5.0,
+          endSec: 8.0,
+          sceneLabel: 'Scene 03 · Kinetic Reveal',
+          accentColor: PALETTE.indigoAe,
+          text: "Creativity isn't about perfection; it lives in bold, honest exploration."
+        },
+        {
+          id: 3,
+          startSec: 8.0,
+          endSec: 10.0,
+          sceneLabel: 'Scene 04 · Atmospheric Hold',
+          accentColor: PALETTE.pureWhite,
+          text: 'Create freely, embrace every mark, and trust your evolving craft.'
+        }
+      ];
+
+      // =========================================================================
+      // 2. DETERMINISTIC MATH, EASING & PARTICLE TABLES
+      // =========================================================================
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function invLerp(a, b, v) {
+        if (Math.abs(b - a) < 1e-6) return 1;
+        return clamp((v - a) / (b - a), 0, 1);
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutQuart(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 4);
+      }
+
+      function easeOutBack(t, overshoot) {
+        t = clamp(t, 0, 1);
+        const c1 = overshoot !== undefined ? overshoot : 1.35;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function createSeededRandom(seed) {
+        let s = seed >>> 0;
+        return function () {
+          s += 0x6D2B79F5;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // Deterministic floating bokeh dust specks in deep 3D parallax space
+      const BOKEH_DUST = (function () {
+        const rand = createSeededRandom(7391042);
+        const colors = [
+          'rgba(255, 154, 0, ',
+          'rgba(49, 168, 255, ',
+          'rgba(153, 153, 255, ',
+          'rgba(255, 255, 255, '
+        ];
+        const list = [];
+        for (let i = 0; i < 34; i++) {
+          list.push({
+            x: STAGE_LEFT + 24 + rand() * (STAGE_W - 48),
+            y: STAGE_TOP + 24 + rand() * (STAGE_H - 48),
+            r: 2.0 + rand() * 7.5,
+            depth: 0.35 + rand() * 0.9,
+            phase: rand() * Math.PI * 2,
+            speedX: (rand() - 0.5) * 18,
+            speedY: -8 - rand() * 18,
+            colorPrefix: colors[i % colors.length],
+            baseAlpha: 0.05 + rand() * 0.11
+          });
+        }
+        return list;
+      })();
+
+      // Ghostly background kinetic text silhouettes drifting behind the focal plane
+      const GHOST_SILHOUETTES = [
+        { text: 'process', baseX: 215, baseY: 425, size: 76, phase: 0.2, speedX: 16, speedY: -8 },
+        { text: 'craft', baseX: 525, baseY: 530, size: 84, phase: 1.7, speedX: -14, speedY: 9 },
+        { text: 'vision', baseX: 240, baseY: 985, size: 80, phase: 3.1, speedX: 15, speedY: 7 },
+        { text: 'rhythm', baseX: 500, baseY: 1110, size: 72, phase: 4.5, speedX: -18, speedY: -9 }
+      ];
+
+      // =========================================================================
+      // 3. ALWAYS-AUTOPLAY ENGLISH FEMALE TTS NARRATOR (window.speechSynthesis)
+      // =========================================================================
+      window.__activeUtterances = window.__activeUtterances || [];
+
+      class FemaleVoiceNarrator {
+        constructor() {
+          this.supported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+          this.selectedVoice = null;
+          this.currentSceneId = -1;
+          this.isSpeaking = false;
+          this.activeSpeechSceneId = -1;
+          this.activeWordCharIndex = -1;
+          this.keepAliveTimer = null;
+          this.isPausedByUser = false;
+
+          // Preferred female English voice identifiers
+          this.preferredFemaleTokens = [
+            'samantha', 'victoria', 'karen', 'moira', 'tessa',
+            'aria', 'jenny', 'zira', 'sonia', 'libby',
+            'google us english', 'google uk english female',
+            'natural', 'female', 'ava', 'allison', 'susan',
+            'hazel', 'serena', 'kate', 'fiona', 'veena'
+          ];
+
+          // Strict male voice exclusion list
+          this.rejectedMaleTokens = [
+            'daniel', 'alex', 'david', 'mark', 'fred',
+            'thomas', 'oliver', 'arthur', 'george', 'guy',
+            'ryan', 'aaron', 'male', 'microsoft david',
+            'microsoft mark', 'microsoft guy', 'google uk english male',
+            'rishi', 'lee', 'gordon', 'james', 'bruce', 'ralph'
+          ];
+
+          if (this.supported) {
+            this.resolveFemaleVoice();
+            window.speechSynthesis.onvoiceschanged = () => {
+              this.resolveFemaleVoice();
+              if (!this.isPausedByUser && this.currentSceneId >= 0 && !this.isSpeaking) {
+                this.speakScene(this.currentSceneId, true);
+              }
+            };
+          }
+        }
+
+        resolveFemaleVoice() {
+          if (!this.supported) return null;
+          let voices = [];
+          try {
+            voices = window.speechSynthesis.getVoices() || [];
+          } catch (e) {
+            voices = [];
+          }
+          if (!voices.length) return null;
+
+          // Restrict to English locales (en-US, en-GB, en-AU, en-IN, etc.)
+          const englishVoices = voices.filter((v) => {
+            const lang = (v.lang || '').toLowerCase();
+            return lang === 'en' || lang.startsWith('en-') || lang.startsWith('en_');
+          });
+
+          const pool = englishVoices.length > 0 ? englishVoices : voices;
+
+          // Reject male voices
+          const nonMaleVoices = pool.filter((v) => {
+            const nameLower = (v.name || '').toLowerCase();
+            return !this.rejectedMaleTokens.some((tok) => nameLower.includes(tok));
+          });
+
+          const candidates = nonMaleVoices.length > 0 ? nonMaleVoices : pool;
+
+          let bestVoice = null;
+          let bestScore = -999;
+
+          for (let i = 0; i < candidates.length; i++) {
+            const v = candidates[i];
+            const nameLower = (v.name || '').toLowerCase();
+            const langLower = (v.lang || '').toLowerCase();
+            let score = 0;
+
+            for (let j = 0; j < this.preferredFemaleTokens.length; j++) {
+              if (nameLower.includes(this.preferredFemaleTokens[j])) {
+                score += 60 - j;
+                break;
+              }
+            }
+
+            if (langLower.includes('en-us')) score += 14;
+            else if (langLower.includes('en-gb')) score += 12;
+            else if (langLower.startsWith('en')) score += 6;
+
+            if (v.localService) score += 2;
+
+            if (score > bestScore) {
+              bestScore = score;
+              bestVoice = v;
+            }
+          }
+
+          this.selectedVoice = bestVoice;
+          return bestVoice;
+        }
+
+        startKeepAlive() {
+          this.stopKeepAlive();
+          this.keepAliveTimer = setInterval(() => {
+            if (!this.supported) return;
+            try {
+              if (window.speechSynthesis.speaking && !this.isPausedByUser) {
+                window.speechSynthesis.pause();
+                window.speechSynthesis.resume();
+              }
+            } catch (e) {
+              // Ignore browser quirks
+            }
+          }, 10000);
+        }
+
+        stopKeepAlive() {
+          if (this.keepAliveTimer !== null) {
+            clearInterval(this.keepAliveTimer);
+            this.keepAliveTimer = null;
+          }
+        }
+
+        speakScene(sceneId, forceRestart) {
+          if (!this.supported || this.isPausedByUser) return;
+          if (!forceRestart && this.currentSceneId === sceneId && this.isSpeaking) {
+            return;
+          }
+
+          const scene = window.__REEL_SCRIPT[sceneId];
+          if (!scene) return;
+
+          this.currentSceneId = sceneId;
+          this.activeSpeechSceneId = sceneId;
+          this.activeWordCharIndex = 0;
+
+          if (!this.selectedVoice) {
+            this.resolveFemaleVoice();
+          }
+
+          try {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.resume();
+          } catch (e) {
+            // Ignore
+          }
+
+          const utterance = new SpeechSynthesisUtterance(scene.text);
+          if (this.selectedVoice) {
+            utterance.voice = this.selectedVoice;
+            utterance.lang = this.selectedVoice.lang || 'en-US';
+          } else {
+            utterance.lang = 'en-US';
+          }
+
+          // Warm, poised female cadence paced to complete cleanly inside each scene window
+          utterance.pitch = 1.07;
+          utterance.rate = sceneId === 3 ? 1.08 : 1.05;
+          utterance.volume = 1.0;
+
+          // Retain utterance reference to prevent garbage-collection cutoff
+          window.__activeUtterances.push(utterance);
+
+          const cleanup = () => {
+            const idx = window.__activeUtterances.indexOf(utterance);
+            if (idx !== -1) {
+              window.__activeUtterances.splice(idx, 1);
+            }
+            if (window.__activeUtterances.length === 0) {
+              this.isSpeaking = false;
+              this.stopKeepAlive();
+            }
+          };
+
+          utterance.onstart = () => {
+            this.isSpeaking = true;
+            this.activeSpeechSceneId = sceneId;
+            this.startKeepAlive();
+          };
+
+          utterance.onboundary = (event) => {
+            if (event && (event.name === 'word' || typeof event.charIndex === 'number')) {
+              this.activeSpeechSceneId = sceneId;
+              this.activeWordCharIndex = event.charIndex;
+            }
+          };
+
+          utterance.onend = () => cleanup();
+          utterance.onerror = () => cleanup();
+
+          try {
+            window.speechSynthesis.resume();
+            window.speechSynthesis.speak(utterance);
+          } catch (e) {
+            cleanup();
+          }
+        }
+
+        pause() {
+          this.isPausedByUser = true;
+          if (!this.supported) return;
+          try {
+            window.speechSynthesis.pause();
+          } catch (e) {
+            // Ignore
+          }
+          this.stopKeepAlive();
+        }
+
+        resume(currentTimeSec) {
+          this.isPausedByUser = false;
+          if (!this.supported) return;
+          try {
+            if (window.speechSynthesis.paused) {
+              window.speechSynthesis.resume();
+              this.startKeepAlive();
+              return;
+            }
+          } catch (e) {
+            // Ignore
+          }
+          const scene = getSceneAtTime(currentTimeSec);
+          this.speakScene(scene.id, true);
+        }
+      }
+
+      const narrator = new FemaleVoiceNarrator();
+
+      // =========================================================================
+      // 4. TOP-ZONE KARAOKE SUBTITLE TOKENIZER & SAFE-MARGIN LINE WRAPPER
+      // =========================================================================
+      function getSceneAtTime(t) {
+        const loopT = ((t % LOOP_DURATION) + LOOP_DURATION) % LOOP_DURATION;
+        for (let i = 0; i < window.__REEL_SCRIPT.length; i++) {
+          const s = window.__REEL_SCRIPT[i];
+          if (loopT >= s.startSec && loopT < s.endSec) {
+            return s;
+          }
+        }
+        return window.__REEL_SCRIPT[0];
+      }
+
+      function tokenizeSceneWords(text) {
+        const tokens = [];
+        const regex = /\S+/g;
+        let match;
+        while ((match = regex.exec(text)) !== null) {
+          tokens.push({
+            word: match[0],
+            startChar: match.index,
+            endChar: match.index + match[0].length
+          });
+        }
+        return tokens;
+      }
+
+      const SCENE_TOKENS = window.__REEL_SCRIPT.map((s) => tokenizeSceneWords(s.text));
+
+      // Wraps subtitle tokens into 2 to 3 balanced lines strictly inside [SAFE_LEFT, SAFE_RIGHT]
+      function buildKaraokeLayout(ctx, sceneId, fontSize) {
+        const tokens = SCENE_TOKENS[sceneId];
+        const maxLineWidth = SAFE_WIDTH - 24; // Keeps comfortable horizontal margin inside [52, 668]
+        ctx.font = `600 ${fontSize}px 'Plus Jakarta Sans', 'Inter', sans-serif`;
+
+        const spaceWidth = ctx.measureText(' ').width + 6;
+        const measured = tokens.map((tok, idx) => ({
+          ...tok,
+          index: idx,
+          width: ctx.measureText(tok.word).width
+        }));
+
+        const totalWidth = measured.reduce((acc, item) => acc + item.width + spaceWidth, -spaceWidth);
+        const balancedTarget = Math.min(maxLineWidth, Math.max(maxLineWidth * 0.56, totalWidth / 2 + 28));
+
+        const lines = [];
+        let currentLine = [];
+        let currentWidth = 0;
+
+        for (let i = 0; i < measured.length; i++) {
+          const item = measured[i];
+          const needed = currentLine.length === 0 ? item.width : spaceWidth + item.width;
+
+          if (
+            currentLine.length > 0 &&
+            (currentWidth + needed > maxLineWidth ||
+              (lines.length === 0 && currentWidth + needed > balancedTarget && measured.length - i >= 3))
+          ) {
+            lines.push({ words: currentLine, width: currentWidth });
+            currentLine = [item];
+            currentWidth = item.width;
+          } else {
+            currentLine.push(item);
+            currentWidth += needed;
+          }
+        }
+        if (currentLine.length > 0) {
+          lines.push({ words: currentLine, width: currentWidth });
+        }
+
+        // Auto-fit check: ensure zero line exceeds maxLineWidth and max 3 lines
+        let widest = 0;
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].width > widest) widest = lines[i].width;
+        }
+
+        if ((widest > maxLineWidth || lines.length > 3) && fontSize > 24) {
+          return buildKaraokeLayout(ctx, sceneId, fontSize - 1);
+        }
+
+        return { lines, fontSize, spaceWidth };
+      }
+
+      // =========================================================================
+      // 5. FAST ZERO-BLUR CANVAS DRAWING HELPERS
+      // =========================================================================
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function drawRoundedRectPath(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      function fillRoundedRect(ctx, x, y, w, h, r, fillStyle) {
+        drawRoundedRectPath(ctx, x, y, w, h, r);
+        ctx.fillStyle = fillStyle;
+        ctx.fill();
+      }
+
+      // Deep pitch-black void (#050505) with subtle radial vignette (no shadowBlur/filter)
+      function drawPitchBlackVoid(ctx, loopT) {
+        ctx.fillStyle = PALETTE.voidBlack;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle deep-space ambient radial glow behind main focal stage
+        const pulse = 0.5 + 0.5 * Math.sin((loopT / LOOP_DURATION) * Math.PI * 2);
+        const stageGlow = ctx.createRadialGradient(
+          STAGE_CX,
+          STAGE_CY,
+          30,
+          STAGE_CX,
+          STAGE_CY,
+          490
+        );
+        stageGlow.addColorStop(0, `rgba(26, 30, 46, ${(0.22 + pulse * 0.06).toFixed(3)})`);
+        stageGlow.addColorStop(0.55, 'rgba(12, 13, 20, 0.12)');
+        stageGlow.addColorStop(1, 'rgba(5, 5, 5, 0)');
+        ctx.fillStyle = stageGlow;
+        ctx.fillRect(0, STAGE_TOP - 40, WIDTH, STAGE_H + 80);
+
+        // Subtle volumetric dark edge vignette
+        const edgeVignette = ctx.createRadialGradient(
+          WIDTH / 2,
+          HEIGHT / 2,
+          280,
+          WIDTH / 2,
+          HEIGHT / 2,
+          760
+        );
+        edgeVignette.addColorStop(0, 'rgba(5, 5, 5, 0)');
+        edgeVignette.addColorStop(1, 'rgba(0, 0, 0, 0.62)');
+        ctx.fillStyle = edgeVignette;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      }
+
+      // Top progress bar, header title (29px w600), scene indicator (23px w500), and top karaoke zone
+      function drawTopHeaderAndKaraoke(ctx, loopT, scene) {
+        // 1. Hairline top progress bar (y = 0..5px)
+        const progress = clamp(loopT / LOOP_DURATION, 0, 1);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+        ctx.fillRect(0, 0, WIDTH, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, WIDTH, 0);
+        barGrad.addColorStop(0, PALETTE.amberAi);
+        barGrad.addColorStop(0.5, PALETTE.bluePs);
+        barGrad.addColorStop(1, PALETTE.indigoAe);
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, WIDTH * progress, 5);
+
+        ctx.save();
+        ctx.textBaseline = 'top';
+
+        // 2. Topic Title at y = 26px (29px weight 600, crisp off-white)
+        ctx.textAlign = 'left';
+        ctx.font = "600 29px 'Plus Jakarta Sans', 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.headerWhite;
+        ctx.fillText('Creativity & Imperfection', SAFE_LEFT, 26);
+
+        // 3. Next-line Scene Indicator at y = 64px (23px weight 500, muted slate)
+        ctx.font = "500 23px 'Plus Jakarta Sans', 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.slateMuted;
+        ctx.fillText(scene.sceneLabel, SAFE_LEFT, 64);
+
+        // Right-aligned timestamp badge strictly inside SAFE_RIGHT (668px)
+        ctx.textAlign = 'right';
+        ctx.font = "500 22px 'Plus Jakarta Sans', 'Inter', sans-serif";
+        ctx.fillStyle = 'rgba(216, 222, 238, 0.56)';
+        ctx.fillText(`${loopT.toFixed(1)}s / 10.0s`, SAFE_RIGHT, 65);
+
+        // Hairline divider below header (y = 100px; >=36px vertical clearance before karaoke text)
+        ctx.fillStyle = PALETTE.hairline;
+        ctx.fillRect(SAFE_LEFT, 100, SAFE_WIDTH, 1.5);
+
+        // 4. Top-Zone Kinetic Karaoke Subtitles (y = 136px..242px, 28px weight 600, max 3 lines)
+        const tokens = SCENE_TOKENS[scene.id];
+        const sceneDuration = scene.endSec - scene.startSec;
+        const sceneElapsed = clamp(loopT - scene.startSec, 0, sceneDuration);
+        const clockProgress = clamp(sceneElapsed / (sceneDuration * 0.86), 0, 0.999);
+        let activeWordIdx = Math.floor(clockProgress * tokens.length);
+
+        if (
+          narrator.isSpeaking &&
+          narrator.activeSpeechSceneId === scene.id &&
+          narrator.activeWordCharIndex >= 0
+        ) {
+          for (let i = 0; i < tokens.length; i++) {
+            if (narrator.activeWordCharIndex >= tokens[i].startChar) {
+              activeWordIdx = i;
+            }
+          }
+        }
+
+        const layout = buildKaraokeLayout(ctx, scene.id, 28);
+        const lineHeight = 40;
+        // Ensures >= 36px gap below scene indicator (y = 64 + 24 = 88 -> starts at y >= 136)
+        const startY = layout.lines.length <= 2 ? 138 : 128;
+
+        ctx.font = `600 ${layout.fontSize}px 'Plus Jakarta Sans', 'Inter', sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+
+        for (let lIdx = 0; lIdx < layout.lines.length; lIdx++) {
+          const line = layout.lines[lIdx];
+          let cursorX = SAFE_LEFT + (SAFE_WIDTH - line.width) / 2;
+          const centerY = startY + lIdx * lineHeight + 16;
+
+          for (let wIdx = 0; wIdx < line.words.length; wIdx++) {
+            const wObj = line.words[wIdx];
+            const isPast = wObj.index < activeWordIdx;
+            const isCurrent = wObj.index === activeWordIdx;
+
+            if (isCurrent) {
+              const padX = 9;
+              const padY = 4;
+              const pillW = wObj.width + padX * 2;
+              const pillH = layout.fontSize + padY * 2;
+              const pillX = clamp(cursorX - padX, SAFE_LEFT, SAFE_RIGHT - pillW);
+
+              fillRoundedRect(ctx, pillX, centerY - pillH / 2, pillW, pillH, 7, scene.accentColor);
+              ctx.fillStyle = '#07080B';
+              ctx.fillText(wObj.word, cursorX, centerY + 1);
+            } else {
+              ctx.fillStyle = isPast ? '#F0F3FA' : 'rgba(216, 222, 238, 0.44)';
+              ctx.fillText(wObj.word, cursorX, centerY + 1);
+            }
+
+            cursorX += wObj.width + layout.spaceWidth;
+          }
+        }
+
+        // Bottom hairline of top caption zone (y = 258px; >= 36px gap above STAGE_TOP = 294px)
+        ctx.fillStyle = PALETTE.hairline;
+        ctx.fillRect(SAFE_LEFT, 258, SAFE_WIDTH, 1.5);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. SIMULATED DEPTH-OF-FIELD BOKEH BADGES ("Ai", "Ps", "Ae")
+      //    Uses fast multi-pass concentric alpha layers & radial glows (ZERO blur filters)
+      // =========================================================================
+      function drawSimulatedBokehBadge(ctx, opts) {
+        const {
+          x,
+          y,
+          size,
+          rotation,
+          label,
+          glowHex,
+          glowRgb,
+          darkFill,
+          defocusAmount // 0.0 = moderately soft, 1.0 = deep out-of-focus foreground/background bokeh
+        } = opts;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rotation);
+
+        // 1. Multi-ring radial ambient light bloom (simulates out-of-focus lens bokeh)
+        const haloRadius = size * (1.15 + defocusAmount * 0.55);
+        const radialHalo = ctx.createRadialGradient(0, 0, size * 0.18, 0, 0, haloRadius);
+        radialHalo.addColorStop(0, `rgba(${glowRgb}, ${(0.28 - defocusAmount * 0.08).toFixed(3)})`);
+        radialHalo.addColorStop(0.55, `rgba(${glowRgb}, ${(0.11 - defocusAmount * 0.03).toFixed(3)})`);
+        radialHalo.addColorStop(1, `rgba(${glowRgb}, 0)`);
+        ctx.fillStyle = radialHalo;
+        ctx.beginPath();
+        ctx.arc(0, 0, haloRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2. Multi-pass expanded rounded-square defocus shells (simulates Gaussian bokeh spread)
+        const passes = 5;
+        const maxSpread = 8 + defocusAmount * 22;
+        const cornerR = size * 0.22;
+
+        for (let p = passes; p >= 1; p--) {
+          const frac = p / passes;
+          const expand = frac * maxSpread;
+          const s = size + expand * 2;
+          const alpha = (1 - frac * 0.72) * (0.14 - defocusAmount * 0.04);
+
+          fillRoundedRect(
+            ctx,
+            -s / 2,
+            -s / 2,
+            s,
+            s,
+            cornerR + expand * 0.45,
+            `rgba(${glowRgb}, ${Math.max(0.015, alpha).toFixed(3)})`
+          );
+        }
+
+        // 3. Core dark tinted rounded-square glass badge
+        const coreAlpha = lerp(0.84, 0.52, defocusAmount);
+        ctx.globalAlpha = coreAlpha;
+        fillRoundedRect(ctx, -size / 2, -size / 2, size, size, cornerR, darkFill);
+
+        // Soft rim border highlight
+        drawRoundedRectPath(ctx, -size / 2, -size / 2, size, size, cornerR);
+        ctx.lineWidth = lerp(2.4, 4.2, defocusAmount);
+        ctx.strokeStyle = `rgba(${glowRgb}, ${lerp(0.68, 0.34, defocusAmount).toFixed(3)})`;
+        ctx.stroke();
+
+        // 4. Multi-pass defocused badge typography ("Ai", "Ps", "Ae")
+        const fontSize = Math.round(size * 0.44);
+        ctx.font = `700 ${fontSize}px 'Plus Jakarta Sans', 'Inter', sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        const textSpread = 2 + defocusAmount * 8;
+        const offsets = [
+          [-textSpread, 0],
+          [textSpread, 0],
+          [0, -textSpread],
+          [0, textSpread],
+          [-textSpread * 0.7, -textSpread * 0.7],
+          [textSpread * 0.7, textSpread * 0.7]
+        ];
+
+        ctx.globalAlpha = lerp(0.24, 0.16, defocusAmount);
+        ctx.fillStyle = glowHex;
+        for (let i = 0; i < offsets.length; i++) {
+          ctx.fillText(label, offsets[i][0], offsets[i][1] + 2);
+        }
+
+        ctx.globalAlpha = lerp(0.76, 0.34, defocusAmount);
+        ctx.fillStyle = glowHex;
+        ctx.fillText(label, 0, 2);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. SIMULATED RACK-FOCUS & MOTION-STRETCH KINETIC TYPOGRAPHY
+      // =========================================================================
+      // Draws "creativity" with simulated optical rack-focus blur (multi-pass offset dispersion -> razor sharp)
+      function drawRackFocusWord(ctx, text, cx, cy, fontSize, blurFactor, overallAlpha) {
+        if (overallAlpha <= 0.005) return;
+
+        ctx.save();
+        ctx.font = `500 ${fontSize}px 'Plus Jakarta Sans', 'Inter', sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        // Simulated circle-of-confusion dispersion radius (0 = sharp, 1 = heavy defocus)
+        const spread = blurFactor * 16;
+
+        if (spread > 0.35) {
+          // 12-tap ring bokeh dispersion pass (fast, deterministic, zero filter calls)
+          const ringTaps = 12;
+          const passAlpha = overallAlpha * lerp(0.16, 0.075, blurFactor);
+          ctx.fillStyle = `rgba(216, 216, 216, ${passAlpha.toFixed(3)})`;
+
+          for (let i = 0; i < ringTaps; i++) {
+            const angle = (i / ringTaps) * Math.PI * 2;
+            const ox = Math.cos(angle) * spread;
+            const oy = Math.sin(angle) * (spread * 0.78);
+            ctx.fillText(text, cx + ox, cy + oy);
+          }
+
+          // Inner half-radius soft core pass
+          const innerAlpha = overallAlpha * lerp(0.28, 0.11, blurFactor);
+          ctx.fillStyle = `rgba(228, 232, 240, ${innerAlpha.toFixed(3)})`;
+          for (let i = 0; i < 6; i++) {
+            const angle = (i / 6) * Math.PI * 2 + 0.4;
+            ctx.fillText(text, cx + Math.cos(angle) * (spread * 0.48), cy + Math.sin(angle) * (spread * 0.4));
+          }
+        }
+
+        // Sharp focal plane core layer (gains full opacity as blurFactor approaches 0)
+        const coreAlpha = overallAlpha * lerp(1.0, 0.18, blurFactor);
+        ctx.fillStyle = `rgba(222, 224, 230, ${coreAlpha.toFixed(3)})`;
+        ctx.fillText(text, cx, cy);
+
+        ctx.restore();
+      }
+
+      // Draws "isn't about perfection" word-by-word with horizontal scaleX velocity stretch,
+      // directional multi-trail motion decay, and atmospheric light-sweep shimmer
+      function drawKineticPhrase(ctx, loopT, cx, cy) {
+        const words = ["isn't", 'about', 'perfection'];
+        const entryStarts = [5.05, 5.42, 5.82];
+        const entryDurations = [0.78, 0.82, 0.95];
+
+        // Global fade-out smoothly at the very end of the 10s loop (9.35s -> 10.0s)
+        const loopEndFade = 1.0 - invLerp(9.35, 10.0, loopT);
+        if (loopEndFade <= 0.005) return;
+
+        // Measure line layout at crisp resting state so words never collide or clip
+        const fontSize = 54;
+        ctx.save();
+        ctx.font = `700 ${fontSize}px 'Plus Jakarta Sans', 'Inter', sans-serif`;
+        const spaceW = 16;
+        const widths = words.map((w) => ctx.measureText(w).width);
+        const totalW = widths.reduce((a, b) => a + b, 0) + spaceW * (words.length - 1);
+
+        // Safety auto-fit inside STAGE_W - 48 (588px)
+        const maxAllowedW = STAGE_W - 48;
+        const fitScale = totalW > maxAllowedW ? maxAllowedW / totalW : 1.0;
+        const effectiveFontSize = Math.floor(fontSize * fitScale);
+        ctx.font = `700 ${effectiveFontSize}px 'Plus Jakarta Sans', 'Inter', sans-serif`;
+
+        const fittedWidths = words.map((w) => ctx.measureText(w).width);
+        const fittedSpaceW = Math.round(spaceW * fitScale);
+        const fittedTotalW =
+          fittedWidths.reduce((a, b) => a + b, 0) + fittedSpaceW * (words.length - 1);
+
+        let currentLeftX = cx - fittedTotalW / 2;
+
+        // Atmospheric light-sweep coordinate during Scene 04 (8.0s -> 9.6s)
+        const sweepProgress = invLerp(8.05, 9.45, loopT);
+        const sweepWorldX = lerp(cx - fittedTotalW / 2 - 90, cx + fittedTotalW / 2 + 90, sweepProgress);
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        for (let i = 0; i < words.length; i++) {
+          const wText = words[i];
+          const wWidth = fittedWidths[i];
+          const targetWordCenterX = currentLeftX + wWidth / 2;
+          currentLeftX += wWidth + fittedSpaceW;
+
+          const rawP = invLerp(entryStarts[i], entryStarts[i] + entryDurations[i], loopT);
+          if (rawP <= 0.001) continue;
+
+          const easeP = easeOutQuart(rawP);
+          const velocity = Math.pow(1 - easeP, 1.8); // High at entry, decays smoothly to 0
+
+          // Slide in from right with horizontal scaleX velocity stretch
+          const slideOffsetX = lerp(135, 0, easeP);
+          const stretchX = 1.0 + velocity * 0.58;
+          const squashY = 1.0 - velocity * 0.14;
+          const alpha = clamp(rawP * 2.4, 0, 1) * loopEndFade;
+
+          ctx.save();
+          ctx.translate(targetWordCenterX + slideOffsetX, cy);
+          ctx.scale(stretchX, squashY);
+
+          // 1. Directional horizontal motion-trail ghosts (simulates motion blur without filter)
+          if (velocity > 0.03) {
+            const trailSteps = 5;
+            for (let t = trailSteps; t >= 1; t--) {
+              const trailOffset = t * velocity * 14;
+              const trailAlpha = alpha * (1 - t / (trailSteps + 1)) * velocity * 0.34;
+              ctx.fillStyle = `rgba(210, 224, 255, ${trailAlpha.toFixed(3)})`;
+              ctx.fillText(wText, trailOffset, 0);
+            }
+          }
+
+          // 2. Subtle outer crisp glow layer (multi-pass low-alpha offset, zero shadowBlur)
+          const glowAlpha = alpha * 0.16;
+          ctx.fillStyle = `rgba(185, 210, 255, ${glowAlpha.toFixed(3)})`;
+          ctx.fillText(wText, -1.5, 0);
+          ctx.fillText(wText, 1.5, 0);
+          ctx.fillText(wText, 0, -1.5);
+          ctx.fillText(wText, 0, 1.5);
+
+          // 3. Razor-sharp pure white (#FFFFFF) foreground text
+          ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+          ctx.fillText(wText, 0, 0);
+
+          // 4. Light-sweep shimmer highlight pass during Atmospheric Hold (8.05s -> 9.45s)
+          if (sweepProgress > 0 && sweepProgress < 1) {
+            const distToSweep = Math.abs(targetWordCenterX - sweepWorldX);
+            const shimmerStrength = Math.max(0, 1 - distToSweep / 95) * loopEndFade;
+            if (shimmerStrength > 0.01) {
+              ctx.fillStyle = `rgba(145, 215, 255, ${(shimmerStrength * 0.45).toFixed(3)})`;
+              ctx.fillText(wText, 0, -0.5);
+            }
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. MAIN DOWNWARD-SHIFTED 3D DEPTH & KINETIC STAGE (y = 294..1236)
+      // =========================================================================
+      function drawMainMotionStage(ctx, loopT) {
+        const theta = (loopT / LOOP_DURATION) * Math.PI * 2;
+
+        // Handheld camera micro-sway & Scene 04 atmospheric breathing zoom
+        const handSwayX = Math.sin(theta * 2) * 6.5 + Math.cos(theta * 3) * 2.5;
+        const handSwayY = Math.cos(theta * 2) * 5.5 + Math.sin(theta) * 3.0;
+        const holdZoomPulse =
+          loopT >= 8.0
+            ? Math.sin(invLerp(8.0, 10.0, loopT) * Math.PI) * 0.032
+            : 0;
+        const camScale = 1.0 + Math.sin(theta) * 0.012 + holdZoomPulse;
+
+        // Clip strictly to downward-shifted stage viewport [42..678, 294..1236]
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(STAGE_LEFT, STAGE_TOP, STAGE_W, STAGE_H);
+        ctx.clip();
+
+        // Subtle dark studio framing border
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(STAGE_LEFT + 1, STAGE_TOP + 1, STAGE_W - 2, STAGE_H - 2);
+
+        // Apply camera handheld drift & breathing zoom around STAGE_CX, STAGE_CY
+        ctx.translate(STAGE_CX + handSwayX, STAGE_CY + handSwayY);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-STAGE_CX, -STAGE_CY);
+
+        // 1. Deep parallax floating bokeh dust motes
+        ctx.save();
+        for (let i = 0; i < BOKEH_DUST.length; i++) {
+          const d = BOKEH_DUST[i];
+          const px =
+            STAGE_LEFT +
+            20 +
+            (((d.x - STAGE_LEFT + Math.sin(theta + d.phase) * 22 * d.depth) % (STAGE_W - 40) +
+              (STAGE_W - 40)) %
+              (STAGE_W - 40));
+          const py =
+            STAGE_TOP +
+            20 +
+            (((d.y - STAGE_TOP + loopT * d.speedY * d.depth) % (STAGE_H - 40) + (STAGE_H - 40)) %
+              (STAGE_H - 40));
+          const pulseAlpha = d.baseAlpha * (0.65 + 0.35 * Math.sin(theta * 2 + d.phase));
+
+          ctx.fillStyle = `${d.colorPrefix}${pulseAlpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 2. Faint, ultra-soft ghostly kinetic text silhouettes drifting behind main focal plane
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i < GHOST_SILHOUETTES.length; i++) {
+          const g = GHOST_SILHOUETTES[i];
+          const gx = g.baseX + Math.sin(theta + g.phase) * g.speedX;
+          const gy = g.baseY + Math.cos(theta + g.phase) * g.speedY;
+          ctx.font = `600 ${g.size}px 'Plus Jakarta Sans', 'Inter', sans-serif`;
+
+          // Multi-offset soft ghostly silhouette (zero filter)
+          ctx.fillStyle = 'rgba(216, 224, 244, 0.022)';
+          ctx.fillText(g.text, gx - 6, gy);
+          ctx.fillText(g.text, gx + 6, gy);
+          ctx.fillText(g.text, gx, gy - 5);
+          ctx.fillText(g.text, gx, gy + 5);
+        }
+        ctx.restore();
+
+        // Depth shift during Beat 3 (5.0s -> 8.0s) as background icons drift deeper out of focus
+        const bgDriftOut = easeInOutCubic(invLerp(5.0, 8.2, loopT));
+
+        // 3. Top-left: Out-of-focus dark amber square badge with "Ai" (#FF9A00 glow)
+        drawSimulatedBokehBadge(ctx, {
+          x: 162 + Math.sin(theta + 0.4) * 14 - bgDriftOut * 10,
+          y: 426 + Math.cos(theta + 0.4) * 12 - bgDriftOut * 8,
+          size: 112 + bgDriftOut * 10,
+          rotation: -0.14 + Math.sin(theta) * 0.05,
+          label: 'Ai',
+          glowHex: PALETTE.amberAi,
+          glowRgb: '255, 154, 0',
+          darkFill: PALETTE.amberDark,
+          defocusAmount: clamp(0.56 + bgDriftOut * 0.28, 0, 1)
+        });
+
+        // 4. Upper-right: Out-of-focus deep navy square badge with "Ps" (#31A8FF glow)
+        drawSimulatedBokehBadge(ctx, {
+          x: 548 + Math.cos(theta + 1.2) * 16 + bgDriftOut * 12,
+          y: 492 + Math.sin(theta + 1.2) * 14 - bgDriftOut * 6,
+          size: 128 + bgDriftOut * 12,
+          rotation: 0.16 + Math.cos(theta) * 0.06,
+          label: 'Ps',
+          glowHex: PALETTE.bluePs,
+          glowRgb: '49, 168, 255',
+          darkFill: PALETTE.blueDark,
+          defocusAmount: clamp(0.68 + bgDriftOut * 0.24, 0, 1)
+        });
+
+        // 5. Bottom-left: Large foreground out-of-focus indigo square badge with "Ae" (#9999FF glow)
+        drawSimulatedBokehBadge(ctx, {
+          x: 196 + Math.sin(theta + 2.3) * 18 - bgDriftOut * 12,
+          y: 1054 + Math.cos(theta + 2.3) * 14 + bgDriftOut * 10,
+          size: 164 + bgDriftOut * 16,
+          rotation: -0.11 + Math.sin(theta * 1.5) * 0.05,
+          label: 'Ae',
+          glowHex: PALETTE.indigoAe,
+          glowRgb: '153, 153, 255',
+          darkFill: PALETTE.indigoDark,
+          defocusAmount: clamp(0.84 + bgDriftOut * 0.16, 0, 1)
+        });
+
+        // Subtle focal-plane crosshair accents flanking the central typography zone
+        const frameRuleAlpha = 0.12 + 0.06 * Math.sin(theta * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${frameRuleAlpha.toFixed(3)})`;
+        ctx.fillRect(STAGE_CX - 140, 672, 280, 1);
+        ctx.fillRect(STAGE_CX - 140, 864, 280, 1);
+
+        // 6. Central Line 1: "creativity" (silvery white #D8D8D8, rack-focus pull 2.5s -> 5.0s)
+        let creativityBlur = 1.0;
+        let creativityAlpha = 0.0;
+
+        if (loopT < 2.2) {
+          // Faint distant bokeh ghost before rack-focus begins
+          const pre = invLerp(0.6, 2.2, loopT);
+          creativityBlur = 1.0;
+          creativityAlpha = pre * 0.32;
+        } else if (loopT < 3.95) {
+          // Rack-focus pull: emerges from heavy dispersion into razor-sharp focus at 3.95s
+          const pull = easeInOutCubic(invLerp(2.2, 3.95, loopT));
+          creativityBlur = lerp(1.0, 0.0, pull);
+          creativityAlpha = lerp(0.32, 1.0, pull);
+        } else if (loopT < 5.2) {
+          // Virtual lens shifts slightly toward foreground plane as Line 2 arrives
+          const shift = easeInOutCubic(invLerp(3.95, 5.2, loopT));
+          creativityBlur = lerp(0.0, 0.18, shift);
+          creativityAlpha = lerp(1.0, 0.90, shift);
+        } else if (loopT < 9.35) {
+          // Remains softly poised above crisp Line 2
+          creativityBlur = 0.16 + Math.sin((loopT - 5.2) * 1.4) * 0.04;
+          creativityAlpha = 0.90;
+        } else {
+          // Smooth loop-end dissolve (9.35s -> 10.0s)
+          const fadeOut = invLerp(9.35, 10.0, loopT);
+          creativityBlur = lerp(0.16, 0.85, fadeOut);
+          creativityAlpha = lerp(0.90, 0.0, fadeOut);
+        }
+
+        drawRackFocusWord(ctx, 'creativity', STAGE_CX, 722, 68, creativityBlur, creativityAlpha);
+
+        // 7. Central Line 2: "isn't about perfection" (crisp pure white #FFFFFF, 5.0s -> 10.0s)
+        drawKineticPhrase(ctx, loopT, STAGE_CX, 804);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. DETERMINISTIC FRAME HOOK (window.__renderFrame(t)) & WEBCODECS EXPORT
+      // =========================================================================
+      function renderFrameAtTime(t) {
+        const safeT = Number.isFinite(t) && t >= 0 ? t : 0;
+        const loopT = ((safeT % LOOP_DURATION) + LOOP_DURATION) % LOOP_DURATION;
+        const activeScene = getSceneAtTime(loopT);
+
+        // Layer 1: Pitch-black void (#050505) + dark studio radial vignette
+        drawPitchBlackVoid(ctx, loopT);
+
+        // Layer 2: Top hairline progress bar, header, scene indicator, and karaoke captions
+        drawTopHeaderAndKaraoke(ctx, loopT, activeScene);
+
+        // Layer 3: Downward-shifted 3D bokeh badges & rack-focus kinetic typography stage
+        drawMainMotionStage(ctx, loopT);
+      }
+
+      window.__renderFrame = function (t) {
+        renderFrameAtTime(t);
+      };
+
+      window.__exportWebCodecsFrames = async function (options) {
+        const opts = options || {};
+        const durationSec = opts.durationSec || LOOP_DURATION;
+        const fps = opts.fps || FPS;
+        const totalFrames = Math.round(durationSec * fps);
+
+        if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+          throw new Error('WebCodecs VideoEncoder is not available in this environment.');
+        }
+
+        const chunks = [];
+        const encoder = new VideoEncoder({
+          output: (chunk, meta) => chunks.push({ chunk, meta }),
+          error: (err) => {
+            throw err;
+          }
+        });
+
+        encoder.configure({
+          codec: opts.codec || 'avc1.42001f',
+          width: WIDTH,
+          height: HEIGHT,
+          bitrate: opts.bitrate || 4_500_000,
+          framerate: fps
+        });
+
+        for (let i = 0; i < totalFrames; i++) {
+          const t = i / fps;
+          window.__renderFrame(t);
+          const frame = new VideoFrame(canvas, { timestamp: Math.round(t * 1_000_000) });
+          encoder.encode(frame, { keyFrame: i % fps === 0 });
+          frame.close();
+        }
+
+        await encoder.flush();
+        encoder.close();
+        return chunks;
+      };
+
+      // =========================================================================
+      // 10. 24FPS MASTER LOOP & IMMEDIATE ENGLISH FEMALE TTS AUTO-PLAY
+      // =========================================================================
+      let isPlaying = true;
+      let elapsedSec = 0;
+      let lastTimestampMs = null;
+      let accumulatorMs = 0;
+      let lastSceneId = -1;
+
+      function syncSceneAudio(t) {
+        const scene = getSceneAtTime(t);
+        if (scene.id !== lastSceneId) {
+          lastSceneId = scene.id;
+          narrator.speakScene(scene.id, true);
+        }
+      }
+
+      function tick(nowMs) {
+        if (lastTimestampMs === null) {
+          lastTimestampMs = nowMs;
+        }
+        const deltaMs = Math.min(nowMs - lastTimestampMs, 250);
+        lastTimestampMs = nowMs;
+
+        if (isPlaying) {
+          accumulatorMs += deltaMs;
+          if (accumulatorMs >= FRAME_MS) {
+            const steps = Math.floor(accumulatorMs / FRAME_MS);
+            accumulatorMs -= steps * FRAME_MS;
+            elapsedSec = (elapsedSec + steps * (1 / FPS)) % LOOP_DURATION;
+
+            syncSceneAudio(elapsedSec);
+            renderFrameAtTime(elapsedSec);
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Clicking/tapping canvas toggles play/pause cleanly with zero UI buttons
+      canvas.addEventListener('click', () => {
+        isPlaying = !isPlaying;
+        if (isPlaying) {
+          lastTimestampMs = performance.now();
+          narrator.resume(elapsedSec);
+        } else {
+          narrator.pause();
+        }
+      });
+
+      function boot() {
+        renderFrameAtTime(elapsedSec);
+        syncSceneAudio(elapsedSec);
+      }
+
+      // Immediate start at t = 0 with automatic retries for browser voice initialization
+      boot();
+      requestAnimationFrame(tick);
+
+      document.addEventListener('DOMContentLoaded', boot);
+      window.addEventListener('load', () => {
+        if (document.fonts && document.fonts.ready) {
+          document.fonts.ready.then(() => renderFrameAtTime(elapsedSec));
+        }
+        boot();
+      });
+
+      setTimeout(() => {
+        if (isPlaying && !narrator.isSpeaking) {
+          narrator.speakScene(getSceneAtTime(elapsedSec).id, true);
+        }
+      }, 150);
+
+      setTimeout(() => {
+        if (isPlaying && !narrator.isSpeaking) {
+          narrator.speakScene(getSceneAtTime(elapsedSec).id, true);
+        }
+      }, 500);
+    })();
+  </script>
+</body>
+</html>

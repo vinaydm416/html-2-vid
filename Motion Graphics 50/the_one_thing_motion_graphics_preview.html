@@ -1,0 +1,1273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>THE ONE THING — Motion Graphics Preview</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Base page styling: warm neutral backdrop with zero scrollbars and clean centering */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #161412;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Full-viewport container framing the 9:16 portrait stage */
+    #stage-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #25211C 0%, #141210 100%);
+    }
+
+    /* Aspect-preserving container scaled dynamically to fit viewport */
+    #video-frame {
+      position: relative;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(230, 222, 200, 0.12);
+      overflow: hidden;
+      background-color: #F3EFE6;
+    }
+
+    /* Subtle top hairline progress indicator */
+    #progress-hairline {
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 3px;
+      width: 0%;
+      background: linear-gradient(90deg, #C6923A 0%, #E3B562 100%);
+      z-index: 20;
+      pointer-events: none;
+      transform-origin: left center;
+    }
+
+    /* Canvas fills the responsive video-frame wrapper while keeping 720x1280 logical pixels */
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <!-- Main viewport stage -->
+  <div id="stage-wrap">
+    <div id="video-frame">
+      <div id="progress-hairline"></div>
+      <canvas id="reel-canvas" width="720" height="1280"></canvas>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. TIMING, RESOLUTION & PALETTE CONFIGURATION
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_MS = 60000; // 60 seconds
+      const TOTAL_FRAMES = 1440; // Frames 0..1439
+      const FRAME_DURATION_MS = DURATION_MS / TOTAL_FRAMES; // 41.6667 ms per frame
+
+      // Palette tokens
+      const COLORS = {
+        bgCream: '#F3EFE6',
+        bgSand: '#E6DEC8',
+        sandDeep: '#D6CBB0',
+        gold: '#C6923A',
+        goldLight: '#DFB05C',
+        goldSoft: 'rgba(198, 146, 58, 0.18)',
+        goldGlow: 'rgba(198, 146, 58, 0.34)',
+        ink: '#1F1D1A',
+        muted: '#5C574F',
+        whiteCard: '#FAF7F0',
+        shadowDark: 'rgba(31, 29, 26, 0.16)'
+      };
+
+      const canvas = document.getElementById('reel-canvas');
+      const ctx = canvas.getContext('2d');
+      const videoFrame = document.getElementById('video-frame');
+      const progressBar = document.getElementById('progress-hairline');
+
+      // =========================================================================
+      // 2. VIEWPORT SCALING & RESPONSIVE 9:16 SIZING
+      // =========================================================================
+      function fitFrameToViewport() {
+        try {
+          const vw = window.innerWidth || document.documentElement.clientWidth;
+          const vh = window.innerHeight || document.documentElement.clientHeight;
+          const aspect = LOGICAL_WIDTH / LOGICAL_HEIGHT; // 9 / 16 = 0.5625
+
+          // Leave subtle breathing room on desktop, fill cleanly on mobile/portrait screens
+          const padX = vw < 640 ? 0 : 24;
+          const padY = vh < 640 ? 0 : 24;
+          const availW = Math.max(240, vw - padX);
+          const availH = Math.max(320, vh - padY);
+
+          let targetW = availW;
+          let targetH = targetW / aspect;
+
+          if (targetH > availH) {
+            targetH = availH;
+            targetW = targetH * aspect;
+          }
+
+          videoFrame.style.width = `${Math.floor(targetW)}px`;
+          videoFrame.style.height = `${Math.floor(targetH)}px`;
+
+          // Ensure logical buffer remains crisp at 720x1280
+          if (canvas.width !== LOGICAL_WIDTH || canvas.height !== LOGICAL_HEIGHT) {
+            canvas.width = LOGICAL_WIDTH;
+            canvas.height = LOGICAL_HEIGHT;
+          }
+        } catch (err) {
+          console.error('Error fitting viewport:', err);
+        }
+      }
+
+      window.addEventListener('resize', fitFrameToViewport);
+      window.addEventListener('orientationchange', fitFrameToViewport);
+      fitFrameToViewport();
+
+      // =========================================================================
+      // 3. DETERMINISTIC EASING & INTERPOLATION HELPERS
+      // =========================================================================
+      function clamp01(t) {
+        return t < 0 ? 0 : t > 1 ? 1 : t;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const x = clamp01(t);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        const x = clamp01(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      }
+
+      // Normalized local progress inside [startFrame, endFrame] inclusive
+      function beatProgress(frame, startFrame, endFrame) {
+        if (endFrame <= startFrame) return frame >= endFrame ? 1 : 0;
+        return clamp01((frame - startFrame) / (endFrame - startFrame));
+      }
+
+      // Staggered progress for sub-elements inside a beat
+      function stagger(localP, index, count, spread = 0.45) {
+        if (count <= 1) return localP;
+        const step = (1 - spread) / (count - 1);
+        const start = index * step;
+        return clamp01((localP - start) / spread);
+      }
+
+      // =========================================================================
+      // 4. PROCEDURAL TEXTURE CACHE (PAPER GRAIN & BOOK FABRIC)
+      // =========================================================================
+      const textureCache = {
+        paperPattern: null,
+        fabricPattern: null
+      };
+
+      // Deterministic pseudo-random helper so procedural grain never flickers
+      function seededNoise(n) {
+        const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      function buildTextures() {
+        try {
+          // Subtle warm paper grain tile
+          const pCanvas = document.createElement('canvas');
+          pCanvas.width = 160;
+          pCanvas.height = 160;
+          const pCtx = pCanvas.getContext('2d');
+          for (let y = 0; y < 160; y += 2) {
+            for (let x = 0; x < 160; x += 2) {
+              const r = seededNoise(y * 160 + x);
+              if (r > 0.52) {
+                pCtx.fillStyle = `rgba(31, 29, 26, ${(r - 0.52) * 0.045})`;
+                pCtx.fillRect(x, y, 2, 2);
+              } else if (r < 0.22) {
+                pCtx.fillStyle = `rgba(255, 252, 244, ${(0.22 - r) * 0.16})`;
+                pCtx.fillRect(x, y, 2, 2);
+              }
+            }
+          }
+          textureCache.paperPattern = ctx.createPattern(pCanvas, 'repeat');
+
+          // Woven linen texture for the book cover
+          const fCanvas = document.createElement('canvas');
+          fCanvas.width = 24;
+          fCanvas.height = 24;
+          const fCtx = fCanvas.getContext('2d');
+          fCtx.fillStyle = COLORS.bgSand;
+          fCtx.fillRect(0, 0, 24, 24);
+          fCtx.strokeStyle = 'rgba(198, 146, 58, 0.14)';
+          fCtx.lineWidth = 1;
+          for (let i = 0; i < 24; i += 4) {
+            fCtx.beginPath();
+            fCtx.moveTo(i, 0);
+            fCtx.lineTo(i, 24);
+            fCtx.stroke();
+
+            fCtx.beginPath();
+            fCtx.moveTo(0, i);
+            fCtx.lineTo(24, i);
+            fCtx.stroke();
+          }
+          textureCache.fabricPattern = ctx.createPattern(fCanvas, 'repeat');
+        } catch (err) {
+          console.error('Error building procedural textures:', err);
+        }
+      }
+
+      buildTextures();
+
+      // =========================================================================
+      // 5. CAMERA CHOREOGRAPHY ACROSS THE 8 TIMELINE BEATS
+      // =========================================================================
+      // Camera defines { scale, focusX, focusY } in logical 720x1280 space
+      const CAMERA_KEYFRAMES = [
+        { frame: 0,    scale: 1.04, focusX: 360, focusY: 560 },
+        { frame: 143,  scale: 1.00, focusX: 360, focusY: 540 }, // End Beat 1: Title & Book Hero
+        { frame: 144,  scale: 1.03, focusX: 350, focusY: 540 },
+        { frame: 335,  scale: 1.18, focusX: 165, focusY: 360 }, // End Beat 2: What Is 'The ONE Thing?'
+        { frame: 336,  scale: 1.18, focusX: 165, focusY: 360 },
+        { frame: 527,  scale: 1.18, focusX: 175, focusY: 595 }, // End Beat 3: Power of Domino Effect
+        { frame: 528,  scale: 1.18, focusX: 175, focusY: 595 },
+        { frame: 719,  scale: 1.16, focusX: 175, focusY: 965 }, // End Beat 4: Environment Design & Distractions
+        { frame: 720,  scale: 1.16, focusX: 175, focusY: 965 },
+        { frame: 911,  scale: 1.16, focusX: 545, focusY: 430 }, // End Beat 5: 4 Thieves of Productivity
+        { frame: 912,  scale: 1.16, focusX: 545, focusY: 430 },
+        { frame: 1103, scale: 1.16, focusX: 545, focusY: 730 }, // End Beat 6: Priority & Productivity
+        { frame: 1104, scale: 1.16, focusX: 545, focusY: 730 },
+        { frame: 1271, scale: 1.12, focusX: 360, focusY: 950 }, // End Beat 7: Focused Life, 2-Min Rule & Identity
+        { frame: 1272, scale: 1.12, focusX: 360, focusY: 950 },
+        { frame: 1385, scale: 1.00, focusX: 360, focusY: 640 }, // Smooth pull-back to full poster layout
+        { frame: 1439, scale: 1.00, focusX: 360, focusY: 640 }  // Seamless loop hold at frame 1439
+      ];
+
+      function sampleCamera(frame) {
+        if (frame <= CAMERA_KEYFRAMES[0].frame) return { ...CAMERA_KEYFRAMES[0] };
+        const last = CAMERA_KEYFRAMES[CAMERA_KEYFRAMES.length - 1];
+        if (frame >= last.frame) return { ...last };
+
+        for (let i = 0; i < CAMERA_KEYFRAMES.length - 1; i++) {
+          const k0 = CAMERA_KEYFRAMES[i];
+          const k1 = CAMERA_KEYFRAMES[i + 1];
+          if (frame >= k0.frame && frame <= k1.frame) {
+            const rawT = (frame - k0.frame) / (k1.frame - k0.frame);
+            const t = easeInOutCubic(rawT);
+            return {
+              scale: lerp(k0.scale, k1.scale, t),
+              focusX: lerp(k0.focusX, k1.focusX, t),
+              focusY: lerp(k0.focusY, k1.focusY, t)
+            };
+          }
+        }
+        return { ...last };
+      }
+
+      // =========================================================================
+      // 6. DRAWING UTILITIES & SECTION RENDERERS
+      // =========================================================================
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      // Helper to wrap and draw centered or left-aligned lines cleanly
+      function drawTextLines(ctx, lines, x, y, lineHeight, align = 'left') {
+        ctx.textAlign = align;
+        ctx.textBaseline = 'top';
+        for (let i = 0; i < lines.length; i++) {
+          ctx.fillText(lines[i], x, y + i * lineHeight);
+        }
+      }
+
+      // Subtle poster guide cards so the full layout reads cohesively on pull-back
+      function drawPosterBaseGrid() {
+        ctx.save();
+        // Soft sand vertical accent band behind hero column
+        ctx.fillStyle = 'rgba(230, 222, 200, 0.45)';
+        drawRoundedRect(ctx, 256, 220, 208, 430, 14);
+        ctx.fill();
+
+        // Subtle section dividers for poster balance
+        ctx.strokeStyle = 'rgba(92, 87, 79, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(36, 668);
+        ctx.lineTo(684, 668);
+        ctx.moveTo(36, 868);
+        ctx.lineTo(684, 868);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 1 (Frames 0-143): Title & Book Hero
+      // -----------------------------------------------------------------------
+      function drawBeat1TitleAndBook(frame) {
+        const p = easeOutCubic(beatProgress(frame, 0, 75));
+        const glowPulse = 0.78 + 0.22 * Math.sin((frame / TOTAL_FRAMES) * Math.PI * 6);
+
+        ctx.save();
+        ctx.globalAlpha = lerp(0.15, 1, p);
+
+        // Top Main Title: THE ONE THING
+        const titleY = lerp(52, 66, p);
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '900 58px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText('THE ONE THING', 360, titleY);
+
+        // Author Credit under main header
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '700 26px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('Gary Keller', 684, titleY + 66);
+
+        // Book Hero dimensions & transform
+        const bookW = 248;
+        const bookH = 356;
+        const bookX = 360 - bookW / 2;
+        const bookY = 236;
+        const bookScale = lerp(0.92, 1.0, easeOutBack(beatProgress(frame, 12, 95)));
+
+        ctx.save();
+        ctx.translate(360, bookY + bookH / 2);
+        ctx.scale(bookScale, bookScale);
+        ctx.translate(-360, -(bookY + bookH / 2));
+
+        // Warm gold rim glow behind book cover
+        ctx.save();
+        ctx.shadowColor = COLORS.gold;
+        ctx.shadowBlur = 32 * glowPulse;
+        ctx.strokeStyle = `rgba(198, 146, 58, ${0.55 * glowPulse})`;
+        ctx.lineWidth = 3;
+        drawRoundedRect(ctx, bookX - 3, bookY - 3, bookW + 6, bookH + 6, 12);
+        ctx.stroke();
+        ctx.restore();
+
+        // Book drop shadow
+        ctx.save();
+        ctx.shadowColor = COLORS.shadowDark;
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 12;
+        ctx.fillStyle = textureCache.fabricPattern || COLORS.bgSand;
+        drawRoundedRect(ctx, bookX, bookY, bookW, bookH, 10);
+        ctx.fill();
+        ctx.restore();
+
+        // Re-fill textured cover cleanly over shadow
+        ctx.fillStyle = textureCache.fabricPattern || COLORS.bgSand;
+        drawRoundedRect(ctx, bookX, bookY, bookW, bookH, 10);
+        ctx.fill();
+
+        // Left spine crease highlight & shadow
+        const spineGrad = ctx.createLinearGradient(bookX, bookY, bookX + 22, bookY);
+        spineGrad.addColorStop(0, 'rgba(31, 29, 26, 0.22)');
+        spineGrad.addColorStop(0.45, 'rgba(255, 250, 238, 0.35)');
+        spineGrad.addColorStop(1, 'rgba(31, 29, 26, 0.08)');
+        ctx.fillStyle = spineGrad;
+        drawRoundedRect(ctx, bookX, bookY, 22, bookH, 10);
+        ctx.fill();
+
+        // Book cover gold border inset
+        ctx.strokeStyle = 'rgba(198, 146, 58, 0.45)';
+        ctx.lineWidth = 1.5;
+        drawRoundedRect(ctx, bookX + 10, bookY + 10, bookW - 20, bookH - 20, 6);
+        ctx.stroke();
+
+        // Book Cover Title: THE ONE THING
+        const cx = bookX + bookW / 2 + 6;
+        ctx.fillStyle = COLORS.gold;
+        ctx.font = '900 30px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('THE', cx, bookY + 34);
+        ctx.font = '900 44px Inter, system-ui, sans-serif';
+        ctx.fillText('ONE', cx, bookY + 68);
+        ctx.font = '900 36px Inter, system-ui, sans-serif';
+        ctx.fillText('THING', cx, bookY + 114);
+
+        // Gold horizontal rule on cover
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 56, bookY + 164);
+        ctx.lineTo(cx + 56, bookY + 164);
+        ctx.stroke();
+
+        // Book Cover Subtitle
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '600 12.5px Inter, system-ui, sans-serif';
+        drawTextLines(
+          ctx,
+          ['The Surprisingly Simple Truth', 'Behind Extraordinary Results'],
+          cx,
+          bookY + 178,
+          17,
+          'center'
+        );
+
+        // Book Cover Author Line
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 17px Inter, system-ui, sans-serif';
+        ctx.fillText('GARY KELLER', cx, bookY + 244);
+
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '700 11.5px Inter, system-ui, sans-serif';
+        ctx.fillText('WITH JAY PAPASAN', cx, bookY + 268);
+
+        // Bottom page edge thickness accent
+        ctx.fillStyle = '#DCD2BC';
+        drawRoundedRect(ctx, bookX + 6, bookY + bookH - 8, bookW - 12, 8, 4);
+        ctx.fill();
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 2 (Frames 144-335): What Is 'The ONE Thing?'
+      // -----------------------------------------------------------------------
+      function drawBeat2WhatIsOneThing(frame) {
+        const rawP = beatProgress(frame, 144, 240);
+        const p = easeOutCubic(rawP);
+        const ringDraw = easeInOutCubic(beatProgress(frame, 165, 315));
+        const active = frame >= 144;
+
+        ctx.save();
+        ctx.globalAlpha = active ? lerp(0.35, 1, p) : 0.25;
+
+        const leftX = 36;
+        const topY = 182;
+
+        // Section Heading
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 22px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText("What Is", leftX, topY);
+        ctx.fillText("'The ONE Thing'?", leftX, topY + 26);
+
+        // Body Copy
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '500 14.5px Inter, system-ui, sans-serif';
+        drawTextLines(
+          ctx,
+          [
+            'Focusing on your most',
+            'important task, creating a',
+            'domino effect of success.'
+          ],
+          leftX,
+          topY + 60,
+          20,
+          'left'
+        );
+
+        // Circular Focus Ring Diagram
+        const ringCx = 132;
+        const ringCy = 358;
+        const ringR = 40;
+
+        // Soft inner fill
+        ctx.fillStyle = COLORS.goldSoft;
+        ctx.beginPath();
+        ctx.arc(ringCx, ringCy, ringR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Animated arc stroke with arrowhead
+        const startAngle = -Math.PI / 2;
+        const sweep = Math.PI * 2 * Math.max(0.12, ringDraw);
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(ringCx, ringCy, ringR, startAngle, startAngle + sweep);
+        ctx.stroke();
+
+        // Center dot inside focus ring
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(ringCx, ringCy, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 3 (Frames 336-527): The Power of Domino Effect
+      // -----------------------------------------------------------------------
+      function drawBeat3DominoEffect(frame) {
+        const p = easeOutCubic(beatProgress(frame, 336, 400));
+        const chainP = beatProgress(frame, 360, 515);
+        const active = frame >= 336;
+
+        ctx.save();
+        ctx.globalAlpha = active ? lerp(0.35, 1, p) : 0.25;
+
+        const leftX = 36;
+        const topY = 435;
+
+        // Heading & Subcopy
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 22px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('The Power of', leftX, topY);
+        ctx.fillText('Domino Effect', leftX, topY + 26);
+
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '500 14px Inter, system-ui, sans-serif';
+        drawTextLines(
+          ctx,
+          [
+            'A single small action can',
+            'lead to exponentially',
+            'larger outcomes.'
+          ],
+          leftX,
+          topY + 60,
+          19,
+          'left'
+        );
+
+        // Domino Chart Area
+        const chartBaseY = 625;
+        const chartLeftX = 36;
+        const chartRightX = 286;
+
+        // Baseline & vertical axis
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(chartLeftX, chartBaseY - 95);
+        ctx.lineTo(chartLeftX, chartBaseY);
+        ctx.lineTo(chartRightX, chartBaseY);
+        ctx.stroke();
+
+        // "Day 1" label
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '700 13px Inter, system-ui, sans-serif';
+        ctx.fillText('Day 1', chartLeftX + 10, chartBaseY - 46);
+
+        // 5 progressive dominoes tipping along a rising exponential curve
+        const dominoCount = 5;
+        for (let i = 0; i < dominoCount; i++) {
+          const tDom = i / (dominoCount - 1);
+          const dx = lerp(chartLeftX + 24, chartRightX - 42, Math.pow(tDom, 1.15));
+          const growth = Math.pow(tDom, 1.85);
+          const dw = lerp(8, 16, growth);
+          const dh = lerp(22, 54, growth);
+          const dy = chartBaseY - lerp(4, 34, growth);
+
+          // Tip angle triggered sequentially by chainP
+          const tipTrigger = clamp01((chainP - i * 0.14) / 0.28);
+          const tiltAngle = easeOutCubic(tipTrigger) * 0.52;
+
+          ctx.save();
+          ctx.translate(dx, dy);
+          ctx.rotate(tiltAngle);
+
+          ctx.fillStyle = i === dominoCount - 1 ? COLORS.gold : COLORS.bgSand;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 1.6;
+          drawRoundedRect(ctx, -dw / 2, -dh, dw, dh, 2.5);
+          ctx.fill();
+          ctx.stroke();
+
+          // Pip dot on domino
+          ctx.fillStyle = COLORS.ink;
+          ctx.beginPath();
+          ctx.arc(0, -dh * 0.65, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        // Rising gold curve reaching "31x"
+        const curveProgress = easeOutCubic(clamp01((chainP - 0.1) / 0.85));
+        ctx.save();
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        const steps = 24;
+        for (let s = 0; s <= steps; s++) {
+          const u = (s / steps) * curveProgress;
+          const px = lerp(chartLeftX + 12, chartRightX - 18, u);
+          const py = chartBaseY - 14 - Math.pow(u, 1.9) * 84;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // "31x" callout badge
+        const badgeAlpha = clamp01((chainP - 0.55) / 0.35);
+        if (badgeAlpha > 0) {
+          ctx.globalAlpha = badgeAlpha;
+          ctx.fillStyle = COLORS.gold;
+          ctx.font = '900 20px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'right';
+          ctx.fillText('31x', chartRightX - 8, chartBaseY - 116);
+        }
+        ctx.restore();
+
+        // Caption below chart
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '600 12.5px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('Small Dominoes -> Large Impact', chartLeftX, chartBaseY + 14);
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 4 (Frames 528-719): Environment Design & Distractions
+      // -----------------------------------------------------------------------
+      function drawBeat4EnvironmentDesign(frame) {
+        const p = easeOutCubic(beatProgress(frame, 528, 600));
+        const subP = beatProgress(frame, 575, 710);
+        const active = frame >= 528;
+
+        ctx.save();
+        ctx.globalAlpha = active ? lerp(0.35, 1, p) : 0.25;
+
+        const leftX = 36;
+        const topY = 690;
+
+        // Heading & description
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 22px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('Environment', leftX, topY);
+        ctx.fillText('Design', leftX, topY + 26);
+
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '500 14px Inter, system-ui, sans-serif';
+        drawTextLines(
+          ctx,
+          [
+            'Adjust environment to',
+            'make good habits',
+            'easier'
+          ],
+          leftX,
+          topY + 60,
+          19,
+          'left'
+        );
+
+        // Minimalist Room & Desk Diagram
+        const roomX = 42;
+        const roomY = 825;
+        const roomW = 195;
+        const roomH = 112;
+
+        // Gabled roof & room walls
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.2;
+        ctx.fillStyle = COLORS.whiteCard;
+        ctx.beginPath();
+        ctx.moveTo(roomX - 8, roomY + 34);
+        ctx.lineTo(roomX + roomW * 0.52, roomY);
+        ctx.lineTo(roomX + roomW + 8, roomY + 34);
+        ctx.lineTo(roomX + roomW, roomY + 34);
+        ctx.lineTo(roomX + roomW, roomY + roomH);
+        ctx.lineTo(roomX, roomY + roomH);
+        ctx.lineTo(roomX, roomY + 34);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Desk & focused monitor silhouette inside room
+        const deskY = roomY + 78;
+        ctx.fillStyle = COLORS.bgSand;
+        drawRoundedRect(ctx, roomX + 95, deskY, 84, 10, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        // Desk legs
+        ctx.beginPath();
+        ctx.moveTo(roomX + 104, deskY + 10);
+        ctx.lineTo(roomX + 104, roomY + roomH);
+        ctx.moveTo(roomX + 170, deskY + 10);
+        ctx.lineTo(roomX + 170, roomY + roomH);
+        ctx.stroke();
+
+        // Monitor on desk
+        ctx.fillStyle = COLORS.goldSoft;
+        drawRoundedRect(ctx, roomX + 132, deskY - 26, 36, 24, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        // Person seated at desk
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(roomX + 114, deskY - 24, 8, 0, Math.PI * 2);
+        ctx.fill();
+        drawRoundedRect(ctx, roomX + 105, deskY - 14, 18, 16, 5);
+        ctx.fill();
+
+        // Distractions copy block below room diagram
+        const distTop = 958;
+        const a1 = easeOutCubic(stagger(subP, 0, 3, 0.5));
+        const a2 = easeOutCubic(stagger(subP, 1, 3, 0.5));
+        const a3 = easeOutCubic(stagger(subP, 2, 3, 0.5));
+
+        ctx.save();
+        ctx.globalAlpha = lerp(0.35, 1, a1);
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 18px Inter, system-ui, sans-serif';
+        ctx.fillText('Removing Distractions', leftX, distTop);
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = lerp(0.35, 1, a2);
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '600 14.5px Inter, system-ui, sans-serif';
+        ctx.fillText('Removing distractions', leftX, distTop + 30);
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = lerp(0.35, 1, a3);
+        ctx.fillStyle = COLORS.gold;
+        ctx.font = '700 14.5px Inter, system-ui, sans-serif';
+        ctx.fillText('Removing options', leftX, distTop + 54);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 5 (Frames 720-911): The 4 Thieves of Productivity
+      // -----------------------------------------------------------------------
+      function drawBeat5FourThieves(frame) {
+        const p = easeOutCubic(beatProgress(frame, 720, 785));
+        const listP = beatProgress(frame, 745, 900);
+        const active = frame >= 720;
+
+        ctx.save();
+        ctx.globalAlpha = active ? lerp(0.35, 1, p) : 0.25;
+
+        const colX = 432;
+        const topY = 182;
+
+        // Heading
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 22px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('The 4 Thieves', colX, topY);
+        ctx.fillText('of Productivity', colX, topY + 26);
+
+        const thieves = [
+          { num: '1', lines: ["Inability to Say 'No'"] },
+          { num: '2', lines: ['Fear of Chaos'] },
+          { num: '3', lines: ['Poor Health Habits'] },
+          { num: '4', lines: ['Environment', 'Undermines Goals'] }
+        ];
+
+        let curY = topY + 72;
+        for (let i = 0; i < thieves.length; i++) {
+          const item = thieves[i];
+          const itemP = easeOutCubic(stagger(listP, i, thieves.length, 0.42));
+
+          ctx.save();
+          ctx.globalAlpha = lerp(0.3, 1, itemP);
+          ctx.translate(lerp(14, 0, itemP), 0);
+
+          // Numbered circular badge (1-4)
+          ctx.fillStyle = i === 3 ? COLORS.gold : COLORS.bgSand;
+          ctx.strokeStyle = COLORS.gold;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(colX + 14, curY + 13, 13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = i === 3 ? COLORS.whiteCard : COLORS.ink;
+          ctx.font = '800 13px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(item.num, colX + 14, curY + 13.5);
+
+          // Copy next to badge: "1 Inability to Say 'No'", etc.
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = '700 14.5px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          const labelX = colX + 36;
+          ctx.fillText(`${item.num} ${item.lines[0]}`, labelX, curY + 4);
+          if (item.lines[1]) {
+            ctx.fillStyle = COLORS.muted;
+            ctx.font = '600 13.5px Inter, system-ui, sans-serif';
+            ctx.fillText(item.lines[1], labelX, curY + 23);
+            curY += 54;
+          } else {
+            curY += 40;
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 6 (Frames 912-1103): Priority & Productivity
+      // -----------------------------------------------------------------------
+      function drawBeat6PriorityAndProductivity(frame) {
+        const p = easeOutCubic(beatProgress(frame, 912, 975));
+        const checkP = easeOutBack(beatProgress(frame, 970, 1085));
+        const active = frame >= 912;
+
+        ctx.save();
+        ctx.globalAlpha = active ? lerp(0.35, 1, p) : 0.25;
+
+        const colX = 432;
+        const topY = 535;
+
+        // Heading & Copy
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 22px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('Priority &', colX, topY);
+        ctx.fillText('Productivity', colX, topY + 26);
+
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '500 14px Inter, system-ui, sans-serif';
+        drawTextLines(
+          ctx,
+          [
+            'Focus your priority for',
+            'maximum productivity.'
+          ],
+          colX,
+          topY + 60,
+          19,
+          'left'
+        );
+
+        // Focused person silhouette on left of checklist
+        const personX = colX + 34;
+        const personBaseY = topY + 245;
+
+        ctx.fillStyle = COLORS.bgSand;
+        ctx.beginPath();
+        ctx.arc(personX, personBaseY - 78, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.goldSoft;
+        drawRoundedRect(ctx, personX - 30, personBaseY - 52, 60, 52, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        // Vertical Checklist card on right
+        const listX = colX + 86;
+        const listY = topY + 114;
+        const listW = 166;
+        const listH = 148;
+
+        ctx.fillStyle = COLORS.whiteCard;
+        ctx.strokeStyle = COLORS.sandDeep;
+        ctx.lineWidth = 2;
+        drawRoundedRect(ctx, listX, listY, listW, listH, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        const rows = 5;
+        for (let r = 0; r < rows; r++) {
+          const ry = listY + 16 + r * 25;
+          const boxSize = 15;
+          const boxX = listX + 14;
+
+          // Checkbox square
+          ctx.fillStyle = r === 0 ? COLORS.gold : COLORS.bgCream;
+          ctx.strokeStyle = r === 0 ? COLORS.gold : COLORS.ink;
+          ctx.lineWidth = 1.8;
+          drawRoundedRect(ctx, boxX, ry, boxSize, boxSize, 3);
+          ctx.fill();
+          ctx.stroke();
+
+          // Priority bar line next to checkbox
+          ctx.fillStyle = r === 0 ? COLORS.ink : '#D5CBB6';
+          drawRoundedRect(ctx, boxX + 24, ry + 4, r === 0 ? 104 : 84, 7, 3.5);
+          ctx.fill();
+
+          // Gold checkmark on top priority item (row 0)
+          if (r === 0 && checkP > 0) {
+            ctx.save();
+            ctx.translate(boxX + boxSize / 2, ry + boxSize / 2);
+            const s = Math.max(0.1, checkP);
+            ctx.scale(s, s);
+            ctx.strokeStyle = COLORS.whiteCard;
+            ctx.lineWidth = 2.4;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(-4.5, 0.5);
+            ctx.lineTo(-1.2, 4);
+            ctx.lineTo(4.8, -3.5);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 7 (Frames 1104-1271): Focused Life, 2-Minute Rule & Identity
+      // -----------------------------------------------------------------------
+      function drawBeat7FocusedLifeIdentity(frame) {
+        const p = easeOutCubic(beatProgress(frame, 1104, 1160));
+        const pulse = 0.96 + 0.04 * Math.sin((frame / 24) * Math.PI * 2);
+        const active = frame >= 1104;
+
+        ctx.save();
+        ctx.globalAlpha = active ? lerp(0.4, 1, p) : 0.3;
+
+        // Center column: Living a Focused Life + Concentric Rings + Identity Change
+        const centerX = 360;
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 21px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText('Living a Focused Life', centerX, 882);
+
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '500 13.5px Inter, system-ui, sans-serif';
+        drawTextLines(
+          ctx,
+          [
+            'Aligning your daily actions, processes,',
+            "and purpose around your 'One Thing'."
+          ],
+          centerX,
+          908,
+          18,
+          'center'
+        );
+
+        // Concentric rings: Outcomes (outer), Processes (middle), Identity (core)
+        const ringY = 996;
+        ctx.save();
+        ctx.translate(centerX, ringY);
+        ctx.scale(pulse, pulse);
+
+        // Outer ring: Outcomes
+        ctx.fillStyle = 'rgba(198, 146, 58, 0.16)';
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 86, 42, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Middle ring: Processes
+        ctx.fillStyle = 'rgba(230, 222, 200, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 60, 29, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner core: Identity
+        ctx.fillStyle = COLORS.gold;
+        ctx.beginPath();
+        ctx.ellipse(0, 4, 34, 17, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = '700 10.5px Inter, system-ui, sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Outcomes', 0, -28);
+        ctx.fillText('Processes', 0, -11);
+
+        ctx.fillStyle = COLORS.whiteCard;
+        ctx.font = '800 10.5px Inter, system-ui, sans-serif';
+        ctx.fillText('Identity', 0, 4);
+
+        ctx.restore();
+
+        // Identity Change section below concentric rings
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 20px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText('Identity Change', centerX, 1054);
+
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '500 13.5px Inter, system-ui, sans-serif';
+        ctx.fillText('A focused life reshapes who you are.', centerX, 1078);
+
+        // Two profile silhouettes: "old me" -> "new me"
+        const oldX = 295;
+        const newX = 425;
+        const profY = 1132;
+
+        // Old me silhouette
+        ctx.fillStyle = COLORS.bgSand;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(oldX, profY, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Tangled thought squiggle inside "old me"
+        ctx.strokeStyle = COLORS.muted;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(oldX - 9, profY - 3);
+        ctx.bezierCurveTo(oldX - 4, profY - 12, oldX + 6, profY - 10, oldX + 2, profY - 1);
+        ctx.bezierCurveTo(oldX - 3, profY + 5, oldX + 8, profY + 6, oldX + 9, profY - 2);
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '700 13px Inter, system-ui, sans-serif';
+        ctx.fillText('old me', oldX, profY + 28);
+
+        // Transition arrow between old me and new me
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(oldX + 36, profY);
+        ctx.lineTo(newX - 36, profY);
+        ctx.lineTo(newX - 44, profY - 6);
+        ctx.moveTo(newX - 36, profY);
+        ctx.lineTo(newX - 44, profY + 6);
+        ctx.stroke();
+
+        // New me silhouette
+        ctx.fillStyle = COLORS.goldSoft;
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(newX, profY, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Clear focused dot inside "new me"
+        ctx.fillStyle = COLORS.gold;
+        ctx.beginPath();
+        ctx.arc(newX + 2, profY - 2, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '700 13px Inter, system-ui, sans-serif';
+        ctx.fillText('new me', newX, profY + 28);
+
+        // Right column: The 2-Minute Rule
+        const rightX = 432;
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 20px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('The 2-Minute Rule', rightX, 882);
+
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '500 13.5px Inter, system-ui, sans-serif';
+        drawTextLines(
+          ctx,
+          [
+            'Start new habits with an',
+            'activity that takes less',
+            'than 2 minutes'
+          ],
+          rightX,
+          908,
+          18,
+          'left'
+        );
+
+        // Clock icon next to 2-Minute Rule
+        const clockX = rightX + 148;
+        const clockY = 988;
+        ctx.fillStyle = COLORS.whiteCard;
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(clockX, clockY, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Sweeping minute hand
+        const handAngle = -Math.PI / 2 + beatProgress(frame, 1104, 1271) * Math.PI * 2;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(clockX, clockY);
+        ctx.lineTo(clockX + Math.cos(handAngle) * 14, clockY + Math.sin(handAngle) * 14);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // BEAT 8 (Frames 1272-1439): Starting Small & Loop Hold
+      // -----------------------------------------------------------------------
+      function drawBeat8StartingSmall(frame) {
+        const p = easeOutCubic(beatProgress(frame, 1272, 1335));
+        const active = frame >= 1272;
+
+        ctx.save();
+        ctx.globalAlpha = active ? lerp(0.45, 1, p) : 0.35;
+
+        const rightX = 432;
+        const topY = 1042;
+
+        // Heading: Starting Small
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = '800 21px Inter, system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('Starting Small', rightX, topY);
+
+        // Cleaned copy: Prioritizing good activity & Poor Health Undermines Goals
+        ctx.fillStyle = COLORS.gold;
+        ctx.font = '700 14px Inter, system-ui, sans-serif';
+        ctx.fillText('Prioritizing good activity', rightX, topY + 30);
+
+        ctx.fillStyle = COLORS.muted;
+        ctx.font = '600 13.5px Inter, system-ui, sans-serif';
+        ctx.fillText('Poor Health Undermines Goals', rightX, topY + 54);
+
+        // Small foundational seed-to-growth bar indicator
+        const barW = 190;
+        const barH = 8;
+        const barY = topY + 84;
+        ctx.fillStyle = COLORS.bgSand;
+        drawRoundedRect(ctx, rightX, barY, barW, barH, 4);
+        ctx.fill();
+
+        const fillRatio = easeOutCubic(beatProgress(frame, 1272, 1395));
+        ctx.fillStyle = COLORS.gold;
+        drawRoundedRect(ctx, rightX, barY, barW * fillRatio, barH, 4);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. MASTER FRAME RENDERER (DETERMINISTIC BY FRAME INDEX 0..1439)
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        // Clamp frame strictly within [0, 1439] so frame 1439 is the seamless loop hold
+        const f = Math.max(0, Math.min(TOTAL_FRAMES - 1, Math.floor(frameIndex)));
+
+        // Update subtle top hairline progress bar
+        const progressRatio = f / (TOTAL_FRAMES - 1);
+        progressBar.style.width = `${(progressRatio * 100).toFixed(2)}%`;
+
+        ctx.save();
+        // Clear full logical canvas with warm cream/parchment background
+        ctx.fillStyle = COLORS.bgCream;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Apply camera transform around focal point
+        const cam = sampleCamera(f);
+        ctx.translate(LOGICAL_WIDTH / 2, LOGICAL_HEIGHT / 2);
+        ctx.scale(cam.scale, cam.scale);
+        ctx.translate(-cam.focusX, -cam.focusY);
+
+        // Render unified poster architecture & all 8 beats
+        drawPosterBaseGrid();
+        drawBeat1TitleAndBook(f);
+        drawBeat2WhatIsOneThing(f);
+        drawBeat3DominoEffect(f);
+        drawBeat4EnvironmentDesign(f);
+        drawBeat5FourThieves(f);
+        drawBeat6PriorityAndProductivity(f);
+        drawBeat7FocusedLifeIdentity(f);
+        drawBeat8StartingSmall(f);
+
+        ctx.restore();
+
+        // Subtle tactile paper texture overlay across the entire frame
+        if (textureCache.paperPattern) {
+          ctx.save();
+          ctx.fillStyle = textureCache.paperPattern;
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 8. 24FPS / 60,000MS DETERMINISTIC LOOP ENGINE
+      // =========================================================================
+      let cycleStartTime = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        try {
+          if (cycleStartTime === null) {
+            cycleStartTime = now;
+          }
+
+          // Compute elapsed time modulo 60,000 ms for seamless looping
+          const elapsedMs = (now - cycleStartTime) % DURATION_MS;
+          // Map elapsed time deterministically to frame 0..1439 at 24fps
+          const targetFrame = Math.min(
+            TOTAL_FRAMES - 1,
+            Math.floor(elapsedMs / FRAME_DURATION_MS)
+          );
+
+          if (targetFrame !== lastRenderedFrame) {
+            renderFrame(targetFrame);
+            lastRenderedFrame = targetFrame;
+          }
+        } catch (err) {
+          console.error('Error during animation frame tick:', err);
+        }
+
+        window.requestAnimationFrame(tick);
+      }
+
+      // Render initial frame 0 immediately and start loop
+      renderFrame(0);
+      lastRenderedFrame = 0;
+      window.requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

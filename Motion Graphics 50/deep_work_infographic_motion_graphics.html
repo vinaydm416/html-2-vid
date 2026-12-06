@@ -1,0 +1,1748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Book Summary — Deep Work — Cal Newport</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,700&display=swap" rel="stylesheet" />
+  <style>
+    /* Global reset and full-viewport centering */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #111214;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 9:16 vertical container fitting any viewport cleanly */
+    #poster-frame {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #F7F6F2;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+    }
+
+    /* Hairline top progress bar (0% -> 100%) */
+    #progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 3px;
+      background: rgba(22, 22, 22, 0.08);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #progress-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #2B6CB0 0%, #D4A238 100%);
+      transform-origin: left center;
+      will-change: width;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="poster-frame" aria-label="Deep Work Book Summary Motion Graphic">
+    <div id="progress-track">
+      <div id="progress-fill"></div>
+    </div>
+    <canvas id="scene-canvas"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // Virtual 9:16 poster coordinate space
+      const VIRTUAL_W = 1080;
+      const VIRTUAL_H = 1920;
+      const LOOP_DURATION = 20.0; // seconds
+
+      // Core palette
+      const COLORS = {
+        paper: "#F7F6F2",
+        paperDark: "#EFECE4",
+        ink: "#161616",
+        inkMuted: "#44474E",
+        inkLight: "#6E737D",
+        blue: "#2B6CB0",
+        blueSoft: "rgba(43, 108, 176, 0.12)",
+        gold: "#D4A238",
+        goldLight: "#E8BE62",
+        goldSoft: "rgba(212, 162, 56, 0.16)",
+        ruleLine: "rgba(22, 22, 22, 0.16)",
+        white: "#FFFFFF",
+        spineGrey: "#8E939C",
+        spineDark: "#6A6F78",
+        pageEdge: "#E7E4DC"
+      };
+
+      const canvas = document.getElementById("scene-canvas");
+      const ctx = canvas.getContext("2d");
+      const progressFill = document.getElementById("progress-fill");
+      const frameEl = document.getElementById("poster-frame");
+
+      // Offscreen paper grain pattern for subtle tactile poster texture
+      let paperPattern = null;
+
+      function createPaperGrainPattern() {
+        const grainCanvas = document.createElement("canvas");
+        grainCanvas.width = 180;
+        grainCanvas.height = 180;
+        const gctx = grainCanvas.getContext("2d");
+
+        gctx.fillStyle = COLORS.paper;
+        gctx.fillRect(0, 0, 180, 180);
+
+        // Deterministic pseudo-random noise for clean repeating grain
+        let seed = 1337;
+        function rand() {
+          seed = (seed * 16807) % 2147483647;
+          return (seed - 1) / 2147483646;
+        }
+
+        for (let i = 0; i < 2400; i++) {
+          const x = Math.floor(rand() * 180);
+          const y = Math.floor(rand() * 180);
+          const bright = rand() > 0.5;
+          gctx.fillStyle = bright
+            ? "rgba(255, 255, 255, 0.35)"
+            : "rgba(22, 22, 22, 0.028)";
+          gctx.fillRect(x, y, 1.5, 1.5);
+        }
+
+        return ctx.createPattern(grainCanvas, "repeat");
+      }
+
+      // High-DPI responsive canvas sizing
+      function resizeCanvas() {
+        try {
+          const rect = frameEl.getBoundingClientRect();
+          const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+          const targetW = Math.max(1, Math.round(rect.width * dpr));
+          const targetH = Math.max(1, Math.round(rect.height * dpr));
+
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+          }
+        } catch (err) {
+          canvas.width = VIRTUAL_W;
+          canvas.height = VIRTUAL_H;
+        }
+      }
+
+      // Math easing helpers
+      function clamp01(v) {
+        return Math.max(0, Math.min(1, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const x = clamp01(t);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const x = clamp01(t);
+        return x < 0.5
+          ? 4 * x * x * x
+          : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        const x = clamp01(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      }
+
+      // Progress helper inside a [start, end] time window
+      function windowProgress(t, start, end) {
+        if (end <= start) return t >= end ? 1 : 0;
+        return clamp01((t - start) / (end - start));
+      }
+
+      // Smooth fade/rise helper
+      function revealStyle(t, start, dur, offsetY = 18) {
+        const p = easeOutCubic(windowProgress(t, start, start + dur));
+        return {
+          alpha: p,
+          dy: (1 - p) * offsetY,
+          scale: lerp(0.96, 1, p)
+        };
+      }
+
+      // Subtle pulse helper for active module emphasis
+      function modulePulse(t, start, end) {
+        if (t < start || t > end) return 0;
+        const local = (t - start) / (end - start);
+        return Math.sin(local * Math.PI);
+      }
+
+      // Draw a crisp 4-point gold star accent
+      function drawFourPointStar(cx, cy, outerR, innerR, rotation = 0, alpha = 1, color = COLORS.gold) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rotation);
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.fillStyle = color;
+
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const r = i % 2 === 0 ? outerR : innerR;
+          const angle = (i * Math.PI) / 4;
+          const px = Math.cos(angle) * r;
+          const py = Math.sin(angle) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw tracked uppercase text reliably across canvases
+      function drawTrackedText(text, x, y, trackingPx, align = "left") {
+        if (!trackingPx || text.length <= 1) {
+          ctx.textAlign = align;
+          ctx.fillText(text, x, y);
+          return;
+        }
+
+        const chars = Array.from(text);
+        const widths = chars.map((ch) => ctx.measureText(ch).width);
+        const totalWidth =
+          widths.reduce((sum, w) => sum + w, 0) + trackingPx * (chars.length - 1);
+
+        let cursorX = x;
+        if (align === "center") {
+          cursorX = x - totalWidth / 2;
+        } else if (align === "right") {
+          cursorX = x - totalWidth;
+        }
+
+        ctx.save();
+        ctx.textAlign = "left";
+        for (let i = 0; i < chars.length; i++) {
+          ctx.fillText(chars[i], cursorX, y);
+          cursorX += widths[i] + trackingPx;
+        }
+        ctx.restore();
+      }
+
+      // Wrap paragraph lines cleanly
+      function wrapLines(text, maxWidth) {
+        const words = text.split(/\s+/);
+        const lines = [];
+        let current = "";
+
+        for (let i = 0; i < words.length; i++) {
+          const test = current ? current + " " + words[i] : words[i];
+          if (ctx.measureText(test).width <= maxWidth || !current) {
+            current = test;
+          } else {
+            lines.push(current);
+            current = words[i];
+          }
+        }
+        if (current) lines.push(current);
+        return lines;
+      }
+
+      // Draw wrapped text lines and return next Y coordinate
+      function drawParagraph(text, x, y, maxWidth, lineHeight, align = "left") {
+        const lines = wrapLines(text, maxWidth);
+        ctx.save();
+        ctx.textAlign = align;
+        for (let i = 0; i < lines.length; i++) {
+          ctx.fillText(lines[i], x, y + i * lineHeight);
+        }
+        ctx.restore();
+        return y + lines.length * lineHeight;
+      }
+
+      // Draw module header ("01" in blue + uppercase title in black)
+      function drawModuleHeader(numStr, titleStr, x, y, highlight = 0) {
+        ctx.save();
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+
+        // Number badge/label in Slate Blue
+        ctx.font = "800 34px 'Inter', sans-serif";
+        ctx.fillStyle = highlight > 0.05 ? lerpColorHex(COLORS.blue, COLORS.gold, highlight * 0.45) : COLORS.blue;
+        ctx.fillText(numStr, x, y);
+
+        const numW = ctx.measureText(numStr).width;
+        const dashStr = " — ";
+        ctx.font = "700 22px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.gold;
+        ctx.fillText(dashStr, x + numW + 4, y - 4);
+        const dashW = ctx.measureText(dashStr).width;
+
+        ctx.font = "800 23px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        drawTrackedText(titleStr, x + numW + 4 + dashW + 4, y - 4, 1.2, "left");
+
+        ctx.restore();
+      }
+
+      // Blend two hex colors by t in [0, 1]
+      function lerpColorHex(hexA, hexB, t) {
+        const a = parseInt(hexA.slice(1), 16);
+        const b = parseInt(hexB.slice(1), 16);
+        const rA = (a >> 16) & 255;
+        const gA = (a >> 8) & 255;
+        const bA = a & 255;
+        const rB = (b >> 16) & 255;
+        const gB = (b >> 8) & 255;
+        const bB = b & 255;
+        const r = Math.round(lerp(rA, rB, t));
+        const g = Math.round(lerp(gA, gB, t));
+        const bl = Math.round(lerp(bA, bB, t));
+        return `rgb(${r}, ${g}, ${bl})`;
+      }
+
+      // Draw subtle highlight pill behind an active module
+      function drawModuleGlow(x, y, w, h, intensity) {
+        if (intensity <= 0.01) return;
+        ctx.save();
+        ctx.fillStyle = `rgba(212, 162, 56, ${0.08 * intensity})`;
+        ctx.strokeStyle = `rgba(43, 108, 176, ${0.22 * intensity})`;
+        ctx.lineWidth = 2;
+        roundRectPath(ctx, x - 12, y - 10, w + 24, h + 20, 14);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function roundRectPath(c, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.arcTo(x + w, y, x + w, y + h, radius);
+        c.arcTo(x + w, y + h, x, y + h, radius);
+        c.arcTo(x, y + h, x, y, radius);
+        c.arcTo(x, y, x + w, y, radius);
+        c.closePath();
+      }
+
+      // =========================================================================
+      // HEADER SECTION
+      // =========================================================================
+      function drawHeader(t) {
+        const hReveal = revealStyle(t, 0.0, 0.9, 20);
+        const subReveal = revealStyle(t, 0.35, 0.9, 14);
+
+        ctx.save();
+
+        // Top tracked "BOOK SUMMARY" with gold star flank
+        ctx.save();
+        ctx.globalAlpha = hReveal.alpha;
+        ctx.font = "700 22px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        drawTrackedText("BOOK SUMMARY", VIRTUAL_W / 2, 102 + hReveal.dy, 10, "center");
+
+        drawFourPointStar(
+          VIRTUAL_W / 2 + 195,
+          95 + hReveal.dy,
+          14,
+          4.5,
+          t * 0.45,
+          hReveal.alpha,
+          COLORS.gold
+        );
+        ctx.restore();
+
+        // Massive bold black "DEEP WORK"
+        ctx.save();
+        ctx.globalAlpha = hReveal.alpha;
+        ctx.translate(VIRTUAL_W / 2, 224 + hReveal.dy * 0.65);
+        ctx.scale(hReveal.scale, hReveal.scale);
+        ctx.font = "900 134px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        drawTrackedText("DEEP WORK", 0, 0, 5, "center");
+        ctx.restore();
+
+        // Bold "CAL NEWPORT" below
+        ctx.save();
+        ctx.globalAlpha = subReveal.alpha;
+        ctx.translate(0, subReveal.dy);
+        ctx.font = "800 54px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        drawTrackedText("CAL NEWPORT", VIRTUAL_W / 2, 304, 8, "center");
+
+        // Thin horizontal divider rule & wide-tracked subtitle
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(74, 344);
+        ctx.lineTo(VIRTUAL_W - 74, 344);
+        ctx.stroke();
+
+        ctx.font = "700 18.5px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        drawTrackedText(
+          "RULES FOR FOCUSED SUCCESS IN A DISTRACTED WORLD",
+          VIRTUAL_W / 2,
+          380,
+          7.5,
+          "center"
+        );
+        ctx.restore();
+
+        // Star accent below header rule
+        drawFourPointStar(
+          VIRTUAL_W / 2,
+          408,
+          12,
+          4,
+          -t * 0.35,
+          subReveal.alpha,
+          COLORS.gold
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // CENTERPIECE 3D HARDCOVER BOOK & GLOWING DESK LAMP
+      // =========================================================================
+      function drawCenterBookAndLamp(t) {
+        const bookRise = easeOutBack(windowProgress(t, 0.25, 1.85));
+        const lampOn = easeOutCubic(windowProgress(t, 1.15, 2.55));
+        const quoteFade = easeOutCubic(windowProgress(t, 1.65, 2.75));
+        const warmBreath = 0.92 + 0.08 * Math.sin(t * 2.4);
+
+        const baseX = 335;
+        const baseY = 445 + (1 - bookRise) * 140;
+        const bookAlpha = clamp01(bookRise * 1.4);
+
+        ctx.save();
+        ctx.globalAlpha = bookAlpha;
+
+        // Ground contact shadow beneath 3D book
+        ctx.save();
+        ctx.fillStyle = `rgba(22, 22, 22, ${0.18 * bookRise})`;
+        ctx.beginPath();
+        ctx.ellipse(535, 1086 + (1 - bookRise) * 120, 245, 34, -0.04, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 1. Slate-gray 3D Spine (left angled face)
+        // Top-left spine corner: (335, 488), bottom-left: (335, 1038), top-front edge: (418, 452), bottom-front edge: (418, 1072)
+        const spineGrad = ctx.createLinearGradient(335, 452, 418, 1072);
+        spineGrad.addColorStop(0, "#7D848F");
+        spineGrad.addColorStop(0.5, COLORS.spineGrey);
+        spineGrad.addColorStop(1, COLORS.spineDark);
+
+        ctx.fillStyle = spineGrad;
+        ctx.beginPath();
+        ctx.moveTo(335, 488);
+        ctx.lineTo(418, 452);
+        ctx.lineTo(418, 1072);
+        ctx.lineTo(335, 1038);
+        ctx.closePath();
+        ctx.fill();
+
+        // Spine crease & bevel lines
+        ctx.strokeStyle = "rgba(22, 22, 22, 0.22)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(418, 452);
+        ctx.lineTo(418, 1072);
+        ctx.stroke();
+
+        // Vertical text along slate-gray spine ("DEEP WORK / CAL NEWPORT")
+        ctx.save();
+        ctx.translate(376, 765);
+        ctx.rotate(-Math.PI / 2);
+        ctx.font = "800 22px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.white;
+        drawTrackedText("DEEP WORK", -75, 6, 4, "center");
+        ctx.font = "600 15px 'Inter', sans-serif";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+        drawTrackedText("CAL NEWPORT", 95, 5, 3.5, "center");
+        ctx.restore();
+
+        // 2. Top hardcover board & page edges
+        ctx.fillStyle = "#EAE6DD";
+        ctx.beginPath();
+        ctx.moveTo(335, 488);
+        ctx.lineTo(418, 452);
+        ctx.lineTo(745, 434);
+        ctx.lineTo(662, 470);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp white hardcover top face
+        const coverGrad = ctx.createLinearGradient(418, 452, 745, 1040);
+        coverGrad.addColorStop(0, "#FFFFFF");
+        coverGrad.addColorStop(0.65, "#FAF9F5");
+        coverGrad.addColorStop(1, "#F1EFE9");
+
+        ctx.fillStyle = coverGrad;
+        ctx.beginPath();
+        ctx.moveTo(418, 452);
+        ctx.lineTo(745, 434);
+        ctx.lineTo(745, 1032);
+        ctx.lineTo(418, 1072);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right/bottom page stack thickness
+        ctx.fillStyle = COLORS.pageEdge;
+        ctx.beginPath();
+        ctx.moveTo(745, 434);
+        ctx.lineTo(756, 440);
+        ctx.lineTo(756, 1026);
+        ctx.lineTo(745, 1032);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = "#DFDBD0";
+        ctx.beginPath();
+        ctx.moveTo(418, 1072);
+        ctx.lineTo(745, 1032);
+        ctx.lineTo(756, 1026);
+        ctx.lineTo(426, 1076);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle cover border
+        ctx.strokeStyle = "rgba(22, 22, 22, 0.14)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(418, 452);
+        ctx.lineTo(745, 434);
+        ctx.lineTo(745, 1032);
+        ctx.lineTo(418, 1072);
+        ctx.closePath();
+        ctx.stroke();
+
+        // 3. Cover Typography (skewed gently onto cover plane)
+        ctx.save();
+        ctx.translate(432, 464);
+        ctx.transform(1, -0.055, 0, 1, 0, 0);
+
+        // Author name in blue
+        ctx.font = "800 23px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.blue;
+        drawTrackedText("CAL NEWPORT", 150, 44, 3.5, "center");
+
+        // Bestseller tag
+        ctx.font = "italic 600 16px 'Playfair Display', serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        ctx.textAlign = "center";
+        ctx.fillText("Wall Street Journal Bestseller", 150, 72);
+
+        // Bold cover title "DEEP WORK"
+        ctx.font = "900 66px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        drawTrackedText("DEEP", 150, 148, 3, "center");
+        drawTrackedText("WORK", 150, 214, 3, "center");
+
+        // Cover subtitle
+        ctx.font = "700 13.5px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.blue;
+        drawTrackedText("RULES FOR FOCUSED", 125, 250, 2.2, "center");
+        drawTrackedText("SUCCESS IN A", 125, 268, 2.2, "center");
+        drawTrackedText("DISTRACTED WORLD", 125, 286, 2.2, "center");
+
+        // Small desk & book motif under lamp
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(155, 428);
+        ctx.lineTo(278, 428);
+        ctx.stroke();
+
+        // Mini open book on desk motif
+        ctx.fillStyle = COLORS.goldSoft;
+        ctx.beginPath();
+        ctx.moveTo(175, 427);
+        ctx.quadraticCurveTo(198, 418, 215, 427);
+        ctx.quadraticCurveTo(232, 418, 255, 427);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Illustrated Architect Desk Lamp on the cover
+        // Lamp base
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.ellipse(244, 425, 24, 5.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Lower & upper articulated lamp arms
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(244, 422);
+        ctx.lineTo(212, 368);
+        ctx.lineTo(256, 322);
+        ctx.stroke();
+
+        // Joint pivot circle
+        ctx.fillStyle = COLORS.gold;
+        ctx.beginPath();
+        ctx.arc(212, 368, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Warm golden light cone cast from lamp shade
+        if (lampOn > 0.01) {
+          const coneAlpha = lampOn * warmBreath;
+          const coneGrad = ctx.createRadialGradient(212, 320, 6, 210, 385, 115);
+          coneGrad.addColorStop(0, `rgba(246, 198, 86, ${0.65 * coneAlpha})`);
+          coneGrad.addColorStop(0.55, `rgba(212, 162, 56, ${0.28 * coneAlpha})`);
+          coneGrad.addColorStop(1, "rgba(212, 162, 56, 0)");
+
+          ctx.fillStyle = coneGrad;
+          ctx.beginPath();
+          ctx.moveTo(226, 298);
+          ctx.lineTo(266, 324);
+          ctx.lineTo(285, 428);
+          ctx.lineTo(148, 428);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Lamp shade
+        ctx.save();
+        ctx.translate(242, 311);
+        ctx.rotate(-0.62);
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.moveTo(-22, 14);
+        ctx.lineTo(-13, -10);
+        ctx.lineTo(13, -10);
+        ctx.lineTo(22, 14);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing bulb underside
+        ctx.fillStyle = lampOn > 0.05 ? "#FFE08A" : "#999";
+        ctx.beginPath();
+        ctx.ellipse(0, 14, 18, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Daniel H. Pink endorsement quote at bottom of cover
+        ctx.save();
+        ctx.globalAlpha = quoteFade;
+        ctx.font = "italic 500 12.5px 'Playfair Display', serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        ctx.textAlign = "center";
+        ctx.fillText('"Essential reading for anyone', 150, 466);
+        ctx.fillText('who wants to thrive in a', 150, 482);
+        ctx.fillText('distracted world."', 150, 498);
+
+        ctx.font = "700 11px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        drawTrackedText("— DANIEL H. PINK", 150, 518, 1.5, "center");
+        ctx.restore();
+
+        ctx.restore(); // end cover skew
+        ctx.restore(); // end book block
+      }
+
+      // =========================================================================
+      // MODULES 01, 02, 03 (LEFT COLUMN)
+      // =========================================================================
+      function drawLeftModules(t) {
+        const m01 = revealStyle(t, 2.8, 0.75, 16);
+        const m02 = revealStyle(t, 3.6, 0.75, 16);
+        const m03 = revealStyle(t, 4.5, 0.75, 16);
+
+        const p01 = modulePulse(t, 2.8, 4.2);
+        const p02 = modulePulse(t, 3.6, 5.2);
+        const p03 = modulePulse(t, 4.5, 6.2);
+
+        const leftX = 64;
+        const colW = 252;
+
+        // --- 01 WHAT IS DEEP WORK? ---
+        ctx.save();
+        ctx.globalAlpha = m01.alpha;
+        ctx.translate(0, m01.dy);
+        drawModuleGlow(leftX, 434, colW, 198, p01);
+        drawModuleHeader("01", "WHAT IS DEEP WORK?", leftX, 468, p01);
+
+        // Target crosshair icon
+        const tx = leftX + 126;
+        const ty = 516;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.blue;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 12, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.gold;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crosshair ticks
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(tx - 28, ty);
+        ctx.lineTo(tx - 16, ty);
+        ctx.moveTo(tx + 16, ty);
+        ctx.lineTo(tx + 28, ty);
+        ctx.moveTo(tx, ty - 28);
+        ctx.lineTo(tx, ty - 16);
+        ctx.moveTo(tx, ty + 16);
+        ctx.lineTo(tx, ty + 28);
+        ctx.stroke();
+
+        ctx.font = "500 20px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        drawParagraph(
+          "Focus without distraction on cognitively demanding tasks.",
+          leftX,
+          562,
+          colW,
+          26,
+          "left"
+        );
+
+        // Divider below 01
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(leftX, 646);
+        ctx.lineTo(leftX + colW, 646);
+        ctx.stroke();
+        ctx.restore();
+
+        // --- 02 WHY IT MATTERS ---
+        ctx.save();
+        ctx.globalAlpha = m02.alpha;
+        ctx.translate(0, m02.dy);
+        drawModuleGlow(leftX, 662, colW, 240, p02);
+        drawModuleHeader("02", "WHY IT MATTERS", leftX, 696, p02);
+
+        // Diamond / gem icon
+        const gx = leftX + 126;
+        const gy = 744;
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.fillStyle = COLORS.blueSoft;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(-14, -18);
+        ctx.lineTo(14, -18);
+        ctx.lineTo(25, -4);
+        ctx.lineTo(0, 22);
+        ctx.lineTo(-25, -4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Gem facet lines
+        ctx.strokeStyle = COLORS.blue;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-25, -4);
+        ctx.lineTo(25, -4);
+        ctx.moveTo(-14, -18);
+        ctx.lineTo(-7, -4);
+        ctx.lineTo(0, 22);
+        ctx.moveTo(14, -18);
+        ctx.lineTo(7, -4);
+        ctx.lineTo(0, 22);
+        ctx.stroke();
+        ctx.restore();
+
+        const bullets02 = [
+          "Produces high-quality work",
+          "Builds valuable skills",
+          "Creates competitive advantage"
+        ];
+        let by = 786;
+        for (let i = 0; i < bullets02.length; i++) {
+          const itemP = easeOutCubic(windowProgress(t, 3.75 + i * 0.2, 4.35 + i * 0.2));
+          ctx.save();
+          ctx.globalAlpha = itemP;
+          ctx.fillStyle = i === 2 ? COLORS.gold : COLORS.blue;
+          ctx.beginPath();
+          ctx.arc(leftX + 8, by - 6, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "500 19px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.inkMuted;
+          by = drawParagraph(bullets02[i], leftX + 22, by, colW - 22, 23, "left") + 6;
+          ctx.restore();
+        }
+
+        // Divider below 02
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(leftX, 916);
+        ctx.lineTo(leftX + colW, 916);
+        ctx.stroke();
+        ctx.restore();
+
+        // --- 03 DEEP WORK FORMULA ---
+        ctx.save();
+        ctx.globalAlpha = m03.alpha;
+        ctx.translate(0, m03.dy);
+        drawModuleGlow(leftX, 932, colW, 185, p03);
+        drawModuleHeader("03", "DEEP WORK FORMULA", leftX, 966, p03);
+
+        // Bracketed math symbol [ Σ = ☆ ]
+        const fx = leftX + 126;
+        const fy = 1015;
+        ctx.save();
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3;
+
+        // Left bracket [
+        ctx.beginPath();
+        ctx.moveTo(fx - 66, fy - 20);
+        ctx.lineTo(fx - 76, fy - 20);
+        ctx.lineTo(fx - 76, fy + 20);
+        ctx.lineTo(fx - 66, fy + 20);
+        ctx.stroke();
+
+        // Right bracket ]
+        ctx.beginPath();
+        ctx.moveTo(fx + 66, fy - 20);
+        ctx.lineTo(fx + 76, fy - 20);
+        ctx.lineTo(fx + 76, fy + 20);
+        ctx.lineTo(fx + 66, fy + 20);
+        ctx.stroke();
+
+        // Sigma Σ
+        ctx.font = "800 28px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.blue;
+        ctx.textAlign = "center";
+        ctx.fillText("Σ", fx - 36, fy + 9);
+
+        // Equals =
+        ctx.font = "700 24px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText("=", fx, fy + 8);
+
+        // Gold Star ☆
+        drawFourPointStar(fx + 36, fy, 15, 5, t * 0.5, 1, COLORS.gold);
+        ctx.restore();
+
+        ctx.font = "600 18.5px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        drawParagraph(
+          "Focus + Time + Consistency = Exceptional Results",
+          leftX,
+          1058,
+          colW,
+          24,
+          "left"
+        );
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MODULE 10 (RIGHT TOP — KEY TAKEAWAY, QUOTE & MOUNTAIN SUMMIT)
+      // =========================================================================
+      function drawModule10Right(t) {
+        const m10 = revealStyle(t, 4.9, 0.85, 18);
+        const p10 = modulePulse(t, 5.2, 7.5);
+        const quoteReveal = revealStyle(t, 5.6, 0.85, 14);
+        const summitReveal = revealStyle(t, 6.2, 0.9, 18);
+
+        const rightX = 782;
+        const colW = 242;
+        const centerX = rightX + colW / 2;
+
+        ctx.save();
+        ctx.globalAlpha = m10.alpha;
+        ctx.translate(0, m10.dy);
+        drawModuleGlow(rightX, 434, colW, 710, p10);
+
+        drawModuleHeader("10", "KEY TAKEAWAY", rightX, 468, p10);
+
+        // Lightbulb icon
+        const lx = centerX;
+        const ly = 524;
+        ctx.save();
+        ctx.translate(lx, ly);
+
+        // Warm aura behind bulb
+        const bulbGlow = ctx.createRadialGradient(0, -4, 4, 0, -4, 38);
+        bulbGlow.addColorStop(0, `rgba(212, 162, 56, ${0.32 + 0.1 * Math.sin(t * 3)})`);
+        bulbGlow.addColorStop(1, "rgba(212, 162, 56, 0)");
+        ctx.fillStyle = bulbGlow;
+        ctx.beginPath();
+        ctx.arc(0, -4, 38, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bulb glass dome
+        ctx.fillStyle = "#FFF5D6";
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, -6, 18, Math.PI * 0.78, Math.PI * 2.22);
+        ctx.lineTo(9, 12);
+        ctx.lineTo(-9, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Filament accent in gold
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-5, 6);
+        ctx.lineTo(-5, -4);
+        ctx.lineTo(5, -4);
+        ctx.lineTo(5, 6);
+        ctx.stroke();
+
+        // Bulb base lines
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-8, 16);
+        ctx.lineTo(8, 16);
+        ctx.moveTo(-6, 20);
+        ctx.lineTo(6, 20);
+        ctx.stroke();
+        ctx.restore();
+
+        // Key takeaway body copy
+        ctx.font = "500 18.5px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        const nextY = drawParagraph(
+          "The ability to focus without distraction is becoming increasingly rare—and increasingly valuable.",
+          rightX,
+          574,
+          colW,
+          24,
+          "left"
+        );
+
+        // Horizontal divider
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(rightX, nextY + 14);
+        ctx.lineTo(rightX + colW, nextY + 14);
+        ctx.stroke();
+
+        // Gold quotation marks + italic serif quote
+        ctx.save();
+        ctx.globalAlpha = quoteReveal.alpha;
+        ctx.translate(0, quoteReveal.dy);
+
+        const qy = nextY + 56;
+        ctx.font = "700 48px 'Playfair Display', serif";
+        ctx.fillStyle = COLORS.gold;
+        ctx.textAlign = "left";
+        ctx.fillText("“", rightX, qy);
+
+        ctx.font = "italic 600 20px 'Playfair Display', serif";
+        ctx.fillStyle = COLORS.ink;
+        const afterQuoteY = drawParagraph(
+          "Deep work is like a superpower in our distracted world.",
+          rightX,
+          qy + 22,
+          colW,
+          26,
+          "left"
+        );
+
+        ctx.font = "700 15px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.blue;
+        drawTrackedText("— CAL NEWPORT", rightX, afterQuoteY + 12, 1.5, "left");
+        ctx.restore();
+
+        // Mountain-peak line illustration + summit flag + winding path
+        ctx.save();
+        ctx.globalAlpha = summitReveal.alpha;
+        ctx.translate(0, summitReveal.dy);
+
+        const mtnBaseY = 1042;
+        const peakX = centerX + 6;
+        const peakY = 928;
+
+        // Secondary background ridge
+        ctx.strokeStyle = "rgba(22, 22, 22, 0.35)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(rightX + 8, mtnBaseY);
+        ctx.lineTo(rightX + 68, 962);
+        ctx.lineTo(rightX + 108, 992);
+        ctx.stroke();
+
+        // Main mountain peak outline
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.6;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(rightX + 46, mtnBaseY);
+        ctx.lineTo(peakX, peakY);
+        ctx.lineTo(rightX + colW - 18, mtnBaseY);
+        ctx.stroke();
+
+        // Gold dotted ascent trail to summit
+        ctx.save();
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 5]);
+        ctx.lineDashOffset = -t * 18;
+        ctx.beginPath();
+        ctx.moveTo(peakX + 46, mtnBaseY - 4);
+        ctx.quadraticCurveTo(peakX + 4, 996, peakX + 24, 966);
+        ctx.quadraticCurveTo(peakX + 34, 946, peakX, peakY + 6);
+        ctx.stroke();
+        ctx.restore();
+
+        // Summit flag in gold & slate blue
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(peakX, peakY);
+        ctx.lineTo(peakX, peakY - 26);
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.gold;
+        ctx.beginPath();
+        ctx.moveTo(peakX, peakY - 26);
+        ctx.lineTo(peakX + 24, peakY - 19);
+        ctx.lineTo(peakX, peakY - 12);
+        ctx.closePath();
+        ctx.fill();
+
+        // Bold uppercase callout below summit
+        ctx.font = "800 17.5px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        drawParagraph(
+          "FOCUS IS A SKILL. PRACTICE IT DAILY.",
+          centerX,
+          1078,
+          colW,
+          23,
+          "center"
+        );
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MODULES 04, 05, 06 (MIDDLE BAND — RULES, TIME BLOCKING, ATTENTION RESIDUE)
+      // =========================================================================
+      function drawMiddleBandModules(t) {
+        const m04 = revealStyle(t, 7.5, 0.75, 16);
+        const m05 = revealStyle(t, 8.8, 0.75, 16);
+        const m06 = revealStyle(t, 10.2, 0.75, 16);
+
+        const p04 = modulePulse(t, 7.5, 9.6);
+        const p05 = modulePulse(t, 8.8, 11.0);
+        const p06 = modulePulse(t, 10.2, 12.8);
+
+        // Top horizontal rule separating upper & middle sections
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(64, 1152);
+        ctx.lineTo(VIRTUAL_W - 64, 1152);
+        ctx.stroke();
+
+        // --- 04 THE 4 RULES ---
+        ctx.save();
+        ctx.globalAlpha = m04.alpha;
+        ctx.translate(0, m04.dy);
+        drawModuleGlow(64, 1172, 344, 245, p04);
+        drawModuleHeader("04", "THE 4 RULES", 64, 1206, p04);
+
+        // Checklist sheet icon
+        const cx = 374;
+        const cy = 1202;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.2;
+        roundRectPath(ctx, cx - 15, cy - 20, 30, 38, 4);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.blue;
+        ctx.lineWidth = 2;
+        for (let r = 0; r < 3; r++) {
+          const ry = cy - 9 + r * 9;
+          ctx.beginPath();
+          ctx.moveTo(cx - 9, ry);
+          ctx.lineTo(cx - 5, ry + 3);
+          ctx.lineTo(cx - 1, ry - 3);
+          ctx.moveTo(cx + 4, ry);
+          ctx.lineTo(cx + 10, ry);
+          ctx.stroke();
+        }
+
+        const rulesList = [
+          "Work Deep",
+          "Embrace Boredom",
+          "Quit Social Media",
+          "Drain the Shallows"
+        ];
+        for (let i = 0; i < rulesList.length; i++) {
+          const badgeP = easeOutBack(windowProgress(t, 7.75 + i * 0.25, 8.35 + i * 0.25));
+          const ry = 1252 + i * 38;
+
+          ctx.save();
+          ctx.globalAlpha = clamp01(badgeP * 1.4);
+
+          // Numbered badge circle
+          ctx.save();
+          ctx.translate(82, ry - 6);
+          ctx.scale(Math.max(0.1, badgeP), Math.max(0.1, badgeP));
+          ctx.fillStyle = i % 2 === 0 ? COLORS.blue : COLORS.gold;
+          ctx.beginPath();
+          ctx.arc(0, 0, 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "800 14px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.white;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i + 1), 0, 0.5);
+          ctx.restore();
+
+          // Rule label
+          ctx.font = "600 19.5px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillText(rulesList[i], 106, ry);
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Vertical divider between 04 and 05
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(426, 1172);
+        ctx.lineTo(426, 1416);
+        ctx.stroke();
+
+        // --- 05 TIME BLOCKING ---
+        ctx.save();
+        ctx.globalAlpha = m05.alpha;
+        ctx.translate(0, m05.dy);
+        drawModuleGlow(444, 1172, 292, 245, p05);
+        drawModuleHeader("05", "TIME BLOCKING", 444, 1206, p05);
+
+        // Calendar + clock icon
+        const calX = 528;
+        const calY = 1272;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        roundRectPath(ctx, calX - 34, calY - 28, 68, 56, 7);
+        ctx.stroke();
+
+        // Calendar top bar & rings
+        ctx.fillStyle = COLORS.blue;
+        roundRectPath(ctx, calX - 34, calY - 28, 68, 16, 7);
+        ctx.fill();
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(calX - 18, calY - 35);
+        ctx.lineTo(calX - 18, calY - 22);
+        ctx.moveTo(calX + 18, calY - 35);
+        ctx.lineTo(calX + 18, calY - 22);
+        ctx.stroke();
+
+        // Calendar grid dots
+        ctx.fillStyle = COLORS.inkMuted;
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 3; c++) {
+            ctx.beginPath();
+            ctx.arc(calX - 18 + c * 12, calY + 2 + r * 12, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Overlapping clock badge at bottom-right of calendar
+        const clkX = calX + 26;
+        const clkY = calY + 20;
+        ctx.fillStyle = COLORS.paper;
+        ctx.beginPath();
+        ctx.arc(clkX, clkY, 17, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(clkX, clkY, 15, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(clkX, clkY);
+        ctx.lineTo(clkX, clkY - 8);
+        ctx.moveTo(clkX, clkY);
+        ctx.lineTo(clkX + 7, clkY + 2);
+        ctx.stroke();
+
+        ctx.font = "500 19px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        drawParagraph(
+          "Schedule every hour with intention and protect focus sessions.",
+          444,
+          1334,
+          292,
+          25,
+          "left"
+        );
+        ctx.restore();
+
+        // Vertical divider between 05 and 06
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(754, 1172);
+        ctx.lineTo(754, 1416);
+        ctx.stroke();
+
+        // --- 06 ATTENTION RESIDUE ---
+        ctx.save();
+        ctx.globalAlpha = m06.alpha;
+        ctx.translate(0, m06.dy);
+        drawModuleGlow(774, 1172, 242, 245, p06);
+        drawModuleHeader("06", "ATTENTION RESIDUE", 774, 1206, p06);
+
+        // Overlapping rings icon (animating convergence)
+        const overlapShift = lerp(10, 0, easeOutCubic(windowProgress(t, 10.3, 11.1)));
+        const ringY = 1266;
+        const ringCenterX = 895;
+
+        ctx.save();
+        ctx.strokeStyle = COLORS.blue;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(ringCenterX - 16 - overlapShift, ringY, 22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(ringCenterX + 16 + overlapShift, ringY, 22, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.font = "500 18px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        drawParagraph(
+          "Switching tasks reduces mental performance. Finish one task before starting another.",
+          774,
+          1310,
+          242,
+          23,
+          "left"
+        );
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MODULES 07, 08, 09 (LOWER BAND — 90-MIN RULE, TABLE, DAILY HABITS)
+      // =========================================================================
+      function drawLowerBandModules(t) {
+        const m07 = revealStyle(t, 13.0, 0.7, 16);
+        const m08 = revealStyle(t, 13.8, 0.75, 16);
+        const m09 = revealStyle(t, 14.8, 0.75, 16);
+
+        const p07 = modulePulse(t, 13.0, 14.4);
+        const p08 = modulePulse(t, 13.8, 15.8);
+        const p09 = modulePulse(t, 14.8, 17.0);
+
+        // Horizontal rule separating middle & lower bands
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(64, 1434);
+        ctx.lineTo(VIRTUAL_W - 64, 1434);
+        ctx.stroke();
+
+        // --- 07 90-MINUTE FOCUS RULE ---
+        ctx.save();
+        ctx.globalAlpha = m07.alpha;
+        ctx.translate(0, m07.dy);
+        drawModuleGlow(64, 1454, 248, 325, p07);
+        drawModuleHeader("07", "90-MINUTE FOCUS", 64, 1488, p07);
+
+        // Stopwatch / timer icon
+        const sx = 188;
+        const sy = 1564;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 30, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Stopwatch top crown & side button
+        ctx.beginPath();
+        ctx.moveTo(sx - 8, sy - 30);
+        ctx.lineTo(sx - 8, sy - 37);
+        ctx.lineTo(sx + 8, sy - 37);
+        ctx.lineTo(sx + 8, sy - 30);
+        ctx.moveTo(sx + 21, sy - 21);
+        ctx.lineTo(sx + 27, sy - 27);
+        ctx.stroke();
+
+        // Active 90-minute arc highlight
+        ctx.strokeStyle = COLORS.blue;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 22, -Math.PI / 2, -Math.PI / 2 + Math.PI * 1.35);
+        ctx.stroke();
+
+        // Sweeping stopwatch hand
+        const handAngle = -Math.PI / 2 + ((t * 1.4) % (Math.PI * 2));
+        ctx.strokeStyle = COLORS.gold;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + Math.cos(handAngle) * 20, sy + Math.sin(handAngle) * 20);
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = "500 18.5px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.inkMuted;
+        drawParagraph(
+          "Work deeply for 60–90 minutes, then take a short break.",
+          64,
+          1624,
+          248,
+          24,
+          "left"
+        );
+        ctx.restore();
+
+        // Vertical divider between 07 and 08
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(328, 1454);
+        ctx.lineTo(328, 1778);
+        ctx.stroke();
+
+        // --- 08 SHALLOW VS DEEP WORK ---
+        ctx.save();
+        ctx.globalAlpha = m08.alpha;
+        ctx.translate(0, m08.dy);
+        drawModuleGlow(346, 1454, 412, 325, p08);
+        drawModuleHeader("08", "SHALLOW VS DEEP WORK", 346, 1488, p08);
+
+        // Balance scale icon next to title
+        const bx = 726;
+        const by = 1482;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 16);
+        ctx.lineTo(bx, by + 12);
+        ctx.moveTo(bx - 10, by + 12);
+        ctx.lineTo(bx + 10, by + 12);
+        ctx.stroke();
+
+        const tilt = Math.sin(t * 2.2) * 0.08;
+        ctx.save();
+        ctx.translate(bx, by - 8);
+        ctx.rotate(tilt);
+        ctx.beginPath();
+        ctx.moveTo(-18, 0);
+        ctx.lineTo(18, 0);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.blue;
+        ctx.beginPath();
+        ctx.moveTo(-18, 0);
+        ctx.lineTo(-23, 11);
+        ctx.lineTo(-13, 11);
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.gold;
+        ctx.beginPath();
+        ctx.moveTo(18, 0);
+        ctx.lineTo(13, 11);
+        ctx.lineTo(23, 11);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+
+        // Two-column comparison table
+        const tableX = 346;
+        const tableY = 1510;
+        const colSplitW = 204;
+        const rowH = 52;
+        const headerH = 38;
+
+        const shallowRows = ["Busy", "Reactive", "Low Value", "Easy to Replicate"];
+        const deepRows = ["Creative", "Proactive", "High Value", "Hard to Replicate"];
+
+        // Blue header: SHALLOW WORK
+        ctx.fillStyle = COLORS.blue;
+        roundRectPath(ctx, tableX, tableY, colSplitW - 3, headerH, 6);
+        ctx.fill();
+        ctx.font = "800 14.5px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.white;
+        ctx.textAlign = "center";
+        drawTrackedText("SHALLOW WORK", tableX + (colSplitW - 3) / 2, tableY + 24, 1.5, "center");
+
+        // Gold/amber header: DEEP WORK
+        const rightColX = tableX + colSplitW + 3;
+        ctx.fillStyle = COLORS.gold;
+        roundRectPath(ctx, rightColX, tableY, colSplitW - 3, headerH, 6);
+        ctx.fill();
+        ctx.font = "800 14.5px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.ink;
+        drawTrackedText("DEEP WORK", rightColX + (colSplitW - 3) / 2, tableY + 24, 1.5, "center");
+
+        // Table rows populating sequentially
+        for (let r = 0; r < 4; r++) {
+          const rowP = easeOutCubic(windowProgress(t, 14.0 + r * 0.16, 14.45 + r * 0.16));
+          const ry = tableY + headerH + 4 + r * rowH;
+
+          ctx.save();
+          ctx.globalAlpha = rowP;
+
+          // Left cell
+          ctx.fillStyle = r % 2 === 0 ? "rgba(43, 108, 176, 0.06)" : "rgba(22, 22, 22, 0.03)";
+          roundRectPath(ctx, tableX, ry, colSplitW - 3, rowH - 5, 5);
+          ctx.fill();
+
+          ctx.font = "600 16.5px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.inkMuted;
+          ctx.textAlign = "center";
+          ctx.fillText(shallowRows[r], tableX + (colSplitW - 3) / 2, ry + 31);
+
+          // Right cell
+          ctx.fillStyle = r % 2 === 0 ? "rgba(212, 162, 56, 0.11)" : "rgba(212, 162, 56, 0.05)";
+          roundRectPath(ctx, rightColX, ry, colSplitW - 3, rowH - 5, 5);
+          ctx.fill();
+
+          ctx.font = "700 16.5px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.ink;
+          ctx.textAlign = "center";
+          ctx.fillText(deepRows[r], rightColX + (colSplitW - 3) / 2, ry + 31);
+
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Vertical divider between 08 and 09
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(774, 1454);
+        ctx.lineTo(774, 1778);
+        ctx.stroke();
+
+        // --- 09 DAILY HABITS ---
+        ctx.save();
+        ctx.globalAlpha = m09.alpha;
+        ctx.translate(0, m09.dy);
+        drawModuleGlow(792, 1454, 224, 325, p09);
+        drawModuleHeader("09", "DAILY HABITS", 792, 1488, p09);
+
+        // Gear + checkmark icon
+        const gx = 986;
+        const gy = 1480;
+        ctx.save();
+        ctx.translate(gx, gy);
+        ctx.rotate(t * 0.45);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a1 = (i * Math.PI) / 4;
+          const a2 = a1 + Math.PI / 8;
+          const rIn = 12;
+          const rOut = 17;
+          ctx.lineTo(Math.cos(a1) * rIn, Math.sin(a1) * rIn);
+          ctx.lineTo(Math.cos(a1) * rOut, Math.sin(a1) * rOut);
+          ctx.lineTo(Math.cos(a2) * rOut, Math.sin(a2) * rOut);
+          ctx.lineTo(Math.cos(a2) * rIn, Math.sin(a2) * rIn);
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.paper;
+        ctx.beginPath();
+        ctx.arc(0, 0, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Small gold checkmark badge on gear
+        ctx.fillStyle = COLORS.gold;
+        ctx.beginPath();
+        ctx.arc(gx + 11, gy + 9, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = COLORS.white;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(gx + 7.5, gy + 9);
+        ctx.lineTo(gx + 10, gy + 11.5);
+        ctx.lineTo(gx + 14.5, gy + 6.5);
+        ctx.stroke();
+
+        const habits = [
+          "Turn off notifications",
+          "Single-task only",
+          "Dedicated workspace",
+          "Fixed shutdown routine"
+        ];
+        let hy = 1532;
+        for (let i = 0; i < habits.length; i++) {
+          const itemP = easeOutCubic(windowProgress(t, 15.0 + i * 0.22, 15.45 + i * 0.22));
+          ctx.save();
+          ctx.globalAlpha = itemP;
+          ctx.fillStyle = i % 2 === 0 ? COLORS.blue : COLORS.gold;
+          ctx.beginPath();
+          ctx.arc(798, hy - 6, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "500 18.5px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.inkMuted;
+          hy = drawParagraph(habits[i], 812, hy, 204, 22, "left") + 10;
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // FOOTER BANNER & AMBIENT STARS
+      // =========================================================================
+      function drawFooterAndStars(t) {
+        const footerReveal = revealStyle(t, 16.4, 0.8, 12);
+        const holdBoost = modulePulse(t, 17.0, 20.0);
+
+        // Divider above footer banner
+        ctx.strokeStyle = COLORS.ruleLine;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(64, 1802);
+        ctx.lineTo(VIRTUAL_W - 64, 1802);
+        ctx.stroke();
+
+        // Bottom-wide uppercase tagline
+        ctx.save();
+        ctx.globalAlpha = footerReveal.alpha;
+        ctx.translate(0, footerReveal.dy);
+        ctx.font = "800 21px 'Inter', sans-serif";
+        ctx.fillStyle = holdBoost > 0.1 ? lerpColorHex(COLORS.ink, COLORS.blue, holdBoost * 0.45) : COLORS.ink;
+        drawTrackedText(
+          "LESS DISTRACTION. MORE FOCUS. BETTER WORK. GREATER IMPACT.",
+          VIRTUAL_W / 2,
+          1848,
+          4.2,
+          "center"
+        );
+        ctx.restore();
+
+        // Delicate gold 4-point star accents around poster margins
+        drawFourPointStar(76, 412, 11, 3.8, t * 0.4, 0.85, COLORS.gold);
+        drawFourPointStar(1002, 412, 11, 3.8, -t * 0.4, 0.85, COLORS.gold);
+        drawFourPointStar(350, 1124, 10, 3.5, t * 0.5, 0.75, COLORS.gold);
+        drawFourPointStar(732, 1124, 10, 3.5, -t * 0.5, 0.75, COLORS.gold);
+        drawFourPointStar(
+          VIRTUAL_W / 2,
+          1886,
+          13,
+          4.2,
+          t * 0.6,
+          0.7 + holdBoost * 0.3,
+          COLORS.gold
+        );
+      }
+
+      // =========================================================================
+      // GUIDED 20-SECOND EDITORIAL CAMERA CHOREOGRAPHY
+      // =========================================================================
+      function getCameraTransform(t) {
+        // Keyframe camera waypoints: [time, centerX, centerY, zoom]
+        const keyframes = [
+          { time: 0.0, cx: 540, cy: 760, zoom: 1.08 },
+          { time: 2.8, cx: 540, cy: 740, zoom: 1.03 },
+          { time: 4.0, cx: 340, cy: 760, zoom: 1.24 },
+          { time: 5.8, cx: 740, cy: 780, zoom: 1.22 },
+          { time: 7.5, cx: 380, cy: 1240, zoom: 1.26 },
+          { time: 10.2, cx: 720, cy: 1250, zoom: 1.24 },
+          { time: 13.0, cx: 320, cy: 1560, zoom: 1.25 },
+          { time: 15.0, cx: 680, cy: 1570, zoom: 1.24 },
+          { time: 17.2, cx: 540, cy: 960, zoom: 1.0 },
+          { time: 20.0, cx: 540, cy: 960, zoom: 1.0 }
+        ];
+
+        let idx = 0;
+        for (let i = 0; i < keyframes.length - 1; i++) {
+          if (t >= keyframes[i].time && t <= keyframes[i + 1].time) {
+            idx = i;
+            break;
+          }
+        }
+
+        const k0 = keyframes[idx];
+        const k1 = keyframes[idx + 1];
+        const segT = easeInOutCubic(windowProgress(t, k0.time, k1.time));
+
+        const cx = lerp(k0.cx, k1.cx, segT);
+        const cy = lerp(k0.cy, k1.cy, segT);
+        const zoom = lerp(k0.zoom, k1.zoom, segT);
+
+        // Seamless loop wrap smoothing in final 0.75s back toward t=0 state
+        const loopBlend = easeInOutCubic(windowProgress(t, 19.25, 20.0));
+        return {
+          cx: lerp(cx, keyframes[0].cx, loopBlend),
+          cy: lerp(cy, keyframes[0].cy, loopBlend),
+          zoom: lerp(zoom, keyframes[0].zoom, loopBlend),
+          loopBlend
+        };
+      }
+
+      // Render complete frame at loop time `t` in [0, 20)
+      function renderFrame(t) {
+        if (!paperPattern) {
+          paperPattern = createPaperGrainPattern();
+        }
+
+        const scaleX = canvas.width / VIRTUAL_W;
+        const scaleY = canvas.height / VIRTUAL_H;
+
+        ctx.save();
+        ctx.scale(scaleX, scaleY);
+
+        // Fill warm off-white poster paper & paper grain texture
+        ctx.fillStyle = paperPattern || COLORS.paper;
+        ctx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
+
+        // Apply guided editorial camera pan & zoom
+        const cam = getCameraTransform(t);
+        ctx.save();
+        ctx.translate(VIRTUAL_W / 2, VIRTUAL_H / 2);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-cam.cx, -cam.cy);
+
+        // Draw all poster layers
+        drawHeader(t);
+        drawCenterBookAndLamp(t);
+        drawLeftModules(t);
+        drawModule10Right(t);
+        drawMiddleBandModules(t);
+        drawLowerBandModules(t);
+        drawFooterAndStars(t);
+
+        ctx.restore(); // end camera transform
+
+        // Subtle vignette edge framing around poster
+        const vig = ctx.createRadialGradient(
+          VIRTUAL_W / 2,
+          VIRTUAL_H / 2,
+          VIRTUAL_W * 0.45,
+          VIRTUAL_W / 2,
+          VIRTUAL_H / 2,
+          VIRTUAL_H * 0.58
+        );
+        vig.addColorStop(0, "rgba(22, 22, 22, 0)");
+        vig.addColorStop(1, "rgba(22, 22, 22, 0.05)");
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
+
+        // Seamless loop cross-fade blend at end of 20s cycle
+        if (cam.loopBlend > 0.001) {
+          ctx.save();
+          ctx.globalAlpha = cam.loopBlend * 0.35;
+          ctx.fillStyle = COLORS.paper;
+          ctx.fillRect(0, 0, VIRTUAL_W, VIRTUAL_H);
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // Update hairline progress bar (0% -> 100%)
+        const pct = (clamp01(t / LOOP_DURATION) * 100).toFixed(2);
+        progressFill.style.width = `${pct}%`;
+      }
+
+      // Main animation loop
+      let startTimeMs = null;
+
+      function tick(nowMs) {
+        try {
+          resizeCanvas();
+          if (startTimeMs === null) {
+            startTimeMs = nowMs;
+          }
+          const elapsedSec = ((nowMs - startTimeMs) / 1000) % LOOP_DURATION;
+          renderFrame(elapsedSec);
+        } catch (err) {
+          // Graceful fallback recovery if a frame encounters an error
+          console.error("Motion graphics render error:", err);
+        }
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      window.addEventListener("load", function () {
+        resizeCanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+
+      // Start immediately in case load already fired
+      if (document.readyState === "complete" || document.readyState === "interactive") {
+        resizeCanvas();
+        requestAnimationFrame(tick);
+      }
+    })();
+  </script>
+</body>
+</html>

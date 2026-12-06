@@ -1,0 +1,1872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Deep Work — Book Summary Motion Graphics</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Playfair+Display:ital,wght@0,500;0,600;1,500;1,600&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    /* Reset and lock viewport cleanly with zero scrollbars or UI chrome */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #111110;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 9:16 vertical stage centered inside any viewport */
+    #stage-frame {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #F7F6F2;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+      border-radius: 2px;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Hairline top progress bar */
+    #progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 2px;
+      background: rgba(22, 22, 22, 0.08);
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    #progress-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #2B6CB0 0%, #D4A238 100%);
+      transform-origin: left center;
+      will-change: width;
+    }
+  </style>
+</head>
+<body>
+  <!-- Main 9:16 vertical poster frame -->
+  <div id="stage-frame">
+    <div id="progress-track">
+      <div id="progress-fill"></div>
+    </div>
+    <canvas id="poster-canvas"></canvas>
+  </div>
+
+  <script>
+    /**
+     * Self-contained 60-second 9:16 vertical motion-graphics engine
+     * Logical & rendered canvas coordinate system: 720 x 1280 (720p 9:16)
+     * Fixed render cadence: 24 fps
+     */
+    (function () {
+      "use strict";
+
+      // 720p 9:16 poster resolution & 24fps 60-second loop constants
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL_MS = 1000 / FPS;
+      const LOOP_DURATION = 60.0; // seconds
+
+      // Color tokens matching warm editorial paper + slate blue + gold/amber
+      const PALETTE = {
+        paper: "#F7F6F2",
+        paperWarm: "#F2EFE8",
+        ink: "#161616",
+        inkMuted: "#3E3D3A",
+        inkSoft: "#66645E",
+        blue: "#2B6CB0",
+        blueDark: "#1E4E8C",
+        blueSoft: "rgba(43, 108, 176, 0.11)",
+        gold: "#D4A238",
+        goldDark: "#B3831E",
+        goldSoft: "rgba(212, 162, 56, 0.16)",
+        spine: "#D9D7D0",
+        spineDark: "#B8B5AC",
+        bookWhite: "#FCFBF8",
+        bookShade: "#EAE7DF",
+        ruleLine: "rgba(22, 22, 22, 0.14)",
+        cardBg: "rgba(255, 255, 255, 0.45)"
+      };
+
+      const canvas = document.getElementById("poster-canvas");
+      const progressFill = document.getElementById("progress-fill");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Lock backing resolution strictly to 720x1280 (720p 9:16)
+      function configureCanvas() {
+        try {
+          if (canvas.width !== LOGICAL_WIDTH || canvas.height !== LOGICAL_HEIGHT) {
+            canvas.width = LOGICAL_WIDTH;
+            canvas.height = LOGICAL_HEIGHT;
+          }
+        } catch (err) {
+          console.error("Canvas configuration failed:", err);
+        }
+      }
+
+      window.addEventListener("resize", configureCanvas);
+      configureCanvas();
+
+      // Pre-generate subtle tactile paper grain pattern once
+      const paperPattern = (function createPaperGrainPattern() {
+        try {
+          const tile = document.createElement("canvas");
+          tile.width = 160;
+          tile.height = 160;
+          const tctx = tile.getContext("2d");
+          const img = tctx.createImageData(160, 160);
+          const data = img.data;
+          let seed = 1337;
+          const rand = () => {
+            seed = (seed * 16807) % 2147483647;
+            return (seed - 1) / 2147483646;
+          };
+          for (let i = 0; i < data.length; i += 4) {
+            const n = rand();
+            if (n > 0.84) {
+              data[i] = 175;
+              data[i + 1] = 168;
+              data[i + 2] = 152;
+              data[i + 3] = 13;
+            } else if (n < 0.14) {
+              data[i] = 255;
+              data[i + 1] = 254;
+              data[i + 2] = 250;
+              data[i + 3] = 16;
+            } else {
+              data[i + 3] = 0;
+            }
+          }
+          tctx.putImageData(img, 0, 0);
+          return ctx.createPattern(tile, "repeat");
+        } catch (e) {
+          return null;
+        }
+      })();
+
+      // Ambient warm dust motes floating softly in the poster atmosphere
+      const DUST_MOTES = Array.from({ length: 24 }, (_, idx) => ({
+        x: ((idx * 173 + 41) % 680) + 20,
+        y: ((idx * 293 + 87) % 1200) + 40,
+        r: 0.9 + (idx % 3) * 0.55,
+        speedY: 3.5 + (idx % 5) * 1.4,
+        driftX: 8 + (idx % 4) * 5,
+        phase: idx * 0.85
+      }));
+
+      // Easing and interpolation utilities
+      function clamp01(t) {
+        return t < 0 ? 0 : t > 1 ? 1 : t;
+      }
+
+      function progress(t, start, end) {
+        if (end <= start) return t >= end ? 1 : 0;
+        return clamp01((t - start) / (end - start));
+      }
+
+      function easeOutCubic(t) {
+        const x = clamp01(t);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        const x = clamp01(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      /**
+       * Helper to draw tracked-out uppercase text accurately in HTML5 Canvas
+       */
+      function drawTrackedText(ctx, text, x, y, trackingPx, align = "left") {
+        if (!text) return;
+        const chars = Array.from(text);
+        if (chars.length === 0) return;
+
+        let totalWidth = 0;
+        const widths = chars.map((ch, idx) => {
+          const w = ctx.measureText(ch).width;
+          totalWidth += w + (idx < chars.length - 1 ? trackingPx : 0);
+          return w;
+        });
+
+        let cursorX = x;
+        if (align === "center") {
+          cursorX = x - totalWidth / 2;
+        } else if (align === "right") {
+          cursorX = x - totalWidth;
+        }
+
+        const prevAlign = ctx.textAlign;
+        ctx.textAlign = "left";
+        for (let i = 0; i < chars.length; i++) {
+          ctx.fillText(chars[i], cursorX, y);
+          cursorX += widths[i] + trackingPx;
+        }
+        ctx.textAlign = prevAlign;
+      }
+
+      /**
+       * Helper to wrap and draw multi-line text with custom line-height
+       */
+      function drawWrappedText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 10, tracking = 0) {
+        const words = text.split(/\s+/);
+        const lines = [];
+        let current = "";
+
+        for (let i = 0; i < words.length; i++) {
+          const test = current ? current + " " + words[i] : words[i];
+          const extraTrack = tracking > 0 ? Math.max(0, test.length - 1) * tracking : 0;
+          if (ctx.measureText(test).width + extraTrack <= maxWidth || !current) {
+            current = test;
+          } else {
+            lines.push(current);
+            current = words[i];
+            if (lines.length >= maxLines) break;
+          }
+        }
+        if (current && lines.length < maxLines) {
+          lines.push(current);
+        }
+
+        lines.forEach((line, idx) => {
+          if (tracking > 0) {
+            drawTrackedText(ctx, line, x, y + idx * lineHeight, tracking, ctx.textAlign || "left");
+          } else {
+            ctx.fillText(line, x, y + idx * lineHeight);
+          }
+        });
+
+        return lines.length * lineHeight;
+      }
+
+      /**
+       * Draws a delicate 4-point gold/amber star accent
+       */
+      function drawFourPointStar(ctx, cx, cy, outerRadius, innerRatio = 0.24, rotation = 0, alpha = 1) {
+        if (alpha <= 0.005 || outerRadius <= 0.2) return;
+        ctx.save();
+        ctx.globalAlpha *= alpha;
+        ctx.translate(cx, cy);
+        ctx.rotate(rotation);
+
+        const rOut = outerRadius;
+        const rIn = outerRadius * innerRatio;
+
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const angle = (i * Math.PI) / 4;
+          const r = i % 2 === 0 ? rOut : rIn;
+          const px = Math.cos(angle) * r;
+          const py = Math.sin(angle) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.gold;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      /**
+       * Draws a subtle horizontal hairline rule
+       */
+      function drawHorizontalRule(ctx, x1, y, x2, alpha = 1) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha *= alpha;
+        ctx.strokeStyle = PALETTE.ruleLine;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Draws subtle warm paper grain/flecks & twinkling gold stars for authentic editorial poster look
+       */
+      function drawPaperBackground(ctx, t) {
+        ctx.fillStyle = PALETTE.paper;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        if (paperPattern) {
+          ctx.fillStyle = paperPattern;
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        }
+
+        // Subtle radial vignette for poster warmth
+        const grad = ctx.createRadialGradient(
+          LOGICAL_WIDTH * 0.5,
+          LOGICAL_HEIGHT * 0.44,
+          80,
+          LOGICAL_WIDTH * 0.5,
+          LOGICAL_HEIGHT * 0.5,
+          LOGICAL_HEIGHT * 0.72
+        );
+        grad.addColorStop(0, "rgba(255, 255, 255, 0.36)");
+        grad.addColorStop(0.7, "rgba(247, 246, 242, 0.0)");
+        grad.addColorStop(1, "rgba(218, 212, 198, 0.28)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Delicate gold 4-point star accents across the poster
+        const stars = [
+          { x: 678, y: 49, r: 10.5, rot: 0.15, a: 0.92, delay: 0.4 },
+          { x: 360, y: 263, r: 8.5, rot: -0.1, a: 0.9, delay: 1.8 },
+          { x: 44, y: 372, r: 6.5, rot: 0.25, a: 0.65, delay: 2.4 },
+          { x: 682, y: 746, r: 7.5, rot: -0.2, a: 0.72, delay: 3.1 },
+          { x: 360, y: 1254, r: 9.5, rot: 0.1, a: 0.9, delay: 50.2 }
+        ];
+
+        stars.forEach((s, idx) => {
+          const reveal = easeOutBack(progress(t, s.delay, s.delay + 1.6));
+          const twinkle = 0.84 + 0.16 * Math.sin(t * 1.4 + idx * 1.3);
+          drawFourPointStar(
+            ctx,
+            s.x,
+            s.y,
+            s.r * reveal * twinkle,
+            0.23,
+            s.rot + Math.sin(t * 0.45 + idx) * 0.06,
+            s.a * reveal
+          );
+        });
+      }
+
+      /**
+       * Draws gentle ambient golden dust motes floating softly during the guided tour
+       */
+      function drawAmbientDust(ctx, t) {
+        const masterAlpha = easeOutCubic(progress(t, 2.5, 6.0));
+        if (masterAlpha <= 0.01) return;
+
+        ctx.save();
+        DUST_MOTES.forEach((m) => {
+          const yWrapped = ((m.y - t * m.speedY) % (LOGICAL_HEIGHT - 80) + (LOGICAL_HEIGHT - 80)) % (LOGICAL_HEIGHT - 80) + 40;
+          const xDrift = m.x + Math.sin(t * 0.45 + m.phase) * m.driftX;
+          const flicker = 0.25 + 0.35 * Math.sin(t * 0.9 + m.phase * 1.7);
+
+          ctx.fillStyle = `rgba(212, 162, 56, ${masterAlpha * flicker})`;
+          ctx.beginPath();
+          ctx.arc(xDrift, yWrapped, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+      }
+
+      /**
+       * Computes camera transform (zoom + pan) for the 60-second guided editorial tour:
+       * - 0.0s – 8.0s: Title & Book Reveal
+       * - 8.0s – 22.0s: 01–03 & 10 Core Concept & Takeaway
+       * - 22.0s – 38.0s: 04–06 Rules, Time Blocking & Attention Residue
+       * - 38.0s – 50.0s: 07–09 Focus Rule, Comparison Table & Daily Habits
+       * - 50.0s – 60.0s: Full Poster Hold
+       */
+      function computeCamera(t) {
+        const keys = [
+          { t: 0.0, s: 1.05, x: 360, y: 440 },
+          { t: 7.5, s: 1.02, x: 360, y: 485 },
+          { t: 9.2, s: 1.22, x: 225, y: 495 }, // Spotlight 01-03 left column
+          { t: 14.5, s: 1.22, x: 225, y: 545 },
+          { t: 16.5, s: 1.20, x: 525, y: 575 }, // Glide to 10 right column quote & summit
+          { t: 21.5, s: 1.18, x: 525, y: 635 },
+          { t: 23.8, s: 1.24, x: 265, y: 865 }, // Spotlight 04-05 rules & time blocking
+          { t: 30.2, s: 1.24, x: 315, y: 865 },
+          { t: 32.5, s: 1.22, x: 475, y: 905 }, // Glide to 06 attention residue
+          { t: 37.5, s: 1.18, x: 455, y: 930 },
+          { t: 39.8, s: 1.24, x: 255, y: 1085 }, // Spotlight 07 & 08 focus rule & table
+          { t: 44.5, s: 1.24, x: 385, y: 1085 },
+          { t: 46.5, s: 1.22, x: 485, y: 1085 }, // Spotlight 09 daily habits
+          { t: 49.5, s: 1.14, x: 360, y: 880 },
+          { t: 52.2, s: 1.00, x: 360, y: 640 }, // Pull back smoothly to full poster hold
+          { t: 60.0, s: 1.00, x: 360, y: 640 }
+        ];
+
+        let k0 = keys[0];
+        let k1 = keys[keys.length - 1];
+
+        for (let i = 0; i < keys.length - 1; i++) {
+          if (t >= keys[i].t && t <= keys[i + 1].t) {
+            k0 = keys[i];
+            k1 = keys[i + 1];
+            break;
+          }
+        }
+
+        const span = Math.max(0.0001, k1.t - k0.t);
+        const raw = clamp01((t - k0.t) / span);
+        const e = easeInOutCubic(raw);
+
+        return {
+          scale: lerp(k0.s, k1.s, e),
+          focusX: lerp(k0.x, k1.x, e),
+          focusY: lerp(k0.y, k1.y, e)
+        };
+      }
+
+      /**
+       * Draws the header (0.0s – 8.0s reveal):
+       * "BOOK SUMMARY" -> massive "DEEP WORK" -> "CAL NEWPORT" -> "RULES FOR FOCUSED SUCCESS IN A DISTRACTED WORLD"
+       */
+      function drawHeader(ctx, t) {
+        const pSummary = easeOutCubic(progress(t, 0.2, 1.8));
+        const pTitle = easeOutCubic(progress(t, 0.8, 2.8));
+        const pAuthor = easeOutCubic(progress(t, 1.8, 3.6));
+        const pSub = easeOutCubic(progress(t, 2.6, 4.4));
+
+        ctx.save();
+
+        // Top hairline flanking "BOOK SUMMARY"
+        if (pSummary > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = pSummary;
+          const yTop = 51;
+          ctx.font = "700 14.5px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.inkMuted;
+          drawTrackedText(ctx, "BOOK SUMMARY", 360, yTop, lerp(16, 10.5, pSummary), "center");
+
+          const lineHalf = 132 * pSummary;
+          drawHorizontalRule(ctx, 360 - 110 - lineHalf, yTop - 4.5, 360 - 110, 0.78);
+          drawHorizontalRule(ctx, 360 + 110, yTop - 4.5, 360 + 110 + lineHalf, 0.78);
+          ctx.restore();
+        }
+
+        // Massive bold black sans-serif "DEEP WORK"
+        if (pTitle > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = pTitle;
+          const yDeep = 141 + (1 - pTitle) * 18;
+          ctx.font = "900 104px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "alphabetic";
+          drawTrackedText(ctx, "DEEP WORK", 360, yDeep, lerp(11, 5.2, pTitle), "center");
+          ctx.restore();
+        }
+
+        // Bold black "CAL NEWPORT"
+        if (pAuthor > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = pAuthor;
+          const yCal = 196 + (1 - pAuthor) * 12;
+          ctx.font = "800 44px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.ink;
+          drawTrackedText(ctx, "CAL NEWPORT", 360, yCal, lerp(12, 8, pAuthor), "center");
+          ctx.restore();
+        }
+
+        // Wide-tracked uppercase subtitle + flanking hairline
+        if (pSub > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = pSub;
+          const ySub = 235 + (1 - pSub) * 8;
+          ctx.font = "700 14px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.inkMuted;
+          drawTrackedText(
+            ctx,
+            "RULES FOR FOCUSED SUCCESS IN A DISTRACTED WORLD",
+            360,
+            ySub,
+            5.6,
+            "center"
+          );
+          drawHorizontalRule(ctx, 36, 255, 684, 0.75 * pSub);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws the centerpiece 3D-shaded white hardcover book with isometric/3D perspective,
+       * slate-gray spine, thick page block edges, glowing black-and-gold desk lamp over
+       * desk/open-book/coffee motif, and Daniel H. Pink's endorsement quote.
+       */
+      function drawCenterpieceBook(ctx, t) {
+        const riseP = easeOutBack(progress(t, 1.2, 4.6));
+        const lampGlowP = easeOutCubic(progress(t, 4.2, 7.6));
+        if (riseP <= 0.005) return;
+
+        // Gentle breathing light cone pulse
+        const lampPulse = 0.92 + 0.08 * Math.sin(t * 1.45);
+        const warmIntensity = lampGlowP * lampPulse;
+
+        // Slight isometric/3D perspective tilt
+        const skewY = -0.022;
+        const bookX = 220;
+        const bookY = 298 + (1 - riseP) * 64;
+        const spineW = 58;
+        const coverW = 266;
+        const bookH = 424;
+        const pageEdgeW = 13;
+        const pageEdgeH = 10;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(riseP * 1.45);
+
+        // Ground contact shadow beneath book
+        const shadowGrad = ctx.createRadialGradient(
+          bookX + spineW + coverW * 0.48,
+          bookY + bookH + 12,
+          16,
+          bookX + spineW + coverW * 0.45,
+          bookY + bookH + 15,
+          210
+        );
+        shadowGrad.addColorStop(0, `rgba(22, 22, 22, ${0.28 * riseP})`);
+        shadowGrad.addColorStop(0.6, `rgba(22, 22, 22, ${0.10 * riseP})`);
+        shadowGrad.addColorStop(1, "rgba(22, 22, 22, 0)");
+        ctx.fillStyle = shadowGrad;
+        ctx.beginPath();
+        ctx.ellipse(
+          bookX + spineW + coverW * 0.45,
+          bookY + bookH + 14,
+          195,
+          24,
+          0.015,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+
+        // Top page block (3D thickness above front cover)
+        const coverTopRightY = bookY + coverW * skewY;
+        ctx.fillStyle = PALETTE.bookShade;
+        ctx.beginPath();
+        ctx.moveTo(bookX + 5, bookY);
+        ctx.lineTo(bookX + spineW, bookY - 6);
+        ctx.lineTo(bookX + spineW + coverW + pageEdgeW, coverTopRightY - 6);
+        ctx.lineTo(bookX + spineW + coverW, coverTopRightY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Fine page lines along top edge
+        ctx.strokeStyle = "rgba(22, 22, 22, 0.14)";
+        ctx.lineWidth = 0.8;
+        for (let i = 1; i < 6; i++) {
+          const frac = i / 6;
+          ctx.beginPath();
+          ctx.moveTo(bookX + spineW + frac * pageEdgeW * 0.4, bookY - 6 + frac * 6);
+          ctx.lineTo(bookX + spineW + coverW + frac * pageEdgeW, coverTopRightY - 6 + frac * 6);
+          ctx.stroke();
+        }
+
+        // Right page block (3D thickness to the right of front cover)
+        const rightPageGrad = ctx.createLinearGradient(
+          bookX + spineW + coverW,
+          coverTopRightY,
+          bookX + spineW + coverW + pageEdgeW,
+          coverTopRightY
+        );
+        rightPageGrad.addColorStop(0, "#F3F1EA");
+        rightPageGrad.addColorStop(1, "#D5D1C7");
+        ctx.fillStyle = rightPageGrad;
+        ctx.beginPath();
+        ctx.moveTo(bookX + spineW + coverW, coverTopRightY);
+        ctx.lineTo(bookX + spineW + coverW + pageEdgeW, coverTopRightY - 6);
+        ctx.lineTo(bookX + spineW + coverW + pageEdgeW, coverTopRightY + bookH - pageEdgeH);
+        ctx.lineTo(bookX + spineW + coverW, coverTopRightY + bookH);
+        ctx.closePath();
+        ctx.fill();
+
+        // Spine (3D shaded slate-gray)
+        const spineGrad = ctx.createLinearGradient(bookX, bookY, bookX + spineW, bookY);
+        spineGrad.addColorStop(0, "#B8B6AE");
+        spineGrad.addColorStop(0.24, "#DCDAD2");
+        spineGrad.addColorStop(0.76, "#C8C5BC");
+        spineGrad.addColorStop(1, "#9E9B92");
+        ctx.fillStyle = spineGrad;
+        ctx.beginPath();
+        ctx.roundRect(bookX, bookY, spineW, bookH, [5, 0, 0, 5]);
+        ctx.fill();
+
+        // Spine crease line
+        ctx.strokeStyle = "rgba(22, 22, 22, 0.24)";
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(bookX + spineW, bookY);
+        ctx.lineTo(bookX + spineW, bookY + bookH);
+        ctx.stroke();
+
+        // Vertical text on spine: "DEEP WORK" and "CAL NEWPORT"
+        ctx.save();
+        ctx.translate(bookX + spineW * 0.54, bookY + 122);
+        ctx.rotate(Math.PI / 2);
+        ctx.font = "900 22px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.ink;
+        drawTrackedText(ctx, "DEEP WORK", 0, 0, 2.2, "center");
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(bookX + spineW * 0.54, bookY + bookH - 84);
+        ctx.rotate(Math.PI / 2);
+        ctx.font = "700 13.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        drawTrackedText(ctx, "CAL NEWPORT", 0, 0, 2, "center");
+        ctx.restore();
+
+        // Front hardcover board with subtle isometric vertical shear
+        const coverX = bookX + spineW;
+        ctx.save();
+        ctx.transform(1, skewY, 0, 1, coverX, bookY);
+
+        const coverGrad = ctx.createLinearGradient(0, 0, coverW, bookH);
+        coverGrad.addColorStop(0, "#FDFCF9");
+        coverGrad.addColorStop(0.65, "#F9F7F1");
+        coverGrad.addColorStop(1, "#EFECE3");
+        ctx.fillStyle = coverGrad;
+        ctx.beginPath();
+        ctx.roundRect(0, 0, coverW, bookH, [0, 6, 6, 0]);
+        ctx.fill();
+
+        // Subtle cover border
+        ctx.strokeStyle = "rgba(22, 22, 22, 0.13)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+
+        // Cover Header: CAL NEWPORT + Wall Street Journal Bestseller
+        const centerX = coverW * 0.5;
+        ctx.font = "800 18px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.blue;
+        drawTrackedText(ctx, "CAL NEWPORT", centerX, 38, 2.8, "center");
+
+        ctx.font = "italic 500 12px 'Playfair Display', Georgia, serif";
+        ctx.fillStyle = PALETTE.inkSoft;
+        ctx.textAlign = "center";
+        ctx.fillText("Wall Street Journal Bestseller", centerX, 56);
+
+        // Bold cover title: DEEP WORK
+        ctx.font = "900 56px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.ink;
+        drawTrackedText(ctx, "DEEP", centerX, 118, 2, "center");
+        drawTrackedText(ctx, "WORK", centerX, 170, 2, "center");
+
+        // Cover subtitle: RULES FOR FOCUSED SUCCESS IN A DISTRACTED WORLD
+        ctx.font = "700 9.6px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        drawTrackedText(ctx, "RULES FOR FOCUSED SUCCESS", centerX, 194, 1.7, "center");
+        drawTrackedText(ctx, "IN A DISTRACTED WORLD", centerX, 208, 1.7, "center");
+
+        // Illustrated Desk Lamp glowing warmly over a small desk/open-book/coffee motif
+        const deskY = 308;
+        const lampPivotX = centerX + 54;
+        const lampPivotY = deskY - 1.5;
+
+        // Warm golden light cone & glow from desk lamp
+        if (warmIntensity > 0.01) {
+          ctx.save();
+          const coneGrad = ctx.createRadialGradient(
+            lampPivotX - 38,
+            lampPivotY - 54,
+            5,
+            lampPivotX - 36,
+            deskY - 8,
+            92
+          );
+          coneGrad.addColorStop(0, `rgba(255, 214, 102, ${0.68 * warmIntensity})`);
+          coneGrad.addColorStop(0.52, `rgba(212, 162, 56, ${0.30 * warmIntensity})`);
+          coneGrad.addColorStop(1, "rgba(212, 162, 56, 0)");
+
+          ctx.fillStyle = coneGrad;
+          ctx.beginPath();
+          ctx.moveTo(lampPivotX - 25, lampPivotY - 62);
+          ctx.lineTo(lampPivotX - 58, lampPivotY - 50);
+          ctx.lineTo(centerX - 82, deskY + 3);
+          ctx.lineTo(centerX + 18, deskY + 3);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Small desk surface line
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(centerX - 92, deskY);
+        ctx.lineTo(centerX + 90, deskY);
+        ctx.stroke();
+
+        // Open-book motif on the desk under the warm light
+        ctx.fillStyle = warmIntensity > 0.1 ? "#FFF4D2" : "#E7E4DC";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(centerX - 66, deskY - 2);
+        ctx.quadraticCurveTo(centerX - 50, deskY - 11, centerX - 36, deskY - 4);
+        ctx.quadraticCurveTo(centerX - 22, deskY - 11, centerX - 6, deskY - 2);
+        ctx.lineTo(centerX - 6, deskY);
+        ctx.lineTo(centerX - 66, deskY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Minimalist coffee mug motif beside open book
+        ctx.fillStyle = warmIntensity > 0.1 ? "#F6E7BE" : "#DFDCD3";
+        ctx.beginPath();
+        ctx.roundRect(centerX + 4, deskY - 13, 12, 13, [1, 1, 2, 2]);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(centerX + 16, deskY - 7, 3.2, -Math.PI / 2, Math.PI / 2);
+        ctx.stroke();
+
+        // Lamp base
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.ellipse(lampPivotX, deskY - 2, 19, 3.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Articulated black-and-gold lamp arm
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(lampPivotX, deskY - 3.5);
+        ctx.lineTo(lampPivotX - 5, deskY - 36);
+        ctx.lineTo(lampPivotX - 32, deskY - 61);
+        ctx.stroke();
+
+        // Gold lamp joint circle
+        ctx.fillStyle = PALETTE.gold;
+        ctx.beginPath();
+        ctx.arc(lampPivotX - 5, deskY - 36, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Lamp shade angled toward the left/downward
+        ctx.save();
+        ctx.translate(lampPivotX - 32, deskY - 61);
+        ctx.rotate(-0.46);
+
+        // Glowing bulb underside
+        if (warmIntensity > 0.01) {
+          ctx.fillStyle = `rgba(255, 224, 125, ${warmIntensity})`;
+          ctx.beginPath();
+          ctx.ellipse(-11, 8, 11, 4.8, 0, 0, Math.PI);
+          ctx.fill();
+        }
+
+        // Shade body with gold trim rim
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.moveTo(-28, 7);
+        ctx.lineTo(8, 7);
+        ctx.lineTo(2, -8);
+        ctx.lineTo(-22, -8);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = PALETTE.gold;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-28, 7);
+        ctx.lineTo(8, 7);
+        ctx.stroke();
+        ctx.restore();
+
+        // Daniel H. Pink endorsement quote at the bottom of the cover
+        ctx.font = "italic 500 9.8px 'Playfair Display', Georgia, serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "center";
+        drawWrappedText(
+          ctx,
+          "\"Essential reading for anyone who wants to thrive in a distracted world.\"",
+          centerX,
+          346,
+          208,
+          13.5,
+          3
+        );
+
+        ctx.font = "700 8.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkSoft;
+        drawTrackedText(ctx, "— DANIEL H. PINK", centerX, 395, 1.5, "center");
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      /**
+       * Draws a module header ("01", title, and subtle active spotlight framing)
+       */
+      function drawModuleHeader(ctx, numStr, titleStr, x, y, revealP, pulseP = 0) {
+        if (revealP <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp01(revealP * 1.35);
+
+        if (pulseP > 0.01) {
+          ctx.save();
+          ctx.fillStyle = `rgba(212, 162, 56, ${0.15 * pulseP})`;
+          ctx.strokeStyle = `rgba(212, 162, 56, ${0.42 * pulseP})`;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(x - 8, y - 31, 178, 38, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Slate-blue numbered badge ("01" .. "10")
+        ctx.font = "900 29px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.blue;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText(numStr, x, y);
+
+        // Bold uppercase module title right below number
+        const titleY = y + 21;
+        ctx.font = "800 14.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.ink;
+        drawTrackedText(ctx, titleStr, x, titleY, 1.0, "left");
+
+        ctx.restore();
+      }
+
+      /**
+       * Module 01 (8.0s – 22.0s): WHAT IS DEEP WORK? + target crosshair icon
+       */
+      function drawModule01(ctx, t) {
+        const p = easeOutCubic(progress(t, 8.2, 10.2));
+        const pulse = Math.sin(clamp01((t - 8.6) / 3.2) * Math.PI) * progress(t, 8.6, 11.8);
+        if (p <= 0.005) return;
+
+        const x = 37;
+        const y = 304;
+
+        drawModuleHeader(ctx, "01", "WHAT IS DEEP WORK?", x, y, p, pulse);
+
+        // Target crosshair icon on the right of 01 header
+        const ix = 177;
+        const iy = 295;
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.7;
+
+        const rOuter = 18.5 * easeOutBack(progress(t, 8.6, 10.4));
+        ctx.beginPath();
+        ctx.arc(ix, iy, Math.max(1, rOuter), 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(ix, iy, Math.max(1, rOuter * 0.52), 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.gold;
+        ctx.beginPath();
+        ctx.arc(ix, iy, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crosshair ticks
+        const tick = 23;
+        ctx.beginPath();
+        ctx.moveTo(ix - tick, iy);
+        ctx.lineTo(ix - 6.5, iy);
+        ctx.moveTo(ix + 6.5, iy);
+        ctx.lineTo(ix + tick, iy);
+        ctx.moveTo(ix, iy - tick);
+        ctx.lineTo(ix, iy - 6.5);
+        ctx.moveTo(ix, iy + 6.5);
+        ctx.lineTo(ix, iy + tick);
+        ctx.stroke();
+        ctx.restore();
+
+        // Body copy
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(progress(t, 9.0, 10.8));
+        ctx.font = "500 14px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "left";
+        drawWrappedText(
+          ctx,
+          "Focus without distraction on cognitively demanding tasks.",
+          x,
+          y + 44,
+          164,
+          19.5,
+          4
+        );
+        drawHorizontalRule(ctx, x, y + 111, x + 163, 0.72);
+        ctx.restore();
+      }
+
+      /**
+       * Module 02 (8.0s – 22.0s): WHY IT MATTERS + faceted diamond/gem icon + 3 bullets
+       */
+      function drawModule02(ctx, t) {
+        const p = easeOutCubic(progress(t, 10.4, 12.4));
+        const pulse = Math.sin(clamp01((t - 10.8) / 3.2) * Math.PI) * progress(t, 10.8, 14.0);
+        if (p <= 0.005) return;
+
+        const x = 37;
+        const y = 437;
+
+        drawModuleHeader(ctx, "02", "WHY IT MATTERS", x, y, p, pulse);
+
+        // Faceted diamond / gem icon
+        const gx = 177;
+        const gy = 427;
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.fillStyle = PALETTE.goldSoft;
+        ctx.lineWidth = 1.7;
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(gx - 12, gy - 12);
+        ctx.lineTo(gx + 12, gy - 12);
+        ctx.lineTo(gx + 20, gy - 2.5);
+        ctx.lineTo(gx, gy + 16);
+        ctx.lineTo(gx - 20, gy - 2.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner gem facets
+        ctx.beginPath();
+        ctx.moveTo(gx - 20, gy - 2.5);
+        ctx.lineTo(gx + 20, gy - 2.5);
+        ctx.moveTo(gx - 12, gy - 12);
+        ctx.lineTo(gx - 6, gy - 2.5);
+        ctx.lineTo(gx, gy + 16);
+        ctx.moveTo(gx + 12, gy - 12);
+        ctx.lineTo(gx + 6, gy - 2.5);
+        ctx.lineTo(gx, gy + 16);
+        ctx.stroke();
+        ctx.restore();
+
+        // Bullet points
+        const bullets = [
+          "Produces high-quality work",
+          "Builds valuable skills",
+          "Creates competitive advantage"
+        ];
+
+        let curY = y + 44;
+        bullets.forEach((bText, idx) => {
+          const bp = easeOutCubic(progress(t, 11.0 + idx * 0.55, 12.4 + idx * 0.55));
+          if (bp <= 0.005) return;
+
+          ctx.save();
+          ctx.globalAlpha = bp;
+          ctx.fillStyle = PALETTE.blue;
+          ctx.beginPath();
+          ctx.arc(x + 4.5, curY - 4.5, 3, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "500 13.5px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = "left";
+          const usedH = drawWrappedText(ctx, bText, x + 15, curY, 150, 17.5, 2);
+          curY += Math.max(22.5, usedH + 4);
+          ctx.restore();
+        });
+
+        drawHorizontalRule(ctx, x, y + 144, x + 163, 0.72 * p);
+      }
+
+      /**
+       * Module 03 (8.0s – 22.0s): DEEP WORK FORMULA + [ Σ = ☆ ] + "Focus + Time + Consistency = Exceptional Results"
+       */
+      function drawModule03(ctx, t) {
+        const p = easeOutCubic(progress(t, 13.0, 15.0));
+        const pulse = Math.sin(clamp01((t - 13.4) / 3.2) * Math.PI) * progress(t, 13.4, 16.6);
+        if (p <= 0.005) return;
+
+        const x = 37;
+        const y = 600;
+
+        drawModuleHeader(ctx, "03", "DEEP WORK FORMULA", x, y, p, pulse);
+
+        // Bracketed math symbol [ Σ = ☆ ]
+        const bx = 177;
+        const by = 589;
+        const formP = easeOutBack(progress(t, 13.5, 15.3));
+        ctx.save();
+        ctx.globalAlpha = clamp01(formP * 1.4);
+        ctx.translate(bx, by);
+        ctx.scale(formP, formP);
+
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = "round";
+
+        // Left bracket [
+        ctx.beginPath();
+        ctx.moveTo(-28, -14.5);
+        ctx.lineTo(-34.5, -14.5);
+        ctx.lineTo(-34.5, 14.5);
+        ctx.lineTo(-28, 14.5);
+        ctx.stroke();
+
+        // Right bracket ]
+        ctx.beginPath();
+        ctx.moveTo(28, -14.5);
+        ctx.lineTo(34.5, -14.5);
+        ctx.lineTo(34.5, 14.5);
+        ctx.lineTo(28, 14.5);
+        ctx.stroke();
+
+        // Sigma Σ and =
+        ctx.font = "800 17px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Σ", -14.5, 0.5);
+        ctx.fillText("=", 0, 0.5);
+
+        // Star ☆
+        drawFourPointStar(ctx, 15.5, 0, 9.5, 0.36, 0, 1);
+        ctx.restore();
+
+        // Formula description
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(progress(t, 13.9, 15.7));
+        ctx.font = "600 13.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "left";
+        drawWrappedText(
+          ctx,
+          "Focus + Time + Consistency = Exceptional Results",
+          x,
+          y + 44,
+          170,
+          19,
+          3
+        );
+        ctx.restore();
+      }
+
+      /**
+       * Module 04 (22.0s – 38.0s): THE 4 RULES + checklist sheet icon + numbered blue circle badges 1..4
+       */
+      function drawModule04(ctx, t) {
+        const p = easeOutCubic(progress(t, 22.2, 24.2));
+        const pulse = Math.sin(clamp01((t - 22.8) / 3.6) * Math.PI) * progress(t, 22.8, 26.4);
+        if (p <= 0.005) return;
+
+        const x = 37;
+        const y = 795;
+
+        drawModuleHeader(ctx, "04", "THE 4 RULES", x, y, p, pulse);
+
+        // Checklist sheet icon
+        const cx = 185;
+        const cy = 784;
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.fillStyle = "#FFFFFF";
+        ctx.lineWidth = 1.6;
+
+        ctx.beginPath();
+        ctx.roundRect(cx - 14.5, cy - 18.5, 29, 37, 3.5);
+        ctx.fill();
+        ctx.stroke();
+
+        // Checklist rows
+        for (let r = 0; r < 3; r++) {
+          const ry = cy - 8 + r * 9.5;
+          ctx.strokeStyle = PALETTE.blue;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(cx - 9.5, ry);
+          ctx.lineTo(cx - 6.5, ry + 2.8);
+          ctx.lineTo(cx - 3.2, ry - 2.8);
+          ctx.stroke();
+
+          ctx.strokeStyle = PALETTE.inkMuted;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(cx + 0.8, ry);
+          ctx.lineTo(cx + 10, ry);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Numbered blue circle badges 1..4
+        const rules = [
+          "Work Deep",
+          "Embrace Boredom",
+          "Quit Social Media",
+          "Drain the Shallows"
+        ];
+
+        rules.forEach((label, idx) => {
+          const rp = easeOutBack(progress(t, 23.2 + idx * 0.75, 24.8 + idx * 0.75));
+          if (rp <= 0.005) return;
+
+          const ry = y + 44 + idx * 26.5;
+          ctx.save();
+          ctx.globalAlpha = clamp01(rp * 1.4);
+
+          // Blue circle badge
+          ctx.fillStyle = PALETTE.blue;
+          ctx.beginPath();
+          ctx.arc(x + 9.5, ry - 4, 8.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "800 10.5px 'Inter', sans-serif";
+          ctx.fillStyle = "#FFFFFF";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(idx + 1), x + 9.5, ry - 3.8);
+
+          // Rule label
+          ctx.font = "600 13.5px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillText(label, x + 24, ry);
+          ctx.restore();
+        });
+      }
+
+      /**
+       * Module 05 (22.0s – 38.0s): TIME BLOCKING + calendar + animated clock hand + copy
+       */
+      function drawModule05(ctx, t) {
+        const p = easeOutCubic(progress(t, 27.2, 29.2));
+        const pulse = Math.sin(clamp01((t - 27.6) / 3.6) * Math.PI) * progress(t, 27.6, 31.2);
+        if (p <= 0.005) return;
+
+        const x = 250;
+        const y = 795;
+
+        drawModuleHeader(ctx, "05", "TIME BLOCKING", x, y, p, pulse);
+
+        // Calendar + clock icon
+        const cx = 396;
+        const cy = 784;
+        const handSweep = easeOutCubic(progress(t, 27.8, 31.0)) * Math.PI * 1.5;
+
+        ctx.save();
+        ctx.globalAlpha = p;
+
+        // Calendar body
+        ctx.fillStyle = "#FFFFFF";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(cx - 17, cy - 16, 31, 31, 3.5);
+        ctx.fill();
+        ctx.stroke();
+
+        // Calendar header bar
+        ctx.fillStyle = PALETTE.blue;
+        ctx.beginPath();
+        ctx.roundRect(cx - 17, cy - 16, 31, 8.8, [3.5, 3.5, 0, 0]);
+        ctx.fill();
+
+        // Clock overlay badge in bottom-right
+        ctx.fillStyle = PALETTE.paper;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(cx + 10.5, cy + 10.5, 9.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.goldDark;
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx + 10.5, cy + 10.5);
+        ctx.lineTo(cx + 10.5, cy + 5.8);
+        ctx.moveTo(cx + 10.5, cy + 10.5);
+        ctx.lineTo(
+          cx + 10.5 + Math.cos(handSweep - Math.PI / 2) * 5,
+          cy + 10.5 + Math.sin(handSweep - Math.PI / 2) * 5
+        );
+        ctx.stroke();
+        ctx.restore();
+
+        // Description
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(progress(t, 28.0, 29.8));
+        ctx.font = "500 13.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "left";
+        drawWrappedText(
+          ctx,
+          "Schedule every hour with intention and protect focus sessions.",
+          x,
+          y + 44,
+          190,
+          18.5,
+          4
+        );
+        ctx.restore();
+      }
+
+      /**
+       * Module 06 (22.0s – 38.0s): ATTENTION RESIDUE + overlapping Venn rings icon + copy
+       */
+      function drawModule06(ctx, t) {
+        const p = easeOutCubic(progress(t, 32.0, 34.0));
+        const pulse = Math.sin(clamp01((t - 32.4) / 3.6) * Math.PI) * progress(t, 32.4, 36.0);
+        if (p <= 0.005) return;
+
+        const x = 480;
+        const y = 824;
+
+        drawModuleHeader(ctx, "06", "ATTENTION RESIDUE", x, y, p, pulse);
+
+        // Overlapping Venn rings icon
+        const ox = 636;
+        const oy = 812;
+        const sep = lerp(24, 11.5, easeOutCubic(progress(t, 32.4, 34.8)));
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.lineWidth = 2.2;
+
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.beginPath();
+        ctx.arc(ox - sep, oy, 14.5, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.gold;
+        ctx.beginPath();
+        ctx.arc(ox + sep, oy, 14.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Description
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(progress(t, 32.8, 34.8));
+        ctx.font = "500 13.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "left";
+        drawWrappedText(
+          ctx,
+          "Switching tasks reduces mental performance. Finish one task before starting another.",
+          x,
+          y + 44,
+          202,
+          18.5,
+          5
+        );
+        ctx.restore();
+      }
+
+      /**
+       * Module 07 (38.0s – 50.0s): 90-MINUTE FOCUS RULE + timer/stopwatch icon with sweeping hand + copy
+       */
+      function drawModule07(ctx, t) {
+        const p = easeOutCubic(progress(t, 38.2, 40.0));
+        const pulse = Math.sin(clamp01((t - 38.5) / 3.2) * Math.PI) * progress(t, 38.5, 41.7);
+        if (p <= 0.005) return;
+
+        const x = 37;
+        const y = 1018;
+
+        drawModuleHeader(ctx, "07", "90-MINUTE FOCUS RULE", x, y, p, pulse);
+
+        // Stopwatch / timer icon with sweeping hand
+        const sx = 65;
+        const sy = 1092;
+        const arcSweep = easeOutCubic(progress(t, 38.6, 41.4));
+        const handAngle = -Math.PI / 2 + arcSweep * Math.PI * 1.45;
+
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.fillStyle = "#FFFFFF";
+        ctx.lineWidth = 1.7;
+
+        // Top crown & plunger
+        ctx.beginPath();
+        ctx.moveTo(sx - 5.5, sy - 24);
+        ctx.lineTo(sx + 5.5, sy - 24);
+        ctx.moveTo(sx, sy - 24);
+        ctx.lineTo(sx, sy - 19.5);
+        ctx.moveTo(sx + 12, sy - 14.5);
+        ctx.lineTo(sx + 16, sy - 18.5);
+        ctx.stroke();
+
+        // Stopwatch circle
+        ctx.beginPath();
+        ctx.arc(sx, sy, 18.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Active 90-min gold arc & sweeping hand
+        if (arcSweep > 0.01) {
+          ctx.strokeStyle = PALETTE.goldDark;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 12.5, -Math.PI / 2, handAngle);
+          ctx.stroke();
+        }
+
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + Math.cos(handAngle) * 11, sy + Math.sin(handAngle) * 11);
+        ctx.stroke();
+        ctx.restore();
+
+        // Copy beside timer
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(progress(t, 38.8, 40.4));
+        ctx.font = "500 13.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "left";
+        drawWrappedText(
+          ctx,
+          "Work deeply for 60–90 minutes, then take a short break.",
+          x + 57,
+          y + 44,
+          136,
+          18,
+          4
+        );
+        ctx.restore();
+      }
+
+      /**
+       * Module 08 (38.0s – 50.0s): SHALLOW VS DEEP WORK + balance scale icon + two-column comparison table
+       */
+      function drawModule08(ctx, t) {
+        const p = easeOutCubic(progress(t, 41.2, 43.0));
+        const pulse = Math.sin(clamp01((t - 41.5) / 3.4) * Math.PI) * progress(t, 41.5, 44.9);
+        if (p <= 0.005) return;
+
+        const x = 254;
+        const y = 1018;
+
+        drawModuleHeader(ctx, "08", "SHALLOW VS DEEP WORK", x, y, p, pulse);
+
+        // Balance scale icon
+        const bx = 282;
+        const by = 1092;
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = "round";
+
+        // Base & pillar
+        ctx.beginPath();
+        ctx.moveTo(bx - 12, by + 17.5);
+        ctx.lineTo(bx + 12, by + 17.5);
+        ctx.moveTo(bx, by + 17.5);
+        ctx.lineTo(bx, by - 16);
+        ctx.moveTo(bx - 21.5, by - 9.5);
+        ctx.lineTo(bx + 21.5, by - 9.5);
+        ctx.stroke();
+
+        // Left & right pans
+        ctx.beginPath();
+        ctx.moveTo(bx - 21.5, by - 9.5);
+        ctx.lineTo(bx - 28, by + 4);
+        ctx.lineTo(bx - 14.5, by + 4);
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(bx + 21.5, by - 9.5);
+        ctx.lineTo(bx + 14.5, by + 4);
+        ctx.lineTo(bx + 28, by + 4);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+
+        // Two-column comparison table
+        const tblX = 324;
+        const tblY = 1050;
+        const colW = 128;
+        const hdrH = 23;
+        const rowH = 21;
+        const rows = [
+          ["Busy", "Creative"],
+          ["Reactive", "Proactive"],
+          ["Low Value", "High Value"],
+          ["Easy to Replicate", "Hard to Replicate"]
+        ];
+
+        ctx.save();
+        ctx.globalAlpha = p;
+
+        // Slate Blue header: SHALLOW WORK
+        ctx.fillStyle = PALETTE.blue;
+        ctx.beginPath();
+        ctx.roundRect(tblX, tblY, colW, hdrH, [3.5, 0, 0, 0]);
+        ctx.fill();
+
+        // Gold/amber header: DEEP WORK
+        ctx.fillStyle = PALETTE.gold;
+        ctx.beginPath();
+        ctx.roundRect(tblX + colW, tblY, colW, hdrH, [0, 3.5, 0, 0]);
+        ctx.fill();
+
+        ctx.font = "800 9.5px 'Inter', sans-serif";
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        drawTrackedText(ctx, "SHALLOW WORK", tblX + colW * 0.5, tblY + hdrH * 0.5 + 0.4, 0.7, "center");
+
+        ctx.fillStyle = PALETTE.ink;
+        drawTrackedText(ctx, "DEEP WORK", tblX + colW * 1.5, tblY + hdrH * 0.5 + 0.4, 0.7, "center");
+
+        // Sequential row reveals
+        rows.forEach((pair, rIdx) => {
+          const rp = easeOutCubic(progress(t, 42.0 + rIdx * 0.65, 43.2 + rIdx * 0.65));
+          if (rp <= 0.005) return;
+
+          const ry = tblY + hdrH + rIdx * rowH;
+          ctx.save();
+          ctx.globalAlpha = rp;
+
+          ctx.fillStyle = rIdx % 2 === 0 ? "rgba(255,255,255,0.75)" : "rgba(239,236,227,0.75)";
+          ctx.fillRect(tblX, ry, colW * 2, rowH);
+
+          ctx.strokeStyle = "rgba(22, 22, 22, 0.12)";
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(tblX, ry, colW, rowH);
+          ctx.strokeRect(tblX + colW, ry, colW, rowH);
+
+          ctx.font = "600 10.5px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(pair[0], tblX + colW * 0.5, ry + rowH * 0.5 + 0.4);
+
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(pair[1], tblX + colW * 1.5, ry + rowH * 0.5 + 0.4);
+          ctx.restore();
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * Module 09 (38.0s – 50.0s): DAILY HABITS + rotating gear/checkmark icon + 4 bullet points
+       */
+      function drawModule09(ctx, t) {
+        const p = easeOutCubic(progress(t, 45.2, 47.0));
+        const pulse = Math.sin(clamp01((t - 45.5) / 3.2) * Math.PI) * progress(t, 45.5, 48.7);
+        if (p <= 0.005) return;
+
+        const x = 480;
+        const y = 1018;
+
+        drawModuleHeader(ctx, "09", "DAILY HABITS", x, y, p, pulse);
+
+        // Rotating gear / checkmark icon
+        const gx = 505;
+        const gy = 1092;
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.translate(gx, gy);
+        ctx.rotate(t * 0.28);
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.fillStyle = PALETTE.blueSoft;
+        ctx.lineWidth = 1.6;
+
+        const teeth = 8;
+        const rOuter = 18;
+        const rInner = 13.5;
+        ctx.beginPath();
+        for (let i = 0; i < teeth * 2; i++) {
+          const ang = (i * Math.PI) / teeth;
+          const rad = i % 2 === 0 ? rOuter : rInner;
+          const px = Math.cos(ang) * rad;
+          const py = Math.sin(ang) * rad;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.paper;
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Checkmark inside gear center
+        ctx.save();
+        ctx.globalAlpha = p;
+        ctx.strokeStyle = PALETTE.goldDark;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(gx - 3.5, gy);
+        ctx.lineTo(gx - 0.8, gy + 3);
+        ctx.lineTo(gx + 4, gy - 3);
+        ctx.stroke();
+        ctx.restore();
+
+        // 4 bullet points
+        const habits = [
+          "Turn off notifications",
+          "Single-task only",
+          "Dedicated workspace",
+          "Fixed shutdown routine"
+        ];
+
+        habits.forEach((hText, idx) => {
+          const hp = easeOutCubic(progress(t, 46.0 + idx * 0.55, 47.2 + idx * 0.55));
+          if (hp <= 0.005) return;
+
+          const hy = y + 39 + idx * 21.5;
+          ctx.save();
+          ctx.globalAlpha = hp;
+          ctx.fillStyle = PALETTE.blue;
+          ctx.beginPath();
+          ctx.arc(x + 61, hy - 4, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "500 12.5px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = "left";
+          ctx.fillText(hText, x + 70, hy);
+          ctx.restore();
+        });
+      }
+
+      /**
+       * Module 10 (8.0s – 22.0s): KEY TAKEAWAY, QUOTE & SUMMIT
+       * Glowing lightbulb icon + takeaway copy + gold quotation marks + italic serif quote + mountain peak flag + summit CTA
+       */
+      function drawModule10(ctx, t) {
+        const p = easeOutCubic(progress(t, 15.8, 17.6));
+        const pulse = Math.sin(clamp01((t - 16.2) / 3.4) * Math.PI) * progress(t, 16.2, 19.6);
+        if (p <= 0.005) return;
+
+        const x = 508;
+        const y = 304;
+
+        drawModuleHeader(ctx, "10", "KEY TAKEAWAY", x, y, p, pulse);
+
+        // Glowing lightbulb icon
+        const lx = 654;
+        const ly = 295;
+        const bulbGlow = easeOutCubic(progress(t, 16.3, 18.2));
+        ctx.save();
+        ctx.globalAlpha = p;
+
+        if (bulbGlow > 0.01) {
+          const glowGrad = ctx.createRadialGradient(lx, ly - 3, 3, lx, ly - 3, 28);
+          glowGrad.addColorStop(0, `rgba(255, 214, 102, ${0.58 * bulbGlow})`);
+          glowGrad.addColorStop(1, "rgba(212, 162, 56, 0)");
+          ctx.fillStyle = glowGrad;
+          ctx.beginPath();
+          ctx.arc(lx, ly - 3, 28, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = bulbGlow > 0.2 ? "#FFE89E" : "#FFFFFF";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(lx, ly - 5.5, 12, Math.PI * 0.78, Math.PI * 2.22);
+        ctx.lineTo(lx + 5.5, ly + 7.5);
+        ctx.lineTo(lx - 5.5, ly + 7.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Bulb base lines
+        ctx.beginPath();
+        ctx.moveTo(lx - 4.8, ly + 10.5);
+        ctx.lineTo(lx + 4.8, ly + 10.5);
+        ctx.moveTo(lx - 3.5, ly + 14);
+        ctx.lineTo(lx + 3.5, ly + 14);
+        ctx.stroke();
+        ctx.restore();
+
+        // Key takeaway body copy
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(progress(t, 16.4, 18.2));
+        ctx.font = "500 13.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "left";
+        drawWrappedText(
+          ctx,
+          "The ability to focus without distraction is becoming increasingly rare—and increasingly valuable.",
+          x,
+          y + 44,
+          176,
+          18.5,
+          5
+        );
+        drawHorizontalRule(ctx, x, y + 144, x + 176, 0.72);
+        ctx.restore();
+
+        // Gold quotation marks + italic serif quote + attribution
+        const quoteP = easeOutCubic(progress(t, 17.6, 19.6));
+        if (quoteP > 0.005) {
+          const qy = 477;
+          ctx.save();
+          ctx.globalAlpha = quoteP;
+
+          // Gold quotation marks
+          ctx.font = "900 44px 'Playfair Display', Georgia, serif";
+          ctx.fillStyle = PALETTE.gold;
+          ctx.textAlign = "left";
+          ctx.fillText("“", x - 1.5, qy + 5);
+
+          // Italic serif quote
+          ctx.font = "italic 600 16.5px 'Playfair Display', Georgia, serif";
+          ctx.fillStyle = PALETTE.ink;
+          drawWrappedText(
+            ctx,
+            "Deep work is like a superpower in our distracted world.",
+            x,
+            qy + 31,
+            176,
+            22.5,
+            4
+          );
+
+          // Attribution: — CAL NEWPORT
+          ctx.font = "800 11px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.blue;
+          drawTrackedText(ctx, "— CAL NEWPORT", x, qy + 112, 1.5, "left");
+          ctx.restore();
+        }
+
+        // Mountain-peak line illustration + gold summit flag
+        const mtnP = easeOutCubic(progress(t, 19.0, 21.2));
+        if (mtnP > 0.005) {
+          const mx = x + 88;
+          const mBaseY = 696;
+          const mPeakY = 605;
+
+          ctx.save();
+          ctx.globalAlpha = mtnP;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 1.7;
+          ctx.lineJoin = "round";
+          ctx.lineCap = "round";
+
+          // Secondary left & right ridges
+          ctx.beginPath();
+          ctx.moveTo(mx - 81, mBaseY);
+          ctx.lineTo(mx - 39, mPeakY + 31);
+          ctx.lineTo(mx - 15, mBaseY);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(mx + 17, mBaseY);
+          ctx.lineTo(mx + 45, mPeakY + 37);
+          ctx.lineTo(mx + 82, mBaseY);
+          ctx.stroke();
+
+          // Main summit peak
+          ctx.fillStyle = "rgba(43, 108, 176, 0.06)";
+          ctx.beginPath();
+          ctx.moveTo(mx - 58, mBaseY);
+          ctx.lineTo(mx, mPeakY);
+          ctx.lineTo(mx + 58, mBaseY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Snow cap detail
+          ctx.strokeStyle = PALETTE.blue;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(mx - 16, mPeakY + 23);
+          ctx.lineTo(mx - 7, mPeakY + 16);
+          ctx.lineTo(mx, mPeakY + 23.5);
+          ctx.lineTo(mx + 7.5, mPeakY + 15.5);
+          ctx.lineTo(mx + 16, mPeakY + 23);
+          ctx.stroke();
+
+          // Gold summit flag
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(mx, mPeakY);
+          ctx.lineTo(mx, mPeakY - 19);
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.gold;
+          ctx.beginPath();
+          ctx.moveTo(mx, mPeakY - 19);
+          ctx.lineTo(mx + 16, mPeakY - 13.5);
+          ctx.lineTo(mx, mPeakY - 8);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Bold uppercase "FOCUS IS A SKILL. PRACTICE IT DAILY."
+          const ctaP = easeOutCubic(progress(t, 20.0, 21.8));
+          ctx.globalAlpha = ctaP;
+          ctx.font = "800 12px 'Inter', sans-serif";
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          drawTrackedText(ctx, "FOCUS IS A SKILL.", mx, mBaseY + 23, 1.0, "center");
+          drawTrackedText(ctx, "PRACTICE IT DAILY.", mx, mBaseY + 39, 1.0, "center");
+          ctx.restore();
+        }
+      }
+
+      /**
+       * Bottom-wide uppercase footer banner (50.0s – 60.0s full poster hold):
+       * "LESS DISTRACTION. MORE FOCUS. BETTER WORK. GREATER IMPACT."
+       */
+      function drawFooterBanner(ctx, t) {
+        const p = easeOutCubic(progress(t, 49.8, 52.2));
+        if (p <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = p;
+        const yBanner = 1234 + (1 - p) * 10;
+        drawHorizontalRule(ctx, 36, yBanner - 17, 684, 0.78);
+
+        ctx.font = "800 13.5px 'Inter', sans-serif";
+        ctx.fillStyle = PALETTE.ink;
+        drawTrackedText(
+          ctx,
+          "LESS DISTRACTION. MORE FOCUS. BETTER WORK. GREATER IMPACT.",
+          360,
+          yBanner,
+          2.8,
+          "center"
+        );
+        ctx.restore();
+      }
+
+      /**
+       * Renders a single 720x1280 frame at loop time t in [0, LOOP_DURATION)
+       */
+      function renderFrame(t) {
+        try {
+          ctx.save();
+
+          // 1. Paper backdrop, grain texture & twinkling gold star accents
+          drawPaperBackground(ctx, t);
+
+          // 2. Guided virtual camera transform
+          const cam = computeCamera(t);
+          ctx.save();
+          ctx.translate(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5);
+          ctx.scale(cam.scale, cam.scale);
+          ctx.translate(-cam.focusX, -cam.focusY);
+
+          // 3. Editorial layers
+          drawHeader(ctx, t);
+          drawCenterpieceBook(ctx, t);
+
+          // Core concept & takeaway (01-03 & 10)
+          drawModule01(ctx, t);
+          drawModule02(ctx, t);
+          drawModule03(ctx, t);
+          drawModule10(ctx, t);
+
+          // Rules, time blocking & attention residue (04-06)
+          drawModule04(ctx, t);
+          drawModule05(ctx, t);
+          drawModule06(ctx, t);
+
+          // Focus rule, comparison table & daily habits (07-09)
+          drawModule07(ctx, t);
+          drawModule08(ctx, t);
+          drawModule09(ctx, t);
+
+          // Bottom tagline banner
+          drawFooterBanner(ctx, t);
+
+          // Ambient golden dust motes
+          drawAmbientDust(ctx, t);
+
+          ctx.restore();
+          ctx.restore();
+
+          // Update hairline top progress bar
+          const pct = clamp01(t / LOOP_DURATION) * 100;
+          progressFill.style.width = `${pct.toFixed(3)}%`;
+        } catch (err) {
+          console.error("Frame render error:", err);
+        }
+      }
+
+      // Locked 24fps fixed-cadence 60-second seamless loop
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+        const elapsedMs = now - startTime;
+        const frameIndex = Math.floor(elapsedMs / FRAME_INTERVAL_MS);
+
+        if (frameIndex !== lastRenderedFrame) {
+          lastRenderedFrame = frameIndex;
+          const totalFrames = FPS * LOOP_DURATION; // 1440 frames at 24fps
+          const loopedFrame = frameIndex % totalFrames;
+          const t = loopedFrame / FPS;
+          renderFrame(t);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("load", function () {
+        configureCanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+
+      // Start immediately in case load already fired
+      configureCanvas();
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>The 8+8+8 Rule — Dark High-Impact Infographic Video</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Playfair+Display:ital,wght@0,700;1,600&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #050A14;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    canvas#stage {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-height: 100vh;
+      max-width: 100vw;
+      width: auto;
+      height: auto;
+      cursor: pointer;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+    }
+
+    @media (max-aspect-ratio: 9/16) {
+      canvas#stage {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="1080" height="1920"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & TIMELINE CONSTANTS (1080x1920, 16.0s Seamless Loop)
+      // =========================================================================
+      const W = 1080;
+      const H = 1920;
+      const DURATION = 16.0;
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // =========================================================================
+      // 2. MATH & EASING HELPERS (Zero shadowBlur / Zero filter: blur)
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+
+      const easeOutCubic = (t) => {
+        const x = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - x, 3);
+      };
+
+      const easeOutBack = (t) => {
+        const x = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+
+      const easeInOutSine = (t) => {
+        const x = clamp(t, 0, 1);
+        return -(Math.cos(Math.PI * x) - 1) / 2;
+      };
+
+      function roundRect(c, x, y, w, h, r) {
+        const rad = Math.min(r, w * 0.5, h * 0.5);
+        c.beginPath();
+        c.moveTo(x + rad, y);
+        c.arcTo(x + w, y, x + w, y + h, rad);
+        c.arcTo(x + w, y + h, x, y + h, rad);
+        c.arcTo(x, y + h, x, y, rad);
+        c.arcTo(x, y, x + w, y, rad);
+        c.closePath();
+      }
+
+      // Soft multi-layered glow without ctx.shadowBlur
+      function drawRadialGlow(c, cx, cy, radius, rgb, alpha) {
+        if (alpha <= 0.001) return;
+        const g = c.createRadialGradient(cx, cy, 0, cx, cy, radius);
+        g.addColorStop(0, `rgba(${rgb}, ${alpha.toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(${rgb}, ${(alpha * 0.35).toFixed(3)})`);
+        g.addColorStop(1, `rgba(${rgb}, 0)`);
+        c.fillStyle = g;
+        c.beginPath();
+        c.arc(cx, cy, radius, 0, Math.PI * 2);
+        c.fill();
+      }
+
+      // =========================================================================
+      // 3. PRECOMPUTED DOTTED WORLD MAP MATRIX (Upper Header Backdrop)
+      // =========================================================================
+      const WORLD_DOTS = [];
+      (function buildWorldDots() {
+        // Stylized continental polygons normalized in [0..1, 0..1]
+        const continents = [
+          // North America
+          [[0.07, 0.16], [0.24, 0.14], [0.29, 0.28], [0.22, 0.44], [0.16, 0.48], [0.11, 0.34]],
+          // South America
+          [[0.23, 0.52], [0.33, 0.54], [0.35, 0.72], [0.27, 0.90], [0.22, 0.72]],
+          // Greenland
+          [[0.31, 0.09], [0.40, 0.09], [0.38, 0.20], [0.32, 0.19]],
+          // Europe
+          [[0.44, 0.17], [0.57, 0.15], [0.58, 0.33], [0.45, 0.35]],
+          // Africa
+          [[0.44, 0.39], [0.58, 0.39], [0.61, 0.62], [0.53, 0.81], [0.46, 0.62]],
+          // Asia
+          [[0.59, 0.15], [0.87, 0.17], [0.90, 0.42], [0.76, 0.52], [0.61, 0.44]],
+          // Australia
+          [[0.77, 0.64], [0.90, 0.64], [0.91, 0.81], [0.78, 0.80]]
+        ];
+
+        function pointInPoly(px, py, poly) {
+          let inside = false;
+          for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            const xi = poly[i][0], yi = poly[i][1];
+            const xj = poly[j][0], yj = poly[j][1];
+            const intersect = ((yi > py) !== (yj > py)) &&
+              (px < (xj - xi) * (py - yi) / (yj - yi + 1e-9) + xi);
+            if (intersect) inside = !inside;
+          }
+          return inside;
+        }
+
+        const cols = 54;
+        const rows = 24;
+        const mapLeft = 48;
+        const mapTop = 36;
+        const mapW = 984;
+        const mapH = 420;
+
+        for (let r = 0; r < rows; r++) {
+          for (let cIdx = 0; cIdx < cols; cIdx++) {
+            const nx = (cIdx + 0.5) / cols;
+            const ny = (r + 0.5) / rows;
+            const inLand = continents.some((poly) => pointInPoly(nx, ny, poly));
+            if (inLand) {
+              WORLD_DOTS.push({
+                x: mapLeft + nx * mapW,
+                y: mapTop + ny * mapH,
+                phase: (cIdx * 0.27 + r * 0.41) % (Math.PI * 2),
+                nx
+              });
+            }
+          }
+        }
+      })();
+
+      // =========================================================================
+      // 4. BACKGROUND, GRID, DOTTED WORLD MAP & HAIRLINE PROGRESS BAR
+      // =========================================================================
+      function drawBackgroundAndProgress(c, t) {
+        // Deep midnight navy-blue gradient (#091326 to #0F2342)
+        const bgGrad = c.createLinearGradient(0, 0, 0, H);
+        bgGrad.addColorStop(0, '#091326');
+        bgGrad.addColorStop(0.55, '#0C1B36');
+        bgGrad.addColorStop(1, '#0F2342');
+        c.fillStyle = bgGrad;
+        c.fillRect(0, 0, W, H);
+
+        // Ambient radial spotlights
+        drawRadialGlow(c, 540, 440, 460, '29, 155, 240', 0.14);
+        drawRadialGlow(c, 540, 960, 520, '122, 201, 67', 0.06);
+        drawRadialGlow(c, 540, 1740, 460, '247, 147, 30', 0.12);
+
+        // Subtle architectural grid lines
+        c.strokeStyle = 'rgba(148, 197, 255, 0.045)';
+        c.lineWidth = 1;
+        const step = 60;
+        for (let x = 60; x < W; x += step) {
+          c.beginPath();
+          c.moveTo(x, 0);
+          c.lineTo(x, H);
+          c.stroke();
+        }
+        for (let y = 60; y < H; y += step) {
+          c.beginPath();
+          c.moveTo(0, y);
+          c.lineTo(W, y);
+          c.stroke();
+        }
+
+        // Glowing Dotted World-Map Texture behind Upper Header
+        const mapReveal = easeOutCubic(t / 1.1);
+        const loopAngle = (t / DURATION) * Math.PI * 2;
+        for (let i = 0; i < WORLD_DOTS.length; i++) {
+          const d = WORLD_DOTS[i];
+          if (d.nx > mapReveal) continue;
+          const shimmer = 0.45 + 0.55 * Math.sin(loopAngle * 2 + d.phase);
+          c.fillStyle = `rgba(56, 189, 248, ${(0.14 + 0.24 * shimmer).toFixed(3)})`;
+          c.beginPath();
+          c.arc(d.x, d.y, 2.6 + shimmer * 0.9, 0, Math.PI * 2);
+          c.fill();
+        }
+
+        // Hairline 4px Top Progress Bar (y = 0..4)
+        const progress = clamp(t / DURATION, 0, 1);
+        c.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        c.fillRect(0, 0, W, 4);
+
+        const progGrad = c.createLinearGradient(0, 0, W, 0);
+        progGrad.addColorStop(0, '#1D9BF0');
+        progGrad.addColorStop(0.5, '#7AC943');
+        progGrad.addColorStop(1, '#F7931E');
+        c.fillStyle = progGrad;
+        c.fillRect(0, 0, W * progress, 4);
+      }
+
+      // =========================================================================
+      // 5. WARREN BUFFETT PORTRAIT & QUOTE SECTION (y = 44..315)
+      // =========================================================================
+      function drawHeaderAndQuote(c, t) {
+        const loopAngle = (t / DURATION) * Math.PI * 2;
+        const portraitReveal = easeOutBack(t / 0.85);
+
+        // Medallion bounds: center (186, 178), radius 116
+        const cx = 186;
+        const cy = 178;
+        const rad = 114;
+
+        c.save();
+        c.translate(cx, cy);
+        c.scale(portraitReveal, portraitReveal);
+
+        // Warm golden aura behind portrait
+        drawRadialGlow(c, 0, 0, 152, '245, 158, 11', 0.26);
+
+        // Outer gold/blue double ring
+        c.strokeStyle = '#F59E0B';
+        c.lineWidth = 4;
+        c.beginPath();
+        c.arc(0, 0, rad + 6, 0, Math.PI * 2);
+        c.stroke();
+
+        c.strokeStyle = 'rgba(29, 155, 240, 0.55)';
+        c.lineWidth = 2;
+        c.beginPath();
+        c.arc(0, 0, rad + 14, 0, Math.PI * 2);
+        c.stroke();
+
+        // Clip inside circular portrait medallion
+        c.save();
+        c.beginPath();
+        c.arc(0, 0, rad, 0, Math.PI * 2);
+        c.clip();
+
+        // Warm studio backdrop inside medallion
+        const medBg = c.createLinearGradient(0, -rad, 0, rad);
+        medBg.addColorStop(0, '#162B4D');
+        medBg.addColorStop(1, '#0B172C');
+        c.fillStyle = medBg;
+        c.fillRect(-rad, -rad, rad * 2, rad * 2);
+
+        // Shoulders & Navy Suit Jacket
+        c.fillStyle = '#1E293B';
+        c.beginPath();
+        c.ellipse(-8, 112, 96, 68, 0, Math.PI, 0, false);
+        c.closePath();
+        c.fill();
+
+        // Suit Lapels
+        c.fillStyle = '#0F172A';
+        c.beginPath();
+        c.moveTo(-42, 54);
+        c.lineTo(-10, 118);
+        c.lineTo(-56, 118);
+        c.closePath();
+        c.fill();
+
+        c.beginPath();
+        c.moveTo(26, 54);
+        c.lineTo(-6, 118);
+        c.lineTo(40, 118);
+        c.closePath();
+        c.fill();
+
+        // White Dress Shirt V-collar & Crimson/Gold Striped Tie
+        c.fillStyle = '#F8FAFC';
+        c.beginPath();
+        c.moveTo(-34, 52);
+        c.lineTo(18, 52);
+        c.lineTo(-8, 116);
+        c.closePath();
+        c.fill();
+
+        c.fillStyle = '#B91C1C';
+        c.beginPath();
+        c.moveTo(-14, 62);
+        c.lineTo(-2, 62);
+        c.lineTo(2, 116);
+        c.lineTo(-18, 116);
+        c.closePath();
+        c.fill();
+
+        // Neck
+        c.fillStyle = '#E5B293';
+        roundRect(c, -24, 24, 34, 34, 12);
+        c.fill();
+
+        // Warm Portrait Head (Warren Buffett likeness)
+        const headGrad = c.createLinearGradient(-44, -64, 34, 38);
+        headGrad.addColorStop(0, '#F3C6A8');
+        headGrad.addColorStop(1, '#D99B78');
+        c.fillStyle = headGrad;
+        c.beginPath();
+        c.ellipse(-7, -14, 42, 50, 0, 0, Math.PI * 2);
+        c.fill();
+
+        // Ears
+        c.fillStyle = '#DDA280';
+        c.beginPath();
+        c.ellipse(-49, -12, 8, 14, 0, 0, Math.PI * 2);
+        c.ellipse(35, -12, 8, 14, 0, 0, Math.PI * 2);
+        c.fill();
+
+        // Swept Silver-White Hair
+        c.fillStyle = '#E2E8F0';
+        c.beginPath();
+        c.moveTo(-48, -22);
+        c.quadraticCurveTo(-52, -70, -6, -70);
+        c.quadraticCurveTo(40, -68, 37, -22);
+        c.quadraticCurveTo(28, -46, -6, -46);
+        c.quadraticCurveTo(-36, -46, -48, -22);
+        c.closePath();
+        c.fill();
+
+        // Side silver temples
+        c.fillStyle = '#CBD5E1';
+        roundRect(c, -49, -30, 8, 22, 4);
+        c.fill();
+        roundRect(c, 27, -30, 8, 22, 4);
+        c.fill();
+
+        // Classic Eyeglasses Frames
+        c.strokeStyle = '#334155';
+        c.lineWidth = 3.2;
+        roundRect(c, -38, -24, 26, 18, 5);
+        c.stroke();
+        roundRect(c, -2, -24, 26, 18, 5);
+        c.stroke();
+        // Bridge
+        c.beginPath();
+        c.moveTo(-12, -16);
+        c.lineTo(-2, -16);
+        c.stroke();
+
+        // Warm Eyes & Eyebrows
+        c.fillStyle = '#1E293B';
+        c.beginPath();
+        c.arc(-25, -15, 3.2, 0, Math.PI * 2);
+        c.arc(11, -15, 3.2, 0, Math.PI * 2);
+        c.fill();
+
+        c.strokeStyle = '#94A3B8';
+        c.lineWidth = 3;
+        c.beginPath();
+        c.moveTo(-36, -29);
+        c.lineTo(-14, -29);
+        c.moveTo(0, -29);
+        c.lineTo(22, -29);
+        c.stroke();
+
+        // Nose & Warm Knowing Smile
+        c.strokeStyle = '#B87A56';
+        c.lineWidth = 2.6;
+        c.beginPath();
+        c.moveTo(-7, -14);
+        c.lineTo(-10, 2);
+        c.lineTo(-2, 4);
+        c.stroke();
+
+        c.strokeStyle = '#7C2D12';
+        c.lineWidth = 3;
+        c.beginPath();
+        c.arc(-7, 10, 16, 0.18 * Math.PI, 0.82 * Math.PI);
+        c.stroke();
+
+        // Thoughtfully Gesturing Raised Hand (subtle rhythmic nod)
+        const gestureY = Math.sin(loopAngle * 2) * 4;
+        c.save();
+        c.translate(58, 54 + gestureY);
+        c.rotate(-0.18 + Math.sin(loopAngle * 2) * 0.05);
+        // Cuff & Sleeve
+        c.fillStyle = '#1E293B';
+        roundRect(c, -18, 18, 38, 52, 10);
+        c.fill();
+        c.fillStyle = '#F8FAFC';
+        roundRect(c, -15, 10, 32, 12, 4);
+        c.fill();
+        // Hand & Raised Index/Thoughtful Fingers
+        c.fillStyle = '#EBC0A3';
+        roundRect(c, -14, -14, 28, 28, 10);
+        c.fill();
+        roundRect(c, -12, -32, 8, 22, 4);
+        c.fill();
+        roundRect(c, -2, -28, 8, 18, 4);
+        c.fill();
+        c.restore();
+
+        c.restore(); // end medallion clip
+        c.restore(); // end portrait transform
+
+        // Top-Right Quote Block (x = 338..1024, y = 58..295)
+        const qX = 342;
+        const qY = 66;
+        const quoteAlpha = easeOutCubic(t / 0.6);
+
+        c.save();
+        c.globalAlpha = quoteAlpha;
+
+        // Golden Opening Quotation Mark
+        c.fillStyle = '#F59E0B';
+        c.font = "700 84px 'Playfair Display', Georgia, serif";
+        c.textAlign = 'left';
+        c.textBaseline = 'top';
+        c.fillText('“', qX, qY - 14);
+
+        // Typing Quote Lines (completes smoothly by t = 2.4s)
+        const fullQuote = 'The most important investment\nyou can make is in yourself.';
+        const visibleChars = Math.min(
+          fullQuote.length,
+          Math.floor(clamp((t - 0.15) / 2.15, 0, 1) * fullQuote.length)
+        );
+        const shownQuote = fullQuote.slice(0, visibleChars);
+        const lines = shownQuote.split('\n');
+
+        c.fillStyle = '#F8FAFC';
+        c.font = "700 34px 'Inter', sans-serif";
+        lines.forEach((ln, idx) => {
+          const isLast = idx === lines.length - 1;
+          const caret = visibleChars < fullQuote.length && isLast ? '|' : '';
+          c.fillText(ln + caret, qX + 54, qY + 12 + idx * 46);
+        });
+
+        // Attribution Line: — WARREN BUFFETT
+        const attrProgress = easeOutCubic((t - 1.6) / 0.7);
+        if (attrProgress > 0.01) {
+          c.globalAlpha = quoteAlpha * attrProgress;
+          c.fillStyle = '#F59E0B';
+          c.font = "800 22px 'Inter', sans-serif";
+          c.fillText('— WARREN BUFFETT', qX + 54, qY + 122);
+
+          // Decorative gold accent bar under attribution
+          c.fillStyle = 'rgba(245, 158, 11, 0.35)';
+          roundRect(c, qX + 54, qY + 158, 220 * attrProgress, 4, 2);
+          c.fill();
+        }
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // 6. HERO TITLE: "THE" + "8+8+8" + "RULE" + SUBTITLE (y = 325..605)
+      // =========================================================================
+      function drawHeroTitle(c, t) {
+        const loopAngle = (t / DURATION) * Math.PI * 2;
+        const breathe = Math.sin(loopAngle * 2) * 0.018;
+
+        // "THE" in small crisp white tracked caps
+        const theAlpha = easeOutCubic((t - 0.4) / 0.5);
+        c.save();
+        c.globalAlpha = theAlpha;
+        c.fillStyle = '#E2E8F0';
+        c.font = "800 28px 'Inter', sans-serif";
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText('T H E', 540, 344);
+        c.restore();
+
+        // Color-Coded "8 + 8 + 8" Punch-in Reveal (0.8s, 1.2s, 1.6s)
+        const tokens = [
+          { char: '8', color: '#1D9BF0', glow: '29, 155, 240', x: 318, start: 0.75, isDigit: true },
+          { char: '+', color: '#FFFFFF', glow: null,           x: 429, start: 1.05, isDigit: false },
+          { char: '8', color: '#7AC943', glow: '122, 201, 67', x: 540, start: 1.15, isDigit: true },
+          { char: '+', color: '#FFFFFF', glow: null,           x: 651, start: 1.45, isDigit: false },
+          { char: '8', color: '#F7931E', glow: '247, 147, 30', x: 762, start: 1.55, isDigit: true }
+        ];
+
+        tokens.forEach((tok) => {
+          const p = easeOutBack((t - tok.start) / 0.55);
+          if (p <= 0.01) return;
+
+          c.save();
+          c.translate(tok.x, 424);
+          const sc = p * (tok.isDigit ? 1 + breathe : 1);
+          c.scale(sc, sc);
+
+          if (tok.glow) {
+            drawRadialGlow(c, 0, 0, 96, tok.glow, 0.28);
+          }
+
+          c.font = tok.isDigit
+            ? "900 134px 'Inter', sans-serif"
+            : "800 84px 'Inter', sans-serif";
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+
+          // Subtle dark outline stroke for razor-sharp separation
+          c.lineWidth = 6;
+          c.strokeStyle = 'rgba(6, 12, 26, 0.75)';
+          c.strokeText(tok.char, 0, 0);
+
+          c.fillStyle = tok.color;
+          c.fillText(tok.char, 0, 0);
+          c.restore();
+        });
+
+        // Massive Bold White "RULE"
+        const ruleP = easeOutBack((t - 1.95) / 0.55);
+        if (ruleP > 0.01) {
+          c.save();
+          c.translate(540, 514);
+          c.scale(ruleP, ruleP);
+          c.fillStyle = '#FFFFFF';
+          c.font = "900 78px 'Inter', sans-serif";
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText('R U L E', 0, 0);
+          c.restore();
+        }
+
+        // Subtitle: "Distribute your day (24 hrs) into 8+8+8 hrs to make a good balance sheet of your life."
+        const subP = easeOutCubic((t - 2.3) / 0.65);
+        if (subP > 0.01) {
+          c.save();
+          c.globalAlpha = subP;
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+
+          c.fillStyle = '#CBD5E1';
+          c.font = "600 24px 'Inter', sans-serif";
+          c.fillText('Distribute your day (24 hrs) into 8+8+8 hrs', 540, 572);
+
+          c.fillStyle = '#94A3B8';
+          c.font = "500 23px 'Inter', sans-serif";
+          c.fillText('to make a good balance sheet of your life.', 540, 604);
+          c.restore();
+        }
+      }
+
+      // =========================================================================
+      // 7. THREE VERTICAL PILLAR CARDS (y = 636..1244)
+      //    Card 1: x=56..352 (w=296) | + at 376 | Card 2: x=392..688 | + at 712 | Card 3: x=728..1024
+      // =========================================================================
+      function drawHardWorkIcon(c, cx, cy, t) {
+        const loopAngle = (t / DURATION) * Math.PI * 2;
+        // Rotating productivity gears above desk
+        function drawGear(gx, gy, r, teeth, rot, col) {
+          c.save();
+          c.translate(gx, gy);
+          c.rotate(rot);
+          c.fillStyle = col;
+          for (let i = 0; i < teeth; i++) {
+            c.rotate((Math.PI * 2) / teeth);
+            roundRect(c, -3, -r - 5, 6, 8, 2);
+            c.fill();
+          }
+          c.beginPath();
+          c.arc(0, 0, r, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = '#0D1E3A';
+          c.beginPath();
+          c.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+        }
+
+        drawGear(cx + 42, cy - 42, 16, 8, loopAngle * 3, '#38BDF8');
+        drawGear(cx + 68, cy - 22, 11, 6, -loopAngle * 4, '#1D9BF0');
+
+        // Person silhouette working at desk
+        c.fillStyle = '#E0F2FE';
+        c.beginPath();
+        c.arc(cx - 26, cy - 24, 16, 0, Math.PI * 2);
+        c.fill();
+
+        // Torso & focused arm leaning toward laptop
+        c.fillStyle = '#1D9BF0';
+        c.beginPath();
+        c.moveTo(cx - 52, cy + 36);
+        c.quadraticCurveTo(cx - 46, cy - 4, cx - 18, cy - 2);
+        c.lineTo(cx + 8, cy + 16);
+        c.lineTo(cx - 8, cy + 36);
+        c.closePath();
+        c.fill();
+
+        // Laptop on Desk
+        c.fillStyle = '#F8FAFC';
+        c.beginPath();
+        c.moveTo(cx + 6, cy + 34);
+        c.lineTo(cx + 44, cy + 34);
+        c.lineTo(cx + 54, cy + 4);
+        c.lineTo(cx + 46, cy + 4);
+        c.lineTo(cx + 38, cy + 28);
+        c.lineTo(cx + 6, cy + 28);
+        c.closePath();
+        c.fill();
+
+        // Screen glow pulse
+        const screenPulse = 0.5 + 0.5 * Math.sin(loopAngle * 4);
+        c.fillStyle = `rgba(56, 189, 248, ${0.4 + 0.5 * screenPulse})`;
+        c.beginPath();
+        c.arc(cx + 26, cy + 14, 7, 0, Math.PI * 2);
+        c.fill();
+
+        // Desk Surface Line
+        c.strokeStyle = '#7DD3FC';
+        c.lineWidth = 4;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(cx - 64, cy + 38);
+        c.lineTo(cx + 64, cy + 38);
+        c.stroke();
+      }
+
+      function drawGoodSleepIcon(c, cx, cy, t) {
+        const loopAngle = (t / DURATION) * Math.PI * 2;
+
+        // Crescent Moon
+        c.fillStyle = '#BEF264';
+        c.beginPath();
+        c.arc(cx - 46, cy - 34, 16, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = '#0D1E3A';
+        c.beginPath();
+        c.arc(cx - 39, cy - 38, 14, 0, Math.PI * 2);
+        c.fill();
+
+        // Floating Z z z drifting upward seamlessly
+        const zSpecs = [
+          { char: 'Z', dx: 18, phase: 0.0, size: 22 },
+          { char: 'z', dx: 38, phase: 0.33, size: 18 },
+          { char: 'z', dx: 54, phase: 0.66, size: 14 }
+        ];
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        zSpecs.forEach((zs) => {
+          const cycle = ((t / 4.0) + zs.phase) % 1;
+          const zy = cy - 8 - cycle * 42;
+          const alpha = Math.sin(cycle * Math.PI);
+          c.fillStyle = `rgba(190, 242, 100, ${alpha.toFixed(3)})`;
+          c.font = `800 ${zs.size}px 'Inter', sans-serif`;
+          c.fillText(zs.char, cx + zs.dx + Math.sin(cycle * Math.PI * 2) * 4, zy);
+        });
+
+        // Pillow & Sleeping Head
+        c.fillStyle = '#ECFCCB';
+        roundRect(c, cx - 58, cy + 12, 36, 18, 8);
+        c.fill();
+
+        c.fillStyle = '#D9F99D';
+        c.beginPath();
+        c.arc(cx - 36, cy + 6, 14, 0, Math.PI * 2);
+        c.fill();
+
+        // Cozy Blanket Body
+        const breath = Math.sin(loopAngle * 2) * 2;
+        c.fillStyle = '#7AC943';
+        c.beginPath();
+        c.moveTo(cx - 20, cy + 28);
+        c.quadraticCurveTo(cx + 14, cy - 4 - breath, cx + 56, cy + 28);
+        c.closePath();
+        c.fill();
+
+        // Bed Frame
+        c.strokeStyle = '#A3E635';
+        c.lineWidth = 4;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(cx - 64, cy + 32);
+        c.lineTo(cx + 64, cy + 32);
+        c.moveTo(cx - 60, cy + 16);
+        c.lineTo(cx - 60, cy + 42);
+        c.moveTo(cx + 60, cy + 24);
+        c.lineTo(cx + 60, cy + 42);
+        c.stroke();
+      }
+
+      function drawLifeBalanceIcon(c, cx, cy, t) {
+        const loopAngle = (t / DURATION) * Math.PI * 2;
+        const beat = 1 + Math.sin(loopAngle * 4) * 0.08;
+
+        // Radiating Mind / Soul Halo Rays
+        c.strokeStyle = 'rgba(253, 186, 116, 0.55)';
+        c.lineWidth = 2.5;
+        for (let i = 0; i < 7; i++) {
+          const ang = -Math.PI * 0.85 + (i / 6) * Math.PI * 0.7;
+          const r1 = 40;
+          const r2 = 52 + Math.sin(loopAngle * 3 + i) * 4;
+          c.beginPath();
+          c.moveTo(cx + Math.cos(ang) * r1, cy - 6 + Math.sin(ang) * r1);
+          c.lineTo(cx + Math.cos(ang) * r2, cy - 6 + Math.sin(ang) * r2);
+          c.stroke();
+        }
+
+        // Central Beating Heart
+        c.save();
+        c.translate(cx, cy - 16);
+        c.scale(beat, beat);
+        c.fillStyle = '#F7931E';
+        c.beginPath();
+        c.moveTo(0, 14);
+        c.bezierCurveTo(-22, -4, -18, -22, 0, -10);
+        c.bezierCurveTo(18, -22, 22, -4, 0, 14);
+        c.fill();
+        c.restore();
+
+        // Three Community Silhouettes (Left, Center, Right)
+        const people = [
+          { dx: -34, dy: 16, r: 9, col: '#FDBA74' },
+          { dx: 34, dy: 16, r: 9, col: '#FDBA74' },
+          { dx: 0, dy: 12, r: 11, col: '#FFF7ED' }
+        ];
+        people.forEach((p) => {
+          c.fillStyle = p.col;
+          c.beginPath();
+          c.arc(cx + p.dx, cy + p.dy, p.r, 0, Math.PI * 2);
+          c.fill();
+          roundRect(c, cx + p.dx - p.r * 1.2, cy + p.dy + p.r + 3, p.r * 2.4, 15, 7);
+          c.fill();
+        });
+
+        // Supportive Cupped Hands Arc at Bottom
+        c.strokeStyle = '#FB923C';
+        c.lineWidth = 4;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.arc(cx, cy + 16, 48, 0.16 * Math.PI, 0.84 * Math.PI);
+        c.stroke();
+      }
+
+      function drawThreePillarCards(c, t) {
+        const cards = [
+          {
+            x: 56,
+            start: 3.0,
+            accent: '#1D9BF0',
+            glowRgb: '29, 155, 240',
+            topLabel: '8 HOURS',
+            title: 'HARD WORK',
+            body: ['Focus on your goals.', 'Work with discipline,', 'consistency and', 'smart strategies.'],
+            pill: 'BUILD YOUR WEALTH',
+            pillText: '#FFFFFF',
+            drawIcon: drawHardWorkIcon
+          },
+          {
+            x: 392,
+            start: 4.1,
+            accent: '#7AC943',
+            glowRgb: '122, 201, 67',
+            topLabel: '8 HOURS',
+            title: 'GOOD SLEEP',
+            body: ['Recharge your body', 'and mind. Quality', 'sleep brings better', 'focus & health.'],
+            pill: 'REFRESH TO PERFORM',
+            pillText: '#07150A',
+            drawIcon: drawGoodSleepIcon
+          },
+          {
+            x: 728,
+            start: 5.2,
+            accent: '#F7931E',
+            glowRgb: '247, 147, 30',
+            topLabel: '8 HOURS',
+            title: '3Fs, 3Hs & 3Ss',
+            body: ['Spend time on what', 'truly matters in life.', 'Nurture relationships,', 'health and soul.'],
+            pill: 'LIVE A MEANINGFUL LIFE',
+            pillText: '#FFFFFF',
+            drawIcon: drawLifeBalanceIcon
+          }
+        ];
+
+        const cardW = 296;
+        const cardY = 638;
+        const cardH = 602;
+
+        cards.forEach((card) => {
+          const p = easeOutBack((t - card.start) / 0.75);
+          if (p <= 0.01) return;
+
+          const cx = card.x + cardW * 0.5;
+          const cy = cardY + cardH * 0.5;
+
+          c.save();
+          c.translate(cx, cy);
+          c.scale(0.86 + 0.14 * p, 0.86 + 0.14 * p);
+          c.globalAlpha = clamp(p, 0, 1);
+          c.translate(-cx, -cy);
+
+          // Soft ambient glow behind card
+          drawRadialGlow(c, cx, cy, 210, card.glowRgb, 0.14);
+
+          // Card Container (#0D1E3A)
+          c.fillStyle = '#0D1E3A';
+          c.strokeStyle = card.accent;
+          c.lineWidth = 3;
+          roundRect(c, card.x, cardY, cardW, cardH, 26);
+          c.fill();
+          c.stroke();
+
+          // Top Colored Header Band
+          c.fillStyle = card.accent;
+          roundRect(c, card.x + 2, cardY + 2, cardW - 4, 54, 24);
+          c.fill();
+          c.fillRect(card.x + 2, cardY + 32, cardW - 4, 24);
+
+          c.fillStyle = card.pillText;
+          c.font = "900 22px 'Inter', sans-serif";
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText(card.topLabel, cx, cardY + 29);
+
+          // Circular Icon Stage inside Card
+          const iconCenterY = cardY + 148;
+          c.fillStyle = 'rgba(7, 16, 33, 0.75)';
+          c.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+          c.lineWidth = 2;
+          c.beginPath();
+          c.arc(cx, iconCenterY, 74, 0, Math.PI * 2);
+          c.fill();
+          c.stroke();
+
+          card.drawIcon(c, cx, iconCenterY, t);
+
+          // Bold Pillar Title
+          c.fillStyle = card.accent;
+          c.font = "900 28px 'Inter', sans-serif";
+          c.textAlign = 'center';
+          c.fillText(card.title, cx, cardY + 264);
+
+          // Subtle horizontal divider rule
+          c.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+          c.lineWidth = 1.5;
+          c.beginPath();
+          c.moveTo(card.x + 32, cardY + 294);
+          c.lineTo(card.x + cardW - 32, cardY + 294);
+          c.stroke();
+
+          // Body Copy Lines
+          c.fillStyle = '#E2E8F0';
+          c.font = "500 20px 'Inter', sans-serif";
+          card.body.forEach((line, li) => {
+            c.fillText(line, cx, cardY + 332 + li * 33);
+          });
+
+          // Bottom Rounded Pill Badge
+          const pillX = card.x + 18;
+          const pillY = cardY + cardH - 76;
+          const pillW = cardW - 36;
+          const pillH = 52;
+
+          c.fillStyle = card.accent;
+          roundRect(c, pillX, pillY, pillW, pillH, 16);
+          c.fill();
+
+          c.fillStyle = card.pillText;
+          c.font = "800 17px 'Inter', sans-serif";
+          c.fillText(card.pill, cx, pillY + pillH * 0.5);
+
+          c.restore();
+        });
+
+        // Glowing Circular White "+" Connector Badges between Cards
+        const connectors = [
+          { x: 372, start: 4.0 },
+          { x: 708, start: 5.1 }
+        ];
+        connectors.forEach((conn) => {
+          const cp = easeOutBack((t - conn.start) / 0.45);
+          if (cp <= 0.01) return;
+          c.save();
+          c.translate(conn.x, cardY + cardH * 0.5);
+          c.scale(cp, cp);
+
+          drawRadialGlow(c, 0, 0, 42, '255, 255, 255', 0.25);
+
+          c.fillStyle = '#FFFFFF';
+          c.strokeStyle = '#091326';
+          c.lineWidth = 4;
+          c.beginPath();
+          c.arc(0, 0, 24, 0, Math.PI * 2);
+          c.fill();
+          c.stroke();
+
+          c.fillStyle = '#091326';
+          c.font = "900 32px 'Inter', sans-serif";
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText('+', 0, 2);
+          c.restore();
+        });
+      }
+
+      // =========================================================================
+      // 8. BOTTOM BREAKDOWN ROWS: THE 3Fs, THE 3Hs & THE 3Ss (y = 1270..1654)
+      // =========================================================================
+      function drawMiniItemIcon(c, key, cx, cy, color) {
+        c.save();
+        c.translate(cx, cy);
+        c.fillStyle = color;
+        c.strokeStyle = color;
+        c.lineWidth = 2.6;
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+
+        switch (key) {
+          case 'Family':
+            // Parent + child silhouettes
+            c.beginPath();
+            c.arc(-8, -8, 5.5, 0, Math.PI * 2);
+            c.arc(8, -6, 5, 0, Math.PI * 2);
+            c.arc(0, 1, 4, 0, Math.PI * 2);
+            c.fill();
+            roundRect(c, -15, 0, 12, 13, 4);
+            c.fill();
+            roundRect(c, 3, 1, 11, 12, 4);
+            c.fill();
+            roundRect(c, -5, 6, 10, 9, 3);
+            c.fill();
+            break;
+
+          case 'Friends':
+            // Two cheering friends with raised high-five hands
+            c.beginPath();
+            c.arc(-9, -7, 5.5, 0, Math.PI * 2);
+            c.arc(9, -7, 5.5, 0, Math.PI * 2);
+            c.fill();
+            roundRect(c, -15, 1, 12, 13, 4);
+            c.fill();
+            roundRect(c, 3, 1, 12, 13, 4);
+            c.fill();
+            c.beginPath();
+            c.moveTo(-4, 3);
+            c.lineTo(0, -14);
+            c.lineTo(4, 3);
+            c.stroke();
+            break;
+
+          case 'Faith':
+            // Praying hands & radiating star above
+            c.beginPath();
+            c.moveTo(0, -12);
+            c.lineTo(-9, 11);
+            c.lineTo(0, 11);
+            c.closePath();
+            c.fill();
+            c.beginPath();
+            c.moveTo(0, -12);
+            c.lineTo(9, 11);
+            c.lineTo(0, 11);
+            c.closePath();
+            c.fill();
+            c.beginPath();
+            c.moveTo(0, -18);
+            c.lineTo(0, -14);
+            c.moveTo(-8, -15);
+            c.lineTo(-5, -12);
+            c.moveTo(8, -15);
+            c.lineTo(5, -12);
+            c.stroke();
+            break;
+
+          case 'Health':
+            // Dumbbell bar with weighted plates
+            roundRect(c, -16, -9, 5, 18, 2);
+            c.fill();
+            roundRect(c, -10, -6, 4, 12, 1.5);
+            c.fill();
+            roundRect(c, 11, -9, 5, 18, 2);
+            c.fill();
+            roundRect(c, 6, -6, 4, 12, 1.5);
+            c.fill();
+            c.fillRect(-6, -2, 12, 4);
+            break;
+
+          case 'Hygiene':
+            // Clean water droplet + sparkle cross
+            c.beginPath();
+            c.moveTo(-2, -14);
+            c.quadraticCurveTo(10, 0, 10, 6);
+            c.arc(-2, 6, 12, 0, Math.PI, false);
+            c.quadraticCurveTo(-14, 0, -2, -14);
+            c.fill();
+            c.beginPath();
+            c.moveTo(11, -13);
+            c.lineTo(11, -5);
+            c.moveTo(7, -9);
+            c.lineTo(15, -9);
+            c.stroke();
+            break;
+
+          case 'Hobby':
+            // Artist palette / creative star
+            c.beginPath();
+            c.arc(0, 0, 13, 0, Math.PI * 2);
+            c.stroke();
+            c.beginPath();
+            c.arc(-5, -4, 2.5, 0, Math.PI * 2);
+            c.arc(4, -5, 2.5, 0, Math.PI * 2);
+            c.arc(5, 4, 2.5, 0, Math.PI * 2);
+            c.arc(-4, 5, 2.5, 0, Math.PI * 2);
+            c.fill();
+            break;
+
+          case 'Soul':
+            // Lotus meditation silhouette
+            c.beginPath();
+            c.arc(0, -9, 5, 0, Math.PI * 2);
+            c.fill();
+            c.beginPath();
+            c.moveTo(0, -2);
+            c.lineTo(-13, 11);
+            c.lineTo(13, 11);
+            c.closePath();
+            c.fill();
+            break;
+
+          case 'Service':
+            // Open hands holding a heart
+            c.beginPath();
+            c.moveTo(0, 2);
+            c.bezierCurveTo(-11, -7, -9, -16, 0, -10);
+            c.bezierCurveTo(9, -16, 11, -7, 0, 2);
+            c.fill();
+            c.beginPath();
+            c.arc(0, 3, 13, 0.15 * Math.PI, 0.85 * Math.PI);
+            c.stroke();
+            break;
+
+          case 'Smile':
+            // Radiant smiley face
+            c.beginPath();
+            c.arc(0, 0, 13, 0, Math.PI * 2);
+            c.stroke();
+            c.beginPath();
+            c.arc(-4.5, -3, 1.8, 0, Math.PI * 2);
+            c.arc(4.5, -3, 1.8, 0, Math.PI * 2);
+            c.fill();
+            c.beginPath();
+            c.arc(0, 1, 6.5, 0.15 * Math.PI, 0.85 * Math.PI);
+            c.stroke();
+            break;
+        }
+        c.restore();
+      }
+
+      function drawBreakdownRows(c, t) {
+        const rows = [
+          {
+            badge: 'THE 3Fs',
+            color: '#EF4444',
+            glowRgb: '239, 68, 68',
+            start: 8.0,
+            items: ['Family', 'Friends', 'Faith']
+          },
+          {
+            badge: 'THE 3Hs',
+            color: '#1D9BF0',
+            glowRgb: '29, 155, 240',
+            start: 9.2,
+            items: ['Health', 'Hygiene', 'Hobby']
+          },
+          {
+            badge: 'THE 3Ss',
+            color: '#F7931E',
+            glowRgb: '247, 147, 30',
+            start: 10.4,
+            items: ['Soul', 'Service', 'Smile']
+          }
+        ];
+
+        const rowX = 56;
+        const rowW = 968;
+        const rowH = 112;
+        const startY = 1272;
+        const gapY = 18;
+
+        rows.forEach((row, rIdx) => {
+          const slideP = easeOutCubic((t - row.start) / 0.7);
+          if (slideP <= 0.01) return;
+
+          const y = startY + rIdx * (rowH + gapY);
+          const offsetX = (1 - slideP) * -90;
+
+          c.save();
+          c.translate(offsetX, 0);
+          c.globalAlpha = slideP;
+
+          // Row Strip Container
+          c.fillStyle = '#0D1E3A';
+          c.strokeStyle = row.color;
+          c.lineWidth = 2.5;
+          roundRect(c, rowX, y, rowW, rowH, 22);
+          c.fill();
+          c.stroke();
+
+          // Left Solid Colored Badge ("THE 3Fs" / "THE 3Hs" / "THE 3Ss")
+          const badgeW = 212;
+          c.fillStyle = row.color;
+          roundRect(c, rowX + 2, y + 2, badgeW, rowH - 4, 20);
+          c.fill();
+          c.fillRect(rowX + badgeW - 18, y + 2, 20, rowH - 4);
+
+          c.fillStyle = '#FFFFFF';
+          c.font = "900 28px 'Inter', sans-serif";
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillText(row.badge, rowX + badgeW * 0.5, y + rowH * 0.5);
+
+          // Three Sub-Item Columns inside Row
+          const itemsAreaX = rowX + badgeW + 14;
+          const itemsAreaW = rowW - badgeW - 28;
+          const colW = itemsAreaW / 3;
+
+          row.items.forEach((label, iIdx) => {
+            const itemStart = row.start + 0.35 + iIdx * 0.35;
+            const itemPop = easeOutBack((t - itemStart) / 0.45);
+            const activeWave = 0.5 + 0.5 * Math.sin((t - itemStart) * 3.5);
+            const colX = itemsAreaX + iIdx * colW;
+            const colCenterY = y + rowH * 0.5;
+
+            // Vertical divider between items
+            if (iIdx > 0) {
+              c.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+              c.lineWidth = 1.5;
+              c.beginPath();
+              c.moveTo(colX, y + 22);
+              c.lineTo(colX, y + rowH - 22);
+              c.stroke();
+            }
+
+            if (itemPop <= 0.01) return;
+
+            c.save();
+            const iconX = colX + 54;
+            c.translate(iconX, colCenterY);
+            c.scale(itemPop, itemPop);
+
+            // Highlight circle behind mini-icon
+            c.fillStyle = `rgba(${row.glowRgb}, ${(0.16 + 0.12 * activeWave).toFixed(3)})`;
+            c.strokeStyle = row.color;
+            c.lineWidth = 2;
+            c.beginPath();
+            c.arc(0, 0, 29, 0, Math.PI * 2);
+            c.fill();
+            c.stroke();
+
+            drawMiniItemIcon(c, label, 0, 0, '#FFFFFF');
+            c.restore();
+
+            // Sub-Item Label
+            c.fillStyle = '#F8FAFC';
+            c.font = "700 24px 'Inter', sans-serif";
+            c.textAlign = 'left';
+            c.textBaseline = 'middle';
+            c.fillText(label, colX + 96, colCenterY);
+          });
+
+          c.restore();
+        });
+      }
+
+      // =========================================================================
+      // 9. FOOTER BANNER: GOLD STAR, TROPHY & TARGET FINALE (y = 1680..1872)
+      // =========================================================================
+      function drawTrophyIcon(c, cx, cy, scalePulse) {
+        c.save();
+        c.translate(cx, cy);
+        c.scale(scalePulse, scalePulse);
+
+        drawRadialGlow(c, 0, 0, 56, '250, 204, 21', 0.25);
+
+        c.strokeStyle = '#FACC15';
+        c.fillStyle = '#FACC15';
+        c.lineWidth = 4;
+
+        // Handles
+        c.beginPath();
+        c.arc(-20, -10, 12, Math.PI * 0.5, Math.PI * 1.5);
+        c.stroke();
+        c.beginPath();
+        c.arc(20, -10, 12, -Math.PI * 0.5, Math.PI * 0.5);
+        c.stroke();
+
+        // Cup Bowl
+        c.beginPath();
+        c.moveTo(-20, -24);
+        c.lineTo(20, -24);
+        c.lineTo(14, 4);
+        c.quadraticCurveTo(0, 14, -14, 4);
+        c.closePath();
+        c.fill();
+
+        // Stem & Pedestal Base
+        c.fillRect(-4, 10, 8, 14);
+        roundRect(c, -18, 22, 36, 9, 4);
+        c.fill();
+
+        c.restore();
+      }
+
+      function drawTargetIcon(c, cx, cy, scalePulse) {
+        c.save();
+        c.translate(cx, cy);
+        c.scale(scalePulse, scalePulse);
+
+        drawRadialGlow(c, 0, 0, 56, '250, 204, 21', 0.25);
+
+        // Concentric Bullseye Rings
+        const rings = [
+          { r: 28, col: '#EF4444' },
+          { r: 19, col: '#FFFFFF' },
+          { r: 10, col: '#EF4444' }
+        ];
+        rings.forEach((rg) => {
+          c.fillStyle = rg.col;
+          c.beginPath();
+          c.arc(0, 0, rg.r, 0, Math.PI * 2);
+          c.fill();
+        });
+
+        // Gold Arrow striking Bullseye
+        c.strokeStyle = '#FACC15';
+        c.fillStyle = '#FACC15';
+        c.lineWidth = 4;
+        c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(28, -28);
+        c.lineTo(4, -4);
+        c.stroke();
+
+        // Arrowhead
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.lineTo(12, -3);
+        c.lineTo(3, -12);
+        c.closePath();
+        c.fill();
+
+        c.restore();
+      }
+
+      function drawStar(c, cx, cy, outerR, innerR, col) {
+        c.fillStyle = col;
+        c.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const r = i % 2 === 0 ? outerR : innerR;
+          const ang = (Math.PI / 5) * i - Math.PI / 2;
+          const x = cx + Math.cos(ang) * r;
+          const y = cy + Math.sin(ang) * r;
+          if (i === 0) c.moveTo(x, y);
+          else c.lineTo(x, y);
+        }
+        c.closePath();
+        c.fill();
+      }
+
+      function drawFooterBanner(c, t) {
+        const finaleP = easeOutBack((t - 12.6) / 0.75);
+        if (finaleP <= 0.01) return;
+
+        const loopAngle = (t / DURATION) * Math.PI * 2;
+        const pulse = 1 + Math.sin(loopAngle * 4) * 0.06;
+
+        const boxX = 56;
+        const boxY = 1678;
+        const boxW = 968;
+        const boxH = 192;
+
+        c.save();
+        c.translate(540, boxY + boxH * 0.5);
+        c.scale(0.92 + 0.08 * finaleP, 0.92 + 0.08 * finaleP);
+        c.globalAlpha = clamp(finaleP, 0, 1);
+        c.translate(-540, -(boxY + boxH * 0.5));
+
+        // Ambient golden floor glow
+        drawRadialGlow(c, 540, boxY + boxH * 0.5, 420, '250, 204, 21', 0.14);
+
+        // Banner Card Background & Crisp Gold Border
+        const footGrad = c.createLinearGradient(boxX, boxY, boxX + boxW, boxY + boxH);
+        footGrad.addColorStop(0, '#0E2244');
+        footGrad.addColorStop(0.5, '#132D58');
+        footGrad.addColorStop(1, '#0E2244');
+        c.fillStyle = footGrad;
+        c.strokeStyle = '#FACC15';
+        c.lineWidth = 3;
+        roundRect(c, boxX, boxY, boxW, boxH, 26);
+        c.fill();
+        c.stroke();
+
+        // Sweeping Gold Light Sheen during 13.0s - 16.0s finale
+        if (t >= 13.0) {
+          const sweepT = ((t - 13.0) / 3.0) % 1;
+          const sheenX = boxX + sweepT * boxW;
+          c.save();
+          roundRect(c, boxX + 2, boxY + 2, boxW - 4, boxH - 4, 24);
+          c.clip();
+          const sheenGrad = c.createLinearGradient(sheenX - 140, boxY, sheenX + 140, boxY + boxH);
+          sheenGrad.addColorStop(0, 'rgba(250, 204, 21, 0)');
+          sheenGrad.addColorStop(0.5, 'rgba(250, 204, 21, 0.16)');
+          sheenGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+          c.fillStyle = sheenGrad;
+          c.fillRect(sheenX - 140, boxY, 280, boxH);
+          c.restore();
+        }
+
+        // Left Trophy & Right Bullseye Target Icons
+        drawTrophyIcon(c, boxX + 74, boxY + boxH * 0.5, pulse);
+        drawTargetIcon(c, boxX + boxW - 74, boxY + boxH * 0.5, pulse);
+
+        // Center Gold Star + Luminous Gold Headline
+        drawStar(c, 540, boxY + 34, 15, 7, '#FACC15');
+
+        c.fillStyle = '#FACC15';
+        c.font = "900 32px 'Inter', sans-serif";
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText('BALANCE TODAY, BETTER TOMORROW.', 540, boxY + 84);
+
+        // Two-line Crisp White Action Tagline
+        c.fillStyle = '#F8FAFC';
+        c.font = "700 21px 'Inter', sans-serif";
+        c.fillText('PLAN YOUR DAY WISELY.', 540, boxY + 130);
+        c.fillStyle = '#CBD5E1';
+        c.font = "600 20px 'Inter', sans-serif";
+        c.fillText('SUCCESS WILL FOLLOW AUTOMATICALLY.', 540, boxY + 160);
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // 10. MASTER RENDER PIPELINE & DETERMINISTIC API
+      // =========================================================================
+      let currentTime = 0;
+      let isPlaying = true;
+      let lastTimestamp = null;
+
+      function renderFrame(tSec) {
+        const t = ((tSec % DURATION) + DURATION) % DURATION;
+        ctx.save();
+        drawBackgroundAndProgress(ctx, t);
+        drawHeaderAndQuote(ctx, t);
+        drawHeroTitle(ctx, t);
+        drawThreePillarCards(ctx, t);
+        drawBreakdownRows(ctx, t);
+        drawFooterBanner(ctx, t);
+        ctx.restore();
+      }
+
+      window.__renderFrame = function (tSec) {
+        currentTime = ((Number(tSec) || 0) % DURATION + DURATION) % DURATION;
+        renderFrame(currentTime);
+      };
+
+      // Tap / Click anywhere on canvas toggles play/pause cleanly without UI buttons
+      canvas.addEventListener('click', () => {
+        isPlaying = !isPlaying;
+        if (isPlaying) {
+          lastTimestamp = performance.now();
+          requestAnimationFrame(animate);
+        }
+      });
+
+      function animate(now) {
+        if (!isPlaying) return;
+        if (lastTimestamp === null) lastTimestamp = now;
+        const dt = Math.min((now - lastTimestamp) / 1000, 0.1);
+        lastTimestamp = now;
+
+        currentTime = (currentTime + dt) % DURATION;
+        renderFrame(currentTime);
+        requestAnimationFrame(animate);
+      }
+
+      // Immediate Frame 0 render before starting loop
+      renderFrame(0);
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

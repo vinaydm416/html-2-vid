@@ -1,0 +1,1590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Claude Code Agent — 1-Minute Vertical Reel</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #161513;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    canvas#stage {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #F5F1E8;
+      border: 1.5px solid #35312C;
+      border-radius: 14px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // =========================================================================
+      // 1. MASTER TIMELINE, SCRIPT & SCENE DEFINITIONS (60.0s, 24fps, 1,440 frames)
+      // =========================================================================
+      const TOTAL_DURATION = 60.0;
+      const TARGET_FPS = 24;
+      const FRAME_DURATION = 1 / TARGET_FPS;
+      const STAGE_W = 720;
+      const STAGE_H = 1280;
+      const SAFE_LEFT = 52;
+      const SAFE_RIGHT = 668;
+      const SAFE_WIDTH = SAFE_RIGHT - SAFE_LEFT; // 616px
+
+      const PALETTE = {
+        bgPrimary: "#F5F1E8",
+        bgWarmMid: "#EFE9DC",
+        bgWarmEdge: "#E5DEC9",
+        gridMinor: "rgba(180, 165, 145, 0.24)",
+        gridMajor: "rgba(165, 148, 126, 0.42)",
+        gridCross: "rgba(148, 130, 108, 0.58)",
+        terracotta: "#D97757",
+        terracottaDeep: "#C46344",
+        terracottaLight: "#E89275",
+        terracottaSoft: "rgba(217, 119, 87, 0.14)",
+        ink: "#1F1D1A",
+        slateUmber: "#4A453E",
+        warmStone: "#7A7267",
+        teal: "#2E6F65",
+        tealSoft: "rgba(46, 111, 101, 0.13)",
+        cobalt: "#3B6E9C",
+        cobaltSoft: "rgba(59, 110, 156, 0.13)",
+        ochre: "#D49B35",
+        ochreSoft: "rgba(212, 155, 53, 0.16)",
+        cardBg: "#FCF9F2",
+        cardBorder: "#D6CCB9",
+        pillInactive: "#E8DFCE",
+        trackBg: "#E4DDD0"
+      };
+
+      const SCENES = [
+        {
+          id: 1,
+          code: "01",
+          name: "Meet Claude Code",
+          startSec: 0.0,
+          endSec: 8.5,
+          cmd: "claude --agentic",
+          status: "Ready · 200K Context",
+          text: "Meet Claude Code, an agentic coding companion built right inside your terminal."
+        },
+        {
+          id: 2,
+          code: "02",
+          name: "Deep Codebase Map",
+          startSec: 8.5,
+          endSec: 17.0,
+          cmd: "claude map ./src --ast",
+          status: "Indexed 142 modules",
+          text: "It maps your entire repository in seconds, tracing imports, types, and architecture."
+        },
+        {
+          id: 3,
+          code: "03",
+          name: "Multi-File Edits",
+          startSec: 17.0,
+          endSec: 25.5,
+          cmd: "claude refactor db-pool",
+          status: "3 files patched cleanly",
+          text: "Need a complex refactor? It coordinates clean, surgical diffs across multiple files."
+        },
+        {
+          id: 4,
+          code: "04",
+          name: "Live Terminal Loop",
+          startSec: 25.5,
+          endSec: 34.5,
+          cmd: "npm test -- --watch",
+          status: "48/48 specs passing",
+          text: "It runs your test suite live, reads stack traces, and fixes bugs automatically."
+        },
+        {
+          id: 5,
+          code: "05",
+          name: "Git & PR Automation",
+          startSec: 34.5,
+          endSec: 43.0,
+          cmd: "claude pr create --clean",
+          status: "PR #142 verified",
+          text: "From resolving merge conflicts to drafting crisp pull requests, Git flows effortlessly."
+        },
+        {
+          id: 6,
+          code: "06",
+          name: "Safe Human Control",
+          startSec: 43.0,
+          endSec: 51.5,
+          cmd: "checkpoint --review",
+          status: "Approval gate active",
+          text: "You stay in full command with clear permission gates and instant checkpoint rollbacks."
+        },
+        {
+          id: 7,
+          code: "07",
+          name: "Ship Faster Together",
+          startSec: 51.5,
+          endSec: 60.0,
+          cmd: "claude deploy --ready",
+          status: "Production verified",
+          text: "Turn bold ideas into production software faster with Claude Code by your side."
+        }
+      ];
+
+      // Expose deterministic reel script metadata
+      window.__REEL_SCRIPT = SCENES.map((s) => ({
+        startSec: s.startSec,
+        endSec: s.endSec,
+        text: s.text
+      }));
+
+      // Pre-tokenize scene words and estimate phonetic mouth shapes per word
+      function analyzeWords(text) {
+        const rawWords = text.split(/\s+/).filter(Boolean);
+        const totalChars = rawWords.reduce((acc, w) => acc + Math.max(2, w.length), 0);
+        let cursor = 0;
+        return rawWords.map((word, idx) => {
+          const weight = Math.max(2, word.length);
+          const startRatio = cursor / totalChars;
+          cursor += weight;
+          const endRatio = cursor / totalChars;
+          const clean = word.toLowerCase().replace(/[^a-z]/g, "");
+          const syllables = Math.max(1, (clean.match(/[aeiouy]{1,2}/g) || []).length);
+          // Determine dominant vowel mouth shape
+          let mouthType = "mid";
+          if (/[ou]/.test(clean)) mouthType = "round";
+          else if (/[a]/.test(clean)) mouthType = "wide";
+          else if (/[ei]/.test(clean)) mouthType = "smile";
+          return {
+            word,
+            index: idx,
+            startRatio,
+            endRatio,
+            syllables,
+            mouthType
+          };
+        });
+      }
+
+      SCENES.forEach((scene) => {
+        scene.words = analyzeWords(scene.text);
+      });
+
+      // =========================================================================
+      // 2. ALWAYS-AUTOPLAY ENGLISH FEMALE TTS NARRATOR (ZERO SFX / ZERO MUSIC)
+      // =========================================================================
+      window.__activeUtterances = [];
+
+      class FemaleVoiceNarrator {
+        constructor() {
+          this.synth = typeof window !== "undefined" && "speechSynthesis" in window ? window.speechSynthesis : null;
+          this.selectedVoice = null;
+          this.currentSceneIndex = -1;
+          this.boundaryWordIndex = -1;
+          this.boundaryTimestamp = 0;
+          this.isSpeaking = false;
+          this.keepAliveTimer = null;
+
+          if (this.synth) {
+            this.pickFemaleVoice();
+            if (typeof this.synth.onvoiceschanged !== "undefined") {
+              this.synth.onvoiceschanged = () => {
+                this.pickFemaleVoice();
+              };
+            }
+            // Keep-alive interval to prevent Chrome/Safari speechSynthesis stall
+            this.keepAliveTimer = setInterval(() => {
+              if (this.synth && this.synth.speaking && !this.synth.paused) {
+                try {
+                  this.synth.pause();
+                  this.synth.resume();
+                } catch (_) {}
+              }
+            }, 10000);
+          }
+        }
+
+        pickFemaleVoice() {
+          if (!this.synth) return null;
+          const voices = this.synth.getVoices() || [];
+          if (!voices.length) return null;
+
+          const preferredNames = [
+            "samantha",
+            "victoria",
+            "karen",
+            "moira",
+            "tessa",
+            "aria",
+            "jenny",
+            "zira",
+            "sonia",
+            "libby",
+            "google us english",
+            "google uk english female",
+            "female"
+          ];
+          const rejectedNames = [
+            "alex",
+            "daniel",
+            "david",
+            "fred",
+            "george",
+            "james",
+            "john",
+            "lee",
+            "mark",
+            "oliver",
+            "paul",
+            "rishi",
+            "thomas",
+            "tom",
+            "male"
+          ];
+
+          const isEnglish = (v) => /^en(-|_|$)/i.test(v.lang || "");
+          const enVoices = voices.filter(isEnglish);
+          const pool = enVoices.length ? enVoices : voices;
+
+          for (const pref of preferredNames) {
+            const match = pool.find((v) => {
+              const name = (v.name || "").toLowerCase();
+              const isMale = rejectedNames.some((m) => new RegExp("\\b" + m + "\\b").test(name));
+              return !isMale && name.includes(pref);
+            });
+            if (match) {
+              this.selectedVoice = match;
+              return match;
+            }
+          }
+
+          const nonMale = pool.find((v) => {
+            const name = (v.name || "").toLowerCase();
+            return !rejectedNames.some((m) => new RegExp("\\b" + m + "\\b").test(name));
+          });
+          this.selectedVoice = nonMale || pool[0] || null;
+          return this.selectedVoice;
+        }
+
+        speakScene(sceneIdx, isPaused) {
+          if (!this.synth || isPaused) return;
+          if (sceneIdx < 0 || sceneIdx >= SCENES.length) return;
+
+          const scene = SCENES[sceneIdx];
+          this.currentSceneIndex = sceneIdx;
+          this.boundaryWordIndex = 0;
+          this.boundaryTimestamp = performance.now();
+
+          if (!this.selectedVoice) {
+            this.pickFemaleVoice();
+          }
+
+          try {
+            if (this.synth.speaking || this.synth.pending) {
+              this.synth.cancel();
+            }
+          } catch (_) {}
+
+          const utter = new SpeechSynthesisUtterance(scene.text);
+          utter.lang = "en-US";
+          utter.rate = 1.0;
+          utter.pitch = 1.05;
+          utter.volume = 1.0;
+          if (this.selectedVoice) {
+            utter.voice = this.selectedVoice;
+          }
+
+          utter.onstart = () => {
+            this.isSpeaking = true;
+            this.boundaryWordIndex = 0;
+            this.boundaryTimestamp = performance.now();
+          };
+
+          utter.onboundary = (event) => {
+            if (event && event.name === "word") {
+              const charIdx = event.charIndex || 0;
+              const prefix = scene.text.slice(0, charIdx);
+              const wordCount = prefix.trim().length === 0 ? 0 : prefix.trim().split(/\s+/).length;
+              this.boundaryWordIndex = Math.min(scene.words.length - 1, wordCount);
+              this.boundaryTimestamp = performance.now();
+            }
+          };
+
+          utter.onend = () => {
+            this.isSpeaking = false;
+            const idx = window.__activeUtterances.indexOf(utter);
+            if (idx !== -1) window.__activeUtterances.splice(idx, 1);
+          };
+
+          utter.onerror = () => {
+            this.isSpeaking = false;
+            const idx = window.__activeUtterances.indexOf(utter);
+            if (idx !== -1) window.__activeUtterances.splice(idx, 1);
+          };
+
+          window.__activeUtterances.push(utter);
+
+          try {
+            this.synth.resume();
+            this.synth.speak(utter);
+          } catch (_) {}
+        }
+
+        pause() {
+          if (!this.synth) return;
+          try {
+            if (this.synth.speaking && !this.synth.paused) {
+              this.synth.pause();
+            }
+          } catch (_) {}
+        }
+
+        resume(sceneIdx) {
+          if (!this.synth) return;
+          try {
+            if (this.synth.paused) {
+              this.synth.resume();
+            } else if (!this.synth.speaking) {
+              this.speakScene(sceneIdx, false);
+            }
+          } catch (_) {}
+        }
+
+        stop() {
+          if (!this.synth) return;
+          try {
+            if (this.synth.speaking || this.synth.pending) {
+              this.synth.cancel();
+            }
+          } catch (_) {}
+          this.isSpeaking = false;
+          this.currentSceneIndex = -1;
+        }
+      }
+
+      const narrator = new FemaleVoiceNarrator();
+
+      // =========================================================================
+      // 3. CANVAS SETUP & DRAWING PRIMITIVES (NO SHADOWBLUR, NO CSS FILTERS)
+      // =========================================================================
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const FONT_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+      const FONT_MONO = '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace';
+
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      function roundRectPath(c, x, y, w, h, r) {
+        const radius = Math.min(r, w * 0.5, h * 0.5);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.arcTo(x + w, y, x + w, y + h, radius);
+        c.arcTo(x + w, y + h, x, y + h, radius);
+        c.arcTo(x, y + h, x, y, radius);
+        c.arcTo(x, y, x + w, y, radius);
+        c.closePath();
+      }
+
+      function drawCard(c, x, y, w, h, r, fill, stroke, lineWidth = 1.5, elevationOffset = 4) {
+        if (elevationOffset > 0) {
+          roundRectPath(c, x, y + elevationOffset, w, h, r);
+          c.fillStyle = "rgba(31, 29, 26, 0.06)";
+          c.fill();
+        }
+        roundRectPath(c, x, y, w, h, r);
+        c.fillStyle = fill;
+        c.fill();
+        if (stroke && lineWidth > 0) {
+          c.lineWidth = lineWidth;
+          c.strokeStyle = stroke;
+          c.stroke();
+        }
+      }
+
+      // =========================================================================
+      // 4. WARM ARCHITECTURAL GRID BACKGROUND
+      // =========================================================================
+      function drawWarmGridBackground(c, t) {
+        // Warm parchment radial gradient
+        const grad = c.createRadialGradient(STAGE_W * 0.5, STAGE_H * 0.48, 80, STAGE_W * 0.5, STAGE_H * 0.5, 860);
+        grad.addColorStop(0, PALETTE.bgPrimary);
+        grad.addColorStop(0.65, PALETTE.bgWarmMid);
+        grad.addColorStop(1, PALETTE.bgWarmEdge);
+        c.fillStyle = grad;
+        c.fillRect(0, 0, STAGE_W, STAGE_H);
+
+        // Subtle parallax grid offset across scenes
+        const minorStep = 36;
+        const majorStep = 144; // 4 * 36
+        const driftX = (t * 7.5) % majorStep;
+        const driftY = (t * 4.5) % majorStep;
+
+        // Minor 36px grid
+        c.lineWidth = 1;
+        c.strokeStyle = PALETTE.gridMinor;
+        c.beginPath();
+        for (let x = -majorStep + (driftX % minorStep); x <= STAGE_W + majorStep; x += minorStep) {
+          const px = Math.round(x) + 0.5;
+          c.moveTo(px, 0);
+          c.lineTo(px, STAGE_H);
+        }
+        for (let y = -majorStep + (driftY % minorStep); y <= STAGE_H + majorStep; y += minorStep) {
+          const py = Math.round(y) + 0.5;
+          c.moveTo(0, py);
+          c.lineTo(STAGE_W, py);
+        }
+        c.stroke();
+
+        // Major 144px architectural grid
+        c.lineWidth = 1.25;
+        c.strokeStyle = PALETTE.gridMajor;
+        c.beginPath();
+        for (let x = -majorStep + driftX; x <= STAGE_W + majorStep; x += majorStep) {
+          const px = Math.round(x) + 0.5;
+          c.moveTo(px, 0);
+          c.lineTo(px, STAGE_H);
+        }
+        for (let y = -majorStep + driftY; y <= STAGE_H + majorStep; y += majorStep) {
+          const py = Math.round(y) + 0.5;
+          c.moveTo(0, py);
+          c.lineTo(STAGE_W, py);
+        }
+        c.stroke();
+
+        // Precision '+' crosshair ticks at major intersections
+        c.lineWidth = 1.5;
+        c.strokeStyle = PALETTE.gridCross;
+        const tick = 5;
+        c.beginPath();
+        for (let x = -majorStep + driftX; x <= STAGE_W + majorStep; x += majorStep) {
+          const px = Math.round(x) + 0.5;
+          for (let y = -majorStep + driftY; y <= STAGE_H + majorStep; y += majorStep) {
+            const py = Math.round(y) + 0.5;
+            c.moveTo(px - tick, py);
+            c.lineTo(px + tick, py);
+            c.moveTo(px, py - tick);
+            c.lineTo(px, py + tick);
+          }
+        }
+        c.stroke();
+
+        // Subtle architectural border framing the stage inside safe margins
+        c.strokeStyle = "rgba(165, 148, 126, 0.28)";
+        c.lineWidth = 1;
+        roundRectPath(c, 28, 22, STAGE_W - 56, STAGE_H - 44, 18);
+        c.stroke();
+      }
+
+      // =========================================================================
+      // 5. TOP HEADER, PROGRESS BAR & KINETIC KARAOKE SUBTITLES
+      // =========================================================================
+      function getSceneAndProgress(t) {
+        const clampedT = clamp(t, 0, TOTAL_DURATION);
+        let sceneIdx = SCENES.findIndex((s) => clampedT >= s.startSec && clampedT < s.endSec);
+        if (sceneIdx === -1) sceneIdx = SCENES.length - 1;
+        const scene = SCENES[sceneIdx];
+        const localT = clamp(clampedT - scene.startSec, 0, scene.endSec - scene.startSec);
+        const sceneDur = scene.endSec - scene.startSec;
+        const sceneProgress = clamp(localT / sceneDur, 0, 1);
+        return { sceneIdx, scene, localT, sceneDur, sceneProgress, clampedT };
+      }
+
+      function computeActiveWordInfo(scene, sceneProgress, sceneIdx) {
+        // Narration spans ~88% of each scene window so final breath settles cleanly
+        const speechWindow = 0.88;
+        const speechProgress = clamp(sceneProgress / speechWindow, 0, 1);
+        const isSpeakingNow = sceneProgress < speechWindow;
+
+        let timelineWordIdx = 0;
+        for (let i = 0; i < scene.words.length; i++) {
+          if (speechProgress >= scene.words[i].startRatio) {
+            timelineWordIdx = i;
+          }
+        }
+
+        // Blend with live SpeechSynthesis boundary index when active on the same scene
+        let activeIdx = timelineWordIdx;
+        if (
+          narrator &&
+          narrator.isSpeaking &&
+          narrator.currentSceneIndex === sceneIdx &&
+          narrator.boundaryWordIndex >= 0
+        ) {
+          // Smoothly blend boundary word index with timeline progression
+          activeIdx = Math.round(lerp(timelineWordIdx, narrator.boundaryWordIndex, 0.55));
+          activeIdx = clamp(activeIdx, 0, scene.words.length - 1);
+        }
+
+        const wordObj = scene.words[activeIdx] || scene.words[0];
+        const wordSpan = Math.max(0.01, wordObj.endRatio - wordObj.startRatio);
+        const withinWord = clamp((speechProgress - wordObj.startRatio) / wordSpan, 0, 1);
+
+        return {
+          activeWordIndex: activeIdx,
+          wordObj,
+          withinWord,
+          isSpeakingNow
+        };
+      }
+
+      function layoutKaraokeLines(c, words) {
+        const fontSizes = [30, 28, 26, 25];
+        const maxWrapWidth = 576; // strictly inside [52px, 668px] with pill padding
+        const wordGap = 11;
+
+        for (const fontSize of fontSizes) {
+          c.font = `600 ${fontSize}px ${FONT_SANS}`;
+          const lines = [];
+          let currentLine = [];
+          let currentWidth = 0;
+
+          for (let i = 0; i < words.length; i++) {
+            const wObj = words[i];
+            const textW = c.measureText(wObj.word).width;
+            const pillW = textW + 20; // 10px left + 10px right padding
+            const addedW = currentLine.length === 0 ? pillW : wordGap + pillW;
+
+            if (currentWidth + addedW > maxWrapWidth && currentLine.length > 0) {
+              lines.push({ items: currentLine, width: currentWidth });
+              currentLine = [{ ...wObj, textW, pillW }];
+              currentWidth = pillW;
+            } else {
+              currentLine.push({ ...wObj, textW, pillW });
+              currentWidth += addedW;
+            }
+          }
+          if (currentLine.length > 0) {
+            lines.push({ items: currentLine, width: currentWidth });
+          }
+
+          if (lines.length >= 2 && lines.length <= 3) {
+            return { fontSize, lines, wordGap };
+          }
+        }
+
+        // Fallback at 25px
+        const fontSize = 25;
+        c.font = `600 ${fontSize}px ${FONT_SANS}`;
+        const lines = [];
+        let currentLine = [];
+        let currentWidth = 0;
+        for (let i = 0; i < words.length; i++) {
+          const wObj = words[i];
+          const textW = c.measureText(wObj.word).width;
+          const pillW = textW + 20;
+          const addedW = currentLine.length === 0 ? pillW : wordGap + pillW;
+          if (currentWidth + addedW > maxWrapWidth && currentLine.length > 0) {
+            lines.push({ items: currentLine, width: currentWidth });
+            currentLine = [{ ...wObj, textW, pillW }];
+            currentWidth = pillW;
+          } else {
+            currentLine.push({ ...wObj, textW, pillW });
+            currentWidth += addedW;
+          }
+        }
+        if (currentLine.length > 0) lines.push({ items: currentLine, width: currentWidth });
+        return { fontSize, lines: lines.slice(0, 3), wordGap };
+      }
+
+      function drawHeaderAndSubtitles(c, state) {
+        const { clampedT, scene, activeWordInfo } = state;
+
+        // 1. Hairline top progress bar (y: 0..6px)
+        c.fillStyle = PALETTE.trackBg;
+        c.fillRect(0, 0, STAGE_W, 6);
+        const progressW = clamp((clampedT / TOTAL_DURATION) * STAGE_W, 0, STAGE_W);
+        c.fillStyle = PALETTE.terracotta;
+        c.fillRect(0, 0, progressW, 6);
+
+        // 2. Line 1 — Topic Header (y = 42px, 29px weight 600)
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.font = `600 29px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.ink;
+        c.fillText("CLAUDE CODE AGENT", STAGE_W * 0.5, 42);
+
+        // 3. Line 2 — Scene Indicator (y = 78px, 23px weight 500)
+        c.font = `500 23px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.warmStone;
+        c.fillText(`Scene ${scene.code} · ${scene.name}`, STAGE_W * 0.5, 78);
+
+        // Clean vertical gap (>= 36px) down to Top-Zone Kinetic Karaoke Subtitles (y: 126..236px)
+        const { fontSize, lines, wordGap } = layoutKaraokeLines(c, scene.words);
+        const lineHeight = fontSize + 14;
+        const blockTopY = 128;
+
+        c.font = `600 ${fontSize}px ${FONT_SANS}`;
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+
+        lines.forEach((line, lineIdx) => {
+          const lineCenterY = blockTopY + lineIdx * lineHeight + fontSize * 0.5;
+          let cursorX = STAGE_W * 0.5 - line.width * 0.5;
+
+          // Ensure strict [52px, 668px] safe bounds
+          cursorX = clamp(cursorX, SAFE_LEFT, SAFE_RIGHT - line.width);
+
+          line.items.forEach((item) => {
+            const isCurrent = item.index === activeWordInfo.activeWordIndex;
+            const isPast = item.index < activeWordInfo.activeWordIndex;
+
+            const pillH = fontSize + 10;
+            const pillY = lineCenterY - pillH * 0.5;
+
+            if (isCurrent) {
+              roundRectPath(c, cursorX, pillY, item.pillW, pillH, 9);
+              c.fillStyle = PALETTE.terracotta;
+              c.fill();
+              c.fillStyle = PALETTE.cardBg;
+            } else if (isPast) {
+              roundRectPath(c, cursorX, pillY, item.pillW, pillH, 9);
+              c.fillStyle = PALETTE.pillInactive;
+              c.fill();
+              c.fillStyle = PALETTE.ink;
+            } else {
+              c.fillStyle = PALETTE.slateUmber;
+            }
+
+            c.fillText(item.word, cursorX + item.pillW * 0.5, lineCenterY + 1);
+            cursorX += item.pillW + wordGap;
+          });
+        });
+      }
+
+      // =========================================================================
+      // 6. CENTERPIECE TALKING CLAUDE CODE MASCOT
+      // =========================================================================
+      function drawClaudeCodeMascot(c, t, state) {
+        const { sceneIdx, sceneProgress, activeWordInfo, scene } = state;
+        const cx = 360;
+        const baseCy = 668;
+
+        // Subtle breathing & rhythmic talking bob
+        const breathY = Math.sin(t * 2.4) * 4;
+        const talkBounce = activeWordInfo.isSpeakingNow
+          ? Math.abs(Math.sin(t * 14.5)) * 4.5
+          : 0;
+        const cy = baseCy + breathY - talkBounce;
+
+        // Subtle head/body tilt during speech
+        const tiltAngle = activeWordInfo.isSpeakingNow
+          ? Math.sin(t * 5.2) * 0.032
+          : Math.sin(t * 1.4) * 0.012;
+
+        // Radiating acoustic voice ripple rings when talking
+        if (activeWordInfo.isSpeakingNow) {
+          for (let rIdx = 0; rIdx < 2; rIdx++) {
+            const phase = (t * 1.35 + rIdx * 0.5) % 1;
+            const radius = 128 + phase * 78;
+            const alpha = (1 - phase) * 0.24;
+            c.beginPath();
+            c.arc(cx, cy - 8, radius, 0, Math.PI * 2);
+            c.strokeStyle = `rgba(217, 119, 87, ${alpha.toFixed(3)})`;
+            c.lineWidth = 2;
+            c.stroke();
+          }
+        }
+
+        // Ground contact shadow oval (grounded below mascot feet)
+        const shadowScale = 1 - (breathY - talkBounce) * 0.01;
+        c.beginPath();
+        c.ellipse(cx, baseCy + 148, 108 * shadowScale, 15 * shadowScale, 0, 0, Math.PI * 2);
+        c.fillStyle = "rgba(31, 29, 26, 0.12)";
+        c.fill();
+
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(tiltAngle);
+
+        // --- LEGS (4 sturdy geometric legs) ---
+        const legPositions = [-66, -26, 26, 66];
+        legPositions.forEach((lx, idx) => {
+          const stepOffset = activeWordInfo.isSpeakingNow
+            ? Math.sin(t * 9 + idx * 1.4) * 2.5
+            : 0;
+          const legW = 22;
+          const legH = 42;
+          const legY = 82 + stepOffset;
+
+          roundRectPath(c, lx - legW * 0.5, legY, legW, legH, 6);
+          c.fillStyle = PALETTE.terracottaDeep;
+          c.fill();
+          c.lineWidth = 2.5;
+          c.strokeStyle = PALETTE.ink;
+          c.stroke();
+        });
+
+        // --- ARTICULATED SIDE ARMS / CLAWS ---
+        const leftWave =
+          sceneIdx === 0
+            ? Math.sin(t * 7.5) * 0.35 - 0.35
+            : activeWordInfo.isSpeakingNow
+            ? Math.sin(t * 6.5) * 0.22 - 0.1
+            : Math.sin(t * 2.0) * 0.08;
+
+        const rightWave =
+          sceneIdx === 5
+            ? -0.45 + Math.sin(t * 4.0) * 0.08 // holding up approval gate
+            : activeWordInfo.isSpeakingNow
+            ? -Math.sin(t * 6.5 + 1.1) * 0.22 + 0.1
+            : -Math.sin(t * 2.0) * 0.08;
+
+        // Left Arm
+        c.save();
+        c.translate(-104, 14);
+        c.rotate(leftWave);
+        roundRectPath(c, -34, -15, 38, 30, 8);
+        c.fillStyle = PALETTE.terracotta;
+        c.fill();
+        c.lineWidth = 2.5;
+        c.strokeStyle = PALETTE.ink;
+        c.stroke();
+        // Claw notch detail
+        roundRectPath(c, -44, -22, 18, 16, 5);
+        c.fillStyle = PALETTE.terracottaLight;
+        c.fill();
+        c.stroke();
+        roundRectPath(c, -44, 6, 18, 16, 5);
+        c.fillStyle = PALETTE.terracottaDeep;
+        c.fill();
+        c.stroke();
+        c.restore();
+
+        // Right Arm
+        c.save();
+        c.translate(104, 14);
+        c.rotate(rightWave);
+        roundRectPath(c, -4, -15, 38, 30, 8);
+        c.fillStyle = PALETTE.terracotta;
+        c.fill();
+        c.lineWidth = 2.5;
+        c.strokeStyle = PALETTE.ink;
+        c.stroke();
+        // Claw notch detail
+        roundRectPath(c, 26, -22, 18, 16, 5);
+        c.fillStyle = PALETTE.terracottaLight;
+        c.fill();
+        c.stroke();
+        roundRectPath(c, 26, 6, 18, 16, 5);
+        c.fillStyle = PALETTE.terracottaDeep;
+        c.fill();
+        c.stroke();
+        c.restore();
+
+        // --- MAIN ICONIC CLAUDE CODE GEOMETRIC SILHOUETTE ---
+        // Top architectural crest / pixel ears
+        roundRectPath(c, -74, -108, 36, 26, 7);
+        c.fillStyle = PALETTE.terracotta;
+        c.fill();
+        c.lineWidth = 2.5;
+        c.strokeStyle = PALETTE.ink;
+        c.stroke();
+
+        roundRectPath(c, 38, -108, 36, 26, 7);
+        c.fillStyle = PALETTE.terracotta;
+        c.fill();
+        c.stroke();
+
+        // Main torso / head block
+        const bodyX = -104;
+        const bodyY = -90;
+        const bodyW = 208;
+        const bodyH = 176;
+
+        // Bottom depth bevel
+        roundRectPath(c, bodyX, bodyY + 6, bodyW, bodyH, 24);
+        c.fillStyle = PALETTE.terracottaDeep;
+        c.fill();
+
+        // Main terracotta body
+        roundRectPath(c, bodyX, bodyY, bodyW, bodyH, 24);
+        c.fillStyle = PALETTE.terracotta;
+        c.fill();
+
+        // Top-edge warm highlight strip
+        roundRectPath(c, bodyX + 10, bodyY + 8, bodyW - 20, 18, 9);
+        c.fillStyle = PALETTE.terracottaLight;
+        c.fill();
+
+        // Crisp outer ink outline
+        roundRectPath(c, bodyX, bodyY, bodyW, bodyH, 24);
+        c.lineWidth = 3;
+        c.strokeStyle = PALETTE.ink;
+        c.stroke();
+
+        // --- EXPRESSIVE EYES (BLINKING + TRACKING) ---
+        const blinkCycle = t % 4.2;
+        const isBlinking = blinkCycle > 4.04;
+        const lookX = Math.sin(t * 1.6) * 4.5;
+        const lookY = Math.cos(t * 1.2) * 2.5;
+
+        const eyePositions = [-46, 46];
+        eyePositions.forEach((ex) => {
+          const ey = -26;
+          if (isBlinking) {
+            c.beginPath();
+            c.moveTo(ex - 14, ey);
+            c.lineTo(ex + 14, ey);
+            c.lineWidth = 4;
+            c.lineCap = "round";
+            c.strokeStyle = PALETTE.ink;
+            c.stroke();
+          } else {
+            // Crisp dark rectangular-rounded Claude eyes
+            roundRectPath(c, ex - 12 + lookX * 0.4, ey - 18 + lookY * 0.4, 24, 34, 7);
+            c.fillStyle = PALETTE.ink;
+            c.fill();
+
+            // Subtle warm eye glint
+            c.beginPath();
+            c.arc(ex - 4 + lookX * 0.6, ey - 8 + lookY * 0.6, 3.5, 0, Math.PI * 2);
+            c.fillStyle = PALETTE.cardBg;
+            c.fill();
+          }
+        });
+
+        // Subtle warm cheek accents
+        c.fillStyle = "rgba(196, 99, 68, 0.45)";
+        roundRectPath(c, -78, 2, 22, 10, 5);
+        c.fill();
+        roundRectPath(c, 56, 2, 22, 10, 5);
+        c.fill();
+
+        // --- REAL-TIME PHONEME TALKING MOUTH ---
+        const { wordObj, withinWord, isSpeakingNow } = activeWordInfo;
+        const syllablePulse = isSpeakingNow
+          ? Math.abs(Math.sin(withinWord * Math.PI * wordObj.syllables))
+          : 0;
+
+        const mouthY = 34;
+        if (!isSpeakingNow || syllablePulse < 0.14) {
+          // Friendly confident resting smile
+          c.beginPath();
+          c.moveTo(-24, mouthY);
+          c.quadraticCurveTo(0, mouthY + 14, 24, mouthY);
+          c.lineWidth = 4.5;
+          c.lineCap = "round";
+          c.strokeStyle = PALETTE.ink;
+          c.stroke();
+        } else {
+          // Dynamic phoneme shape synchronized to word syllable & vowel type
+          let mouthW = 36;
+          let mouthH = 14 + syllablePulse * 22;
+          let cornerR = 10;
+
+          if (wordObj.mouthType === "round") {
+            mouthW = 24 + syllablePulse * 8;
+            mouthH = 20 + syllablePulse * 14;
+            cornerR = 14;
+          } else if (wordObj.mouthType === "wide") {
+            mouthW = 42 + syllablePulse * 10;
+            mouthH = 18 + syllablePulse * 18;
+            cornerR = 11;
+          } else if (wordObj.mouthType === "smile") {
+            mouthW = 46 + syllablePulse * 8;
+            mouthH = 12 + syllablePulse * 12;
+            cornerR = 8;
+          }
+
+          // Outer dark mouth cavity
+          roundRectPath(c, -mouthW * 0.5, mouthY - mouthH * 0.35, mouthW, mouthH, cornerR);
+          c.fillStyle = PALETTE.ink;
+          c.fill();
+
+          // Warm coral tongue highlight inside open mouth
+          if (mouthH > 18) {
+            const tongueW = mouthW * 0.56;
+            const tongueH = mouthH * 0.42;
+            roundRectPath(
+              c,
+              -tongueW * 0.5,
+              mouthY + mouthH * 0.65 - tongueH - 2,
+              tongueW,
+              tongueH,
+              6
+            );
+            c.fillStyle = PALETTE.terracottaLight;
+            c.fill();
+          }
+        }
+
+        c.restore();
+
+        // --- FLOATING CLAUDE CODE TERMINAL PROMPT BADGE (y = 858..942px) ---
+        const termW = 548;
+        const termH = 84;
+        const termX = (STAGE_W - termW) * 0.5; // 86px, inside [52, 668]
+        const termY = 858;
+
+        drawCard(c, termX, termY, termW, termH, 16, PALETTE.ink, "#3A352F", 1.5, 5);
+
+        // Prompt chevron & live typed command
+        const typeProgress = clamp(sceneProgress / 0.35, 0, 1);
+        const visibleChars = Math.max(1, Math.floor(scene.cmd.length * easeOutCubic(typeProgress)));
+        const typedCmd = scene.cmd.slice(0, visibleChars);
+        const cursorBlink = Math.floor(t * 2.6) % 2 === 0;
+
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        c.font = `600 24px ${FONT_MONO}`;
+        c.fillStyle = PALETTE.terracottaLight;
+        c.fillText(">", termX + 22, termY + 28);
+
+        c.fillStyle = PALETTE.cardBg;
+        const cmdText = typedCmd + (cursorBlink ? " ▋" : "");
+        c.fillText(cmdText, termX + 48, termY + 28);
+
+        // Status sub-line inside terminal pill
+        c.font = `500 22px ${FONT_SANS}`;
+        c.fillStyle = "#A9D6CC";
+        c.fillText(`✓ ${scene.status}`, termX + 48, termY + 60);
+      }
+
+      // =========================================================================
+      // 7. SCENE-SPECIFIC ORBITAL & WORKFLOW VISUALS (ZERO OVERLAPS, >= 24px GAP)
+      // =========================================================================
+      function drawBadgePill(c, x, y, w, h, label, accentColor, softBg) {
+        drawCard(c, x, y, w, h, 14, PALETTE.cardBg, PALETTE.cardBorder, 1.5, 4);
+        // Accent dot on left
+        c.beginPath();
+        c.arc(x + 22, y + h * 0.5, 6, 0, Math.PI * 2);
+        c.fillStyle = accentColor;
+        c.fill();
+
+        // Subtle tint pill behind text
+        roundRectPath(c, x + 36, y + 8, w - 46, h - 16, 8);
+        c.fillStyle = softBg;
+        c.fill();
+
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        c.font = `600 22px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.ink;
+        c.fillText(label, x + 46, y + h * 0.5 + 1);
+      }
+
+      // SCENE 01: Meet Claude Code
+      function drawScene01Visuals(c, t, state) {
+        const p = easeOutCubic(clamp(state.sceneProgress * 2.2, 0, 1));
+        const floatA = Math.sin(t * 2.3) * 5;
+        const floatB = Math.cos(t * 2.1) * 5;
+
+        // Top row of 2 non-overlapping cards above mascot (y: 318..384px, gap = 28px)
+        const cardW = 282;
+        const cardH = 62;
+        const leftX = SAFE_LEFT + 12; // 64px
+        const rightX = leftX + cardW + 28; // 374px -> ends at 656px <= 668px
+
+        c.save();
+        c.globalAlpha = p;
+        drawBadgePill(
+          c,
+          leftX,
+          318 + floatA,
+          cardW,
+          cardH,
+          "Terminal Native",
+          PALETTE.terracotta,
+          PALETTE.terracottaSoft
+        );
+        drawBadgePill(
+          c,
+          rightX,
+          318 + floatB,
+          cardW,
+          cardH,
+          "200K+ Context",
+          PALETTE.teal,
+          PALETTE.tealSoft
+        );
+
+        // Bottom card below terminal prompt (y: 974..1044px, gap >= 32px from terminal at 942px)
+        const botW = 460;
+        const botX = (STAGE_W - botW) * 0.5;
+        drawBadgePill(
+          c,
+          botX,
+          976 - floatA * 0.6,
+          botW,
+          64,
+          "Autonomous Planning & Execution",
+          PALETTE.cobalt,
+          PALETTE.cobaltSoft
+        );
+        c.restore();
+      }
+
+      // SCENE 02: Deep Codebase Map
+      function drawScene02Visuals(c, t, state) {
+        const p = easeOutCubic(clamp(state.sceneProgress * 2.0, 0, 1));
+        const files = [
+          { name: "src/api.ts", tag: "AST", color: PALETTE.cobalt, soft: PALETTE.cobaltSoft, x: 64, y: 314 },
+          { name: "auth.spec.ts", tag: "TEST", color: PALETTE.teal, soft: PALETTE.tealSoft, x: 374, y: 314 },
+          { name: "db/schema.sql", tag: "SQL", color: PALETTE.ochre, soft: PALETTE.ochreSoft, x: 185, y: 974 }
+        ];
+
+        c.save();
+        c.globalAlpha = p;
+
+        // Dashed architectural connectors from files to mascot core
+        c.setLineDash([7, 7]);
+        c.lineDashOffset = -t * 28;
+        c.lineWidth = 2;
+        c.strokeStyle = PALETTE.terracotta;
+
+        // Top-left connector
+        c.beginPath();
+        c.moveTo(205, 386);
+        c.lineTo(295, 540);
+        c.stroke();
+
+        // Top-right connector
+        c.beginPath();
+        c.moveTo(515, 386);
+        c.lineTo(425, 540);
+        c.stroke();
+
+        // Bottom connector
+        c.beginPath();
+        c.moveTo(360, 974);
+        c.lineTo(360, 946);
+        c.stroke();
+        c.setLineDash([]);
+
+        files.forEach((f, idx) => {
+          const w = idx === 2 ? 350 : 282;
+          const h = 68;
+          const dy = Math.sin(t * 2.4 + idx * 1.5) * 4;
+          drawCard(c, f.x, f.y + dy, w, h, 14, PALETTE.cardBg, PALETTE.cardBorder, 1.5, 4);
+
+          // Tag pill
+          roundRectPath(c, f.x + 14, f.y + dy + 16, 68, 36, 8);
+          c.fillStyle = f.soft;
+          c.fill();
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.font = `600 22px ${FONT_MONO}`;
+          c.fillStyle = f.color;
+          c.fillText(f.tag, f.x + 48, f.y + dy + 35);
+
+          // File path
+          c.textAlign = "left";
+          c.font = `600 22px ${FONT_MONO}`;
+          c.fillStyle = PALETTE.ink;
+          c.fillText(f.name, f.x + 94, f.y + dy + 35);
+        });
+
+        c.restore();
+      }
+
+      // SCENE 03: Multi-File Edits
+      function drawScene03Visuals(c, t, state) {
+        const p = easeOutCubic(clamp(state.sceneProgress * 2.2, 0, 1));
+        const snap = easeInOutCubic(clamp((state.sceneProgress - 0.15) * 1.8, 0, 1));
+
+        c.save();
+        c.globalAlpha = p;
+
+        // Top Diff Card (y: 306..444px, cleanly above mascot head at ~540px)
+        const cardX = 76;
+        const cardW = 568;
+        const cardY = 306;
+        const cardH = 136;
+        drawCard(c, cardX, cardY, cardW, cardH, 16, PALETTE.cardBg, PALETTE.cardBorder, 1.5, 4);
+
+        // Header strip
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        c.font = `600 22px ${FONT_MONO}`;
+        c.fillStyle = PALETTE.warmStone;
+        c.fillText("src/db/query.ts · Diff Patch", cardX + 20, cardY + 26);
+
+        // Removed line (- oldQuery)
+        roundRectPath(c, cardX + 16, cardY + 46, cardW - 32, 36, 8);
+        c.fillStyle = "rgba(217, 119, 87, 0.16)";
+        c.fill();
+        c.fillStyle = PALETTE.terracottaDeep;
+        c.fillText("- const rows = await oldQuery(id);", cardX + 28, cardY + 65);
+
+        // Added line (+ indexedQuery)
+        roundRectPath(c, cardX + 16, cardY + 88, (cardW - 32) * snap, 36, 8);
+        c.fillStyle = "rgba(46, 111, 101, 0.16)";
+        c.fill();
+        if (snap > 0.25) {
+          c.fillStyle = PALETTE.teal;
+          c.fillText("+ const rows = await indexedQuery(id);", cardX + 28, cardY + 107);
+        }
+
+        // Bottom multi-file sync pills (y: 974..1038px, 24px gap between pills)
+        const pillW = 272;
+        drawBadgePill(c, 76, 974, pillW, 64, "pool.ts Updated", PALETTE.teal, PALETTE.tealSoft);
+        drawBadgePill(c, 372, 974, pillW, 64, "types.ts Synced", PALETTE.cobalt, PALETTE.cobaltSoft);
+
+        c.restore();
+      }
+
+      // SCENE 04: Live Terminal Loop
+      function drawScene04Visuals(c, t, state) {
+        const p = easeOutCubic(clamp(state.sceneProgress * 2.2, 0, 1));
+        const ringFill = easeOutCubic(clamp(state.sceneProgress * 1.35, 0, 1));
+        const passedCount = Math.round(48 * ringFill);
+
+        c.save();
+        c.globalAlpha = p;
+
+        // Top Test Suite Card (y: 306..444px)
+        const cardX = 86;
+        const cardW = 548;
+        const cardY = 306;
+        const cardH = 136;
+        drawCard(c, cardX, cardY, cardW, cardH, 16, PALETTE.cardBg, PALETTE.cardBorder, 1.5, 4);
+
+        // Circular progress ring on left of card
+        const rCx = cardX + 74;
+        const rCy = cardY + 68;
+        const rRad = 44;
+
+        c.beginPath();
+        c.arc(rCx, rCy, rRad, 0, Math.PI * 2);
+        c.lineWidth = 8;
+        c.strokeStyle = PALETTE.trackBg;
+        c.stroke();
+
+        c.beginPath();
+        c.arc(rCx, rCy, rRad, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * ringFill);
+        c.lineWidth = 8;
+        c.lineCap = "round";
+        c.strokeStyle = PALETTE.teal;
+        c.stroke();
+
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.font = `600 22px ${FONT_MONO}`;
+        c.fillStyle = PALETTE.ink;
+        c.fillText(`${passedCount}/48`, rCx, rCy + 1);
+
+        // Test loop details on right of card
+        c.textAlign = "left";
+        c.font = `600 24px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.ink;
+        c.fillText("Automated Test Runner", cardX + 144, cardY + 46);
+
+        c.font = `500 22px ${FONT_SANS}`;
+        c.fillStyle = PALETTE.teal;
+        c.fillText("0 Failures · Auto-fix Verified", cardX + 144, cardY + 86);
+
+        // Bottom runtime telemetry pill (y: 974..1038px)
+        drawBadgePill(
+          c,
+          120,
+          974,
+          480,
+          64,
+          "Stack Trace Analyzed in 1.2s",
+          PALETTE.terracotta,
+          PALETTE.terracottaSoft
+        );
+
+        c.restore();
+      }
+
+      // SCENE 05: Git & PR Automation
+      function drawScene05Visuals(c, t, state) {
+        const p = easeOutCubic(clamp(state.sceneProgress * 2.2, 0, 1));
+        const flow = (t * 0.85) % 1;
+
+        c.save();
+        c.globalAlpha = p;
+
+        // Top 3-Node Git Pipeline Card (y: 308..438px)
+        const cardX = 64;
+        const cardW = 592;
+        const cardY = 308;
+        const cardH = 130;
+        drawCard(c, cardX, cardY, cardW, cardH, 16, PALETTE.cardBg, PALETTE.cardBorder, 1.5, 4);
+
+        const nodes = [
+          { label: "feat/auth", x: cardX + 98, color: PALETTE.cobalt },
+          { label: "diff check", x: cardX + 296, color: PALETTE.terracotta },
+          { label: "PR #142", x: cardX + 494, color: PALETTE.teal }
+        ];
+        const lineY = cardY + 48;
+
+        // Pipeline track line
+        c.beginPath();
+        c.moveTo(nodes[0].x, lineY);
+        c.lineTo(nodes[2].x, lineY);
+        c.lineWidth = 4;
+        c.strokeStyle = PALETTE.cardBorder;
+        c.stroke();
+
+        // Animated commit packet moving along pipeline
+        const packetX = lerp(nodes[0].x, nodes[2].x, flow);
+        c.beginPath();
+        c.arc(packetX, lineY, 8, 0, Math.PI * 2);
+        c.fillStyle = PALETTE.ochre;
+        c.fill();
+
+        // Pipeline nodes
+        nodes.forEach((n) => {
+          c.beginPath();
+          c.arc(n.x, lineY, 16, 0, Math.PI * 2);
+          c.fillStyle = n.color;
+          c.fill();
+          c.lineWidth = 3;
+          c.strokeStyle = PALETTE.cardBg;
+          c.stroke();
+
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.font = `600 22px ${FONT_MONO}`;
+          c.fillStyle = PALETTE.ink;
+          c.fillText(n.label, n.x, cardY + 94);
+        });
+
+        // Bottom PR summary badge (y: 974..1038px)
+        drawBadgePill(
+          c,
+          104,
+          974,
+          512,
+          64,
+          "Clean Commit History & PR Summary",
+          PALETTE.teal,
+          PALETTE.tealSoft
+        );
+
+        c.restore();
+      }
+
+      // SCENE 06: Safe Human Control
+      function drawScene06Visuals(c, t, state) {
+        const p = easeOutCubic(clamp(state.sceneProgress * 2.2, 0, 1));
+        const confirmed = state.sceneProgress > 0.45;
+
+        c.save();
+        c.globalAlpha = p;
+
+        // Top Architectural Permission Gate Card (y: 306..444px)
+        const cardX = 82;
+        const cardW = 556;
+        const cardY = 306;
+        const cardH = 138;
+        drawCard(c, cardX, cardY, cardW, cardH, 16, PALETTE.cardBg, PALETTE.terracotta, 2, 5);
+
+        // Shield emblem on left
+        const sX = cardX + 54;
+        const sY = cardY + 68;
+        c.beginPath();
+        c.moveTo(sX, sY - 30);
+        c.lineTo(sX + 26, sY - 18);
+        c.lineTo(sX + 22, sY + 12);
+        c.quadraticCurveTo(sX, sY + 30, sX, sY + 32);
+        c.quadraticCurveTo(sX, sY + 30, sX - 22, sY + 12);
+        c.lineTo(sX - 26, sY - 18);
+        c.closePath();
+        c.fillStyle = confirmed ? PALETTE.teal : PALETTE.terracotta;
+        c.fill();
+
+        // Checkmark inside shield
+        c.beginPath();
+        c.moveTo(sX - 10, sY + 2);
+        c.lineTo(sX - 2, sY + 10);
+        c.lineTo(sX + 12, sY - 8);
+        c.lineWidth = 3.5;
+        c.lineCap = "round";
+        c.strokeStyle = PALETTE.cardBg;
+        c.stroke();
+
+        // Prompt text
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        c.font = `600 24px ${FONT_MONO}`;
+        c.fillStyle = PALETTE.ink;
+        c.fillText("Approve Edit? [Y/n]", cardX + 106, cardY + 46);
+
+        c.font = `500 22px ${FONT_SANS}`;
+        c.fillStyle = confirmed ? PALETTE.teal : PALETTE.warmStone;
+        c.fillText(
+          confirmed ? "✓ Approved · Snapshot Saved" : "Awaiting Developer Confirmation",
+          cardX + 106,
+          cardY + 90
+        );
+
+        // Bottom rollback safety pill (y: 974..1038px)
+        drawBadgePill(
+          c,
+          112,
+          974,
+          496,
+          64,
+          "Instant One-Command Rollback",
+          PALETTE.ochre,
+          PALETTE.ochreSoft
+        );
+
+        c.restore();
+      }
+
+      // SCENE 07: Ship Faster Together
+      function drawScene07Visuals(c, t, state) {
+        const p = easeOutCubic(clamp(state.sceneProgress * 2.2, 0, 1));
+
+        c.save();
+        c.globalAlpha = p;
+
+        // Warm golden celebration sparks around the mascot (safe clearance)
+        const sparks = [
+          { x: 148, y: 495, r: 9 },
+          { x: 572, y: 495, r: 9 },
+          { x: 124, y: 745, r: 7 },
+          { x: 596, y: 745, r: 7 }
+        ];
+        sparks.forEach((sp, idx) => {
+          const pulse = 0.75 + 0.35 * Math.sin(t * 5 + idx * 1.6);
+          const rad = sp.r * pulse;
+          c.fillStyle = PALETTE.ochre;
+          c.beginPath();
+          c.moveTo(sp.x, sp.y - rad * 1.6);
+          c.lineTo(sp.x + rad * 0.45, sp.y - rad * 0.45);
+          c.lineTo(sp.x + rad * 1.6, sp.y);
+          c.lineTo(sp.x + rad * 0.45, sp.y + rad * 0.45);
+          c.lineTo(sp.x, sp.y + rad * 1.6);
+          c.lineTo(sp.x - rad * 0.45, sp.y + rad * 0.45);
+          c.lineTo(sp.x - rad * 1.6, sp.y);
+          c.lineTo(sp.x - rad * 0.45, sp.y - rad * 0.45);
+          c.closePath();
+          c.fill();
+        });
+
+        // Top 2 Constellation Badges (y: 314..378px, 28px horizontal gap)
+        drawBadgePill(c, 64, 314, 282, 64, "1. Plan & Map", PALETTE.cobalt, PALETTE.cobaltSoft);
+        drawBadgePill(c, 374, 314, 282, 64, "2. Code & Diff", PALETTE.terracotta, PALETTE.terracottaSoft);
+
+        // Bottom 2 Constellation Badges (y: 974..1038px, 28px horizontal gap)
+        drawBadgePill(c, 64, 974, 282, 64, "3. Test Loop", PALETTE.teal, PALETTE.tealSoft);
+        drawBadgePill(c, 374, 974, 282, 64, "4. Ship Fast", PALETTE.ochre, PALETTE.ochreSoft);
+
+        c.restore();
+      }
+
+      // =========================================================================
+      // 8. DETERMINISTIC FRAME RENDERER: window.__renderFrame(t)
+      // =========================================================================
+      function renderFrame(t) {
+        const state = getSceneAndProgress(t);
+        state.activeWordInfo = computeActiveWordInfo(state.scene, state.sceneProgress, state.sceneIdx);
+
+        // 1. Warm editorial parchment & architectural grid
+        drawWarmGridBackground(ctx, state.clampedT);
+
+        // 2. Top progress bar, Topic Header, Scene Indicator & Kinetic Karaoke Subtitles
+        drawHeaderAndSubtitles(ctx, state);
+
+        // 3. Scene-specific orbital workflow cards (non-overlapping, safe margins)
+        switch (state.scene.id) {
+          case 1:
+            drawScene01Visuals(ctx, state.clampedT, state);
+            break;
+          case 2:
+            drawScene02Visuals(ctx, state.clampedT, state);
+            break;
+          case 3:
+            drawScene03Visuals(ctx, state.clampedT, state);
+            break;
+          case 4:
+            drawScene04Visuals(ctx, state.clampedT, state);
+            break;
+          case 5:
+            drawScene05Visuals(ctx, state.clampedT, state);
+            break;
+          case 6:
+            drawScene06Visuals(ctx, state.clampedT, state);
+            break;
+          case 7:
+            drawScene07Visuals(ctx, state.clampedT, state);
+            break;
+        }
+
+        // 4. Centerpiece Talking Claude Code Mascot & Terminal Prompt Pill
+        drawClaudeCodeMascot(ctx, state.clampedT, state);
+      }
+
+      window.__renderFrame = renderFrame;
+
+      // =========================================================================
+      // 9. OPTIONAL WEBCODECS (VideoEncoder) EXPORT HOOK
+      // =========================================================================
+      window.__exportWebCodecsFrames = async function exportWebCodecsFrames(options = {}) {
+        if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") {
+          throw new Error("WebCodecs VideoEncoder is not supported in this browser.");
+        }
+        const fps = options.fps || TARGET_FPS;
+        const totalFrames = Math.round(TOTAL_DURATION * fps);
+        const encodedChunks = [];
+
+        const encoder = new VideoEncoder({
+          output: (chunk, meta) => {
+            encodedChunks.push({ chunk, meta });
+          },
+          error: (err) => {
+            console.error("WebCodecs VideoEncoder error:", err);
+          }
+        });
+
+        encoder.configure({
+          codec: options.codec || "avc1.42001f",
+          width: STAGE_W,
+          height: STAGE_H,
+          bitrate: options.bitrate || 4_000_000,
+          framerate: fps
+        });
+
+        for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
+          const t = frameIdx / fps;
+          renderFrame(t);
+          const timestampUs = Math.round(t * 1_000_000);
+          const frame = new VideoFrame(canvas, { timestamp: timestampUs });
+          encoder.encode(frame, { keyFrame: frameIdx % fps === 0 });
+          frame.close();
+          if (typeof options.onProgress === "function") {
+            options.onProgress(frameIdx + 1, totalFrames);
+          }
+        }
+
+        await encoder.flush();
+        encoder.close();
+        return encodedChunks;
+      };
+
+      // =========================================================================
+      // 10. 24FPS DELTA-TIME LOOP, AUTOPLAY TTS & FULL-CANVAS PLAY/PAUSE TOGGLE
+      // =========================================================================
+      let elapsedSec = 0;
+      let isPaused = false;
+      let lastRafTime = null;
+      let lastNarratedSceneIdx = -1;
+
+      function syncSceneNarration(t) {
+        const { sceneIdx } = getSceneAndProgress(t);
+        if (sceneIdx !== lastNarratedSceneIdx) {
+          lastNarratedSceneIdx = sceneIdx;
+          narrator.speakScene(sceneIdx, isPaused);
+        }
+      }
+
+      // Full-canvas click/tap toggles play/pause cleanly with zero buttons or overlays
+      canvas.addEventListener("click", () => {
+        isPaused = !isPaused;
+        const { sceneIdx } = getSceneAndProgress(elapsedSec);
+        if (isPaused) {
+          narrator.pause();
+        } else {
+          lastRafTime = performance.now();
+          narrator.resume(sceneIdx);
+        }
+      });
+
+      function tick(now) {
+        if (lastRafTime === null) {
+          lastRafTime = now;
+        }
+        const rawDelta = (now - lastRafTime) / 1000;
+        lastRafTime = now;
+
+        if (!isPaused) {
+          // Clamp delta to prevent large jumps on tab switch while maintaining 24fps cadence
+          const dt = Math.min(rawDelta, 0.1);
+          elapsedSec += dt;
+          if (elapsedSec >= TOTAL_DURATION) {
+            elapsedSec = elapsedSec % TOTAL_DURATION;
+            lastNarratedSceneIdx = -1;
+          }
+          syncSceneNarration(elapsedSec);
+        }
+
+        // Quantize render timestamp cleanly to 24fps grid
+        const quantizedT = Math.floor(elapsedSec / FRAME_DURATION) * FRAME_DURATION;
+        renderFrame(quantizedT);
+
+        requestAnimationFrame(tick);
+      }
+
+      function startAutoplay() {
+        renderFrame(0);
+        syncSceneNarration(0);
+
+        // Startup retries for asynchronous voice list loading
+        setTimeout(() => {
+          if (!isPaused && narrator && !narrator.isSpeaking) {
+            narrator.pickFemaleVoice();
+            const { sceneIdx } = getSceneAndProgress(elapsedSec);
+            narrator.speakScene(sceneIdx, isPaused);
+          }
+        }, 150);
+
+        setTimeout(() => {
+          if (!isPaused && narrator && !narrator.isSpeaking) {
+            narrator.pickFemaleVoice();
+            const { sceneIdx } = getSceneAndProgress(elapsedSec);
+            narrator.speakScene(sceneIdx, isPaused);
+          }
+        }, 500);
+
+        requestAnimationFrame(tick);
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", startAutoplay);
+      } else {
+        startAutoplay();
+      }
+      window.addEventListener("load", () => {
+        if (!isPaused && narrator && !narrator.isSpeaking) {
+          narrator.pickFemaleVoice();
+          const { sceneIdx } = getSceneAndProgress(elapsedSec);
+          narrator.speakScene(sceneIdx, isPaused);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

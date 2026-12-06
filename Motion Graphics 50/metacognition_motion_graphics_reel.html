@@ -1,0 +1,1506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Metacognition — Think About Your Thinking</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F1F5F9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Comic Sans MS", "Chalkboard SE", "Segoe Print", system-ui, -apple-system, sans-serif;
+    }
+    #stage {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.14);
+      border-radius: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="reelCanvas" width="720" height="1280"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("reelCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // Logical 9:16 vertical dimensions & deterministic 24fps 60s timeline
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1,440 frames
+      const DURATION_MS = DURATION_SEC * 1000; // 60,000 ms
+
+      const FONT_STACK = '"Comic Sans MS", "Chalkboard SE", "Segoe Print", system-ui, -apple-system, sans-serif';
+
+      // Palette matching the cozy editorial & hand-drawn aesthetic
+      const PALETTE = {
+        bg: "#FFFFFF",
+        ink: "#1E293B",
+        muted: "#64748B",
+        softSlate: "#475569",
+        blue: "#2563EB",
+        skyFill: "#DBEAFE",
+        skyBorder: "#93C5FD",
+        mint: "#059669",
+        mintFill: "#D1FAE5",
+        gold: "#D97706",
+        goldFill: "#FEF3C7",
+        goldBorder: "#FCD34D",
+        violet: "#7C3AED",
+        violetFill: "#EDE9FE",
+        coral: "#E11D48",
+        coralFill: "#FFE4E6",
+        creamFill: "#FEF9C3"
+      };
+
+      // Responsive canvas sizing while strictly preserving 720x1280 logical resolution
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        let displayW = vw;
+        let displayH = vw / targetRatio;
+        if (displayH > vh) {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+        canvas.style.width = Math.floor(displayW) + "px";
+        canvas.style.height = Math.floor(displayH) + "px";
+      }
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      // Easing utilities
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+      function windowProgress(sec, start, end) {
+        if (sec <= start) return 0;
+        if (sec >= end) return 1;
+        return (sec - start) / (end - start);
+      }
+
+      // Kinetic Karaoke Narration Cues (strictly 2 to 3 wrapped lines inside y=56..198, x=52..668)
+      const SUBTITLE_CUES = [
+        {
+          start: 0.0,
+          end: 6.0,
+          accent: "#2563EB",
+          text: "Metacognition means thinking about your own thinking to build a calmer, stronger you."
+        },
+        {
+          start: 6.0,
+          end: 12.0,
+          accent: "#D97706",
+          text: "You don't just study the subject—you also study yourself and how your mind works."
+        },
+        {
+          start: 12.0,
+          end: 18.0,
+          accent: "#2563EB",
+          text: "It is like having a clear map of your own mind to make smarter daily choices."
+        },
+        {
+          start: 18.0,
+          end: 24.0,
+          accent: "#7C3AED",
+          text: "Awareness helps you learn faster, reduce overthinking, and grow beyond just finishing tasks."
+        },
+        {
+          start: 24.0,
+          end: 30.5,
+          accent: "#059669",
+          text: "Practice the loop: observe your thoughts, reflect honestly, adjust your plan, and grow."
+        },
+        {
+          start: 30.5,
+          end: 37.0,
+          accent: "#2563EB",
+          text: "Notice helpful thoughts versus noise, check your understanding, and stay flexible."
+        },
+        {
+          start: 37.0,
+          end: 43.0,
+          accent: "#7C3AED",
+          text: "Ask quick reflection questions daily to stay aligned with the goals that truly matter."
+        },
+        {
+          start: 43.0,
+          end: 49.0,
+          accent: "#E11D48",
+          text: "When you feel stuck: pause, breathe, name the feeling, and be kind to yourself."
+        },
+        {
+          start: 49.0,
+          end: 54.5,
+          accent: "#D97706",
+          text: "Small steps create big changes—remember you are learning, improving, and doing enough."
+        },
+        {
+          start: 54.5,
+          end: 60.0,
+          accent: "#2563EB",
+          text: "The more you understand your mind, the more control you have over your life."
+        }
+      ];
+
+      // Helper: wrap text into lines cleanly
+      function wrapLines(text, maxWidth, font) {
+        ctx.save();
+        ctx.font = font;
+        const words = text.split(/\s+/);
+        const lines = [];
+        let current = "";
+        for (let i = 0; i < words.length; i++) {
+          const test = current ? current + " " + words[i] : words[i];
+          if (ctx.measureText(test).width <= maxWidth) {
+            current = test;
+          } else {
+            if (current) lines.push(current);
+            current = words[i];
+          }
+        }
+        if (current) lines.push(current);
+        ctx.restore();
+        return lines;
+      }
+
+      // Draw wrapped paragraph with left or center alignment
+      function drawWrappedText(text, x, y, maxWidth, lineHeight, font, color, align) {
+        const lines = wrapLines(text, maxWidth, font);
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = align || "left";
+        ctx.textBaseline = "top";
+        for (let i = 0; i < lines.length; i++) {
+          ctx.fillText(lines[i], x, y + i * lineHeight);
+        }
+        ctx.restore();
+        return lines.length * lineHeight;
+      }
+
+      // Draw rounded card with soft hand-drawn ink outline
+      function drawCard(x, y, w, h, r, fill, stroke, lineWidth) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+        if (stroke) {
+          ctx.lineWidth = lineWidth || 2;
+          ctx.strokeStyle = stroke;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Draw 4-point or 5-point doodle star
+      function drawDoodleStar(cx, cy, r, fill, stroke) {
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const rad = i % 2 === 0 ? r : r * 0.45;
+          const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+          const px = cx + Math.cos(ang) * rad;
+          const py = cy + Math.sin(ang) * rad;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        if (fill) {
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+        if (stroke) {
+          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = stroke;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Draw simple smiley face doodle
+      function drawSmiley(cx, cy, r, color) {
+        ctx.save();
+        ctx.strokeStyle = color || PALETTE.ink;
+        ctx.fillStyle = color || PALETTE.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx - r * 0.35, cy - r * 0.25, 2.2, 0, Math.PI * 2);
+        ctx.arc(cx + r * 0.35, cy - r * 0.25, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy + r * 0.05, r * 0.55, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Custom Vector Illustration 1: Thoughtful Student & Black Cat at Study Desk (Scene 1)
+      function drawStudentAndCatIllustration(cx, cy, scale, tSec) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        const breathe = Math.sin(tSec * 2.4) * 2.5;
+        const catTail = Math.sin(tSec * 3.1) * 8;
+
+        // Window backdrop on right
+        drawCard(45, -135, 165, 145, 12, "#E0F2FE", PALETTE.ink, 2.5);
+        // Distant city silhouette inside window
+        ctx.fillStyle = "#BAE6FD";
+        ctx.fillRect(60, -65, 26, 73);
+        ctx.fillRect(92, -88, 32, 96);
+        ctx.fillRect(130, -55, 28, 63);
+        ctx.fillRect(164, -76, 30, 84);
+        // Window mullions
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(127, -135);
+        ctx.lineTo(127, 10);
+        ctx.moveTo(45, -62);
+        ctx.lineTo(210, -62);
+        ctx.stroke();
+
+        // Desk surface
+        drawCard(-225, 85, 450, 22, 8, "#E2E8F0", PALETTE.ink, 2.5);
+
+        // Stack of 2 notebooks on desk right
+        drawCard(55, 58, 125, 14, 5, "#FEF3C7", PALETTE.ink, 2);
+        drawCard(50, 72, 132, 14, 5, "#DBEAFE", PALETTE.ink, 2);
+
+        // Sleeping Black Cat curled on notebooks
+        ctx.save();
+        ctx.translate(120, 42);
+        // Animated tail
+        ctx.strokeStyle = "#1E293B";
+        ctx.lineWidth = 8;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(35, 8);
+        ctx.quadraticCurveTo(62, -10 + catTail, 54, -28 + catTail);
+        ctx.stroke();
+        // Cat body
+        ctx.fillStyle = "#1E293B";
+        ctx.beginPath();
+        ctx.ellipse(0, 6, 40, 20, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Cat head
+        ctx.beginPath();
+        ctx.arc(-26, -2, 18, 0, Math.PI * 2);
+        ctx.fill();
+        // Ears
+        ctx.beginPath();
+        ctx.moveTo(-40, -12);
+        ctx.lineTo(-37, -28);
+        ctx.lineTo(-27, -16);
+        ctx.moveTo(-23, -16);
+        ctx.lineTo(-14, -28);
+        ctx.lineTo(-11, -12);
+        ctx.fill();
+        // Closed sleepy eyes & white muzzle patch
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.ellipse(-26, 4, 8, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#94A3B8";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(-32, -3, 4, 0.1 * Math.PI, 0.9 * Math.PI);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(-20, -3, 4, 0.1 * Math.PI, 0.9 * Math.PI);
+        ctx.stroke();
+        ctx.restore();
+
+        // Student Character (Hoodie, tousled dark hair, resting chin on hand, holding pencil)
+        ctx.save();
+        ctx.translate(-65, breathe);
+
+        // Hoodie torso
+        ctx.fillStyle = "#334155";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-78, 85);
+        ctx.quadraticCurveTo(-72, 12, -25, 6);
+        ctx.lineTo(35, 6);
+        ctx.quadraticCurveTo(78, 16, 82, 85);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Hoodie collar fold
+        ctx.fillStyle = "#475569";
+        ctx.beginPath();
+        ctx.ellipse(4, 10, 34, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Head (warm peach skin)
+        ctx.fillStyle = "#FDE6D8";
+        ctx.beginPath();
+        ctx.arc(4, -46, 44, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Tousled dark hair
+        ctx.fillStyle = "#1E293B";
+        ctx.beginPath();
+        ctx.arc(2, -55, 48, Math.PI * 0.88, Math.PI * 2.12);
+        ctx.lineTo(52, -35);
+        ctx.lineTo(42, -45);
+        ctx.lineTo(28, -32);
+        ctx.lineTo(14, -48);
+        ctx.lineTo(-4, -34);
+        ctx.lineTo(-20, -48);
+        ctx.lineTo(-36, -34);
+        ctx.lineTo(-48, -42);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Expressive upward-gazing eyes
+        ctx.fillStyle = "#1E293B";
+        ctx.beginPath();
+        ctx.ellipse(-10, -42, 4.5, 6, 0, 0, Math.PI * 2);
+        ctx.ellipse(20, -42, 4.5, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Eye highlights
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(-8.5, -44.5, 1.8, 0, Math.PI * 2);
+        ctx.arc(21.5, -44.5, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Soft blush & thoughtful mouth
+        ctx.fillStyle = "rgba(244, 63, 94, 0.22)";
+        ctx.beginPath();
+        ctx.ellipse(-18, -31, 7, 4, 0, 0, Math.PI * 2);
+        ctx.ellipse(27, -31, 7, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(5, -26, 5, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+
+        // Resting arm & hand supporting chin + pencil
+        ctx.fillStyle = "#334155";
+        ctx.beginPath();
+        ctx.roundRect(-24, 24, 34, 61, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        // Hand
+        ctx.fillStyle = "#FDE6D8";
+        ctx.beginPath();
+        ctx.arc(-4, -4, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Pencil held thoughtfully
+        ctx.save();
+        ctx.translate(10, -6);
+        ctx.rotate(-0.35);
+        ctx.fillStyle = "#F59E0B";
+        ctx.fillRect(0, -3, 44, 6);
+        ctx.strokeRect(0, -3, 44, 6);
+        ctx.restore();
+
+        ctx.restore();
+
+        // Floating sparkle doodles around student
+        drawDoodleStar(-155, -80, 10, "#FEF3C7", PALETTE.gold);
+        drawDoodleStar(25, -110, 8, "#DBEAFE", PALETTE.blue);
+
+        ctx.restore();
+      }
+
+      // Custom Vector Illustration 2: Folded Mind Map with Location Pin (Scene 2)
+      function drawMindMapDoodle(cx, cy, scale) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        // 3 folded map panels
+        ctx.fillStyle = "#FFFFFF";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.2;
+
+        // Left panel
+        ctx.beginPath();
+        ctx.moveTo(-54, -18);
+        ctx.lineTo(-18, -26);
+        ctx.lineTo(-18, 22);
+        ctx.lineTo(-54, 30);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Center panel
+        ctx.fillStyle = "#EFF6FF";
+        ctx.beginPath();
+        ctx.moveTo(-18, -26);
+        ctx.lineTo(18, -18);
+        ctx.lineTo(18, 30);
+        ctx.lineTo(-18, 22);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Right panel
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.moveTo(18, -18);
+        ctx.lineTo(54, -26);
+        ctx.lineTo(54, 22);
+        ctx.lineTo(18, 30);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Dashed route path across map
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-40, 12);
+        ctx.quadraticCurveTo(-5, -8, 6, 4);
+        ctx.quadraticCurveTo(22, 14, 38, -6);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Map pin on top
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.arc(8, -32, 12, Math.PI, 0);
+        ctx.lineTo(8, -10);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(8, -32, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Custom Vector Illustration 3: Study Mug & 4-Book Stack + Plant (Scene 5)
+      function drawDeskBooksAndMug(cx, cy, scale) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        // Desk surface line
+        drawCard(-275, 78, 550, 16, 6, "#E2E8F0", PALETTE.ink, 2.2);
+
+        // Potted small plant on far left
+        ctx.fillStyle = "#334155";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-245, 34);
+        ctx.lineTo(-205, 34);
+        ctx.lineTo(-210, 78);
+        ctx.lineTo(-240, 78);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Plant leaves
+        ctx.fillStyle = "#10B981";
+        ctx.beginPath();
+        ctx.ellipse(-234, 18, 8, 18, -0.45, 0, Math.PI * 2);
+        ctx.ellipse(-216, 18, 8, 18, 0.45, 0, Math.PI * 2);
+        ctx.ellipse(-225, 10, 7, 19, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Cozy Mug ("Small steps big changes ♥")
+        // Handle
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(-184, 42, 16, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.stroke();
+
+        // Mug body
+        drawCard(-184, 4, 104, 74, 12, "#F8FAFC", PALETTE.ink, 2.4);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 14px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Small", -132, 20);
+        ctx.fillText("steps", -132, 36);
+        ctx.fillText("big", -132, 51);
+        ctx.fillText("changes ♥", -132, 66);
+
+        // Stack of 4 Books ("Study", "Plans", "Dreams", "You ♥")
+        const books = [
+          { label: "Study", fill: "#334155", text: "#FFFFFF", y: -24, w: 220 },
+          { label: "Plans", fill: "#1E293B", text: "#F8FAFC", y: 2, w: 228 },
+          { label: "Dreams", fill: "#475569", text: "#FFFFFF", y: 28, w: 224 },
+          { label: "You ♥", fill: "#0F172A", text: "#FEF3C7", y: 54, w: 232 }
+        ];
+        for (let i = 0; i < books.length; i++) {
+          const b = books[i];
+          drawCard(-52, b.y, b.w, 24, 6, b.fill, PALETTE.ink, 2.2);
+          // Spine page stripe
+          ctx.fillStyle = "#E2E8F0";
+          ctx.fillRect(b.w - 64, b.y + 4, 6, 16);
+          ctx.fillStyle = b.text;
+          ctx.font = "bold 15px " + FONT_STACK;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(b.label, -52 + b.w * 0.45, b.y + 12);
+        }
+
+        ctx.restore();
+      }
+
+      // Custom Vector Illustration 4: Mountain Peaks & Sun Line-Art Doodle (Scene 5)
+      function drawMountainAndSunDoodle(cx, cy, scale) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        // Rising Sun with rays
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.fillStyle = PALETTE.goldFill;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(32, -8, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        for (let i = 0; i < 8; i++) {
+          const ang = (i * Math.PI) / 4;
+          ctx.beginPath();
+          ctx.moveTo(32 + Math.cos(ang) * 16, -8 + Math.sin(ang) * 16);
+          ctx.lineTo(32 + Math.cos(ang) * 22, -8 + Math.sin(ang) * 22);
+          ctx.stroke();
+        }
+
+        // Mountain Peaks
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.moveTo(-68, 28);
+        ctx.lineTo(-24, -22);
+        ctx.lineTo(6, 12);
+        ctx.lineTo(28, -10);
+        ctx.lineTo(68, 28);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Snow cap zig-zag
+        ctx.beginPath();
+        ctx.moveTo(-34, -10);
+        ctx.lineTo(-24, -4);
+        ctx.lineTo(-14, -11);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 1 (0s - 12s | Frames 0 - 288): Title & Core Hook
+      // =========================================================================
+      function drawScene1(tSec, alpha) {
+        if (alpha <= 0) return;
+        const localT = clamp(tSec, 0, 12);
+
+        // Gentle establishing zoom-in (capped safely so nothing clips)
+        const camScale = lerp(0.96, 1.02, easeInOutCubic(localT / 12));
+        const camY = lerp(8, -4, easeInOutCubic(localT / 12));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2, 720);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-W / 2, -720 + camY);
+
+        // 1. Equation Pill Badge ("Better thinking = Better choices = A calmer, stronger you.")
+        const pEq = easeOutBack(windowProgress(localT, 0.0, 1.4));
+        ctx.save();
+        ctx.globalAlpha = alpha * clamp(pEq, 0, 1);
+        drawCard(54, 246, 612, 46, 23, PALETTE.goldFill, PALETTE.goldBorder, 2);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 19px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Better thinking = Better choices = A calmer, stronger you.", W / 2, 269);
+        ctx.restore();
+
+        // 2. Main Heading Banner: "Metacognition" + Subheading: "Think about your thinking."
+        const pTitle = easeOutBack(windowProgress(localT, 0.3, 1.8));
+        ctx.save();
+        ctx.translate(W / 2, 362);
+        ctx.scale(lerp(0.86, 1, pTitle), lerp(0.86, 1, pTitle));
+        // Soft sky-blue brush pill highlight behind title
+        drawCard(-265, -42, 530, 82, 26, PALETTE.skyFill, PALETTE.skyBorder, 2.5);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 66px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Metacognition", 0, -2);
+        ctx.restore();
+
+        // Subheading & underline
+        const pSub = easeOutCubic(windowProgress(localT, 1.0, 2.4));
+        ctx.save();
+        ctx.globalAlpha = alpha * pSub;
+        ctx.fillStyle = PALETTE.blue;
+        ctx.font = "bold 32px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("Think about your thinking.", W / 2, 422);
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(168, 464);
+        ctx.lineTo(168 + 384 * pSub, 464);
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Lead Quote
+        const pQuote = easeOutCubic(windowProgress(localT, 2.0, 3.8));
+        ctx.save();
+        ctx.globalAlpha = alpha * pQuote;
+        drawWrappedText(
+          "It's not just what you do, but how you think about what you do, that changes everything.",
+          W / 2,
+          484,
+          560,
+          30,
+          "italic bold 22px " + FONT_STACK,
+          PALETTE.softSlate,
+          "center"
+        );
+        drawDoodleStar(636, 526, 11, PALETTE.goldFill, PALETTE.gold);
+        ctx.restore();
+
+        // 4. Tilted Sticky Note Card ("You don't just study the subject... you also study yourself. :)")
+        const pNote = easeOutBack(windowProgress(localT, 3.2, 5.0));
+        ctx.save();
+        ctx.translate(486, 646);
+        ctx.rotate(-0.045);
+        ctx.scale(pNote, pNote);
+        drawCard(-172, -62, 344, 124, 12, PALETTE.skyFill, PALETTE.skyBorder, 2.2);
+        drawWrappedText(
+          "You don't just study the subject... you also study yourself.",
+          -150,
+          -44,
+          300,
+          28,
+          "bold 20px " + FONT_STACK,
+          PALETTE.ink,
+          "left"
+        );
+        drawSmiley(124, 34, 14, PALETTE.blue);
+        ctx.restore();
+
+        // Left floating callout badge
+        const pBadge = easeOutBack(windowProgress(localT, 4.2, 5.8));
+        ctx.save();
+        ctx.translate(168, 646);
+        ctx.scale(pBadge, pBadge);
+        drawCard(-112, -52, 224, 104, 16, PALETTE.mintFill, "#6EE7B7", 2.2);
+        ctx.fillStyle = PALETTE.mint;
+        ctx.font = "bold 19px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Self-Awareness", 0, -18);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "17px " + FONT_STACK;
+        ctx.fillText("Your #1 learning", 0, 10);
+        ctx.fillText("superpower", 0, 32);
+        ctx.restore();
+
+        // 5. Animated Vector Illustration: Thoughtful Student & Black Cat at Study Desk
+        const pIllus = easeOutCubic(windowProgress(localT, 1.4, 3.6));
+        ctx.save();
+        ctx.globalAlpha = alpha * pIllus;
+        drawStudentAndCatIllustration(W / 2, 1030, 1.24, tSec);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 2 (12s - 24s | Frames 288 - 576): What is Metacognition & Why Matter
+      // =========================================================================
+      function drawScene2(tSec, alpha) {
+        if (alpha <= 0) return;
+        const localT = clamp(tSec - 12, 0, 12);
+
+        // Smooth horizontal-angled split pan
+        const panX = lerp(18, -14, easeInOutCubic(localT / 12));
+        const tilt = lerp(-0.012, 0.012, easeInOutCubic(localT / 12));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2 + panX, 720);
+        ctx.rotate(tilt);
+        ctx.translate(-W / 2, -720);
+
+        // Top Card: "What is Metacognition?" + Map Callout + Map Doodle
+        const pWhat = easeOutCubic(windowProgress(localT, 0.0, 1.8));
+        ctx.save();
+        ctx.globalAlpha = alpha * pWhat;
+        drawCard(48, 248, 624, 286, 22, "#F8FAFC", PALETTE.skyBorder, 2.5);
+
+        // Pill header
+        drawCard(72, 266, 336, 44, 14, PALETTE.skyFill, null, 0);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 25px " + FONT_STACK;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("What is Metacognition?", 88, 288);
+
+        // Definition body
+        drawWrappedText(
+          "Metacognition means being aware of your own thoughts, learning process, and habits — and using that awareness to make better decisions.",
+          76,
+          324,
+          445,
+          29,
+          "20px " + FONT_STACK,
+          PALETTE.ink,
+          "left"
+        );
+
+        // Folded Mind Map Doodle on right of card
+        drawMindMapDoodle(592, 368, 1.08);
+
+        // Highlight strip: "It's like having a map of your own mind."
+        drawCard(74, 464, 572, 48, 14, PALETTE.goldFill, PALETTE.goldBorder, 2);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 21px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("It's like having a map of your own mind.", W / 2, 488);
+        ctx.restore();
+
+        // Bottom Section: "Why does it matter?" with 5 animated star bullets
+        const pWhyHeader = easeOutCubic(windowProgress(localT, 1.8, 3.0));
+        ctx.save();
+        ctx.globalAlpha = alpha * pWhyHeader;
+        drawCard(48, 558, 624, 502, 22, "#FFFFFF", "#DDD6FE", 2.5);
+        drawCard(72, 576, 310, 44, 14, PALETTE.violetFill, null, 0);
+        ctx.fillStyle = PALETTE.violet;
+        ctx.font = "bold 25px " + FONT_STACK;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Why does it matter?", 90, 598);
+        ctx.restore();
+
+        const reasons = [
+          "Helps you learn faster and remember better.",
+          "Stops you from wasting time on what doesn't work.",
+          "Reduces stress and overthinking.",
+          "Builds self-control and confidence.",
+          "Helps you grow, not just get things done."
+        ];
+
+        for (let i = 0; i < reasons.length; i++) {
+          const itemP = easeOutBack(windowProgress(localT, 2.4 + i * 1.1, 3.6 + i * 1.1));
+          const rowY = 642 + i * 80;
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp(itemP, 0, 1);
+          ctx.translate(lerp(-24, 0, clamp(itemP, 0, 1)), 0);
+
+          drawCard(72, rowY, 576, 66, 14, i % 2 === 0 ? "#F8FAFC" : "#F5F3FF", "#E2E8F0", 1.8);
+          drawDoodleStar(102, rowY + 33, 12, PALETTE.goldFill, PALETTE.gold);
+
+          drawWrappedText(
+            reasons[i],
+            126,
+            rowY + 12,
+            504,
+            24,
+            "bold 19px " + FONT_STACK,
+            PALETTE.ink,
+            "left"
+          );
+          ctx.restore();
+        }
+
+        // Bottom Accent Sticky Card: "You're not just a student... you're a thinker."
+        const pThinker = easeOutBack(windowProgress(localT, 7.6, 9.2));
+        ctx.save();
+        ctx.translate(W / 2, 1142);
+        ctx.rotate(-0.02);
+        ctx.scale(pThinker, pThinker);
+        drawCard(-270, -44, 540, 88, 18, PALETTE.mintFill, "#6EE7B7", 2.2);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 23px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("You're not just a student... you're a thinker.", -16, 0);
+        drawDoodleStar(232, 0, 12, PALETTE.goldFill, PALETTE.gold);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 3 (24s - 37s | Frames 576 - 888): How to Practice Metacognition (1-5)
+      // =========================================================================
+      function drawScene3(tSec, alpha) {
+        if (alpha <= 0) return;
+        const localT = clamp(tSec - 24, 0, 13);
+
+        // Close-up vertical tracking camera glide
+        const glideY = lerp(16, -14, easeInOutCubic(localT / 13));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(0, glideY);
+
+        // Top Cycle Diagram Badge: "Observe → Reflect → Adjust → Grow"
+        const pCycle = easeOutCubic(windowProgress(localT, 0.0, 1.8));
+        ctx.save();
+        ctx.globalAlpha = alpha * pCycle;
+        drawCard(48, 246, 624, 96, 20, "#F0FDF4", "#86EFAC", 2.4);
+
+        const nodes = [
+          { label: "Observe", color: PALETTE.blue, bg: PALETTE.skyFill },
+          { label: "Reflect", color: PALETTE.violet, bg: PALETTE.violetFill },
+          { label: "Adjust", color: PALETTE.gold, bg: PALETTE.goldFill },
+          { label: "Grow", color: PALETTE.mint, bg: PALETTE.mintFill }
+        ];
+        const activeIdx = Math.floor((localT * 1.4) % 4);
+        for (let i = 0; i < nodes.length; i++) {
+          const nx = 126 + i * 156;
+          const ny = 294;
+          const isPulse = i === activeIdx;
+          ctx.save();
+          ctx.translate(nx, ny);
+          if (isPulse) ctx.scale(1.07, 1.07);
+          drawCard(-56, -24, 112, 48, 14, nodes[i].bg, nodes[i].color, isPulse ? 2.8 : 1.8);
+          ctx.fillStyle = nodes[i].color;
+          ctx.font = "bold 19px " + FONT_STACK;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(nodes[i].label, 0, 0);
+          ctx.restore();
+
+          if (i < nodes.length - 1) {
+            ctx.fillStyle = PALETTE.ink;
+            ctx.font = "bold 22px " + FONT_STACK;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("→", nx + 78, ny);
+          }
+        }
+        ctx.restore();
+
+        // Section Heading: "How to Practice Metacognition"
+        const pHead = easeOutCubic(windowProgress(localT, 0.6, 2.0));
+        ctx.save();
+        ctx.globalAlpha = alpha * pHead;
+        drawCard(48, 362, 480, 48, 14, PALETTE.skyFill, null, 0);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 26px " + FONT_STACK;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("How to Practice Metacognition", 68, 386);
+        ctx.restore();
+
+        // 5 Numbered Step Cards
+        const steps = [
+          {
+            num: "1",
+            title: "Notice your thoughts",
+            desc: "What are you thinking right now? Are they helpful or just noise?",
+            accent: PALETTE.blue,
+            tint: "#EFF6FF"
+          },
+          {
+            num: "2",
+            title: "Check your understanding",
+            desc: "Do you actually get it? Can you explain it in your own words?",
+            accent: PALETTE.violet,
+            tint: "#F5F3FF"
+          },
+          {
+            num: "3",
+            title: "Identify your learning style",
+            desc: "What helps you? (visual, practice, reading, notes, etc.)",
+            accent: PALETTE.mint,
+            tint: "#ECFDF5"
+          },
+          {
+            num: "4",
+            title: "Track your progress",
+            desc: "What worked? What didn't? What will you try next?",
+            accent: PALETTE.gold,
+            tint: "#FFFBEB"
+          },
+          {
+            num: "5",
+            title: "Make adjustments",
+            desc: "Change your plan when needed. Be flexible, not rigid.",
+            accent: PALETTE.coral,
+            tint: "#FFF1F2"
+          }
+        ];
+
+        for (let i = 0; i < steps.length; i++) {
+          const st = steps[i];
+          const pStep = easeOutBack(windowProgress(localT, 1.4 + i * 1.5, 2.8 + i * 1.5));
+          const cardY = 428 + i * 154;
+
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp(pStep, 0, 1);
+          ctx.translate(0, lerp(22, 0, clamp(pStep, 0, 1)));
+
+          drawCard(48, cardY, 624, 138, 18, st.tint, "#CBD5E1", 2.2);
+
+          // Numbered circle badge
+          ctx.beginPath();
+          ctx.arc(96, cardY + 69, 24, 0, Math.PI * 2);
+          ctx.fillStyle = st.accent;
+          ctx.fill();
+          ctx.fillStyle = "#FFFFFF";
+          ctx.font = "bold 23px " + FONT_STACK;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(st.num, 96, cardY + 69);
+
+          // Step Title
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = "bold 22px " + FONT_STACK;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(st.title, 136, cardY + 18);
+
+          // Step Description
+          drawWrappedText(
+            st.desc,
+            136,
+            cardY + 52,
+            512,
+            26,
+            "19px " + FONT_STACK,
+            PALETTE.softSlate,
+            "left"
+          );
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 4 (37s - 49s | Frames 888 - 1176): Reflection Questions & Feel Stuck
+      // =========================================================================
+      function drawScene4(tSec, alpha) {
+        if (alpha <= 0) return;
+        const localT = clamp(tSec - 37, 0, 12);
+
+        // Diagonal camera tilt-pan
+        const panX = lerp(-12, 12, easeInOutCubic(localT / 12));
+        const panY = lerp(10, -10, easeInOutCubic(localT / 12));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(panX, panY);
+
+        // Top Panel: Soft blue-bordered box with thought cloud icon: "Quick Reflection Questions"
+        const pTop = easeOutCubic(windowProgress(localT, 0.0, 1.8));
+        ctx.save();
+        ctx.globalAlpha = alpha * pTop;
+        drawCard(48, 246, 624, 412, 22, "#EFF6FF", "#60A5FA", 2.8);
+
+        // Title + Thought Cloud Doodle
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 26px " + FONT_STACK;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Quick Reflection Questions", 76, 286);
+
+        // Thought cloud icon on top right of box
+        ctx.save();
+        ctx.translate(584, 286);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(-18, 2, 12, 0, Math.PI * 2);
+        ctx.arc(0, -6, 15, 0, Math.PI * 2);
+        ctx.arc(18, 2, 12, 0, Math.PI * 2);
+        ctx.arc(2, 8, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Small trailing bubbles
+        ctx.beginPath();
+        ctx.arc(-28, 18, 4.5, 0, Math.PI * 2);
+        ctx.arc(-36, 25, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        const questions = [
+          "What did I do well today?",
+          "What was challenging?",
+          "What can I do differently tomorrow?",
+          "What do I need right now (to learn / to feel better)?",
+          "Am I moving towards the goals that actually matter to me?"
+        ];
+
+        let qY = 324;
+        for (let i = 0; i < questions.length; i++) {
+          const qp = easeOutCubic(windowProgress(localT, 0.8 + i * 0.75, 1.8 + i * 0.75));
+          ctx.save();
+          ctx.globalAlpha = alpha * qp;
+          ctx.fillStyle = PALETTE.blue;
+          ctx.font = "bold 22px " + FONT_STACK;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText("•", 76, qY);
+
+          const usedH = drawWrappedText(
+            questions[i],
+            102,
+            qY,
+            544,
+            26,
+            "19.5px " + FONT_STACK,
+            PALETTE.ink,
+            "left"
+          );
+          qY += usedH + 14;
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Bottom Panel: "When You Feel Stuck..." with 6 animated checkboxes
+        const pBot = easeOutCubic(windowProgress(localT, 4.2, 5.8));
+        ctx.save();
+        ctx.globalAlpha = alpha * pBot;
+        drawCard(48, 680, 624, 444, 22, "#F8FAFC", "#CBD5E1", 2.5);
+
+        drawCard(72, 698, 310, 44, 14, PALETTE.mintFill, null, 0);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 25px " + FONT_STACK;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("When You Feel Stuck...", 88, 720);
+
+        const stuckSteps = [
+          "Pause. Breathe.",
+          "Ask yourself: \"What's really going on?\"",
+          "Name the feeling (exhausted? anxious? bored?).",
+          "Check if it's a thought or a real problem.",
+          "Adjust your next small step.",
+          "Be kind to yourself. Progress isn't linear."
+        ];
+
+        for (let i = 0; i < stuckSteps.length; i++) {
+          const itemY = 762 + i * 56;
+          const checkP = easeOutBack(windowProgress(localT, 5.4 + i * 0.8, 6.2 + i * 0.8));
+
+          // Checkbox square
+          drawCard(78, itemY + 4, 26, 26, 6, checkP > 0.4 ? PALETTE.mintFill : "#FFFFFF", PALETTE.ink, 2.2);
+
+          // Animated checkmark
+          if (checkP > 0.05) {
+            ctx.save();
+            ctx.strokeStyle = PALETTE.mint;
+            ctx.lineWidth = 3.2;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
+            ctx.beginPath();
+            ctx.moveTo(83, itemY + 17);
+            ctx.lineTo(89, itemY + 23);
+            ctx.lineTo(99, itemY + 10);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = "19px " + FONT_STACK;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(stuckSteps[i], 118, itemY + 17);
+        }
+        ctx.restore();
+
+        // Bottom Affirmation Line: "You don't have to be perfect, just aware. ♡"
+        const pAff = easeOutCubic(windowProgress(localT, 9.2, 10.6));
+        ctx.save();
+        ctx.globalAlpha = alpha * pAff;
+        drawCard(96, 1144, 528, 56, 18, PALETTE.coralFill, "#FDA4AF", 2);
+        ctx.fillStyle = PALETTE.coral;
+        ctx.font = "bold 22px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("You don't have to be perfect, just aware. ♡", W / 2, 1172);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 5 (49s - 60s | Frames 1176 - 1440): Remember, Metaphors & Finale
+      // =========================================================================
+      function drawScene5(tSec, alpha) {
+        if (alpha <= 0) return;
+        const localT = clamp(tSec - 49, 0, 11);
+
+        // Smooth pull-back to full-frame finale with warm hold
+        const camScale = lerp(1.04, 1.0, easeOutCubic(localT / 6));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2, 720);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-W / 2, -720);
+
+        // 1. Warm Yellow Sticky Card: "Remember:"
+        const pNote = easeOutBack(windowProgress(localT, 0.0, 1.8));
+        ctx.save();
+        ctx.translate(W / 2, 434);
+        ctx.rotate(-0.015);
+        ctx.scale(pNote, pNote);
+        drawCard(-272, -172, 544, 344, 18, PALETTE.creamFill, PALETTE.goldBorder, 2.6);
+
+        // Heading "Remember:" with hand-drawn underline
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = "bold 30px " + FONT_STACK;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("Remember:", -232, -142);
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-232, -104);
+        ctx.lineTo(-76, -104);
+        ctx.stroke();
+
+        const reminders = [
+          "You are learning.",
+          "You are improving.",
+          "You are doing enough.",
+          "You got this."
+        ];
+        for (let i = 0; i < reminders.length; i++) {
+          const rp = easeOutCubic(windowProgress(localT, 0.8 + i * 0.9, 1.8 + i * 0.9));
+          ctx.save();
+          ctx.globalAlpha = alpha * rp;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = "bold 25px " + FONT_STACK;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText("•  " + reminders[i], -224, -64 + i * 54);
+          ctx.restore();
+        }
+
+        // Smiley face in bottom-right corner of sticky note
+        drawSmiley(204, 114, 22, PALETTE.ink);
+        ctx.restore();
+
+        // 2. Cozy Desk Illustration: Mug ("Small steps big changes ♥") + 4-Book Stack
+        const pDesk = easeOutCubic(windowProgress(localT, 2.4, 4.4));
+        ctx.save();
+        ctx.globalAlpha = alpha * pDesk;
+        drawDeskBooksAndMug(W / 2, 742, 1.12);
+        ctx.restore();
+
+        // 3. Closing Statement + Mountain & Sun Line-Art Doodle
+        const pClose = easeOutCubic(windowProgress(localT, 4.2, 6.2));
+        ctx.save();
+        ctx.globalAlpha = alpha * pClose;
+        drawCard(54, 886, 612, 314, 22, "#F8FAFC", PALETTE.skyBorder, 2.4);
+
+        drawWrappedText(
+          "The more you understand your mind, the more control you have over your life.",
+          W / 2,
+          918,
+          530,
+          38,
+          "bold 27px " + FONT_STACK,
+          PALETTE.ink,
+          "center"
+        );
+
+        drawDoodleStar(618, 1020, 12, PALETTE.goldFill, PALETTE.gold);
+        drawMountainAndSunDoodle(W / 2, 1126, 1.32);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // TOP BORDERLESS 2-TO-3 LINE KINETIC KARAOKE SUBTITLES (y = 56..198)
+      // =========================================================================
+      function drawKineticSubtitles(tSec) {
+        let activeCue = SUBTITLE_CUES[0];
+        for (let i = 0; i < SUBTITLE_CUES.length; i++) {
+          if (tSec >= SUBTITLE_CUES[i].start && tSec < SUBTITLE_CUES[i].end) {
+            activeCue = SUBTITLE_CUES[i];
+            break;
+          }
+        }
+
+        const cueDuration = activeCue.end - activeCue.start;
+        const progress = clamp((tSec - activeCue.start) / cueDuration, 0, 1);
+
+        // Fade in/out gently at cue boundaries
+        const fadeIn = clamp((tSec - activeCue.start) / 0.25, 0, 1);
+        const fadeOut = clamp((activeCue.end - tSec) / 0.25, 0, 1);
+        const cueAlpha = Math.min(fadeIn, fadeOut);
+
+        const maxLineW = 604; // >= 58px left/right safe margin inside 720px canvas
+        const baseFontSize = 31;
+        const lineHeight = 42;
+        const regularFont = "bold " + baseFontSize + "px " + FONT_STACK;
+
+        // Wrap words into strictly 2 to 3 lines
+        const rawWords = activeCue.text.split(/\s+/);
+        ctx.save();
+        ctx.font = regularFont;
+        const wrappedLines = [];
+        let curLine = [];
+        let curW = 0;
+        const spaceW = ctx.measureText(" ").width;
+
+        for (let i = 0; i < rawWords.length; i++) {
+          const wStr = rawWords[i];
+          const wWidth = ctx.measureText(wStr).width;
+          if (curLine.length > 0 && curW + spaceW + wWidth > maxLineW) {
+            wrappedLines.push(curLine);
+            curLine = [{ text: wStr, width: wWidth, idx: i }];
+            curW = wWidth;
+          } else {
+            curLine.push({ text: wStr, width: wWidth, idx: i });
+            curW += (curLine.length > 1 ? spaceW : 0) + wWidth;
+          }
+        }
+        if (curLine.length > 0) wrappedLines.push(curLine);
+        ctx.restore();
+
+        const totalWords = rawWords.length;
+        const activeWordFloat = progress * totalWords;
+        const activeWordIndex = Math.min(totalWords - 1, Math.floor(activeWordFloat));
+
+        // Vertically center the 2-to-3 lines inside y = 56..198
+        const blockHeight = wrappedLines.length * lineHeight;
+        const startY = 56 + (142 - blockHeight) / 2 + lineHeight * 0.5;
+
+        ctx.save();
+        ctx.globalAlpha = cueAlpha;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+
+        // COMPLETELY BORDERLESS: Zero rectangular box, stroke, or card behind text
+        for (let l = 0; l < wrappedLines.length; l++) {
+          const lineWords = wrappedLines[l];
+          ctx.font = regularFont;
+          const spW = ctx.measureText(" ").width;
+          let lineTotalW = 0;
+          for (let w = 0; w < lineWords.length; w++) {
+            lineTotalW += lineWords[w].width + (w > 0 ? spW : 0);
+          }
+
+          let cursorX = (W - lineTotalW) / 2;
+          const lineY = startY + l * lineHeight;
+
+          for (let w = 0; w < lineWords.length; w++) {
+            const wordObj = lineWords[w];
+            const isActive = wordObj.idx === activeWordIndex;
+            const isPast = wordObj.idx < activeWordIndex;
+
+            ctx.save();
+            const wordCenterX = cursorX + wordObj.width / 2;
+            ctx.translate(wordCenterX, lineY);
+
+            if (isActive) {
+              const wordFrac = activeWordFloat - activeWordIndex;
+              const popScale = 1.0 + 0.08 * Math.sin(clamp(wordFrac, 0, 1) * Math.PI);
+              ctx.scale(popScale, popScale);
+              ctx.fillStyle = activeCue.accent;
+              ctx.font = "900 " + (baseFontSize + 1) + "px " + FONT_STACK;
+            } else if (isPast) {
+              ctx.fillStyle = PALETTE.ink;
+              ctx.font = regularFont;
+            } else {
+              ctx.fillStyle = PALETTE.muted;
+              ctx.font = regularFont;
+            }
+
+            ctx.fillText(wordObj.text, -wordObj.width / 2, 0);
+            ctx.restore();
+
+            cursorX += wordObj.width + spW;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // TOP 3PX HAIRLINE PROGRESS BAR (y = 0..3)
+      // =========================================================================
+      function drawProgressBar(progress01) {
+        ctx.save();
+        ctx.fillStyle = "#E2E8F0";
+        ctx.fillRect(0, 0, W, 3);
+        ctx.fillStyle = PALETTE.blue;
+        ctx.fillRect(0, 0, W * clamp(progress01, 0, 1), 3);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN FRAME RENDERER (DETERMINISTIC 24FPS, 1,440 FRAMES)
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        try {
+          const safeFrame = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+          const tSec = safeFrame / FPS;
+          const progress01 = safeFrame / TOTAL_FRAMES;
+
+          // 1. Always paint crisp pure white (#FFFFFF) background on every single frame
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = PALETTE.bg;
+          ctx.fillRect(0, 0, W, H);
+          ctx.restore();
+
+          // 2. Compute smooth cross-fade weights across the 5 scenes (0.65s overlap)
+          const FADE = 0.65;
+          const a1 =
+            tSec < 12 + FADE
+              ? clamp(1 - Math.max(0, tSec - (12 - FADE)) / FADE, 0, 1)
+              : 0;
+          const a2 =
+            tSec >= 12 - FADE && tSec < 24 + FADE
+              ? Math.min(
+                  clamp((tSec - (12 - FADE)) / FADE, 0, 1),
+                  clamp(1 - Math.max(0, tSec - (24 - FADE)) / FADE, 0, 1)
+                )
+              : 0;
+          const a3 =
+            tSec >= 24 - FADE && tSec < 37 + FADE
+              ? Math.min(
+                  clamp((tSec - (24 - FADE)) / FADE, 0, 1),
+                  clamp(1 - Math.max(0, tSec - (37 - FADE)) / FADE, 0, 1)
+                )
+              : 0;
+          const a4 =
+            tSec >= 37 - FADE && tSec < 49 + FADE
+              ? Math.min(
+                  clamp((tSec - (37 - FADE)) / FADE, 0, 1),
+                  clamp(1 - Math.max(0, tSec - (49 - FADE)) / FADE, 0, 1)
+                )
+              : 0;
+          const a5 =
+            tSec >= 49 - FADE
+              ? Math.min(
+                  clamp((tSec - (49 - FADE)) / FADE, 0, 1),
+                  tSec > 60 - FADE ? clamp((60 - tSec) / FADE, 0.85, 1) : 1
+                )
+              : 0;
+
+          // 3. Render active scene layers (strictly inside y = 240..1225)
+          if (a1 > 0) drawScene1(tSec, a1);
+          if (a2 > 0) drawScene2(tSec, a2);
+          if (a3 > 0) drawScene3(tSec, a3);
+          if (a4 > 0) drawScene4(tSec, a4);
+          if (a5 > 0) drawScene5(tSec, a5);
+
+          // 4. Render top borderless 2-to-3 line kinetic karaoke subtitles (y = 56..198)
+          drawKineticSubtitles(tSec);
+
+          // 5. Render top 3px hairline progress bar (y = 0..3)
+          drawProgressBar(progress01);
+        } catch (err) {
+          // Safe guaranteed fallback draw so canvas can NEVER be black or blank
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = "#1E293B";
+          ctx.font = "bold 44px " + FONT_STACK;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Metacognition", W / 2, H / 2 - 24);
+          ctx.font = "24px " + FONT_STACK;
+          ctx.fillStyle = "#2563EB";
+          ctx.fillText("Think about your thinking.", W / 2, H / 2 + 24);
+        }
+      }
+
+      // Draw Frame 0 immediately on load before requestAnimationFrame starts
+      renderFrame(0);
+
+      // Deterministic 24fps continuous 60-second loop
+      let startTime = null;
+      let lastRenderedFrame = 0;
+
+      function tick(now) {
+        if (startTime === null) startTime = now;
+        const elapsedMs = (now - startTime) % DURATION_MS;
+        const currentFrame = Math.floor((elapsedMs / 1000) * FPS) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+        requestAnimationFrame(tick);
+      }
+
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

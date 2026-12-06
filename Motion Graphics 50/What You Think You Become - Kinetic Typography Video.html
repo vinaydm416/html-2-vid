@@ -1,0 +1,1337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>What You Think You Become — Kinetic Typography 9:16</title>
+  <!-- Load Google Fonts: Oswald (condensed grotesque) and Inter (clean sans-serif) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    /* Reset and dark studio surround centering */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0D0E11;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    /* Strict 9:16 vertical stage container fitted cleanly to viewport */
+    #viewport-shell {
+      position: relative;
+      height: 100vh;
+      width: calc(100vh * (9 / 16));
+      max-width: 100vw;
+      max-height: calc(100vw * (16 / 9));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      border-radius: 6px;
+      overflow: hidden;
+      background-color: #EFF2DC;
+    }
+
+    /* Single canvas element rendering 100% of all visuals directly */
+    canvas#stage {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport-shell">
+    <canvas id="stage" width="720" height="1280"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONSTANTS, TIMELINE & REEL SCRIPT SPECIFICATION
+      // =========================================================================
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_DURATION_MS = 1000 / FPS;
+      const LOOP_DURATION = 12.0; // Seamless 12-second loop
+
+      // Safe margin constants for top header & karaoke zone [52px, 668px]
+      const SAFE_LEFT = 52;
+      const SAFE_RIGHT = 668;
+      const SAFE_WIDTH = SAFE_RIGHT - SAFE_LEFT; // 616px
+
+      // Palette tokens matching warm paper & bold Swiss/editorial ink blocks
+      const COLORS = {
+        bgCream: '#EFF2DC',
+        bgCreamShade: '#E4E8CE',
+        charcoal: '#111111',
+        mutedSlate: '#4A4D3F',
+        hairlineRule: 'rgba(17, 17, 17, 0.14)',
+        pillBg: 'rgba(225, 229, 203, 0.92)',
+        pillActiveBg: '#111111',
+        pillActiveText: '#EFF2DC',
+        red: '#EA2419',
+        amber: '#F9B218',
+        royalBlue: '#2044E3',
+        white: '#FFFFFF'
+      };
+
+      // Expose deterministic script array globally as required
+      window.__REEL_SCRIPT = [
+        {
+          id: 0,
+          startSec: 0.0,
+          endSec: 3.5,
+          sceneLabel: 'Scene 01 · What You Think',
+          text: 'What you think, you become; every quiet thought shapes your reality.'
+        },
+        {
+          id: 1,
+          startSec: 3.5,
+          endSec: 7.0,
+          sceneLabel: 'Scene 02 · What You Feel',
+          text: 'What you feel, you attract; your inner energy draws matching moments.'
+        },
+        {
+          id: 2,
+          startSec: 7.0,
+          endSec: 10.5,
+          sceneLabel: 'Scene 03 · What You Imagine',
+          text: 'What you imagine, you create; vivid vision turns dreams into form.'
+        },
+        {
+          id: 3,
+          startSec: 10.5,
+          endSec: 12.0,
+          sceneLabel: 'Scene 04 · Full Poster Lock',
+          text: 'Think, feel, and imagine with intention every single day.'
+        }
+      ];
+
+      // =========================================================================
+      // 2. EASING & DETERMINISTIC MATH UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return val < min ? min : val > max ? max : val;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function invLerp(a, b, v) {
+        if (Math.abs(b - a) < 1e-6) return 1;
+        return clamp((v - a) / (b - a), 0, 1);
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t, overshoot) {
+        t = clamp(t, 0, 1);
+        const c1 = overshoot !== undefined ? overshoot : 1.55;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function easeOutQuart(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 4);
+      }
+
+      // Deterministic PRNG (Mulberry32) for consistent organic paper grain & dust motes
+      function createSeededRandom(seed) {
+        let s = seed >>> 0;
+        return function () {
+          s += 0x6D2B79F5;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // Pre-generate deterministic paper speckles and fiber strokes (zero blur, fast draw)
+      const PAPER_GRAINS = (function () {
+        const rand = createSeededRandom(20261205);
+        const speckles = [];
+        for (let i = 0; i < 420; i++) {
+          speckles.push({
+            x: rand() * WIDTH,
+            y: rand() * HEIGHT,
+            r: 0.7 + rand() * 1.4,
+            alpha: 0.035 + rand() * 0.055,
+            dark: rand() > 0.32
+          });
+        }
+        const fibers = [];
+        for (let i = 0; i < 55; i++) {
+          const x = rand() * WIDTH;
+          const y = rand() * HEIGHT;
+          const angle = rand() * Math.PI * 2;
+          const len = 5 + rand() * 11;
+          fibers.push({
+            x1: x,
+            y1: y,
+            x2: x + Math.cos(angle) * len,
+            y2: y + Math.sin(angle) * len,
+            alpha: 0.03 + rand() * 0.04
+          });
+        }
+        return { speckles, fibers };
+      })();
+
+      // Pre-generate ambient floating motes for Hero Hold & subtle atmosphere
+      const AMBIENT_MOTES = (function () {
+        const rand = createSeededRandom(987654321);
+        const palette = [COLORS.red, COLORS.amber, COLORS.royalBlue, COLORS.charcoal];
+        const motes = [];
+        for (let i = 0; i < 28; i++) {
+          motes.push({
+            x: 68 + rand() * (WIDTH - 136),
+            y: 300 + rand() * (HEIGHT - 360),
+            size: 2.2 + rand() * 3.4,
+            speedY: 12 + rand() * 24,
+            driftX: 6 + rand() * 14,
+            phase: rand() * Math.PI * 2,
+            color: palette[i % palette.length],
+            isDiamond: i % 3 === 0
+          });
+        }
+        return motes;
+      })();
+
+      // =========================================================================
+      // 3. ALWAYS-AUTOPLAY ENGLISH FEMALE TTS NARRATOR (speechSynthesis ONLY)
+      // =========================================================================
+      window.__activeUtterances = window.__activeUtterances || [];
+
+      class FemaleVoiceNarrator {
+        constructor() {
+          this.supported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+          this.selectedVoice = null;
+          this.currentSceneId = -1;
+          this.isSpeaking = false;
+          this.activeWordCharIndex = -1;
+          this.activeSpeechSceneId = -1;
+          this.keepAliveTimer = null;
+          this.isPausedByUser = false;
+
+          // Strict female English voice whitelist & male rejection list
+          this.preferredFemaleTokens = [
+            'samantha', 'victoria', 'karen', 'moira', 'tessa',
+            'aria', 'jenny', 'zira', 'sonia', 'libby',
+            'google us english', 'google uk english female',
+            'natural', 'female', 'ava', 'allison', 'susan',
+            'hazel', 'serena', 'kate', 'fiona', 'veena'
+          ];
+
+          this.rejectedMaleTokens = [
+            'daniel', 'alex', 'david', 'mark', 'fred',
+            'thomas', 'oliver', 'arthur', 'george', 'guy',
+            'ryan', 'aaron', 'male', 'microsoft david',
+            'microsoft mark', 'microsoft guy', 'google uk english male',
+            'rishi', 'lee', 'gordon', 'james', 'bruce', 'ralph'
+          ];
+
+          if (this.supported) {
+            this.resolveFemaleVoice();
+            window.speechSynthesis.onvoiceschanged = () => {
+              this.resolveFemaleVoice();
+              if (!this.isPausedByUser && this.currentSceneId >= 0 && !this.isSpeaking) {
+                this.speakScene(this.currentSceneId, true);
+              }
+            };
+          }
+        }
+
+        resolveFemaleVoice() {
+          if (!this.supported) return null;
+          let voices = [];
+          try {
+            voices = window.speechSynthesis.getVoices() || [];
+          } catch (e) {
+            voices = [];
+          }
+          if (!voices.length) return null;
+
+          // Filter strictly to English locales (en-US, en-GB, en-AU, en-IN, en-*)
+          const englishVoices = voices.filter((v) => {
+            const lang = (v.lang || '').toLowerCase();
+            return lang === 'en' || lang.startsWith('en-') || lang.startsWith('en_');
+          });
+
+          const pool = englishVoices.length > 0 ? englishVoices : voices;
+
+          // Reject explicitly male voices
+          const nonMaleVoices = pool.filter((v) => {
+            const nameLower = (v.name || '').toLowerCase();
+            return !this.rejectedMaleTokens.some((tok) => nameLower.includes(tok));
+          });
+
+          const candidates = nonMaleVoices.length > 0 ? nonMaleVoices : pool;
+
+          // Score candidates for preferred female voices & en-US / en-GB quality
+          let bestVoice = null;
+          let bestScore = -999;
+
+          for (let i = 0; i < candidates.length; i++) {
+            const v = candidates[i];
+            const nameLower = (v.name || '').toLowerCase();
+            const langLower = (v.lang || '').toLowerCase();
+            let score = 0;
+
+            for (let j = 0; j < this.preferredFemaleTokens.length; j++) {
+              if (nameLower.includes(this.preferredFemaleTokens[j])) {
+                score += 50 - j;
+                break;
+              }
+            }
+
+            if (langLower.includes('en-us')) score += 12;
+            else if (langLower.includes('en-gb')) score += 10;
+            else if (langLower.startsWith('en')) score += 5;
+
+            if (v.localService) score += 2;
+
+            if (score > bestScore) {
+              bestScore = score;
+              bestVoice = v;
+            }
+          }
+
+          this.selectedVoice = bestVoice;
+          return bestVoice;
+        }
+
+        startKeepAlive() {
+          this.stopKeepAlive();
+          this.keepAliveTimer = setInterval(() => {
+            if (!this.supported) return;
+            try {
+              if (window.speechSynthesis.speaking && !this.isPausedByUser) {
+                window.speechSynthesis.pause();
+                window.speechSynthesis.resume();
+              }
+            } catch (e) {
+              // Ignore browser quirks
+            }
+          }, 10000);
+        }
+
+        stopKeepAlive() {
+          if (this.keepAliveTimer !== null) {
+            clearInterval(this.keepAliveTimer);
+            this.keepAliveTimer = null;
+          }
+        }
+
+        cancelAll() {
+          if (!this.supported) return;
+          try {
+            window.speechSynthesis.cancel();
+          } catch (e) {
+            // Ignore
+          }
+          this.isSpeaking = false;
+          this.activeWordCharIndex = -1;
+          this.stopKeepAlive();
+        }
+
+        speakScene(sceneId, forceRestart) {
+          if (!this.supported || this.isPausedByUser) return;
+          if (!forceRestart && this.currentSceneId === sceneId && this.isSpeaking) {
+            return;
+          }
+
+          const scene = window.__REEL_SCRIPT[sceneId];
+          if (!scene) return;
+
+          this.currentSceneId = sceneId;
+          this.activeSpeechSceneId = sceneId;
+          this.activeWordCharIndex = 0;
+
+          if (!this.selectedVoice) {
+            this.resolveFemaleVoice();
+          }
+
+          try {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.resume();
+          } catch (e) {
+            // Ignore
+          }
+
+          const utterance = new SpeechSynthesisUtterance(scene.text);
+          if (this.selectedVoice) {
+            utterance.voice = this.selectedVoice;
+            utterance.lang = this.selectedVoice.lang || 'en-US';
+          } else {
+            utterance.lang = 'en-US';
+          }
+
+          // Natural, poised feminine vocal cadence tuned to fit each scene window
+          utterance.pitch = 1.08;
+          utterance.rate = sceneId === 3 ? 1.06 : 1.04;
+          utterance.volume = 1.0;
+
+          // Retain active utterance reference until completion to prevent Chromium GC cutoff
+          window.__activeUtterances.push(utterance);
+
+          const cleanupUtterance = () => {
+            const idx = window.__activeUtterances.indexOf(utterance);
+            if (idx !== -1) {
+              window.__activeUtterances.splice(idx, 1);
+            }
+            if (window.__activeUtterances.length === 0) {
+              this.isSpeaking = false;
+              this.stopKeepAlive();
+            }
+          };
+
+          utterance.onstart = () => {
+            this.isSpeaking = true;
+            this.activeSpeechSceneId = sceneId;
+            this.startKeepAlive();
+          };
+
+          utterance.onboundary = (event) => {
+            if (event && (event.name === 'word' || typeof event.charIndex === 'number')) {
+              this.activeSpeechSceneId = sceneId;
+              this.activeWordCharIndex = event.charIndex;
+            }
+          };
+
+          utterance.onend = () => {
+            cleanupUtterance();
+          };
+
+          utterance.onerror = () => {
+            cleanupUtterance();
+          };
+
+          try {
+            window.speechSynthesis.resume();
+            window.speechSynthesis.speak(utterance);
+          } catch (e) {
+            cleanupUtterance();
+          }
+        }
+
+        pause() {
+          this.isPausedByUser = true;
+          if (!this.supported) return;
+          try {
+            window.speechSynthesis.pause();
+          } catch (e) {
+            // Ignore
+          }
+          this.stopKeepAlive();
+        }
+
+        resume(currentTimeSec) {
+          this.isPausedByUser = false;
+          if (!this.supported) return;
+          try {
+            if (window.speechSynthesis.paused) {
+              window.speechSynthesis.resume();
+              this.startKeepAlive();
+              return;
+            }
+          } catch (e) {
+            // Ignore
+          }
+          const scene = getSceneAtTime(currentTimeSec);
+          this.speakScene(scene.id, true);
+        }
+      }
+
+      const narrator = new FemaleVoiceNarrator();
+
+      // =========================================================================
+      // 4. TOP KARAOKE TEXT WRAPPING & WORD-SYNC ENGINE
+      // =========================================================================
+      function getSceneAtTime(t) {
+        const loopT = ((t % LOOP_DURATION) + LOOP_DURATION) % LOOP_DURATION;
+        for (let i = 0; i < window.__REEL_SCRIPT.length; i++) {
+          const s = window.__REEL_SCRIPT[i];
+          if (loopT >= s.startSec && loopT < s.endSec) {
+            return s;
+          }
+        }
+        return window.__REEL_SCRIPT[0];
+      }
+
+      // Tokenize text with exact character offsets so utterance.onboundary maps 1:1
+      function tokenizeSceneWords(text) {
+        const tokens = [];
+        const regex = /\S+/g;
+        let match;
+        while ((match = regex.exec(text)) !== null) {
+          tokens.push({
+            word: match[0],
+            startChar: match.index,
+            endChar: match.index + match[0].length
+          });
+        }
+        return tokens;
+      }
+
+      const SCENE_TOKENS = window.__REEL_SCRIPT.map((s) => tokenizeSceneWords(s.text));
+
+      // Wrap words cleanly into 2-3 balanced lines strictly inside [SAFE_LEFT, SAFE_RIGHT]
+      function buildKaraokeLayout(ctx, sceneId, fontSize) {
+        const tokens = SCENE_TOKENS[sceneId];
+        const maxLineWidth = SAFE_WIDTH - 24; // Extra horizontal breathing room inside safe zone
+        ctx.font = `600 ${fontSize}px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif`;
+
+        const spaceWidth = ctx.measureText(' ').width + 6;
+        const measured = tokens.map((tok, idx) => ({
+          ...tok,
+          index: idx,
+          width: ctx.measureText(tok.word).width
+        }));
+
+        // Target balanced 2-line split first, falling back to 3 lines if needed
+        const totalWidth = measured.reduce((acc, item) => acc + item.width + spaceWidth, -spaceWidth);
+        const targetPerLine = Math.min(maxLineWidth, Math.max(maxLineWidth * 0.56, totalWidth / 2 + 24));
+
+        const lines = [];
+        let currentLine = [];
+        let currentWidth = 0;
+
+        for (let i = 0; i < measured.length; i++) {
+          const item = measured[i];
+          const needed = currentLine.length === 0 ? item.width : spaceWidth + item.width;
+
+          if (currentLine.length > 0 && (currentWidth + needed > maxLineWidth || (lines.length === 0 && currentWidth + needed > targetPerLine && measured.length - i >= 3))) {
+            lines.push({ words: currentLine, width: currentWidth });
+            currentLine = [item];
+            currentWidth = item.width;
+          } else {
+            currentLine.push(item);
+            currentWidth += needed;
+          }
+        }
+        if (currentLine.length > 0) {
+          lines.push({ words: currentLine, width: currentWidth });
+        }
+
+        // Auto-fit width guard: verify every line fits within maxLineWidth
+        let widest = 0;
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].width > widest) widest = lines[i].width;
+        }
+
+        if (widest > maxLineWidth && fontSize > 22) {
+          return buildKaraokeLayout(ctx, sceneId, fontSize - 2);
+        }
+
+        return { lines, fontSize, spaceWidth };
+      }
+
+      // =========================================================================
+      // 5. CANVAS RENDERING ENGINE (720x1280 DIRECT DRAW, ZERO BLUR/SHADOWBLUR)
+      // =========================================================================
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function drawPaperBackground(ctx, t) {
+        // Warm cream base
+        ctx.fillStyle = COLORS.bgCream;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle organic vignette border bands (using pure linear gradients, no blur)
+        const topGrad = ctx.createLinearGradient(0, 0, 0, 260);
+        topGrad.addColorStop(0, 'rgba(224, 229, 200, 0.55)');
+        topGrad.addColorStop(1, 'rgba(239, 242, 220, 0)');
+        ctx.fillStyle = topGrad;
+        ctx.fillRect(0, 0, WIDTH, 260);
+
+        const bottomGrad = ctx.createLinearGradient(0, HEIGHT - 160, 0, HEIGHT);
+        bottomGrad.addColorStop(0, 'rgba(239, 242, 220, 0)');
+        bottomGrad.addColorStop(1, 'rgba(220, 225, 195, 0.50)');
+        ctx.fillStyle = bottomGrad;
+        ctx.fillRect(0, HEIGHT - 160, WIDTH, 160);
+
+        // Deterministic animated subtle paper grain drift
+        const driftX = Math.sin(t * (Math.PI * 2 / LOOP_DURATION)) * 3.0;
+        const driftY = Math.cos(t * (Math.PI * 2 / LOOP_DURATION)) * 3.0;
+
+        ctx.save();
+        for (let i = 0; i < PAPER_GRAINS.speckles.length; i++) {
+          const g = PAPER_GRAINS.speckles[i];
+          const gx = ((g.x + driftX) % WIDTH + WIDTH) % WIDTH;
+          const gy = ((g.y + driftY) % HEIGHT + HEIGHT) % HEIGHT;
+          ctx.fillStyle = g.dark
+            ? `rgba(26, 28, 22, ${g.alpha.toFixed(3)})`
+            : `rgba(255, 255, 250, ${(g.alpha * 1.4).toFixed(3)})`;
+          ctx.fillRect(gx, gy, g.r, g.r);
+        }
+
+        ctx.lineWidth = 0.8;
+        for (let i = 0; i < PAPER_GRAINS.fibers.length; i++) {
+          const f = PAPER_GRAINS.fibers[i];
+          ctx.strokeStyle = `rgba(60, 64, 50, ${f.alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(f.x1 + driftX * 0.6, f.y1 + driftY * 0.6);
+          ctx.lineTo(f.x2 + driftX * 0.6, f.y2 + driftY * 0.6);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawTopHeaderAndKaraoke(ctx, loopT, scene) {
+        // 1. Hairline top progress bar (y = 0 to 6px)
+        const progress = clamp(loopT / LOOP_DURATION, 0, 1);
+        ctx.fillStyle = 'rgba(17, 17, 17, 0.10)';
+        ctx.fillRect(0, 0, WIDTH, 6);
+
+        const barGrad = ctx.createLinearGradient(0, 0, WIDTH, 0);
+        barGrad.addColorStop(0, COLORS.red);
+        barGrad.addColorStop(0.55, COLORS.amber);
+        barGrad.addColorStop(1, COLORS.royalBlue);
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, WIDTH * progress, 6);
+
+        // 2. Topic title at y = 38px (28px weight 600, dark charcoal #111111)
+        ctx.save();
+        ctx.textBaseline = 'top';
+        ctx.textAlign = 'left';
+        ctx.font = "600 28px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = COLORS.charcoal;
+        ctx.fillText('MINDSET & CREATION', SAFE_LEFT, 26);
+
+        // Right-aligned loop timer badge (>= 22px, strictly inside SAFE_RIGHT = 668px)
+        const timeStr = `${loopT.toFixed(1)}s / 12.0s`;
+        ctx.font = "500 22px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = COLORS.mutedSlate;
+        ctx.textAlign = 'right';
+        ctx.fillText(timeStr, SAFE_RIGHT, 30);
+
+        // 3. Scene indicator on next line at y = 66px (22px weight 500, muted slate #4A4D3F)
+        ctx.textAlign = 'left';
+        ctx.font = "500 22px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = COLORS.mutedSlate;
+        ctx.fillText(scene.sceneLabel, SAFE_LEFT, 64);
+
+        // Subtle horizontal editorial divider line
+        ctx.fillStyle = COLORS.hairlineRule;
+        ctx.fillRect(SAFE_LEFT, 98, SAFE_WIDTH, 1.5);
+
+        // 4. Top-zone kinetic karaoke subtitles (y = 114px to 235px, 28px weight 600)
+        // Determine active word index using speech boundary if active, otherwise master clock sync
+        const tokens = SCENE_TOKENS[scene.id];
+        const sceneDuration = scene.endSec - scene.startSec;
+        const sceneElapsed = clamp(loopT - scene.startSec, 0, sceneDuration);
+        const clockProgress = clamp(sceneElapsed / (sceneDuration * 0.88), 0, 0.999);
+        let activeWordIdx = Math.floor(clockProgress * tokens.length);
+
+        if (
+          narrator.isSpeaking &&
+          narrator.activeSpeechSceneId === scene.id &&
+          narrator.activeWordCharIndex >= 0
+        ) {
+          for (let i = 0; i < tokens.length; i++) {
+            if (narrator.activeWordCharIndex >= tokens[i].startChar) {
+              activeWordIdx = i;
+            }
+          }
+        }
+
+        const layout = buildKaraokeLayout(ctx, scene.id, 28);
+        const lineHeight = 42;
+        const startY = layout.lines.length <= 2 ? 124 : 112;
+
+        // Accent color per scene for active word highlight pill
+        const sceneAccents = [COLORS.red, COLORS.amber, COLORS.royalBlue, COLORS.charcoal];
+        const sceneAccentText = [COLORS.white, COLORS.charcoal, COLORS.white, COLORS.bgCream];
+        const pillFill = sceneAccents[scene.id];
+        const pillText = sceneAccentText[scene.id];
+
+        ctx.font = `600 ${layout.fontSize}px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif`;
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+
+        for (let lIdx = 0; lIdx < layout.lines.length; lIdx++) {
+          const line = layout.lines[lIdx];
+          // Center each balanced line inside [SAFE_LEFT, SAFE_RIGHT]
+          let cursorX = SAFE_LEFT + (SAFE_WIDTH - line.width) / 2;
+          const centerY = startY + lIdx * lineHeight + 18;
+
+          for (let wIdx = 0; wIdx < line.words.length; wIdx++) {
+            const wObj = line.words[wIdx];
+            const isPast = wObj.index < activeWordIdx;
+            const isCurrent = wObj.index === activeWordIdx;
+
+            if (isCurrent) {
+              // Warm highlight pill with safe horizontal padding strictly inside bounds
+              const padX = 8;
+              const padY = 4;
+              const pillX = clamp(cursorX - padX, SAFE_LEFT, SAFE_RIGHT - (wObj.width + padX * 2));
+              const pillW = wObj.width + padX * 2;
+              const pillH = layout.fontSize + padY * 2;
+
+              drawRoundedRect(ctx, pillX, centerY - pillH / 2, pillW, pillH, 6, pillFill);
+              ctx.fillStyle = pillText;
+              ctx.fillText(wObj.word, cursorX, centerY + 1);
+            } else {
+              ctx.fillStyle = isPast ? COLORS.charcoal : 'rgba(17, 17, 17, 0.48)';
+              ctx.fillText(wObj.word, cursorX, centerY + 1);
+            }
+
+            cursorX += wObj.width + layout.spaceWidth;
+          }
+        }
+
+        // Subtle divider between Top Karaoke Zone and Downward-Shifted Poster Stage (gap >= 60px)
+        ctx.fillStyle = COLORS.hairlineRule;
+        ctx.fillRect(SAFE_LEFT, 232, SAFE_WIDTH, 1.5);
+        ctx.restore();
+      }
+
+      function drawRoundedRect(ctx, x, y, w, h, r, fillStyle) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+        ctx.fillStyle = fillStyle;
+        ctx.fill();
+      }
+
+      // Helper to fit condensed display text inside an exact bounding box without overflow
+      function drawFittedDisplayText(ctx, text, x, y, maxW, maxH, align, baseline, color) {
+        ctx.save();
+        let fontSize = Math.floor(maxH * 0.96);
+        ctx.font = `600 ${fontSize}px 'Oswald', 'Arial Narrow', Impact, sans-serif`;
+        let measuredW = ctx.measureText(text).width;
+        if (measuredW > maxW) {
+          fontSize = Math.floor(fontSize * (maxW / measuredW));
+          ctx.font = `600 ${fontSize}px 'Oswald', 'Arial Narrow', Impact, sans-serif`;
+        }
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. INTERLOCKING 3-TIER KINETIC POSTER STAGE (y = 285..1225, x = 56..664)
+      // =========================================================================
+      function drawKineticPosterStage(ctx, loopT) {
+        // Poster stage bounds: x = 56..664 (width = 608), y = 285..1225 (height = 940)
+        const STAGE_LEFT = 56;
+        const STAGE_TOP = 285;
+        const STAGE_W = 608;
+        const STAGE_H = 940;
+        const STAGE_CX = STAGE_LEFT + STAGE_W / 2; // 360
+        const STAGE_CY = STAGE_TOP + STAGE_H / 2;  // 755
+
+        // Compute dynamic camera transform across the 4 beats (12.0s seamless loop)
+        let camScale = 1.0;
+        let camOffsetY = 0;
+
+        if (loopT < 3.5) {
+          // Beat 1 (0.0s - 3.5s): Punch in gently on Tier 1 ("WHAT YOU THINK / BECOME")
+          const p = easeInOutCubic(invLerp(0.0, 0.65, loopT));
+          const drift = invLerp(0.65, 3.5, loopT);
+          camScale = lerp(1.06, 1.08, p) - drift * 0.02;
+          camOffsetY = lerp(24, 56, p) - drift * 8;
+        } else if (loopT < 7.0) {
+          // Beat 2 (3.5s - 7.0s): Smooth vertical camera pan downward into Tier 2
+          const p = easeInOutCubic(invLerp(3.5, 4.35, loopT));
+          const drift = invLerp(4.35, 7.0, loopT);
+          camScale = lerp(1.06, 1.07, p) - drift * 0.015;
+          camOffsetY = lerp(48, -12, p) - drift * 6;
+        } else if (loopT < 10.5) {
+          // Beat 3 (7.0s - 10.5s): Camera tilts down to Tier 3 ("WHAT YOU IMAGINE / CREATE")
+          const p = easeInOutCubic(invLerp(7.0, 7.85, loopT));
+          const drift = invLerp(7.85, 10.5, loopT);
+          camScale = lerp(1.055, 1.07, p) - drift * 0.015;
+          camOffsetY = lerp(-18, -74, p) - drift * 4;
+        } else {
+          // Beat 4 (10.5s - 12.0s): Hero Hold — smooth pull back to full interlocking poster
+          const p = easeInOutCubic(invLerp(10.5, 11.35, loopT));
+          camScale = lerp(1.055, 1.0, p);
+          camOffsetY = lerp(-78, 0, p);
+        }
+
+        // Clip strictly to the downward-shifted poster stage viewport [56..664, 285..1225]
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(STAGE_LEFT, STAGE_TOP, STAGE_W, STAGE_H);
+        ctx.clip();
+
+        // Apply camera framing transform around poster center
+        ctx.translate(STAGE_CX, STAGE_CY + camOffsetY);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-STAGE_CX, -STAGE_CY);
+
+        // Subtle Swiss architectural grid hairlines framing the interlocking layout
+        ctx.strokeStyle = 'rgba(17, 17, 17, 0.12)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(STAGE_LEFT + 2, STAGE_TOP + 2, STAGE_W - 4, STAGE_H - 4);
+
+        // -----------------------------------------------------------------------
+        // TIER 1: "WHAT YOU / THINK / YOU (vertical right) / BECOME (red banner)"
+        // Geometry: y = 300 .. 588 (height = 288px), x = 72 .. 648 (width = 576px)
+        // -----------------------------------------------------------------------
+        const t1Left = 72;
+        const t1Top = 302;
+        const t1W = 576;
+        const rightColW = 86;
+        const leftColW = t1W - rightColW - 14; // 476px
+
+        // 1A. "WHAT YOU" slides down cleanly (0.05s -> 0.65s)
+        const pWhatYou1 = easeOutQuart(invLerp(0.05, 0.65, loopT));
+        if (pWhatYou1 > 0.001) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(t1Left, t1Top, leftColW, 64);
+          ctx.clip();
+          const slideY = lerp(-62, 0, pWhatYou1);
+          ctx.globalAlpha = clamp(pWhatYou1 * 1.4, 0, 1);
+          drawFittedDisplayText(
+            ctx,
+            'WHAT YOU',
+            t1Left,
+            t1Top + slideY + 32,
+            leftColW,
+            62,
+            'left',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+        }
+
+        // 1B. "THINK" slams into place with subtle elastic micro-shake (0.35s -> 0.95s)
+        const pThink = invLerp(0.35, 0.95, loopT);
+        if (pThink > 0.001) {
+          const scaleEase = easeOutBack(clamp(pThink * 1.35, 0, 1), 1.35);
+          const shakeEnv = Math.max(0, 1 - invLerp(0.62, 0.98, loopT));
+          const shakeX = pThink > 0.45 ? Math.sin((loopT - 0.6) * 65) * 4.5 * shakeEnv : 0;
+          const shakeY = pThink > 0.45 ? Math.cos((loopT - 0.6) * 52) * 3.0 * shakeEnv : 0;
+
+          ctx.save();
+          const cx = t1Left + leftColW / 2 + shakeX;
+          const cy = t1Top + 124 + shakeY;
+          ctx.translate(cx, cy);
+          const s = lerp(1.32, 1.0, clamp(scaleEase, 0, 1.06));
+          ctx.scale(s, s);
+          ctx.globalAlpha = clamp(pThink * 2.5, 0, 1);
+          drawFittedDisplayText(
+            ctx,
+            'THINK',
+            -leftColW / 2,
+            0,
+            leftColW,
+            112,
+            'left',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+        }
+
+        // 1C. "YOU" rotated 90 deg CCW vertically stacked alongside right edge of "WHAT YOU THINK"
+        const pYou1 = easeOutBack(invLerp(0.70, 1.35, loopT), 1.4);
+        if (pYou1 > 0.001) {
+          const boxX = t1Left + leftColW + 14;
+          const boxY = t1Top + 4;
+          const boxH = 172;
+          ctx.save();
+          ctx.translate(boxX + rightColW / 2, boxY + boxH / 2);
+          ctx.rotate(lerp(-Math.PI, -Math.PI / 2, clamp(pYou1, 0, 1.05)));
+          ctx.globalAlpha = clamp(pYou1 * 1.6, 0, 1);
+          drawFittedDisplayText(
+            ctx,
+            'YOU',
+            0,
+            0,
+            boxH - 8,
+            rightColW - 6,
+            'center',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+        }
+
+        // 1D. Red "BECOME" banner wipes in horizontally left-to-right with elastic overshoot (1.10s -> 1.85s)
+        const pBecome = easeOutBack(invLerp(1.10, 1.85, loopT), 1.25);
+        if (pBecome > 0.001) {
+          const bannerY = t1Top + 186;
+          const bannerH = 96;
+          const wipeW = clamp(t1W * pBecome, 0, t1W);
+
+          ctx.save();
+          drawRoundedRect(ctx, t1Left, bannerY, wipeW, bannerH, 4, COLORS.red);
+
+          // Clip text to active banner wipe width
+          ctx.beginPath();
+          ctx.rect(t1Left, bannerY, wipeW, bannerH);
+          ctx.clip();
+          drawFittedDisplayText(
+            ctx,
+            'BECOME',
+            t1Left + t1W / 2,
+            bannerY + bannerH / 2 + 2,
+            t1W - 36,
+            82,
+            'center',
+            'middle',
+            COLORS.white
+          );
+          ctx.restore();
+        }
+
+        // -----------------------------------------------------------------------
+        // TIER 2: "YOU (vertical left) / WHAT YOU FEEL / ATTRACT (amber 3D block)"
+        // Geometry: y = 610 .. 898 (height = 288px), x = 72 .. 648 (width = 576px)
+        // -----------------------------------------------------------------------
+        const t2Left = 72;
+        const t2Top = 612;
+        const t2W = 576;
+        const leftCol2W = 86;
+        const rightCol2X = t2Left + leftCol2W + 14;
+        const rightCol2W = t2W - leftCol2W - 14; // 476px
+
+        // 2A. Left-side vertical "YOU" rotated 90 deg CCW locks into left margin (3.65s -> 4.30s)
+        const pYou2 = easeOutBack(invLerp(3.65, 4.30, loopT), 1.45);
+        if (pYou2 > 0.001) {
+          const boxH = 282;
+          ctx.save();
+          ctx.translate(t2Left + leftCol2W / 2, t2Top + boxH / 2 + lerp(48, 0, clamp(pYou2, 0, 1.04)));
+          ctx.rotate(-Math.PI / 2);
+          ctx.globalAlpha = clamp(pYou2 * 1.5, 0, 1);
+          drawFittedDisplayText(
+            ctx,
+            'YOU',
+            0,
+            0,
+            boxH - 12,
+            leftCol2W - 4,
+            'center',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+        }
+
+        // 2B. "WHAT YOU FEEL" reveals via crisp masked line-wipe (3.90s -> 4.65s)
+        const pFeel = easeOutQuart(invLerp(3.90, 4.65, loopT));
+        if (pFeel > 0.001) {
+          const line1Y = t2Top + 2;
+          const line2Y = t2Top + 72;
+          const wipe1 = rightCol2W * clamp(invLerp(0.0, 0.65, pFeel), 0, 1);
+          const wipe2 = rightCol2W * clamp(invLerp(0.30, 1.0, pFeel), 0, 1);
+
+          // "WHAT YOU"
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(rightCol2X, line1Y, wipe1, 66);
+          ctx.clip();
+          drawFittedDisplayText(
+            ctx,
+            'WHAT YOU',
+            rightCol2X,
+            line1Y + 33,
+            rightCol2W,
+            62,
+            'left',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+
+          // "FEEL"
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(rightCol2X, line2Y, wipe2, 86);
+          ctx.clip();
+          drawFittedDisplayText(
+            ctx,
+            'FEEL',
+            rightCol2X,
+            line2Y + 43,
+            rightCol2W,
+            82,
+            'left',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+        }
+
+        // 2C. Golden-amber "ATTRACT" block snaps open in 3D rotateX perspective (4.55s -> 5.35s)
+        const pAttract = easeOutBack(invLerp(4.55, 5.35, loopT), 1.4);
+        if (pAttract > 0.001) {
+          const blockY = t2Top + 170;
+          const blockH = 112;
+          const flipScaleY = clamp(pAttract, 0.02, 1.05);
+          const bevelThickness = (1 - clamp(pAttract, 0, 1)) * 18;
+
+          ctx.save();
+          ctx.translate(rightCol2X + rightCol2W / 2, blockY + blockH / 2);
+          ctx.scale(1, flipScaleY);
+
+          // Simulated 3D flip edge shadow slab underneath during rotation
+          if (bevelThickness > 0.5) {
+            drawRoundedRect(
+              ctx,
+              -rightCol2W / 2,
+              blockH / 2 - 2,
+              rightCol2W,
+              bevelThickness,
+              3,
+              '#C48508'
+            );
+          }
+
+          drawRoundedRect(ctx, -rightCol2W / 2, -blockH / 2, rightCol2W, blockH, 4, COLORS.amber);
+          drawFittedDisplayText(
+            ctx,
+            'ATTRACT',
+            0,
+            2,
+            rightCol2W - 28,
+            92,
+            'center',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+        }
+
+        // -----------------------------------------------------------------------
+        // TIER 3: "WHAT YOU / IMAGINE / Y-O-U (vertical left) + CREATE (blue block)"
+        // Geometry: y = 920 .. 1208 (height = 288px), x = 72 .. 648 (width = 576px)
+        // -----------------------------------------------------------------------
+        const t3Left = 72;
+        const t3Top = 920;
+        const t3W = 576;
+
+        // 3A. "WHAT YOU" stamps onto canvas with spring settle (7.15s -> 7.75s)
+        const pWhatYou3 = easeOutBack(invLerp(7.15, 7.75, loopT), 1.35);
+        if (pWhatYou3 > 0.001) {
+          ctx.save();
+          const s = lerp(1.24, 1.0, clamp(pWhatYou3, 0, 1.04));
+          ctx.translate(t3Left + t3W / 2, t3Top + 32);
+          ctx.scale(s, s);
+          ctx.globalAlpha = clamp(pWhatYou3 * 1.8, 0, 1);
+          drawFittedDisplayText(
+            ctx,
+            'WHAT YOU',
+            -t3W / 2,
+            0,
+            t3W,
+            60,
+            'left',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+        }
+
+        // 3B. "IMAGINE" stamps onto canvas right below (7.45s -> 8.10s)
+        const pImagine = easeOutBack(invLerp(7.45, 8.10, loopT), 1.4);
+        if (pImagine > 0.001) {
+          ctx.save();
+          const s = lerp(1.28, 1.0, clamp(pImagine, 0, 1.05));
+          ctx.translate(t3Left + t3W / 2, t3Top + 108);
+          ctx.scale(s, s);
+          ctx.globalAlpha = clamp(pImagine * 1.8, 0, 1);
+          drawFittedDisplayText(
+            ctx,
+            'IMAGINE',
+            -t3W / 2,
+            0,
+            t3W,
+            88,
+            'left',
+            'middle',
+            COLORS.charcoal
+          );
+          ctx.restore();
+        }
+
+        // 3C. Bottom-left vertically stacked "Y-O-U" cascades letter-by-letter (7.85s -> 8.65s)
+        const youStackX = t3Left;
+        const youStackY = t3Top + 164;
+        const youStackW = 64;
+        const youStackH = 122;
+        const letters = ['Y', 'O', 'U'];
+        const letterStepH = youStackH / 3;
+
+        for (let i = 0; i < 3; i++) {
+          const lStart = 7.85 + i * 0.16;
+          const pLetter = easeOutBack(invLerp(lStart, lStart + 0.42, loopT), 1.5);
+          if (pLetter > 0.001) {
+            ctx.save();
+            const ly = youStackY + i * letterStepH + letterStepH / 2;
+            const slideX = lerp(-28, 0, clamp(pLetter, 0, 1.05));
+            ctx.globalAlpha = clamp(pLetter * 1.7, 0, 1);
+            drawFittedDisplayText(
+              ctx,
+              letters[i],
+              youStackX + youStackW / 2 + slideX,
+              ly,
+              youStackW - 4,
+              letterStepH - 2,
+              'center',
+              'middle',
+              COLORS.charcoal
+            );
+            ctx.restore();
+          }
+        }
+
+        // 3D. Electric royal blue "CREATE" block expands from center outward (8.20s -> 9.00s)
+        const pCreate = easeOutBack(invLerp(8.20, 9.00, loopT), 1.3);
+        if (pCreate > 0.001) {
+          const blueX = t3Left + youStackW + 14;
+          const blueY = t3Top + 164;
+          const blueW = t3W - youStackW - 14; // 498px
+          const blueH = 122;
+          const expScale = clamp(pCreate, 0.02, 1.04);
+
+          ctx.save();
+          ctx.translate(blueX + blueW / 2, blueY + blueH / 2);
+          ctx.scale(expScale, expScale);
+          drawRoundedRect(ctx, -blueW / 2, -blueH / 2, blueW, blueH, 4, COLORS.royalBlue);
+          drawFittedDisplayText(
+            ctx,
+            'CREATE',
+            0,
+            2,
+            blueW - 32,
+            102,
+            'center',
+            'middle',
+            COLORS.white
+          );
+          ctx.restore();
+        }
+
+        // -----------------------------------------------------------------------
+        // AMBIENT FLOATING DUST MOTES (subtle throughout, heightened in Hero Hold)
+        // -----------------------------------------------------------------------
+        const heroBoost = invLerp(10.2, 10.9, loopT);
+        const moteAlpha = lerp(0.14, 0.42, heroBoost);
+
+        ctx.save();
+        for (let i = 0; i < AMBIENT_MOTES.length; i++) {
+          const m = AMBIENT_MOTES[i];
+          const progressY = (loopT * m.speedY) % (STAGE_H - 40);
+          const my = STAGE_TOP + 20 + ((m.y - STAGE_TOP - progressY + (STAGE_H - 40)) % (STAGE_H - 40));
+          const mx = m.x + Math.sin(loopT * 1.6 + m.phase) * m.driftX;
+
+          ctx.globalAlpha = moteAlpha * (0.5 + 0.5 * Math.sin(loopT * 2.4 + m.phase));
+          ctx.fillStyle = m.color;
+          if (m.isDiamond) {
+            ctx.save();
+            ctx.translate(mx, my);
+            ctx.rotate(Math.PI / 4);
+            ctx.fillRect(-m.size, -m.size, m.size * 2, m.size * 2);
+            ctx.restore();
+          } else {
+            ctx.beginPath();
+            ctx.arc(mx, my, m.size, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+
+        // Restore stage clipping & camera transform
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. DETERMINISTIC FRAME RENDERER HOOK (window.__renderFrame(t))
+      // =========================================================================
+      function renderFrameAtTime(t) {
+        const safeT = Number.isFinite(t) && t >= 0 ? t : 0;
+        const loopT = ((safeT % LOOP_DURATION) + LOOP_DURATION) % LOOP_DURATION;
+        const currentScene = getSceneAtTime(loopT);
+
+        // 1. Warm cream paper grain canvas background
+        drawPaperBackground(ctx, loopT);
+
+        // 2. Top header & 2-3 line word-level karaoke zone inside [52px, 668px]
+        drawTopHeaderAndKaraoke(ctx, loopT, currentScene);
+
+        // 3. Downward-shifted interlocking kinetic poster stage [y = 285..1225]
+        drawKineticPosterStage(ctx, loopT);
+      }
+
+      window.__renderFrame = function (t) {
+        renderFrameAtTime(t);
+      };
+
+      // =========================================================================
+      // 8. WEBCODECS VIDEO EXPORT HOOK (window.__exportWebCodecsFrames)
+      // =========================================================================
+      window.__exportWebCodecsFrames = async function (options) {
+        const opts = options || {};
+        const durationSec = opts.durationSec || LOOP_DURATION;
+        const fps = opts.fps || FPS;
+        const totalFrames = Math.round(durationSec * fps);
+
+        if (typeof VideoEncoder === 'undefined' || typeof VideoFrame === 'undefined') {
+          throw new Error('WebCodecs VideoEncoder is not supported in this browser.');
+        }
+
+        const encodedChunks = [];
+        const encoder = new VideoEncoder({
+          output: (chunk, meta) => {
+            encodedChunks.push({ chunk, meta });
+          },
+          error: (err) => {
+            throw err;
+          }
+        });
+
+        encoder.configure({
+          codec: opts.codec || 'avc1.42001f',
+          width: WIDTH,
+          height: HEIGHT,
+          bitrate: opts.bitrate || 4_500_000,
+          framerate: fps
+        });
+
+        for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
+          const t = frameIdx / fps;
+          window.__renderFrame(t);
+
+          const timestampUs = Math.round(t * 1_000_000);
+          const frame = new VideoFrame(canvas, { timestamp: timestampUs });
+          encoder.encode(frame, { keyFrame: frameIdx % fps === 0 });
+          frame.close();
+        }
+
+        await encoder.flush();
+        encoder.close();
+        return encodedChunks;
+      };
+
+      // =========================================================================
+      // 9. 24FPS MASTER ANIMATION LOOP & AUTOMATIC SCENE TTS TRIGGERS
+      // =========================================================================
+      let isPlaying = true;
+      let elapsedTimeSec = 0;
+      let lastFrameTimestamp = null;
+      let accumulatorMs = 0;
+      let lastTriggeredSceneId = -1;
+
+      function syncNarrationWithClock(t) {
+        const scene = getSceneAtTime(t);
+        if (scene.id !== lastTriggeredSceneId) {
+          lastTriggeredSceneId = scene.id;
+          narrator.speakScene(scene.id, true);
+        }
+      }
+
+      function animationLoop(now) {
+        if (lastFrameTimestamp === null) {
+          lastFrameTimestamp = now;
+        }
+        const deltaMs = Math.min(now - lastFrameTimestamp, 250);
+        lastFrameTimestamp = now;
+
+        if (isPlaying) {
+          accumulatorMs += deltaMs;
+          if (accumulatorMs >= FRAME_DURATION_MS) {
+            const steps = Math.floor(accumulatorMs / FRAME_DURATION_MS);
+            accumulatorMs -= steps * FRAME_DURATION_MS;
+            elapsedTimeSec = (elapsedTimeSec + steps * (1 / FPS)) % LOOP_DURATION;
+
+            syncNarrationWithClock(elapsedTimeSec);
+            renderFrameAtTime(elapsedTimeSec);
+          }
+        }
+
+        requestAnimationFrame(animationLoop);
+      }
+
+      // Full-canvas click/tap toggles play/pause cleanly without any UI buttons
+      canvas.addEventListener('click', () => {
+        isPlaying = !isPlaying;
+        if (isPlaying) {
+          lastFrameTimestamp = performance.now();
+          narrator.resume(elapsedTimeSec);
+        } else {
+          narrator.pause();
+        }
+      });
+
+      // =========================================================================
+      // 10. IMMEDIATE & MULTI-STAGE AUTO-START INITIALIZATION
+      // =========================================================================
+      function bootPlayback() {
+        renderFrameAtTime(elapsedTimeSec);
+        syncNarrationWithClock(elapsedTimeSec);
+      }
+
+      // Immediate boot at t = 0
+      bootPlayback();
+      requestAnimationFrame(animationLoop);
+
+      // Lifecycle and startup retries to ensure female TTS locks in immediately
+      document.addEventListener('DOMContentLoaded', bootPlayback);
+      window.addEventListener('load', () => {
+        if (document.fonts && document.fonts.ready) {
+          document.fonts.ready.then(() => {
+            renderFrameAtTime(elapsedTimeSec);
+          });
+        }
+        bootPlayback();
+      });
+
+      setTimeout(() => {
+        if (isPlaying && !narrator.isSpeaking) {
+          narrator.speakScene(getSceneAtTime(elapsedTimeSec).id, true);
+        }
+      }, 150);
+
+      setTimeout(() => {
+        if (isPlaying && !narrator.isSpeaking) {
+          narrator.speakScene(getSceneAtTime(elapsedTimeSec).id, true);
+        }
+      }, 500);
+    })();
+  </script>
+</body>
+</html>

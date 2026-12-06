@@ -1,0 +1,1367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>RUST VS PYTHON FOR AI</title>
+  <style>
+    /* Reset and full-viewport centered studio presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #05070F;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    #stage-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    canvas#reelCanvas {
+      display: block;
+      border-radius: 18px;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 229, 255, 0.14);
+      cursor: pointer;
+      background: #090D1A;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <canvas id="reelCanvas" aria-label="Rust vs Python for AI Motion Graphics Reel"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOGICAL DIMENSIONS, PALETTE & SAFE ZONE ANCHORS (1080 x 1920 9:16)
+      // =========================================================================
+      const W = 1080;
+      const H = 1920;
+      const LOOP_DURATION = 24.0; // Seamless 24-second master clock
+
+      const PALETTE = {
+        bgDeep: '#090D1A',
+        bgPanel: 'rgba(15, 22, 42, 0.82)',
+        bgPanelSolid: '#0F162A',
+        borderSubtle: 'rgba(148, 163, 184, 0.18)',
+        cyan: '#00E5FF',
+        cyanSoft: 'rgba(0, 229, 255, 0.18)',
+        amber: '#FFB020',
+        amberSoft: 'rgba(255, 176, 32, 0.18)',
+        magenta: '#FF3B8D',
+        magentaSoft: 'rgba(255, 59, 141, 0.18)',
+        emerald: '#10F59B',
+        emeraldSoft: 'rgba(16, 245, 155, 0.18)',
+        white: '#F8FAFC',
+        muted: '#7C8BA6',
+        slateDark: '#1E293B'
+      };
+
+      // Strict Safe Layout Anchors
+      const SAFE = {
+        marginX: 96,
+        maxTextW: 888,        // x: 96 .. 984
+        topicY: 82,           // Line 1: y 52-98px
+        sceneY: 132,          // Line 2: y 106-146px
+        karaokeTop: 215,      // Karaoke zone: y 215-415px
+        karaokeBottom: 415,
+        stageTop: 495,        // Central 3D focal stage: y 495-1650px
+        stageBottom: 1650,
+        stageLeft: 115,       // Safe horizontal bounds for 3D objects: x 115-965px
+        stageRight: 965,
+        stageCenterX: 540,
+        stageCenterY: 1080    // Primary 3D focal center y: 1020-1160px
+      };
+
+      // =========================================================================
+      // 2. EASING, CLAMPING & DETERMINISTIC MATH UTILITIES
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t, s = 1.45) {
+        t = clamp(t, 0, 1);
+        const c3 = s + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2);
+      }
+
+      function easeOutElastic(t) {
+        t = clamp(t, 0, 1);
+        if (t === 0 || t === 1) return t;
+        const c4 = (2 * Math.PI) / 3;
+        return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+      }
+
+      // Deterministic pseudo-random helper for repeatable particles
+      function hash1(n) {
+        const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      // =========================================================================
+      // 3. 3D PROJECTION & SOLID GEOMETRY ENGINE (DEPTH-SORTED PAINTER)
+      // =========================================================================
+      function rotate3D(p, rx, ry, rz) {
+        let { x, y, z } = p;
+        // Rotate X
+        if (rx !== 0) {
+          const cy = Math.cos(rx), sy = Math.sin(rx);
+          const y1 = y * cy - z * sy;
+          const z1 = y * sy + z * cy;
+          y = y1; z = z1;
+        }
+        // Rotate Y
+        if (ry !== 0) {
+          const cx = Math.cos(ry), sx = Math.sin(ry);
+          const x1 = x * cx + z * sx;
+          const z1 = -x * sx + z * cx;
+          x = x1; z = z1;
+        }
+        // Rotate Z
+        if (rz !== 0) {
+          const cz = Math.cos(rz), sz = Math.sin(rz);
+          const x1 = x * cz - y * sz;
+          const y1 = x * sz + y * cz;
+          x = x1; y = y1;
+        }
+        return { x, y, z };
+      }
+
+      function project3D(p, cx, cy, fov = 1150, camDist = 1150) {
+        const zSafe = Math.max(220, camDist - p.z);
+        const scale = fov / zSafe;
+        return {
+          x: clamp(cx + p.x * scale, SAFE.stageLeft, SAFE.stageRight),
+          y: clamp(cy + p.y * scale, SAFE.stageTop, SAFE.stageBottom),
+          z: p.z,
+          scale
+        };
+      }
+
+      function draw3DBox(ctx, opts) {
+        const {
+          cx, cy,
+          wx, hy, dz,
+          rx = -0.36, ry = 0.52, rz = 0,
+          colors,
+          strokeColor = 'rgba(255,255,255,0.28)',
+          rimColor = null,
+          alpha = 1,
+          label = null,
+          sublabel = null
+        } = opts;
+
+        const hx = wx * 0.5;
+        const hh = hy * 0.5;
+        const hd = dz * 0.5;
+
+        const rawVerts = [
+          { x: -hx, y: -hh, z: -hd }, // 0: back-top-left
+          { x:  hx, y: -hh, z: -hd }, // 1: back-top-right
+          { x:  hx, y:  hh, z: -hd }, // 2: back-bottom-right
+          { x: -hx, y:  hh, z: -hd }, // 3: back-bottom-left
+          { x: -hx, y: -hh, z:  hd }, // 4: front-top-left
+          { x:  hx, y: -hh, z:  hd }, // 5: front-top-right
+          { x:  hx, y:  hh, z:  hd }, // 6: front-bottom-right
+          { x: -hx, y:  hh, z:  hd }  // 7: front-bottom-left
+        ];
+
+        const rotVerts = rawVerts.map(v => rotate3D(v, rx, ry, rz));
+        const projVerts = rotVerts.map(v => project3D(v, cx, cy));
+
+        // 6 faces with outward normal vectors in local space
+        const faces = [
+          { idx: [4, 5, 6, 7], n: { x: 0, y: 0, z: 1 }, fill: colors.front },
+          { idx: [1, 0, 3, 2], n: { x: 0, y: 0, z: -1 }, fill: colors.back || colors.side },
+          { idx: [5, 1, 2, 6], n: { x: 1, y: 0, z: 0 }, fill: colors.right || colors.side },
+          { idx: [0, 4, 7, 3], n: { x: -1, y: 0, z: 0 }, fill: colors.left || colors.side },
+          { idx: [0, 1, 5, 4], n: { x: 0, y: -1, z: 0 }, fill: colors.top },
+          { idx: [7, 6, 2, 3], n: { x: 0, y: 1, z: 0 }, fill: colors.bottom || colors.side }
+        ];
+
+        // Camera looks along -Z toward origin (view vector = (0,0,1))
+        const visibleFaces = faces
+          .map(f => {
+            const rn = rotate3D(f.n, rx, ry, rz);
+            const avgZ = f.idx.reduce((acc, i) => acc + rotVerts[i].z, 0) / 4;
+            return { ...f, rn, avgZ };
+          })
+          .filter(f => f.rn.z > 0.02)
+          .sort((a, b) => a.avgZ - b.avgZ);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        for (const face of visibleFaces) {
+          ctx.beginPath();
+          face.idx.forEach((vi, k) => {
+            const pt = projVerts[vi];
+            if (k === 0) ctx.moveTo(pt.x, pt.y);
+            else ctx.lineTo(pt.x, pt.y);
+          });
+          ctx.closePath();
+          ctx.fillStyle = face.fill;
+          ctx.fill();
+
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = strokeColor;
+          ctx.stroke();
+
+          if (rimColor && face.rn.y < -0.2) {
+            ctx.lineWidth = 3.2;
+            ctx.strokeStyle = rimColor;
+            ctx.stroke();
+          }
+        }
+
+        // Center badge label if requested
+        if (label) {
+          const centerProj = project3D({ x: 0, y: 0, z: 0 }, cx, cy);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '800 28px Inter, system-ui, sans-serif';
+          ctx.fillStyle = PALETTE.white;
+          ctx.fillText(label, centerProj.x, centerProj.y - (sublabel ? 12 : 0), wx * 0.9);
+          if (sublabel) {
+            ctx.font = '600 18px Inter, system-ui, sans-serif';
+            ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+            ctx.fillText(sublabel, centerProj.x, centerProj.y + 18, wx * 0.9);
+          }
+        }
+
+        ctx.restore();
+        return { projVerts, center: project3D({ x: 0, y: 0, z: 0 }, cx, cy) };
+      }
+
+      // =========================================================================
+      // 4. ROUNDED RECTANGLE & UI CARD PRIMITIVES
+      // =========================================================================
+      function roundRectPath(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w * 0.5, h * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      function drawGlassCard(ctx, x, y, w, h, r, borderColor = PALETTE.borderSubtle, glowColor = null) {
+        ctx.save();
+        if (glowColor) {
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = 28;
+        }
+        roundRectPath(ctx, x, y, w, h, r);
+        ctx.fillStyle = PALETTE.bgPanel;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = borderColor;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. TIMELINE SCRIPT DATA (4 SCENES · 24.0 SECONDS · 2-LINE KARAOKE)
+      // =========================================================================
+      const SCENES = [
+        {
+          id: 1,
+          start: 0.0,
+          end: 6.0,
+          headerSubtitle: 'Scene 01 · The Speed Bottleneck',
+          accent: PALETTE.cyan,
+          lines: [
+            ['Python', 'leads', 'AI', 'research,'],
+            ['but', 'Rust', 'wins', 'on', 'raw', 'speed.']
+          ]
+        },
+        {
+          id: 2,
+          start: 6.0,
+          end: 12.0,
+          headerSubtitle: 'Scene 02 · Memory & Concurrency',
+          accent: PALETTE.emerald,
+          lines: [
+            ['No', 'garbage', 'collector', 'pauses,'],
+            ['safe', 'threads', 'on', 'every', 'core.']
+          ]
+        },
+        {
+          id: 3,
+          start: 12.0,
+          end: 18.0,
+          headerSubtitle: 'Scene 03 · Where Rust Shines in AI',
+          accent: PALETTE.cyan,
+          lines: [
+            ['Fast', 'tokenizers,', 'data', 'pipelines,'],
+            ['and', 'low-latency', 'model', 'serving.']
+          ]
+        },
+        {
+          id: 4,
+          start: 18.0,
+          end: 24.0,
+          headerSubtitle: 'Scene 04 · The Winning AI Stack',
+          accent: PALETTE.magenta,
+          lines: [
+            ['Prototype', 'in', 'Python', 'fast,'],
+            ['scale', 'hot', 'paths', 'with', 'Rust.']
+          ]
+        }
+      ];
+
+      // =========================================================================
+      // 6. PERSISTENT AMBIENT STUDIO LAYER & TOP HEADER / PROGRESS / KARAOKE
+      // =========================================================================
+      function drawBackground(ctx, t) {
+        // Deep midnight-indigo base
+        ctx.fillStyle = PALETTE.bgDeep;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle animated atmospheric radial glows
+        const driftX = Math.sin(t * 0.42) * 75;
+        const driftY = Math.cos(t * 0.35) * 60;
+
+        const g1 = ctx.createRadialGradient(340 + driftX, 980 + driftY, 40, 340 + driftX, 980 + driftY, 640);
+        g1.addColorStop(0, 'rgba(0, 229, 255, 0.11)');
+        g1.addColorStop(1, 'rgba(9, 13, 26, 0)');
+        ctx.fillStyle = g1;
+        ctx.fillRect(0, 0, W, H);
+
+        const g2 = ctx.createRadialGradient(760 - driftX, 1180 - driftY, 40, 760 - driftX, 1180 - driftY, 620);
+        g2.addColorStop(0, 'rgba(255, 59, 141, 0.09)');
+        g2.addColorStop(1, 'rgba(9, 13, 26, 0)');
+        ctx.fillStyle = g2;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle architectural perspective grid inside focal stage
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.055)';
+        ctx.lineWidth = 1.2;
+        const gridStep = 72;
+        const scrollY = (t * 24) % gridStep;
+        for (let gx = SAFE.stageLeft; gx <= SAFE.stageRight; gx += gridStep) {
+          ctx.beginPath();
+          ctx.moveTo(gx, SAFE.stageTop + 40);
+          ctx.lineTo(gx, SAFE.stageBottom - 40);
+          ctx.stroke();
+        }
+        for (let gy = SAFE.stageTop + 40 + scrollY; gy <= SAFE.stageBottom - 40; gy += gridStep) {
+          ctx.beginPath();
+          ctx.moveTo(SAFE.stageLeft, gy);
+          ctx.lineTo(SAFE.stageRight, gy);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Subtle ambient floating micro-particles
+        ctx.save();
+        for (let i = 0; i < 26; i++) {
+          const px = lerp(SAFE.stageLeft + 20, SAFE.stageRight - 20, hash1(i * 3.1));
+          const basePy = lerp(SAFE.stageTop + 30, SAFE.stageBottom - 30, hash1(i * 7.7));
+          const py = SAFE.stageTop + 30 + ((basePy - SAFE.stageTop - 30 + t * (14 + hash1(i) * 18)) % (SAFE.stageBottom - SAFE.stageTop - 60));
+          const rad = 1.8 + hash1(i * 1.9) * 2.4;
+          ctx.fillStyle = i % 3 === 0 ? 'rgba(0,229,255,0.28)' : i % 3 === 1 ? 'rgba(255,176,32,0.22)' : 'rgba(16,245,155,0.22)';
+          ctx.beginPath();
+          ctx.arc(px, py, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawTopProgressBar(ctx, t) {
+        const progress = clamp(t / LOOP_DURATION, 0, 1);
+        // Track
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.fillRect(0, 0, W, 4);
+
+        // Multi-stop gradient fill
+        const grad = ctx.createLinearGradient(0, 0, W, 0);
+        grad.addColorStop(0, PALETTE.cyan);
+        grad.addColorStop(0.5, PALETTE.magenta);
+        grad.addColorStop(1, PALETTE.amber);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W * progress, 4);
+      }
+
+      function drawTopHeader(ctx, scene, sceneProgress) {
+        const enterAlpha = easeOutCubic(invLerp(0.0, 0.08, sceneProgress));
+        const exitAlpha = 1 - easeInOutCubic(invLerp(0.93, 1.0, sceneProgress));
+        const subAlpha = clamp(Math.min(enterAlpha, exitAlpha), 0, 1);
+
+        ctx.save();
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+
+        // Line 1: Topic Name (y: 52-98px, strictly inside x: 96-984px)
+        ctx.font = '800 40px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText('RUST VS PYTHON FOR AI', SAFE.marginX, SAFE.topicY, SAFE.maxTextW);
+
+        // Accent bar right under topic line
+        const barGrad = ctx.createLinearGradient(SAFE.marginX, 0, SAFE.marginX + 180, 0);
+        barGrad.addColorStop(0, PALETTE.cyan);
+        barGrad.addColorStop(1, PALETTE.magenta);
+        ctx.fillStyle = barGrad;
+        roundRectPath(ctx, SAFE.marginX, 94, 148, 4, 2);
+        ctx.fill();
+
+        // Line 2: Simple Scene Number & Name (y: 106-146px)
+        ctx.globalAlpha = subAlpha;
+        ctx.font = '600 28px Inter, system-ui, sans-serif';
+        ctx.fillStyle = scene.accent;
+        ctx.fillText(scene.headerSubtitle, SAFE.marginX, SAFE.sceneY, SAFE.maxTextW);
+
+        ctx.restore();
+      }
+
+      function drawTopKaraoke(ctx, scene, sceneProgress) {
+        // Karaoke zone: y: 215-415px, x: 96-984px (maxWidth 888px)
+        // Strictly 2 lines max, auto-clamped font size [42px..56px]
+        const lines = scene.lines;
+        const totalWords = lines.reduce((sum, line) => sum + line.length, 0);
+
+        // Active sweep runs from 0.06 to 0.88 of scene duration so last word settles cleanly
+        const sweepT = invLerp(0.05, 0.86, sceneProgress);
+        const activeWordFloat = sweepT * totalWords;
+
+        // Calculate optimal font size in [42..56] so neither line exceeds SAFE.maxTextW
+        let fontSize = 54;
+        ctx.save();
+        while (fontSize > 42) {
+          ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+          let fits = true;
+          for (const line of lines) {
+            const lineText = line.join(' ');
+            if (ctx.measureText(lineText).width > SAFE.maxTextW - 24) {
+              fits = false;
+              break;
+            }
+          }
+          if (fits) break;
+          fontSize -= 2;
+        }
+
+        const lineHeight = Math.round(fontSize * 1.36);
+        const startY = SAFE.karaokeTop + fontSize + 14;
+
+        let wordIndex = 0;
+        for (let li = 0; li < lines.length; li++) {
+          const words = lines[li];
+          const y = startY + li * lineHeight;
+
+          ctx.font = `800 ${fontSize}px Inter, system-ui, sans-serif`;
+          const spaceW = ctx.measureText(' ').width * 1.15;
+          const wordWidths = words.map(w => ctx.measureText(w).width);
+          const totalLineW = wordWidths.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, words.length - 1);
+
+          // Left-aligned inside safe margin x: 96..984
+          let cursorX = SAFE.marginX;
+          if (totalLineW > SAFE.maxTextW) {
+            cursorX = SAFE.marginX;
+          }
+
+          for (let wi = 0; wi < words.length; wi++) {
+            const word = words[wi];
+            const wWidth = wordWidths[wi];
+            const isSpoken = wordIndex < Math.floor(activeWordFloat);
+            const isCurrent = wordIndex === Math.floor(activeWordFloat) && sweepT > 0 && sweepT < 1;
+            const localWordPop = isCurrent ? Math.sin(clamp(activeWordFloat - Math.floor(activeWordFloat), 0, 1) * Math.PI) : 0;
+
+            ctx.save();
+            if (isCurrent) {
+              // Subtle glowing pill behind active word
+              const padX = 12;
+              const padY = 8;
+              roundRectPath(
+                ctx,
+                cursorX - padX,
+                y - fontSize + 4 - padY * 0.5,
+                wWidth + padX * 2,
+                fontSize + padY,
+                12
+              );
+              ctx.fillStyle = 'rgba(0, 229, 255, 0.16)';
+              ctx.fill();
+              ctx.lineWidth = 2;
+              ctx.strokeStyle = scene.accent;
+              ctx.stroke();
+
+              // Pop scale around word center
+              const cx = cursorX + wWidth * 0.5;
+              const cy = y - fontSize * 0.35;
+              const sc = 1 + localWordPop * 0.055;
+              ctx.translate(cx, cy);
+              ctx.scale(sc, sc);
+              ctx.translate(-cx, -cy);
+
+              ctx.fillStyle = scene.accent;
+            } else if (isSpoken) {
+              ctx.fillStyle = PALETTE.white;
+            } else {
+              ctx.fillStyle = PALETTE.muted;
+            }
+
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'alphabetic';
+            ctx.fillText(word, cursorX, y);
+            ctx.restore();
+
+            cursorX += wWidth + spaceW;
+            wordIndex++;
+          }
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. SCENE 01 (0.0s - 6.0s): THE SPEED BOTTLENECK
+      // =========================================================================
+      function drawScene01(ctx, t, p) {
+        // Entrance whip-blur bridge & exit cube-rotation prep
+        const enter = easeOutCubic(invLerp(0.0, 0.14, p));
+        const exit = easeInOutCubic(invLerp(0.88, 1.0, p));
+        const alpha = clamp(enter * (1 - exit), 0, 1);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Subtle whip-slide offset on entry
+        const slideOffset = (1 - enter) * 140;
+
+        // 3D Stage Anchors inside x: 115..965, y: 495..1650
+        const pyCenter = { x: 325 - slideOffset, y: 965 };
+        const rsCenter = { x: 755 + slideOffset, y: 965 };
+
+        // --- LEFT 3D OBJECT: PYTHON INTERPRETER CUBE + GIL CHOKE RING ---
+        const pyBob = Math.sin(t * 2.4) * 10;
+        draw3DBox(ctx, {
+          cx: pyCenter.x,
+          cy: pyCenter.y + pyBob,
+          wx: 210,
+          hy: 210,
+          dz: 210,
+          rx: -0.35,
+          ry: 0.48 + Math.sin(t * 0.9) * 0.12,
+          colors: {
+            top: '#FFD166',
+            front: '#FFB020',
+            right: '#D97706',
+            left: '#B45309',
+            side: '#B45309'
+          },
+          strokeColor: 'rgba(255, 237, 179, 0.5)',
+          rimColor: '#FFF3C4',
+          label: 'PYTHON',
+          sublabel: 'Interpreter + GIL'
+        });
+
+        // Rotating amber GIL choke ring around Python cube
+        ctx.save();
+        ctx.translate(pyCenter.x, pyCenter.y + pyBob);
+        ctx.rotate(t * 1.15);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 5;
+        ctx.setLineDash([28, 18]);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 168, 72, 0.25, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Slow single-lane amber packets below Python cube
+        for (let i = 0; i < 3; i++) {
+          const flow = ((t * 0.45 + i / 3) % 1);
+          const pyY = lerp(1135, 1275, flow);
+          const pAlpha = Math.sin(flow * Math.PI);
+          ctx.save();
+          ctx.globalAlpha = alpha * pAlpha;
+          ctx.fillStyle = PALETTE.amber;
+          roundRectPath(ctx, pyCenter.x - 18, pyY - 10, 36, 20, 8);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // --- RIGHT 3D OBJECT: RUST NATIVE BINARY CUBE + HIGH-VELOCITY STREAMS ---
+        const rsBob = Math.cos(t * 2.8) * 10;
+        draw3DBox(ctx, {
+          cx: rsCenter.x,
+          cy: rsCenter.y + rsBob,
+          wx: 224,
+          hy: 224,
+          dz: 224,
+          rx: -0.35,
+          ry: -0.48 - Math.sin(t * 1.1) * 0.14 + exit * 1.4,
+          colors: {
+            top: '#67F3FF',
+            front: '#00E5FF',
+            right: '#0284C7',
+            left: '#0369A1',
+            side: '#0369A1'
+          },
+          strokeColor: 'rgba(186, 248, 255, 0.65)',
+          rimColor: '#E0FCFF',
+          label: 'RUST',
+          sublabel: 'Zero-Cost Native'
+        });
+
+        // Dual high-speed cyan energy orbit rings around Rust cube
+        ctx.save();
+        ctx.translate(rsCenter.x, rsCenter.y + rsBob);
+        ctx.rotate(-t * 2.9);
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 4.5;
+        ctx.setLineDash([44, 14]);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 178, 76, -0.25, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Fast multi-lane cyan binary streaks below Rust cube
+        for (let lane = -1; lane <= 1; lane++) {
+          for (let i = 0; i < 4; i++) {
+            const flow = ((t * 1.85 + i * 0.25 + Math.abs(lane) * 0.12) % 1);
+            const ryY = lerp(1135, 1280, flow);
+            const pAlpha = Math.sin(flow * Math.PI);
+            ctx.save();
+            ctx.globalAlpha = alpha * pAlpha;
+            ctx.fillStyle = PALETTE.cyan;
+            roundRectPath(ctx, rsCenter.x + lane * 44 - 8, ryY - 14, 16, 28, 6);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // Center VS divider badge (y: 965)
+        drawGlassCard(ctx, 502, 932, 76, 66, 18, 'rgba(255,255,255,0.22)');
+        ctx.font = '800 24px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('VS', 540, 966);
+
+        // --- BOTTOM COMPARISON CARD (y: 1330..1585, strictly inside x: 135..945) ---
+        const cardPop = easeOutBack(invLerp(0.16, 0.42, p));
+        const cardY = 1330 + (1 - cardPop) * 40;
+        drawGlassCard(ctx, 135, cardY, 810, 255, 24, 'rgba(0, 229, 255, 0.26)', 'rgba(0, 229, 255, 0.12)');
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.font = '700 24px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.muted;
+        ctx.fillText('COMPUTE LOOP THROUGHPUT (RELATIVE)', 175, cardY + 46);
+
+        const barSpring = easeOutElastic(invLerp(0.22, 0.72, p));
+
+        // Python bar
+        ctx.font = '700 26px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fillText('Python Pure Loop', 175, cardY + 96);
+        ctx.textAlign = 'right';
+        ctx.fillText('1.0x', 905, cardY + 96);
+
+        roundRectPath(ctx, 175, cardY + 110, 730, 22, 11);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.fill();
+
+        roundRectPath(ctx, 175, cardY + 110, Math.max(44, 730 * 0.08 * barSpring), 22, 11);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+
+        // Rust bar
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PALETTE.cyan;
+        ctx.fillText('Rust Compiled Native', 175, cardY + 178);
+        ctx.textAlign = 'right';
+        const multVal = (1 + 17.4 * clamp(barSpring, 0, 1.05)).toFixed(1);
+        ctx.fillText(`${multVal}x`, 905, cardY + 178);
+
+        roundRectPath(ctx, 175, cardY + 192, 730, 26, 13);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.fill();
+
+        const rustGrad = ctx.createLinearGradient(175, 0, 905, 0);
+        rustGrad.addColorStop(0, PALETTE.cyan);
+        rustGrad.addColorStop(1, PALETTE.emerald);
+        roundRectPath(ctx, 175, cardY + 192, clamp(730 * 0.94 * barSpring, 44, 730), 26, 13);
+        ctx.fillStyle = rustGrad;
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. SCENE 02 (6.0s - 12.0s): MEMORY & CONCURRENCY
+      // =========================================================================
+      function drawScene02(ctx, t, p) {
+        const enter = easeOutCubic(invLerp(0.0, 0.14, p));
+        const exit = easeInOutCubic(invLerp(0.88, 1.0, p));
+        const alpha = clamp(enter * (1 - exit), 0, 1);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // 3D Multi-Core Parallel Execution Node centered around y: 950
+        const nodeCenterX = 540;
+        const nodeCenterY = 950;
+        const rotAngle = -0.34 + Math.sin(t * 0.8) * 0.06;
+        const yawAngle = 0.44 - (1 - enter) * 0.75 + exit * 0.65;
+
+        // Base 3D Chassis Plate
+        draw3DBox(ctx, {
+          cx: nodeCenterX,
+          cy: nodeCenterY + 125,
+          wx: 580,
+          hy: 56,
+          dz: 360,
+          rx: rotAngle,
+          ry: yawAngle,
+          colors: {
+            top: '#1E293B',
+            front: '#0F172A',
+            right: '#090E1A',
+            left: '#090E1A',
+            side: '#090E1A'
+          },
+          strokeColor: 'rgba(16, 245, 155, 0.38)',
+          rimColor: PALETTE.emerald
+        });
+
+        // 4 Parallel 3D Core Pillars firing lock-free pulses simultaneously
+        const coreOffsets = [-195, -65, 65, 195];
+        for (let i = 0; i < 4; i++) {
+          const stagger = easeOutBack(invLerp(0.06 + i * 0.05, 0.34 + i * 0.05, p));
+          const pulse = 0.5 + 0.5 * Math.sin(t * 5.2 + i * 1.1);
+          const worldPos = rotate3D({ x: coreOffsets[i], y: -25 * stagger, z: 0 }, rotAngle, yawAngle, 0);
+          const proj = project3D(worldPos, nodeCenterX, nodeCenterY);
+
+          const isCyan = i % 2 === 1;
+          draw3DBox(ctx, {
+            cx: proj.x,
+            cy: proj.y,
+            wx: 96,
+            hy: 220 * stagger,
+            dz: 190,
+            rx: rotAngle,
+            ry: yawAngle,
+            colors: isCyan
+              ? { top: '#67F3FF', front: '#00E5FF', right: '#0284C7', left: '#0369A1', side: '#0369A1' }
+              : { top: '#6EE7B7', front: '#10F59B', right: '#059669', left: '#047857', side: '#047857' },
+            strokeColor: 'rgba(255, 255, 255, 0.45)',
+            rimColor: '#FFFFFF',
+            label: `C${i + 1}`,
+            sublabel: 'LOCK-FREE'
+          });
+
+          // Connector pulse wave rising above each core
+          const waveY = proj.y - 140 - ((t * 95 + i * 28) % 90);
+          const waveAlpha = 1 - (((t * 95 + i * 28) % 90) / 90);
+          ctx.save();
+          ctx.globalAlpha = alpha * waveAlpha * pulse;
+          ctx.strokeStyle = isCyan ? PALETTE.cyan : PALETTE.emerald;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(proj.x, waveY, 44, 14, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Animated Callout Leader Lines & Dot Pops (clamped inside x: 135..945)
+        const calloutPop = easeOutCubic(invLerp(0.24, 0.52, p));
+        if (calloutPop > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * calloutPop;
+
+          // Left Callout: ZERO GC PAUSE
+          ctx.strokeStyle = PALETTE.emerald;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(310, 790);
+          ctx.lineTo(240, 665);
+          ctx.lineTo(155, 665);
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.emerald;
+          ctx.beginPath();
+          ctx.arc(310, 790, 7, 0, Math.PI * 2);
+          ctx.fill();
+
+          drawGlassCard(ctx, 145, 595, 345, 62, 16, PALETTE.emerald);
+          ctx.font = '800 23px Inter, system-ui, sans-serif';
+          ctx.fillStyle = PALETTE.emerald;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('ZERO GC STOP-THE-WORLD', 317, 627);
+
+          // Right Callout: OWNERSHIP SAFETY
+          ctx.strokeStyle = PALETTE.cyan;
+          ctx.beginPath();
+          ctx.moveTo(765, 790);
+          ctx.lineTo(835, 665);
+          ctx.lineTo(925, 665);
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.cyan;
+          ctx.beginPath();
+          ctx.arc(765, 790, 7, 0, Math.PI * 2);
+          ctx.fill();
+
+          drawGlassCard(ctx, 590, 595, 345, 62, 16, PALETTE.cyan);
+          ctx.fillStyle = PALETTE.cyan;
+          ctx.fillText('COMPILE-TIME THREAD SAFE', 762, 627);
+
+          ctx.restore();
+        }
+
+        // Bottom Telemetry Card: Memory & Concurrency Stats (y: 1310..1585)
+        const cardSlide = easeOutCubic(invLerp(0.18, 0.45, p));
+        const cardY = 1310 + (1 - cardSlide) * 36;
+        drawGlassCard(ctx, 135, cardY, 810, 265, 24, 'rgba(16, 245, 155, 0.28)', 'rgba(16, 245, 155, 0.12)');
+
+        // Left Metric: Memory Footprint
+        const memTick = easeOutCubic(invLerp(0.25, 0.75, p));
+        const ramMb = Math.round(lerp(640, 48, memTick));
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.font = '700 22px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.muted;
+        ctx.fillText('WORKER RAM FOOTPRINT', 175, cardY + 52);
+
+        ctx.font = '800 54px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.emerald;
+        ctx.fillText(`${ramMb} MB`, 175, cardY + 118);
+
+        ctx.font = '600 22px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText('Deterministic stack & arena alloc', 175, cardY + 156);
+
+        // Right Metric: Parallel Core Utilization
+        const utilPct = Math.round(lerp(24, 99, memTick));
+        ctx.textAlign = 'right';
+        ctx.font = '700 22px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.muted;
+        ctx.fillText('MULTI-CORE SCALING', 905, cardY + 52);
+
+        ctx.font = '800 54px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.cyan;
+        ctx.fillText(`${utilPct}%`, 905, cardY + 118);
+
+        ctx.font = '600 22px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText('No GIL lock contention', 905, cardY + 156);
+
+        // Unified segmented thread activity strip at bottom of card
+        const segCount = 16;
+        const segGap = 8;
+        const segW = (730 - segGap * (segCount - 1)) / segCount;
+        for (let s = 0; s < segCount; s++) {
+          const active = ((Math.floor(t * 14) + s) % 3) !== 0;
+          roundRectPath(ctx, 175 + s * (segW + segGap), cardY + 194, segW, 30, 6);
+          ctx.fillStyle = active ? (s % 2 === 0 ? PALETTE.emerald : PALETTE.cyan) : 'rgba(255,255,255,0.08)';
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. SCENE 03 (12.0s - 18.0s): WHERE RUST SHINES IN AI
+      // =========================================================================
+      function drawScene03(ctx, t, p) {
+        // Zoom-through portal entrance
+        const zoomIn = easeOutCubic(invLerp(0.0, 0.16, p));
+        const exit = easeInOutCubic(invLerp(0.88, 1.0, p));
+        const alpha = clamp(zoomIn * (1 - exit), 0, 1);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Subtle zoom scale anchored around stage center (540, 1020)
+        const scale = lerp(0.84, 1.0, zoomIn);
+        ctx.translate(540, 1020);
+        ctx.scale(scale, scale);
+        ctx.translate(-540, -1020);
+
+        // 3D Multi-Stage AI Inference Pipeline (Left -> Center -> Right inside x: 145..935)
+        const stages = [
+          {
+            x: 245,
+            y: 910,
+            title: 'TOKENIZER',
+            sub: 'SIMD / BPE',
+            colors: { top: '#67F3FF', front: '#00E5FF', right: '#0284C7', left: '#0369A1', side: '#0369A1' },
+            rim: PALETTE.cyan,
+            delay: 0.04
+          },
+          {
+            x: 540,
+            y: 975,
+            title: 'TENSOR BATCH',
+            sub: 'Zero-Copy Arrow',
+            colors: { top: '#6EE7B7', front: '#10F59B', right: '#059669', left: '#047857', side: '#047857' },
+            rim: PALETTE.emerald,
+            delay: 0.12
+          },
+          {
+            x: 835,
+            y: 1040,
+            title: 'LLM SERVING',
+            sub: 'Async Tokio Engine',
+            colors: { top: '#FF7EB6', front: '#FF3B8D', right: '#BE185D', left: '#9D174D', side: '#9D174D' },
+            rim: PALETTE.magenta,
+            delay: 0.20
+          }
+        ];
+
+        // Draw glowing cubic-bezier pipeline conduits between stages
+        const drawConduit = (x1, y1, x2, y2, colorA, colorB) => {
+          const grad = ctx.createLinearGradient(x1, y1, x2, y2);
+          grad.addColorStop(0, colorA);
+          grad.addColorStop(1, colorB);
+
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+          ctx.lineWidth = 14;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.bezierCurveTo(x1 + 90, y1, x2 - 90, y2, x2, y2);
+          ctx.stroke();
+
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.bezierCurveTo(x1 + 90, y1, x2 - 90, y2, x2, y2);
+          ctx.stroke();
+          ctx.restore();
+        };
+
+        drawConduit(stages[0].x, stages[0].y, stages[1].x, stages[1].y, PALETTE.cyan, PALETTE.emerald);
+        drawConduit(stages[1].x, stages[1].y, stages[2].x, stages[2].y, PALETTE.emerald, PALETTE.magenta);
+
+        // Animated glowing data packets traveling along the pipeline
+        for (let k = 0; k < 6; k++) {
+          const prog = ((t * 0.95 + k / 6) % 1);
+          let px, py, pColor;
+          if (prog < 0.5) {
+            const u = prog * 2;
+            px = lerp(stages[0].x, stages[1].x, easeInOutCubic(u));
+            py = lerp(stages[0].y, stages[1].y, easeInOutCubic(u));
+            pColor = PALETTE.cyan;
+          } else {
+            const u = (prog - 0.5) * 2;
+            px = lerp(stages[1].x, stages[2].x, easeInOutCubic(u));
+            py = lerp(stages[1].y, stages[2].y, easeInOutCubic(u));
+            pColor = PALETTE.emerald;
+          }
+          ctx.save();
+          ctx.fillStyle = pColor;
+          ctx.shadowColor = pColor;
+          ctx.shadowBlur = 16;
+          ctx.beginPath();
+          ctx.arc(px, py, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Render the 3D Stage Nodes
+        stages.forEach((st, idx) => {
+          const stPop = easeOutBack(invLerp(st.delay, st.delay + 0.28, p));
+          const bob = Math.sin(t * 3.0 + idx * 1.4) * 8;
+
+          // Concentric focus pulse ring around active serving stage
+          if (idx === 2) {
+            const ringScale = 1 + 0.14 * Math.sin(t * 4.5);
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255, 59, 141, 0.42)';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.ellipse(st.x, st.y + bob, 130 * ringScale, 68 * ringScale, -0.2, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          draw3DBox(ctx, {
+            cx: st.x,
+            cy: st.y + bob,
+            wx: 185 * stPop,
+            hy: 155 * stPop,
+            dz: 175 * stPop,
+            rx: -0.34,
+            ry: 0.36 - idx * 0.18,
+            colors: st.colors,
+            strokeColor: 'rgba(255,255,255,0.48)',
+            rimColor: st.rim,
+            label: st.title,
+            sublabel: st.sub
+          });
+        });
+
+        // Ecosystem Pill Badges above pipeline (y: 635..705, clamped inside x: 135..945)
+        const badges = [
+          { text: 'HF Tokenizers', color: PALETTE.cyan, x: 155, w: 235 },
+          { text: 'Polars / DataFusion', color: PALETTE.emerald, x: 410, w: 280 },
+          { text: 'Candle / Burn / vLLM', color: PALETTE.magenta, x: 710, w: 225 }
+        ];
+        badges.forEach((b, idx) => {
+          const bPop = easeOutCubic(invLerp(0.18 + idx * 0.08, 0.42 + idx * 0.08, p));
+          ctx.save();
+          ctx.globalAlpha = alpha * bPop;
+          drawGlassCard(ctx, b.x, 635, b.w, 60, 16, b.color);
+          ctx.font = '700 21px Inter, system-ui, sans-serif';
+          ctx.fillStyle = b.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(b.text, b.x + b.w * 0.5, 666, b.w - 20);
+          ctx.restore();
+        });
+
+        // Bottom Latency Telemetry Card (y: 1295..1585)
+        const cardPop = easeOutCubic(invLerp(0.20, 0.48, p));
+        const cardY = 1295 + (1 - cardPop) * 35;
+        drawGlassCard(ctx, 135, cardY, 810, 275, 24, 'rgba(0, 229, 255, 0.28)', 'rgba(255, 59, 141, 0.12)');
+
+        const latTick = easeOutCubic(invLerp(0.25, 0.80, p));
+        const p99Ms = lerp(28.5, 1.4, latTick).toFixed(1);
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.font = '700 22px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.muted;
+        ctx.fillText('P99 INFERENCE OVERHEAD', 175, cardY + 52);
+
+        ctx.font = '800 62px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.cyan;
+        ctx.fillText(`${p99Ms} ms`, 175, cardY + 126);
+
+        ctx.font = '600 23px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText('Predictable tail latency under heavy QPS', 175, cardY + 168);
+
+        // Live oscilloscope latency flatline vs spike graph on right side of card
+        const graphX = 590;
+        const graphY = cardY + 54;
+        const graphW = 315;
+        const graphH = 175;
+        roundRectPath(ctx, graphX, graphY, graphW, graphH, 16);
+        ctx.fillStyle = 'rgba(9, 13, 26, 0.72)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Smooth flat cyan Rust p99 trace
+        ctx.save();
+        ctx.strokeStyle = PALETTE.emerald;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        for (let gx = 0; gx <= graphW - 32; gx += 8) {
+          const wave = Math.sin(gx * 0.08 + t * 7) * 3.5;
+          const py = graphY + graphH * 0.72 + wave;
+          if (gx === 0) ctx.moveTo(graphX + 16 + gx, py);
+          else ctx.lineTo(graphX + 16 + gx, py);
+        }
+        ctx.stroke();
+
+        ctx.font = '700 18px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.emerald;
+        ctx.textAlign = 'left';
+        ctx.fillText('FLAT TAIL LATENCY', graphX + 20, graphY + 34);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 10. SCENE 04 (18.0s - 24.0s): THE WINNING HYBRID AI STACK
+      // =========================================================================
+      function drawScene04(ctx, t, p) {
+        // Split-screen curtain entrance + seamless wrap exit back to Scene 01
+        const enter = easeOutCubic(invLerp(0.0, 0.16, p));
+        const loopWrap = easeInOutCubic(invLerp(0.90, 1.0, p));
+        const alpha = clamp(enter * (1 - loopWrap), 0, 1);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Layer 3D Module: PYTHON RESEARCH & TRAINING (y: 760)
+        const topSlide = (1 - enter) * -120;
+        const topCenter = { x: 540 + topSlide, y: 760 };
+
+        draw3DBox(ctx, {
+          cx: topCenter.x,
+          cy: topCenter.y + Math.sin(t * 2.2) * 7,
+          wx: 520,
+          hy: 135,
+          dz: 240,
+          rx: -0.32,
+          ry: 0.24,
+          colors: {
+            top: '#FFD166',
+            front: '#FFB020',
+            right: '#FF3B8D',
+            left: '#BE185D',
+            side: '#BE185D'
+          },
+          strokeColor: 'rgba(255, 255, 255, 0.5)',
+          rimColor: '#FFF3C4',
+          label: 'PYTHON LAYER',
+          sublabel: 'PyTorch · Notebooks · Rapid Iteration'
+        });
+
+        // Illuminated PyO3 / FFI Bridge Connector (y: 865 .. 1015)
+        const bridgePop = easeOutCubic(invLerp(0.14, 0.42, p));
+        ctx.save();
+        ctx.globalAlpha = alpha * bridgePop;
+
+        const bridgeGrad = ctx.createLinearGradient(540, 865, 540, 1020);
+        bridgeGrad.addColorStop(0, PALETTE.amber);
+        bridgeGrad.addColorStop(0.5, PALETTE.magenta);
+        bridgeGrad.addColorStop(1, PALETTE.cyan);
+
+        ctx.strokeStyle = bridgeGrad;
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(470, 865);
+        ctx.lineTo(470, 1020);
+        ctx.moveTo(610, 865);
+        ctx.lineTo(610, 1020);
+        ctx.stroke();
+
+        // Moving energy pulses along both bridge rails
+        for (let i = 0; i < 3; i++) {
+          const flow = ((t * 1.3 + i / 3) % 1);
+          const pyDown = lerp(870, 1015, flow);
+          const pyUp = lerp(1015, 870, flow);
+          ctx.fillStyle = PALETTE.cyan;
+          ctx.beginPath();
+          ctx.arc(470, pyDown, 8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = PALETTE.amber;
+          ctx.beginPath();
+          ctx.arc(610, pyUp, 8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Center Bridge Pill Badge
+        drawGlassCard(ctx, 370, 912, 340, 62, 18, PALETTE.magenta, 'rgba(255, 59, 141, 0.25)');
+        ctx.font = '800 23px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('PyO3 · ZERO-OVERHEAD FFI', 540, 944);
+        ctx.restore();
+
+        // Bottom Layer 3D Core: RUST PRODUCTION ENGINE (y: 1125)
+        const botSlide = (1 - enter) * 120;
+        const botCenter = { x: 540 + botSlide, y: 1125 };
+
+        draw3DBox(ctx, {
+          cx: botCenter.x,
+          cy: botCenter.y + Math.cos(t * 2.2) * 7,
+          wx: 560,
+          hy: 155,
+          dz: 260,
+          rx: -0.32,
+          ry: -0.24,
+          colors: {
+            top: '#67F3FF',
+            front: '#00E5FF',
+            right: '#10F59B',
+            left: '#0284C7',
+            side: '#0284C7'
+          },
+          strokeColor: 'rgba(255, 255, 255, 0.58)',
+          rimColor: '#FFFFFF',
+          label: 'RUST ENGINE',
+          sublabel: 'Kernels · Serving · Edge & Cloud Scale'
+        });
+
+        // Bottom Takeaway Summary Card with Kinetic Underline Draw (y: 1325..1585)
+        const cardPop = easeOutCubic(invLerp(0.22, 0.50, p));
+        const cardY = 1325 + (1 - cardPop) * 35;
+        drawGlassCard(ctx, 135, cardY, 810, 255, 24, 'rgba(0, 229, 255, 0.32)', 'rgba(0, 229, 255, 0.14)');
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.font = '800 34px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText('THE MODERN AI PRODUCTION FORMULA', 540, cardY + 64);
+
+        // Kinetic underline draw
+        const lineDraw = easeOutCubic(invLerp(0.32, 0.68, p));
+        const uGrad = ctx.createLinearGradient(220, 0, 860, 0);
+        uGrad.addColorStop(0, PALETTE.amber);
+        uGrad.addColorStop(0.5, PALETTE.magenta);
+        uGrad.addColorStop(1, PALETTE.cyan);
+        ctx.fillStyle = uGrad;
+        roundRectPath(ctx, 540 - 310 * lineDraw, cardY + 80, 620 * lineDraw, 5, 2.5);
+        ctx.fill();
+
+        // Two balanced takeaway columns inside card
+        ctx.textAlign = 'left';
+        ctx.font = '800 25px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fillText('1. Python for Agility', 185, cardY + 142);
+        ctx.font = '600 22px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.muted;
+        ctx.fillText('Fast experiments & model training', 185, cardY + 178);
+
+        ctx.fillStyle = PALETTE.cyan;
+        ctx.font = '800 25px Inter, system-ui, sans-serif';
+        ctx.fillText('2. Rust for Production', 565, cardY + 142);
+        ctx.font = '600 22px Inter, system-ui, sans-serif';
+        ctx.fillStyle = PALETTE.muted;
+        ctx.fillText('Speed, safety & predictable scale', 565, cardY + 178);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 11. PAUSE OVERLAY GLYPH (CANVAS-ONLY, ZERO HTML BUTTONS)
+      // =========================================================================
+      function drawPausedOverlay(ctx) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(9, 13, 26, 0.45)';
+        ctx.fillRect(0, 0, W, H);
+
+        drawGlassCard(ctx, 465, 885, 150, 150, 38, PALETTE.cyan, 'rgba(0, 229, 255, 0.28)');
+        ctx.fillStyle = PALETTE.white;
+        roundRectPath(ctx, 512, 926, 18, 68, 6);
+        ctx.fill();
+        roundRectPath(ctx, 550, 926, 18, 68, 6);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 12. CANVAS RESIZE (HIDPI 9:16 FIT) & MASTER RENDER LOOP
+      // =========================================================================
+      const canvas = document.getElementById('reelCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H; // 9 / 16
+        let cssW, cssH;
+
+        if (vw / vh < targetRatio) {
+          cssW = vw;
+          cssH = vw / targetRatio;
+        } else {
+          cssH = vh;
+          cssW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${Math.floor(cssW)}px`;
+        canvas.style.height = `${Math.floor(cssH)}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas, { passive: true });
+      resizeCanvas();
+
+      // Master Playback State (auto-starts immediately, tap canvas to pause/resume)
+      let isPaused = false;
+      let elapsed = 0;
+      let lastTimestamp = null;
+
+      canvas.addEventListener('click', () => {
+        isPaused = !isPaused;
+        if (!isPaused) {
+          lastTimestamp = performance.now();
+        }
+      });
+
+      function renderFrame(now) {
+        if (lastTimestamp === null) {
+          lastTimestamp = now;
+        }
+        const dt = Math.min((now - lastTimestamp) / 1000, 0.1);
+        lastTimestamp = now;
+
+        if (!isPaused) {
+          elapsed = (elapsed + dt) % LOOP_DURATION;
+        }
+
+        // Resolve active scene
+        const activeScene = SCENES.find(s => elapsed >= s.start && elapsed < s.end) || SCENES[0];
+        const sceneDuration = activeScene.end - activeScene.start;
+        const sceneProgress = clamp((elapsed - activeScene.start) / sceneDuration, 0, 1);
+
+        // 1. Studio Ground & Ambient Particles
+        drawBackground(ctx, elapsed);
+
+        // 2. Top 00:00-00:24 Progress Hairline
+        drawTopProgressBar(ctx, elapsed);
+
+        // 3. Top Topic & Scene Header
+        drawTopHeader(ctx, activeScene, sceneProgress);
+
+        // 4. Top 2-Line Kinetic Karaoke Subtitles
+        drawTopKaraoke(ctx, activeScene, sceneProgress);
+
+        // 5. Downward-Shifted 3D Focal Stage
+        if (activeScene.id === 1) {
+          drawScene01(ctx, elapsed, sceneProgress);
+        } else if (activeScene.id === 2) {
+          drawScene02(ctx, elapsed, sceneProgress);
+        } else if (activeScene.id === 3) {
+          drawScene03(ctx, elapsed, sceneProgress);
+        } else {
+          drawScene04(ctx, elapsed, sceneProgress);
+        }
+
+        // 6. Subtle Canvas-Only Pause Indicator when Paused
+        if (isPaused) {
+          drawPausedOverlay(ctx);
+        }
+
+        requestAnimationFrame(renderFrame);
+      }
+
+      requestAnimationFrame(renderFrame);
+    })();
+  </script>
+</body>
+</html>

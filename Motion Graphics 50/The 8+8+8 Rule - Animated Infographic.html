@@ -1,0 +1,1810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>The 8+8+8 Rule — Animated Motion Infographic</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #050A14;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Adaptive 9:16 Vertical Stage */
+    #stage {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background: linear-gradient(180deg, #091326 0%, #0F2342 100%);
+      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    /* 4px Hairline Top Progress Bar */
+    #progress-bar-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.12);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #progress-bar-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #1D9BF0 0%, #7AC943 50%, #F7931E 100%);
+      box-shadow: 0 0 10px rgba(29, 155, 240, 0.65);
+      will-change: width;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="progress-bar-track">
+      <div id="progress-bar-fill"></div>
+    </div>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <script>
+    /**
+     * THE 8+8+8 RULE — 16.0s Deterministic 9:16 High-Contrast Motion Infographic
+     * 100% silent, zero external assets, 1080x1920 logical resolution.
+     */
+    (function () {
+      const stage = document.getElementById('stage');
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      const progressFill = document.getElementById('progress-bar-fill');
+
+      const W = 1080;
+      const H = 1920;
+      const DURATION = 16.0;
+
+      const COLORS = {
+        bgTop: '#091326',
+        bgBottom: '#0F2342',
+        cardBg: 'rgba(10, 24, 50, 0.84)',
+        blue: '#1D9BF0',
+        blueDark: '#0C4A6E',
+        green: '#7AC943',
+        greenDark: '#1E4620',
+        orange: '#F7931E',
+        orangeDark: '#5C3108',
+        gold: '#F59E0B',
+        goldBright: '#FBBF24',
+        redBadge: '#DC2626',
+        blueBadge: '#2563EB',
+        orangeBadge: '#EA580C',
+        white: '#FFFFFF',
+        mutedWhite: 'rgba(255, 255, 255, 0.88)'
+      };
+
+      // High-DPI Resize
+      let dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      function handleResize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const rect = stage.getBoundingClientRect();
+        canvas.width = Math.max(1, Math.round(rect.width * dpr));
+        canvas.height = Math.max(1, Math.round(rect.height * dpr));
+      }
+      window.addEventListener('resize', handleResize);
+      handleResize();
+
+      // Math & Easing Helpers
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const seg = (t, s, e) => clamp((t - s) / (e - s));
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutBack = (t, over = 1.65) => {
+        t = clamp(t);
+        const c3 = over + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + over * Math.pow(t - 1, 2);
+      };
+      function spring(t, stiffness = 15, damping = 0.65) {
+        t = clamp(t);
+        if (t === 0) return 0;
+        if (t === 1) return 1;
+        const wd = stiffness * Math.sqrt(Math.max(0.01, 1 - damping * damping));
+        return 1 - Math.exp(-damping * stiffness * t) * (Math.cos(wd * t) + ((damping * stiffness) / wd) * Math.sin(wd * t));
+      }
+
+      // =========================================================================
+      // PRECOMPUTED DOTTED WORLD MAP & FLOATING LIGHT PARTICLES
+      // =========================================================================
+      const worldDots = [];
+      (function generateWorldMapDots() {
+        // Stylized continental silhouettes mapped onto upper header (x: 40..1040, y: 30..610)
+        const continents = [
+          // North America
+          { cx: 210, cy: 210, rx: 120, ry: 75, rot: -0.25 },
+          { cx: 155, cy: 165, rx: 75, ry: 45, rot: 0.1 },
+          // South America
+          { cx: 315, cy: 400, rx: 58, ry: 105, rot: 0.22 },
+          // Greenland
+          { cx: 365, cy: 115, rx: 45, ry: 25, rot: -0.2 },
+          // Europe
+          { cx: 545, cy: 195, rx: 85, ry: 52, rot: -0.1 },
+          // Africa
+          { cx: 560, cy: 355, rx: 78, ry: 108, rot: 0.08 },
+          // Asia
+          { cx: 775, cy: 225, rx: 155, ry: 85, rot: 0.05 },
+          { cx: 830, cy: 310, rx: 85, ry: 50, rot: 0.25 },
+          // Australia
+          { cx: 885, cy: 445, rx: 56, ry: 38, rot: -0.1 }
+        ];
+
+        const step = 14;
+        for (let gx = 40; gx <= 1040; gx += step) {
+          for (let gy = 30; gy <= 590; gy += step) {
+            let inside = false;
+            for (let i = 0; i < continents.length; i++) {
+              const c = continents[i];
+              const dx = gx - c.cx;
+              const dy = gy - c.cy;
+              const cos = Math.cos(-c.rot);
+              const sin = Math.sin(-c.rot);
+              const rx = (dx * cos - dy * sin) / c.rx;
+              const ry = (dx * sin + dy * cos) / c.ry;
+              const wave = Math.sin(gx * 0.035) * 0.14 + Math.cos(gy * 0.04) * 0.14;
+              if (rx * rx + ry * ry <= 1.0 + wave) {
+                inside = true;
+                break;
+              }
+            }
+            if (inside) {
+              worldDots.push({
+                x: gx,
+                y: gy,
+                phase: (gx * 0.015 + gy * 0.022),
+                size: 2.3 + ((gx + gy) % 3) * 0.45
+              });
+            }
+          }
+        }
+      })();
+
+      const particles = [];
+      (function initParticles() {
+        let seed = 7331;
+        const rand = () => {
+          seed = (seed * 16807) % 2147483647;
+          return (seed - 1) / 2147483646;
+        };
+        const palette = [COLORS.blue, COLORS.green, COLORS.orange, COLORS.goldBright, '#FFFFFF'];
+        for (let i = 0; i < 42; i++) {
+          particles.push({
+            x: rand() * W,
+            y: rand() * H,
+            r: 1.5 + rand() * 3.2,
+            speedY: 12 + rand() * 26,
+            driftX: (rand() - 0.5) * 18,
+            phase: rand() * Math.PI * 2,
+            color: palette[i % palette.length],
+            alpha: 0.12 + rand() * 0.28
+          });
+        }
+      })();
+
+      function drawBackground(t) {
+        // Deep midnight navy-blue gradient (#091326 to #0F2342)
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+        bgGrad.addColorStop(0, '#070F1E');
+        bgGrad.addColorStop(0.32, '#0B1933');
+        bgGrad.addColorStop(0.7, '#0F2342');
+        bgGrad.addColorStop(1, '#091428');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Ambient radial spotlight behind top header
+        const spot = ctx.createRadialGradient(540, 290, 40, 540, 310, 620);
+        spot.addColorStop(0, 'rgba(29, 155, 240, 0.22)');
+        spot.addColorStop(0.55, 'rgba(15, 35, 66, 0.08)');
+        spot.addColorStop(1, 'rgba(9, 19, 38, 0)');
+        ctx.fillStyle = spot;
+        ctx.fillRect(0, 0, W, 850);
+
+        // Subtle glowing dotted world map behind upper header
+        const mapFade = easeOutCubic(seg(t, 0.0, 1.2));
+        ctx.save();
+        for (let i = 0; i < worldDots.length; i++) {
+          const d = worldDots[i];
+          const pulse = 0.22 + 0.24 * Math.sin(t * 2.4 + d.phase);
+          ctx.fillStyle = `rgba(96, 175, 255, ${pulse * mapFade})`;
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Ambient floating light particles
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          const py = ((p.y - t * p.speedY) % H + H) % H;
+          const px = p.x + Math.sin(t * 1.4 + p.phase) * p.driftX;
+          const twinkle = 0.6 + 0.4 * Math.sin(t * 3.0 + p.phase);
+          ctx.save();
+          ctx.globalAlpha = p.alpha * twinkle;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(px, py, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // CUSTOM VECTOR ILLUSTRATED PORTRAIT OF WARREN BUFFETT (Top-Left)
+      // =========================================================================
+      function drawBuffettPortrait(t) {
+        const enterP = easeOutCubic(seg(t, 0.0, 1.1));
+        if (enterP <= 0) return;
+
+        ctx.save();
+        // Clip cleanly at bottom line above subtitle banner (y = 635)
+        ctx.beginPath();
+        ctx.rect(0, 0, 565, 632);
+        ctx.clip();
+
+        const slideX = lerp(-45, 0, enterP);
+        const breathY = Math.sin(t * 1.8) * 2.5;
+        ctx.translate(238 + slideX, 345 + breathY);
+        ctx.globalAlpha = enterP;
+
+        // Soft rim glow behind portrait
+        const rim = ctx.createRadialGradient(-10, -40, 30, 0, 0, 260);
+        rim.addColorStop(0, 'rgba(125, 211, 252, 0.34)');
+        rim.addColorStop(0.65, 'rgba(29, 155, 240, 0.10)');
+        rim.addColorStop(1, 'rgba(9, 19, 38, 0)');
+        ctx.fillStyle = rim;
+        ctx.beginPath();
+        ctx.arc(0, -10, 260, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle bokeh background figures (matching reference depth)
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+        ctx.beginPath();
+        ctx.arc(178, -28, 18, 0, Math.PI * 2);
+        ctx.arc(218, -32, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(156, -6, 44, 70, 14);
+        ctx.roundRect(196, -8, 46, 75, 14);
+        ctx.fill();
+
+        // Dark Navy/Charcoal Tailored Suit Shoulders & Torso
+        const suitGrad = ctx.createLinearGradient(-210, -30, 220, 280);
+        suitGrad.addColorStop(0, '#1E293B');
+        suitGrad.addColorStop(0.45, '#0F172A');
+        suitGrad.addColorStop(1, '#090D16');
+
+        ctx.fillStyle = suitGrad;
+        ctx.beginPath();
+        ctx.moveTo(-245, 290);
+        ctx.lineTo(-235, 72);
+        ctx.quadraticCurveTo(-222, 6, -135, -14);
+        ctx.lineTo(-55, -34);
+        ctx.lineTo(85, -30);
+        ctx.quadraticCurveTo(188, -6, 215, 75);
+        ctx.lineTo(245, 290);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cool rim-light edge along left shoulder & hair
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.48)';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-232, 130);
+        ctx.quadraticCurveTo(-224, 12, -135, -14);
+        ctx.lineTo(-65, -32);
+        ctx.stroke();
+
+        // Crisp White Dress Shirt V-Opening
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.moveTo(-58, -32);
+        ctx.lineTo(76, -28);
+        ctx.lineTo(28, 145);
+        ctx.lineTo(-14, 145);
+        ctx.closePath();
+        ctx.fill();
+
+        // Shirt Collar Flaps
+        ctx.fillStyle = '#E2E8F0';
+        ctx.beginPath();
+        ctx.moveTo(-58, -38);
+        ctx.lineTo(-16, 16);
+        ctx.lineTo(-48, 28);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(74, -34);
+        ctx.lineTo(28, 18);
+        ctx.lineTo(58, 28);
+        ctx.closePath();
+        ctx.fill();
+
+        // Classic Crimson & Navy Striped Silk Tie
+        ctx.fillStyle = '#991B1B';
+        ctx.beginPath();
+        ctx.moveTo(-8, -4);
+        ctx.lineTo(22, -4);
+        ctx.lineTo(18, 16);
+        ctx.lineTo(-4, 16);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#B91C1C';
+        ctx.beginPath();
+        ctx.moveTo(-4, 16);
+        ctx.lineTo(18, 16);
+        ctx.lineTo(30, 145);
+        ctx.lineTo(-12, 145);
+        ctx.closePath();
+        ctx.fill();
+
+        // Diagonal Navy/Gold Tie Stripes
+        ctx.strokeStyle = '#1E293B';
+        ctx.lineWidth = 5;
+        for (let ty = 28; ty < 135; ty += 22) {
+          ctx.beginPath();
+          ctx.moveTo(-8, ty);
+          ctx.lineTo(24, ty + 12);
+          ctx.stroke();
+        }
+
+        // Suit Lapels
+        ctx.fillStyle = '#162033';
+        ctx.beginPath();
+        ctx.moveTo(-64, -32);
+        ctx.lineTo(-16, 130);
+        ctx.lineTo(-92, 65);
+        ctx.lineTo(-76, 36);
+        ctx.lineTo(-94, 24);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(82, -28);
+        ctx.lineTo(26, 130);
+        ctx.lineTo(106, 62);
+        ctx.lineTo(88, 34);
+        ctx.lineTo(106, 22);
+        ctx.closePath();
+        ctx.fill();
+
+        // Neck
+        const skinGrad = ctx.createLinearGradient(-40, -220, 60, -20);
+        skinGrad.addColorStop(0, '#F6C6A5');
+        skinGrad.addColorStop(0.55, '#E8AD86');
+        skinGrad.addColorStop(1, '#C9855D');
+
+        ctx.fillStyle = '#D4926B';
+        ctx.beginPath();
+        ctx.roundRect(-42, -74, 96, 62, 18);
+        ctx.fill();
+
+        // Left Ear
+        ctx.fillStyle = '#E2A47E';
+        ctx.beginPath();
+        ctx.ellipse(-74, -142, 16, 28, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#B97550';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(-72, -142, 9, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.stroke();
+
+        // Head Shape (Warm authoritative elder statesman likeness)
+        ctx.fillStyle = skinGrad;
+        ctx.beginPath();
+        ctx.moveTo(-68, -195);
+        ctx.quadraticCurveTo(-74, -105, -52, -68);
+        ctx.quadraticCurveTo(-18, -32, 24, -34);
+        ctx.quadraticCurveTo(66, -42, 74, -92);
+        ctx.quadraticCurveTo(84, -155, 68, -205);
+        ctx.quadraticCurveTo(42, -255, -14, -252);
+        ctx.quadraticCurveTo(-62, -245, -68, -195);
+        ctx.closePath();
+        ctx.fill();
+
+        // Silver-White Swept Hair
+        const hairGrad = ctx.createLinearGradient(-75, -275, 65, -190);
+        hairGrad.addColorStop(0, '#FFFFFF');
+        hairGrad.addColorStop(0.6, '#E2E8F0');
+        hairGrad.addColorStop(1, '#94A3B8');
+        ctx.fillStyle = hairGrad;
+        ctx.beginPath();
+        ctx.moveTo(-72, -162);
+        ctx.quadraticCurveTo(-84, -225, -42, -258);
+        ctx.quadraticCurveTo(8, -282, 56, -246);
+        ctx.quadraticCurveTo(78, -224, 72, -196);
+        ctx.quadraticCurveTo(45, -226, 2, -222);
+        ctx.quadraticCurveTo(-45, -216, -62, -160);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle Hair Strands
+        ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-48, -242);
+        ctx.quadraticCurveTo(0, -252, 42, -232);
+        ctx.moveTo(-58, -224);
+        ctx.quadraticCurveTo(-10, -234, 34, -218);
+        ctx.stroke();
+
+        // Eyebrows
+        ctx.strokeStyle = '#CBD5E1';
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-36, -172);
+        ctx.quadraticCurveTo(-16, -178, 2, -170);
+        ctx.moveTo(22, -169);
+        ctx.quadraticCurveTo(42, -176, 60, -168);
+        ctx.stroke();
+
+        // Warm Smiling Eyes
+        ctx.fillStyle = '#1E293B';
+        ctx.beginPath();
+        ctx.arc(-14, -155, 4.5, 0, Math.PI * 2);
+        ctx.arc(38, -153, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(-15.5, -156.5, 1.5, 0, Math.PI * 2);
+        ctx.arc(36.5, -154.5, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Nose
+        ctx.strokeStyle = '#B97550';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(14, -162);
+        ctx.lineTo(22, -124);
+        ctx.quadraticCurveTo(14, -116, 2, -120);
+        ctx.stroke();
+
+        // Warm Cheerful Smile & Laugh Lines
+        ctx.strokeStyle = '#9A5B3A';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(-34, -122);
+        ctx.quadraticCurveTo(-44, -96, -28, -76);
+        ctx.moveTo(52, -118);
+        ctx.quadraticCurveTo(60, -96, 46, -78);
+        ctx.stroke();
+
+        // Open Friendly Smile
+        ctx.fillStyle = '#7F1D1D';
+        ctx.beginPath();
+        ctx.moveTo(-16, -92);
+        ctx.quadraticCurveTo(16, -86, 42, -92);
+        ctx.quadraticCurveTo(22, -68, -16, -92);
+        ctx.closePath();
+        ctx.fill();
+
+        // Upper Teeth
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.moveTo(-12, -91);
+        ctx.quadraticCurveTo(14, -87, 36, -91);
+        ctx.quadraticCurveTo(14, -82, -12, -91);
+        ctx.closePath();
+        ctx.fill();
+
+        // Signature Classic Eyeglasses (Tortoiseshell & Thin Metal Bridge)
+        ctx.save();
+        ctx.strokeStyle = '#291D18';
+        ctx.lineWidth = 4.2;
+        // Left lens frame
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.beginPath();
+        ctx.roundRect(-42, -168, 48, 34, 9);
+        ctx.fill();
+        ctx.stroke();
+        // Right lens frame
+        ctx.beginPath();
+        ctx.roundRect(18, -166, 46, 33, 9);
+        ctx.fill();
+        ctx.stroke();
+        // Bridge & Temple arm
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(6, -155);
+        ctx.lineTo(18, -154);
+        ctx.moveTo(-42, -158);
+        ctx.lineTo(-74, -148);
+        ctx.stroke();
+        // Subtle lens reflection glint
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-34, -162);
+        ctx.lineTo(-22, -142);
+        ctx.moveTo(26, -160);
+        ctx.lineTo(38, -140);
+        ctx.stroke();
+        ctx.restore();
+
+        // Thoughtful Gesturing Hands in Foreground (Matching Reference Pose!)
+        const gestureY = Math.sin(t * 2.2) * 3.5;
+        ctx.save();
+        ctx.translate(0, gestureY);
+
+        // White Shirt Cuffs
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.roundRect(-162, 134, 48, 66, 10);
+        ctx.roundRect(128, 148, 46, 62, 10);
+        ctx.fill();
+
+        // Back (Right) Hand
+        ctx.fillStyle = '#DFA17B';
+        ctx.beginPath();
+        ctx.roundRect(35, 118, 108, 72, 24);
+        ctx.fill();
+        // Thumb pointing up
+        ctx.beginPath();
+        ctx.roundRect(62, 82, 22, 48, 11);
+        ctx.fill();
+
+        // Front (Left) Gesturing Hand with Fingers
+        const handGrad = ctx.createLinearGradient(-120, 70, 90, 195);
+        handGrad.addColorStop(0, '#F5C3A2');
+        handGrad.addColorStop(1, '#D8966E');
+        ctx.fillStyle = handGrad;
+        ctx.beginPath();
+        ctx.roundRect(-124, 102, 118, 86, 26);
+        ctx.fill();
+
+        // Raised Thumb
+        ctx.beginPath();
+        ctx.roundRect(-62, 46, 26, 68, 13);
+        ctx.fill();
+
+        // Four Articulated Fingers Extending Right
+        for (let f = 0; f < 4; f++) {
+          const fy = 104 + f * 21;
+          const fw = 92 - Math.abs(f - 1.3) * 10;
+          ctx.fillStyle = f % 2 === 0 ? '#F2BE9C' : '#E5AA84';
+          ctx.beginPath();
+          ctx.roundRect(-24, fy, fw, 18, 9);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(154, 91, 58, 0.35)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Soft bottom vignette fade into navy header
+        const fadeOut = ctx.createLinearGradient(0, 225, 0, 292);
+        fadeOut.addColorStop(0, 'rgba(9, 19, 38, 0)');
+        fadeOut.addColorStop(1, 'rgba(9, 19, 38, 0.95)');
+        ctx.fillStyle = fadeOut;
+        ctx.fillRect(-260, 225, 540, 70);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // HEADER QUOTE & HERO "THE 8+8+8 RULE" + SUBTITLE BANNER (0.0s - 3.0s)
+      // =========================================================================
+      function drawHeaderAndHero(t) {
+        // 1. Warren Buffett Quote (Top-Right: x = 490..1030, y = 48..225)
+        const quoteP = seg(t, 0.15, 1.65);
+        if (quoteP > 0) {
+          ctx.save();
+          // Golden Quotation Marks
+          const qScale = easeOutBack(seg(quoteP, 0, 0.35));
+          ctx.save();
+          ctx.translate(475, 76);
+          ctx.scale(qScale, qScale);
+          ctx.fillStyle = COLORS.goldBright;
+          ctx.font = '900 72px Georgia, serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('“', 0, 18);
+          ctx.restore();
+
+          // Typewriter Reveal of Quote
+          const line1 = 'The most important investment';
+          const line2 = 'you can make is in yourself.”';
+          const totalChars = line1.length + line2.length;
+          const visibleChars = Math.floor(totalChars * easeOutCubic(seg(quoteP, 0.1, 0.88)));
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = '700 32px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(line1.slice(0, Math.min(line1.length, visibleChars)), 504, 82);
+          if (visibleChars > line1.length) {
+            ctx.fillText(line2.slice(0, visibleChars - line1.length), 504, 122);
+          }
+
+          // Attribution "— WARREN BUFFETT"
+          const attrP = easeOutCubic(seg(quoteP, 0.72, 1.0));
+          if (attrP > 0) {
+            ctx.globalAlpha = attrP;
+            ctx.fillStyle = COLORS.goldBright;
+            ctx.font = '800 23px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.letterSpacing = '2px';
+            ctx.fillText('— WARREN BUFFETT', 750, 166);
+            ctx.letterSpacing = '0px';
+          }
+          ctx.restore();
+        }
+
+        // 2. Hero Title: "THE" + Color-Coded "8+8+8" + Massive White "RULE"
+        const heroCenterX = 748;
+
+        // "THE"
+        const theP = easeOutCubic(seg(t, 0.65, 1.15));
+        if (theP > 0) {
+          ctx.save();
+          ctx.globalAlpha = theP;
+          ctx.fillStyle = COLORS.white;
+          ctx.font = '900 44px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.letterSpacing = '4px';
+          ctx.fillText('THE', heroCenterX, 232 + (1 - theP) * -15);
+          ctx.letterSpacing = '0px';
+          ctx.restore();
+        }
+
+        // Rhythmically Punching "8 + 8 + 8"
+        const tokens = [
+          { text: '8', color: COLORS.blue,   x: heroCenterX - 186, start: 0.90 },
+          { text: '+', color: COLORS.white,  x: heroCenterX - 94,  start: 1.08 },
+          { text: '8', color: COLORS.green,  x: heroCenterX,       start: 1.24 },
+          { text: '+', color: COLORS.white,  x: heroCenterX + 94,  start: 1.42 },
+          { text: '8', color: COLORS.orange, x: heroCenterX + 186, start: 1.58 }
+        ];
+
+        tokens.forEach((tok) => {
+          const tp = seg(t, tok.start, tok.start + 0.55);
+          if (tp <= 0) return;
+          const sc = spring(tp, 16, 0.62);
+          ctx.save();
+          ctx.translate(tok.x, 344);
+          ctx.scale(sc, sc);
+          ctx.globalAlpha = clamp(tp * 3);
+
+          // Colored radial glow behind each 8
+          if (tok.text === '8') {
+            ctx.shadowColor = tok.color;
+            ctx.shadowBlur = 28;
+          }
+
+          ctx.fillStyle = tok.color;
+          ctx.font = tok.text === '8'
+            ? '900 174px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+            : '900 118px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tok.text, 0, tok.text === '+' ? -6 : 0);
+          ctx.restore();
+        });
+
+        // Massive Bold White "RULE"
+        const ruleP = seg(t, 1.85, 2.5);
+        if (ruleP > 0) {
+          const rScale = spring(ruleP, 15, 0.68);
+          ctx.save();
+          ctx.translate(heroCenterX, 515);
+          ctx.scale(rScale, rScale);
+          ctx.globalAlpha = clamp(ruleP * 3);
+
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+          ctx.shadowBlur = 22;
+          ctx.shadowOffsetY = 8;
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = '900 176px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.letterSpacing = '4px';
+          ctx.fillText('RULE', 0, 0);
+          ctx.letterSpacing = '0px';
+          ctx.restore();
+        }
+
+        // 3. Full-Width Subtitle Banner (y = 668..738)
+        const subP = easeOutCubic(seg(t, 2.25, 2.95));
+        if (subP > 0) {
+          ctx.save();
+          ctx.globalAlpha = subP;
+          ctx.translate(W * 0.5, (1 - subP) * 14);
+
+          // Line 1: "Distribute your day (24 hrs) into 8+8+8 hrs"
+          ctx.font = '700 37px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.textBaseline = 'middle';
+
+          const segs1 = [
+            { txt: 'Distribute your day ', color: COLORS.white },
+            { txt: '(24 hrs)', color: COLORS.goldBright },
+            { txt: ' into ', color: COLORS.white },
+            { txt: '8', color: COLORS.blue },
+            { txt: '+', color: COLORS.white },
+            { txt: '8', color: COLORS.green },
+            { txt: '+', color: COLORS.white },
+            { txt: '8 hrs', color: COLORS.orange }
+          ];
+          let w1 = 0;
+          segs1.forEach((s) => { w1 += ctx.measureText(s.txt).width; });
+          let curX1 = -w1 * 0.5;
+          ctx.textAlign = 'left';
+          segs1.forEach((s) => {
+            ctx.fillStyle = s.color;
+            ctx.fillText(s.txt, curX1, 668);
+            curX1 += ctx.measureText(s.txt).width;
+          });
+
+          // Line 2: "to make a good balance sheet of your life."
+          const segs2 = [
+            { txt: 'to make a ', color: COLORS.white },
+            { txt: 'good balance sheet', color: COLORS.green },
+            { txt: ' of your life.', color: COLORS.white }
+          ];
+          let w2 = 0;
+          segs2.forEach((s) => { w2 += ctx.measureText(s.txt).width; });
+          let curX2 = -w2 * 0.5;
+          segs2.forEach((s) => {
+            ctx.fillStyle = s.color;
+            ctx.fillText(s.txt, curX2, 718);
+            curX2 += ctx.measureText(s.txt).width;
+          });
+
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // THREE VERTICAL PILLAR CARDS & VECTOR ICONS (3.0s - 8.0s)
+      // =========================================================================
+      function drawPillarIconWork(c, t) {
+        // Person working at desk with laptop & rotating gear above
+        c.save();
+        // Rotating Gear at Top-Right
+        c.save();
+        c.translate(36, -34);
+        c.rotate(t * 1.4);
+        c.fillStyle = COLORS.white;
+        const teeth = 8;
+        for (let i = 0; i < teeth; i++) {
+          c.save();
+          c.rotate((i / teeth) * Math.PI * 2);
+          c.fillRect(-3.5, -21, 7, 7);
+          c.restore();
+        }
+        c.beginPath();
+        c.arc(0, 0, 15, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = COLORS.blue;
+        c.beginPath();
+        c.arc(0, 0, 6.5, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+
+        // Desk & Chair
+        c.strokeStyle = COLORS.white;
+        c.fillStyle = COLORS.white;
+        c.lineWidth = 4.5;
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+
+        // Desk surface & leg
+        c.beginPath();
+        c.moveTo(-6, 16);
+        c.lineTo(54, 16);
+        c.moveTo(38, 16);
+        c.lineTo(38, 52);
+        c.stroke();
+
+        // Open Laptop on desk
+        c.beginPath();
+        c.moveTo(10, 12);
+        c.lineTo(34, 12);
+        c.lineTo(44, -8);
+        c.stroke();
+
+        // Office Chair
+        c.beginPath();
+        c.moveTo(-48, -10);
+        c.lineTo(-48, 28);
+        c.lineTo(-20, 28);
+        c.moveTo(-34, 28);
+        c.lineTo(-34, 48);
+        c.moveTo(-46, 50);
+        c.lineTo(-22, 50);
+        c.stroke();
+
+        // Seated Person
+        c.beginPath();
+        c.arc(-26, -30, 12, 0, Math.PI * 2);
+        c.fill();
+
+        // Torso & Typing Arms
+        c.lineWidth = 11;
+        c.beginPath();
+        c.moveTo(-30, -10);
+        c.lineTo(-26, 16);
+        c.lineTo(-4, 16);
+        c.lineTo(-4, 44);
+        c.stroke();
+
+        c.lineWidth = 6.5;
+        c.beginPath();
+        c.moveTo(-26, -6);
+        c.lineTo(-8, 6);
+        c.lineTo(14, 6);
+        c.stroke();
+
+        c.restore();
+      }
+
+      function drawPillarIconSleep(c, t) {
+        // Person sleeping peacefully in bed with floating "ZZZ"
+        c.save();
+        c.fillStyle = COLORS.white;
+        c.strokeStyle = COLORS.white;
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+
+        // Bed Frame (Headboard, Footboard & Mattress Base)
+        c.lineWidth = 6;
+        c.beginPath();
+        c.moveTo(-54, -14);
+        c.lineTo(-54, 44);
+        c.moveTo(-54, 28);
+        c.lineTo(54, 28);
+        c.moveTo(54, 6);
+        c.lineTo(54, 44);
+        c.stroke();
+
+        // Pillow
+        c.beginPath();
+        c.roundRect(-48, 4, 24, 14, 6);
+        c.fill();
+
+        // Sleeping Head
+        c.beginPath();
+        c.arc(-32, -6, 11, 0, Math.PI * 2);
+        c.fill();
+
+        // Cozy Blanket Body
+        c.beginPath();
+        c.roundRect(-18, 2, 66, 20, [10, 12, 4, 4]);
+        c.fill();
+
+        // Animated Floating "Z Z Z"
+        const zs = [
+          { x: -12, y: -26, size: 17, phase: 0 },
+          { x: 8,   y: -38, size: 22, phase: 1.1 },
+          { x: 30,  y: -50, size: 27, phase: 2.2 }
+        ];
+        c.textAlign = 'center';
+        zs.forEach((z) => {
+          const floatY = Math.sin(t * 2.8 + z.phase) * 4;
+          const alpha = 0.65 + 0.35 * Math.sin(t * 2.8 + z.phase);
+          c.save();
+          c.globalAlpha = alpha;
+          c.font = `900 ${z.size}px -apple-system, BlinkMacSystemFont, sans-serif`;
+          c.fillText('Z', z.x, z.y + floatY);
+          c.restore();
+        });
+
+        c.restore();
+      }
+
+      function drawPillarIconMeaningful(c, t) {
+        // Community people, pulsing heart, caring hands & mind/brain icon
+        c.save();
+        const pulse = 1 + Math.sin(t * 3.6) * 0.08;
+
+        // Top Pulsing Heart
+        c.save();
+        c.translate(0, -34);
+        c.scale(pulse, pulse);
+        c.fillStyle = COLORS.white;
+        c.beginPath();
+        c.moveTo(0, 14);
+        c.bezierCurveTo(-22, -2, -22, -20, -9, -20);
+        c.bezierCurveTo(-2, -20, 0, -13, 0, -11);
+        c.bezierCurveTo(0, -13, 2, -20, 9, -20);
+        c.bezierCurveTo(22, -20, 22, -2, 0, 14);
+        c.fill();
+        c.restore();
+
+        // Left: Community Group (3 Figures)
+        c.fillStyle = COLORS.white;
+        c.beginPath();
+        c.arc(-36, -6, 7.5, 0, Math.PI * 2);
+        c.arc(-49, 0, 5.5, 0, Math.PI * 2);
+        c.arc(-23, 0, 5.5, 0, Math.PI * 2);
+        c.fill();
+        c.beginPath();
+        c.roundRect(-47, 4, 22, 16, 7);
+        c.roundRect(-57, 8, 14, 12, 5);
+        c.roundRect(-30, 8, 14, 12, 5);
+        c.fill();
+
+        // Right: Mind / Brain Profile Silhouette
+        c.strokeStyle = COLORS.white;
+        c.lineWidth = 2.8;
+        c.beginPath();
+        c.arc(36, -2, 16, Math.PI * 0.65, Math.PI * 2.25);
+        c.lineTo(32, 18);
+        c.lineTo(24, 18);
+        c.closePath();
+        c.stroke();
+        // Brain folds inside
+        c.lineWidth = 2.2;
+        c.beginPath();
+        c.arc(36, -4, 8, -Math.PI * 0.8, Math.PI * 0.4);
+        c.stroke();
+
+        // Bottom: Cupped Caring Hands Holding Sprout/Star
+        c.fillStyle = COLORS.white;
+        c.beginPath();
+        c.moveTo(-22, 34);
+        c.quadraticCurveTo(-18, 52, -2, 52);
+        c.lineTo(-2, 44);
+        c.quadraticCurveTo(-12, 44, -15, 32);
+        c.closePath();
+        c.fill();
+
+        c.beginPath();
+        c.moveTo(22, 34);
+        c.quadraticCurveTo(18, 52, 2, 52);
+        c.lineTo(2, 44);
+        c.quadraticCurveTo(12, 44, 15, 32);
+        c.closePath();
+        c.fill();
+
+        // Center Star/Leaf above hands
+        c.beginPath();
+        c.arc(0, 32, 6.5, 0, Math.PI * 2);
+        c.fill();
+
+        c.restore();
+      }
+
+      function drawPillars(t) {
+        const cards = [
+          {
+            cx: 204,
+            color: COLORS.blue,
+            darkBg: 'rgba(13, 38, 76, 0.86)',
+            hours: '8 HOURS',
+            title: 'HARD WORK',
+            body: 'Focus on your goals. Work with discipline, consistency and smart strategies.',
+            pill: 'BUILD YOUR WEALTH',
+            start: 3.0,
+            end: 4.6,
+            drawIcon: drawPillarIconWork
+          },
+          {
+            cx: 540,
+            color: COLORS.green,
+            darkBg: 'rgba(16, 46, 36, 0.86)',
+            hours: '8 HOURS',
+            title: 'GOOD SLEEP',
+            body: 'Recharge your body and mind. Quality sleep brings better focus, creativity and health.',
+            pill: 'REFRESH TO PERFORM',
+            start: 4.5,
+            end: 6.1,
+            drawIcon: drawPillarIconSleep
+          },
+          {
+            cx: 876,
+            color: COLORS.orange,
+            darkBg: 'rgba(54, 34, 18, 0.86)',
+            hours: '8 HOURS',
+            title: '3Fs, 3Hs & 3Ss',
+            body: 'Spend time on what truly matters in life. Nurture relationships, health and soul.',
+            pill: 'LIVE A MEANINGFUL LIFE',
+            start: 6.0,
+            end: 7.6,
+            drawIcon: drawPillarIconMeaningful
+          }
+        ];
+
+        const cardW = 304;
+        const cardH = 560;
+        const topY = 768;
+
+        cards.forEach((card) => {
+          const p = seg(t, card.start, card.end);
+          if (p <= 0) return;
+
+          // Horizontal 3D flip-open scaleX + slight vertical lift
+          const flipX = spring(seg(p, 0, 0.72), 14, 0.7);
+          const alpha = clamp(p * 3);
+
+          ctx.save();
+          ctx.translate(card.cx, topY + cardH * 0.5);
+          ctx.scale(Math.max(0.02, flipX), lerp(0.92, 1.0, easeOutCubic(p)));
+          ctx.globalAlpha = alpha;
+
+          // Card Drop Shadow
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+          ctx.shadowBlur = 24;
+          ctx.shadowOffsetY = 10;
+
+          // Dark Translucent Card Fill
+          ctx.fillStyle = card.darkBg;
+          ctx.beginPath();
+          ctx.roundRect(-cardW * 0.5, -cardH * 0.5, cardW, cardH, 22);
+          ctx.fill();
+
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+
+          // Crisp Colored Border
+          ctx.strokeStyle = card.color;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.roundRect(-cardW * 0.5, -cardH * 0.5, cardW, cardH, 22);
+          ctx.stroke();
+
+          // Top Header: "8 HOURS" + Subtitle
+          ctx.textAlign = 'center';
+          ctx.fillStyle = card.color;
+          ctx.font = '900 45px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillText(card.hours, 0, -cardH * 0.5 + 58);
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = '800 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillText(card.title, 0, -cardH * 0.5 + 98);
+
+          // Circular Colored Icon Medallion
+          const iconPop = easeOutBack(seg(p, 0.25, 0.85));
+          ctx.save();
+          ctx.translate(0, -54);
+          ctx.scale(iconPop, iconPop);
+
+          // Outer glow ring
+          ctx.strokeStyle = card.color;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, 84, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Solid theme circle
+          ctx.fillStyle = card.color;
+          ctx.beginPath();
+          ctx.arc(0, 0, 77, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Subtle inner sheen
+          const sheen = ctx.createRadialGradient(-22, -26, 6, 0, 0, 77);
+          sheen.addColorStop(0, 'rgba(255,255,255,0.28)');
+          sheen.addColorStop(1, 'rgba(0,0,0,0.18)');
+          ctx.fillStyle = sheen;
+          ctx.beginPath();
+          ctx.arc(0, 0, 77, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Custom Vector Illustration
+          card.drawIcon(ctx, t);
+          ctx.restore();
+
+          // Body Copy (Centered Wrapped Text)
+          const textAlpha = easeOutCubic(seg(p, 0.45, 0.95));
+          ctx.save();
+          ctx.globalAlpha = textAlpha;
+          ctx.fillStyle = COLORS.mutedWhite;
+          ctx.font = '500 21.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.textAlign = 'center';
+
+          const words = card.body.split(' ');
+          let line = '';
+          let ly = 72;
+          const maxW = 264;
+          for (let n = 0; n < words.length; n++) {
+            const test = line + words[n] + ' ';
+            if (ctx.measureText(test).width > maxW && n > 0) {
+              ctx.fillText(line.trim(), 0, ly);
+              line = words[n] + ' ';
+              ly += 29;
+            } else {
+              line = test;
+            }
+          }
+          ctx.fillText(line.trim(), 0, ly);
+          ctx.restore();
+
+          // Bottom Solid Colored Pill Button
+          const pillW = 272;
+          const pillH = 46;
+          const pillY = cardH * 0.5 - 64;
+          ctx.fillStyle = card.color;
+          ctx.beginPath();
+          ctx.roundRect(-pillW * 0.5, pillY, pillW, pillH, 10);
+          ctx.fill();
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = '900 18.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(card.pill, 0, pillY + pillH * 0.5 + 1);
+
+          ctx.restore();
+        });
+
+        // Glowing White Circular "+" Connectors Between Pillars
+        const plusConnectors = [
+          { x: 372, y: topY + 225, start: 4.15 },
+          { x: 708, y: topY + 225, start: 5.65 }
+        ];
+        plusConnectors.forEach((pl) => {
+          const pp = seg(t, pl.start, pl.start + 0.55);
+          if (pp <= 0) return;
+          const sc = easeOutBack(pp, 1.8);
+          ctx.save();
+          ctx.translate(pl.x, pl.y);
+          ctx.scale(sc, sc);
+
+          ctx.shadowColor = 'rgba(255, 255, 255, 0.75)';
+          ctx.shadowBlur = 18;
+          ctx.fillStyle = COLORS.white;
+          ctx.beginPath();
+          ctx.arc(0, 0, 29, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          // Bold Navy Plus Sign
+          ctx.fillStyle = '#091326';
+          ctx.fillRect(-13, -4, 26, 8);
+          ctx.fillRect(-4, -13, 8, 26);
+          ctx.restore();
+        });
+      }
+
+      // =========================================================================
+      // BOTTOM BREAKDOWN MATRIX ROWS (3Fs, 3Hs, 3Ss — 8.0s to 13.0s)
+      // =========================================================================
+      function drawMatrixSubIcon(c, type) {
+        c.fillStyle = COLORS.white;
+        c.strokeStyle = COLORS.white;
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+
+        if (type === 'family') {
+          // 3 People Silhouette
+          c.beginPath();
+          c.arc(0, -10, 7, 0, Math.PI * 2);
+          c.arc(-13, -5, 5.5, 0, Math.PI * 2);
+          c.arc(13, -5, 5.5, 0, Math.PI * 2);
+          c.fill();
+          c.beginPath();
+          c.roundRect(-10, -1, 20, 17, 6);
+          c.roundRect(-21, 3, 13, 13, 5);
+          c.roundRect(8, 3, 13, 13, 5);
+          c.fill();
+        } else if (type === 'pray') {
+          // Praying Hands
+          c.beginPath();
+          c.moveTo(-2, -16);
+          c.lineTo(-14, 6);
+          c.lineTo(-10, 16);
+          c.lineTo(-2, 10);
+          c.closePath();
+          c.fill();
+
+          c.beginPath();
+          c.moveTo(2, -16);
+          c.lineTo(14, 6);
+          c.lineTo(10, 16);
+          c.lineTo(2, 10);
+          c.closePath();
+          c.fill();
+        } else if (type === 'community') {
+          // Community Group
+          c.beginPath();
+          c.arc(-9, -8, 6, 0, Math.PI * 2);
+          c.arc(9, -8, 6, 0, Math.PI * 2);
+          c.arc(0, -2, 6, 0, Math.PI * 2);
+          c.fill();
+          c.beginPath();
+          c.roundRect(-18, 0, 16, 14, 5);
+          c.roundRect(2, 0, 16, 14, 5);
+          c.roundRect(-9, 6, 18, 12, 5);
+          c.fill();
+        } else if (type === 'heartpulse') {
+          // Heart with ECG Pulse Line
+          c.beginPath();
+          c.moveTo(0, 15);
+          c.bezierCurveTo(-22, 0, -22, -17, -9, -17);
+          c.bezierCurveTo(-2, -17, 0, -11, 0, -9);
+          c.bezierCurveTo(0, -11, 2, -17, 9, -17);
+          c.bezierCurveTo(22, -17, 22, 0, 0, 15);
+          c.fill();
+          c.strokeStyle = COLORS.blueBadge;
+          c.lineWidth = 2.6;
+          c.beginPath();
+          c.moveTo(-14, -2);
+          c.lineTo(-6, -2);
+          c.lineTo(-2, -9);
+          c.lineTo(3, 5);
+          c.lineTo(7, -2);
+          c.lineTo(14, -2);
+          c.stroke();
+        } else if (type === 'meditate') {
+          // Meditation Lotus Pose
+          c.beginPath();
+          c.arc(0, -12, 6.5, 0, Math.PI * 2);
+          c.fill();
+          c.lineWidth = 5;
+          c.beginPath();
+          c.moveTo(0, -3);
+          c.lineTo(0, 10);
+          c.moveTo(-14, 6);
+          c.quadraticCurveTo(0, -1, 14, 6);
+          c.moveTo(-16, 14);
+          c.lineTo(16, 14);
+          c.stroke();
+        } else if (type === 'dumbbell') {
+          // Tilted Dumbbell
+          c.save();
+          c.rotate(-0.55);
+          c.fillRect(-14, -3, 28, 6);
+          c.beginPath();
+          c.roundRect(-19, -11, 6, 22, 2);
+          c.roundRect(-12, -8, 4, 16, 1.5);
+          c.roundRect(13, -11, 6, 22, 2);
+          c.roundRect(8, -8, 4, 16, 1.5);
+          c.fill();
+          c.restore();
+        } else if (type === 'soul') {
+          // Heart Above Caring Hand
+          c.beginPath();
+          c.moveTo(0, 1);
+          c.bezierCurveTo(-13, -8, -13, -18, -5, -18);
+          c.bezierCurveTo(-1, -18, 0, -14, 0, -13);
+          c.bezierCurveTo(0, -14, 1, -18, 5, -18);
+          c.bezierCurveTo(13, -18, 13, -8, 0, 1);
+          c.fill();
+          c.beginPath();
+          c.roundRect(-16, 7, 30, 8, 4);
+          c.fill();
+        } else if (type === 'service') {
+          // Cupped Hands Holding Heart
+          c.beginPath();
+          c.moveTo(0, 4);
+          c.bezierCurveTo(-13, -6, -13, -16, -5, -16);
+          c.bezierCurveTo(-1, -16, 0, -12, 0, -11);
+          c.bezierCurveTo(0, -12, 1, -16, 5, -16);
+          c.bezierCurveTo(13, -16, 13, -6, 0, 4);
+          c.fill();
+          c.lineWidth = 4;
+          c.beginPath();
+          c.moveTo(-17, 2);
+          c.quadraticCurveTo(-15, 16, -2, 16);
+          c.moveTo(17, 2);
+          c.quadraticCurveTo(15, 16, 2, 16);
+          c.stroke();
+        } else if (type === 'smile') {
+          // Radiant Smiley Face
+          c.lineWidth = 3.2;
+          c.beginPath();
+          c.arc(0, 0, 16, 0, Math.PI * 2);
+          c.stroke();
+          c.beginPath();
+          c.arc(-5.5, -4, 2, 0, Math.PI * 2);
+          c.arc(5.5, -4, 2, 0, Math.PI * 2);
+          c.fill();
+          c.beginPath();
+          c.arc(0, 1, 9, 0.2, Math.PI - 0.2);
+          c.stroke();
+        }
+      }
+
+      function drawMatrixRows(t) {
+        const rows = [
+          {
+            y: 1368,
+            badgeText: 'THE 3Fs',
+            color: COLORS.redBadge,
+            highlight: '#F87171',
+            start: 8.0,
+            end: 9.7,
+            cols: [
+              { icon: 'family',    lines: ['3Fs are', 'FAMILY,', 'FRIENDS & FAITH.'], isBoldHighlight: true },
+              { icon: 'pray',      lines: ['Nourish your', 'relationships', 'and beliefs.'] },
+              { icon: 'community', lines: ['They give you', 'love, support', 'and strength.'] }
+            ]
+          },
+          {
+            y: 1502,
+            badgeText: 'THE 3Hs',
+            color: COLORS.blueBadge,
+            highlight: '#38BDF8',
+            start: 9.5,
+            end: 11.2,
+            cols: [
+              { icon: 'heartpulse', lines: ['3Hs are', 'HEALTH,', 'HYGIENE & HOBBY.'], isBoldHighlight: true },
+              { icon: 'meditate',   lines: ['Take care of your', 'body and mind', 'every day.'] },
+              { icon: 'dumbbell',   lines: ['Stay active,', 'stay clean and', 'follow your hobby.'] }
+            ]
+          },
+          {
+            y: 1636,
+            badgeText: 'THE 3Ss',
+            color: COLORS.orangeBadge,
+            highlight: '#FB923C',
+            start: 11.0,
+            end: 12.7,
+            cols: [
+              { icon: 'soul',    lines: ['3Ss are', 'SOUL, SERVICE &', 'SMILE.'], isBoldHighlight: true },
+              { icon: 'service', lines: ['Do good, help', 'others and keep', 'your heart light.'] },
+              { icon: 'smile',   lines: ['A smile can heal,', 'inspire and spread', 'positivity.'] }
+            ]
+          }
+        ];
+
+        rows.forEach((row) => {
+          const p = seg(t, row.start, row.end);
+          if (p <= 0) return;
+
+          const slideP = easeOutCubic(seg(p, 0, 0.55));
+          const rowH = 114;
+
+          ctx.save();
+          ctx.translate(lerp(-80, 0, slideP), row.y);
+          ctx.globalAlpha = slideP;
+
+          // Subtle Glass Strip Container
+          ctx.fillStyle = 'rgba(13, 29, 58, 0.72)';
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(42, 0, 996, rowH, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          // Left Colored Pill Label ("THE 3Fs" / "THE 3Hs" / "THE 3Ss")
+          ctx.fillStyle = row.color;
+          ctx.beginPath();
+          ctx.roundRect(42, 0, 186, rowH, [16, 12, 12, 16]);
+          ctx.fill();
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = '900 32px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(row.badgeText, 135, rowH * 0.5 + 1);
+
+          // 3 Sub-Columns inside strip
+          const colCenters = [285, 558, 822];
+          row.cols.forEach((col, cIdx) => {
+            const subP = seg(p, 0.18 + cIdx * 0.18, 0.65 + cIdx * 0.18);
+            if (subP <= 0) return;
+
+            const iconScale = easeOutBack(subP, 1.7);
+            const cx = colCenters[cIdx];
+            const cy = rowH * 0.5;
+
+            // Vertical divider between sub-columns
+            if (cIdx > 0) {
+              ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.moveTo(cx - 48, 16);
+              ctx.lineTo(cx - 48, rowH - 16);
+              ctx.stroke();
+            }
+
+            // Circular Sub-Icon Badge
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(iconScale, iconScale);
+
+            ctx.fillStyle = row.color;
+            ctx.beginPath();
+            ctx.arc(0, 0, 35, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, 31, 0, Math.PI * 2);
+            ctx.stroke();
+
+            drawMatrixSubIcon(ctx, col.icon);
+            ctx.restore();
+
+            // 3-Line Text Right of Icon
+            ctx.save();
+            ctx.globalAlpha = easeOutCubic(subP);
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            const tx = cx + 46;
+            col.lines.forEach((ln, lIdx) => {
+              const ly = 30 + lIdx * 26;
+              if (col.isBoldHighlight && lIdx > 0) {
+                ctx.fillStyle = row.highlight;
+                ctx.font = '800 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+              } else {
+                ctx.fillStyle = COLORS.white;
+                ctx.font = '600 18.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+              }
+              ctx.fillText(ln, tx, ly);
+            });
+            ctx.restore();
+          });
+
+          ctx.restore();
+        });
+      }
+
+      // =========================================================================
+      // FOOTER FINALE BANNER (13.0s - 16.0s)
+      // =========================================================================
+      function drawFooter(t) {
+        const footP = seg(t, 13.0, 14.6);
+        if (footP <= 0) return;
+
+        const slideUp = easeOutCubic(seg(footP, 0, 0.65));
+        const pulse = 1 + Math.sin(t * 4.2) * 0.06;
+
+        ctx.save();
+        ctx.translate(0, (1 - slideUp) * 24);
+        ctx.globalAlpha = slideUp;
+
+        // Top Gold Star + Headline: "BALANCE TODAY, BETTER TOMORROW."
+        const headlineY = 1794;
+        ctx.font = '900 37px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textBaseline = 'middle';
+
+        const part1 = 'BALANCE TODAY, ';
+        const part2 = 'BETTER TOMORROW.';
+        const w1 = ctx.measureText(part1).width;
+        const w2 = ctx.measureText(part2).width;
+        const starGap = 46;
+        const totalW = starGap + w1 + w2;
+        const startX = (W - totalW) * 0.5;
+
+        // Pulsing Golden 5-Point Star
+        ctx.save();
+        ctx.translate(startX + 16, headlineY - 2);
+        ctx.scale(pulse, pulse);
+        ctx.shadowColor = COLORS.goldBright;
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = COLORS.goldBright;
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const r = i % 2 === 0 ? 18 : 8;
+          const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+          const sx = Math.cos(ang) * r;
+          const sy = Math.sin(ang) * r;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = COLORS.white;
+        ctx.fillText(part1, startX + starGap, headlineY);
+        ctx.fillStyle = COLORS.goldBright;
+        ctx.fillText(part2, startX + starGap + w1, headlineY);
+
+        // Dashed Horizontal Rule
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(52, 1830);
+        ctx.lineTo(1028, 1830);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Bottom Tagline Flanked by Golden Trophy (Left) & Bullseye Target (Right)
+        const botY = 1868;
+
+        // Left: Golden Trophy Icon
+        ctx.save();
+        ctx.translate(88, botY);
+        ctx.scale(pulse, pulse);
+        ctx.fillStyle = COLORS.goldBright;
+        ctx.strokeStyle = COLORS.goldBright;
+        ctx.lineWidth = 3;
+        // Cup
+        ctx.beginPath();
+        ctx.moveTo(-14, -18);
+        ctx.lineTo(14, -18);
+        ctx.lineTo(10, 2);
+        ctx.quadraticCurveTo(0, 10, -10, 2);
+        ctx.closePath();
+        ctx.fill();
+        // Handles
+        ctx.beginPath();
+        ctx.arc(-13, -10, 6, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(13, -10, 6, -Math.PI * 0.5, Math.PI * 0.5);
+        ctx.stroke();
+        // Stem & Pedestal
+        ctx.fillRect(-3, 5, 6, 10);
+        ctx.fillRect(-11, 15, 22, 5);
+        ctx.restore();
+
+        // Center Tagline: "PLAN YOUR DAY WISELY. SUCCESS WILL FOLLOW AUTOMATICALLY."
+        ctx.font = '800 23px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        const b1 = 'PLAN YOUR DAY WISELY. ';
+        const b2 = 'SUCCESS ';
+        const b3 = 'WILL FOLLOW AUTOMATICALLY.';
+        const bw1 = ctx.measureText(b1).width;
+        const bw2 = ctx.measureText(b2).width;
+        const bw3 = ctx.measureText(b3).width;
+        const bStart = (W - (bw1 + bw2 + bw3)) * 0.5;
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = COLORS.white;
+        ctx.fillText(b1, bStart, botY + 2);
+        ctx.fillStyle = COLORS.goldBright;
+        ctx.fillText(b2, bStart + bw1, botY + 2);
+        ctx.fillStyle = COLORS.white;
+        ctx.fillText(b3, bStart + bw1 + bw2, botY + 2);
+
+        // Right: Red & White Bullseye Target with Arrow
+        ctx.save();
+        ctx.translate(992, botY);
+        ctx.scale(pulse, pulse);
+        ctx.fillStyle = '#DC2626';
+        ctx.beginPath();
+        ctx.arc(0, 0, 22, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.white;
+        ctx.beginPath();
+        ctx.arc(0, 0, 15, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#DC2626';
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dart Arrow
+        ctx.strokeStyle = COLORS.white;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(22, -22);
+        ctx.lineTo(2, -2);
+        ctx.moveTo(15, -22);
+        ctx.lineTo(22, -22);
+        ctx.lineTo(22, -15);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MULTI-TOUCH & MOUSE CAMERA GESTURES (Pan, Zoom, Rotate 360°, Reset)
+      // =========================================================================
+      const cam = {
+        panX: 0,
+        panY: 0,
+        zoom: 1,
+        rotation: 0
+      };
+
+      const pointers = new Map();
+      let lastCentroid = null;
+      let lastSpread = 0;
+      let lastAngle = 0;
+      let lastTapTime = 0;
+
+      function getPointerStats() {
+        const pts = Array.from(pointers.values());
+        if (pts.length === 0) return null;
+        let sx = 0, sy = 0;
+        for (const p of pts) {
+          sx += p.x;
+          sy += p.y;
+        }
+        const cx = sx / pts.length;
+        const cy = sy / pts.length;
+        let spread = 0;
+        let angle = 0;
+        if (pts.length >= 2) {
+          const dx = pts[1].x - pts[0].x;
+          const dy = pts[1].y - pts[0].y;
+          spread = Math.hypot(dx, dy);
+          angle = Math.atan2(dy, dx);
+        }
+        return { cx, cy, spread, angle, count: pts.length };
+      }
+
+      function resetCamera() {
+        cam.panX = 0;
+        cam.panY = 0;
+        cam.zoom = 1;
+        cam.rotation = 0;
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        canvas.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        // Double-tap detection for touch devices
+        if (pointers.size === 1) {
+          const now = performance.now();
+          if (now - lastTapTime < 280) {
+            resetCamera();
+          }
+          lastTapTime = now;
+        }
+
+        const stats = getPointerStats();
+        if (stats) {
+          lastCentroid = { x: stats.cx, y: stats.cy };
+          lastSpread = stats.spread;
+          lastAngle = stats.angle;
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!pointers.has(e.pointerId)) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        const stats = getPointerStats();
+        if (!stats || !lastCentroid) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const dx = (stats.cx - lastCentroid.x) * (W / rect.width);
+        const dy = (stats.cy - lastCentroid.y) * (H / rect.height);
+
+        if (stats.count === 1 && e.shiftKey) {
+          // Shift + drag to rotate 360 degrees
+          cam.rotation += (stats.cx - lastCentroid.x) * 0.008;
+        } else {
+          // 1-finger / mouse drag to pan
+          cam.panX += dx;
+          cam.panY += dy;
+        }
+
+        if (stats.count >= 2 && lastSpread > 0) {
+          // Pinch to zoom
+          const zoomFactor = stats.spread / lastSpread;
+          cam.zoom = clamp(cam.zoom * zoomFactor, 0.5, 3.0);
+
+          // 2-finger twist to rotate
+          let dAng = stats.angle - lastAngle;
+          if (dAng > Math.PI) dAng -= Math.PI * 2;
+          if (dAng < -Math.PI) dAng += Math.PI * 2;
+          cam.rotation += dAng;
+        }
+
+        lastCentroid = { x: stats.cx, y: stats.cy };
+        lastSpread = stats.spread;
+        lastAngle = stats.angle;
+      });
+
+      function releasePointer(e) {
+        pointers.delete(e.pointerId);
+        try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+        const stats = getPointerStats();
+        if (stats) {
+          lastCentroid = { x: stats.cx, y: stats.cy };
+          lastSpread = stats.spread;
+          lastAngle = stats.angle;
+        } else {
+          lastCentroid = null;
+        }
+      }
+      canvas.addEventListener('pointerup', releasePointer);
+      canvas.addEventListener('pointercancel', releasePointer);
+
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.08 : 0.92;
+        cam.zoom = clamp(cam.zoom * factor, 0.5, 3.0);
+      }, { passive: false });
+
+      canvas.addEventListener('dblclick', resetCamera);
+
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'q') cam.rotation -= 0.12;
+        else if (k === 'e') cam.rotation += 0.12;
+        else if (k === 'r') resetCamera();
+      });
+
+      // =========================================================================
+      // MAIN DETERMINISTIC 60FPS ANIMATION LOOP (16.0s Auto-Loop)
+      // =========================================================================
+      let startTimestamp = null;
+
+      function renderLoop(timestamp) {
+        if (startTimestamp === null) startTimestamp = timestamp;
+        const elapsed = (timestamp - startTimestamp) / 1000;
+        const t = elapsed % DURATION;
+
+        // Update 4px hairline top progress bar
+        progressFill.style.width = `${(t / DURATION) * 100}%`;
+
+        ctx.save();
+        ctx.scale(canvas.width / W, canvas.height / H);
+
+        // Fill base clear color when rotated/zoomed out
+        ctx.fillStyle = '#070F1E';
+        ctx.fillRect(0, 0, W, H);
+
+        // Apply Interactive Camera Transform (Pan, Zoom, 360° Rotation)
+        ctx.translate(W * 0.5 + cam.panX, H * 0.5 + cam.panY);
+        ctx.rotate(cam.rotation);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-W * 0.5, -H * 0.5);
+
+        // 1. Deep Midnight Navy Background + Dotted World Map + Ambient Particles
+        drawBackground(t);
+
+        // 2. Authoritative Vector Portrait of Warren Buffett (Top-Left)
+        drawBuffettPortrait(t);
+
+        // 3. Golden Quote + Color-Coded "THE 8+8+8 RULE" + Subtitle Banner
+        drawHeaderAndHero(t);
+
+        // 4. Three Vertical Pillar Cards ("HARD WORK", "GOOD SLEEP", "3Fs, 3Hs & 3Ss")
+        drawPillars(t);
+
+        // 5. Bottom Breakdown Matrix Rows (THE 3Fs, THE 3Hs, THE 3Ss)
+        drawMatrixRows(t);
+
+        // 6. Footer Finale ("BALANCE TODAY, BETTER TOMORROW.")
+        drawFooter(t);
+
+        ctx.restore();
+        requestAnimationFrame(renderLoop);
+      }
+
+      window.addEventListener('load', () => {
+        requestAnimationFrame(renderLoop);
+      });
+    })();
+  </script>
+</body>
+</html>

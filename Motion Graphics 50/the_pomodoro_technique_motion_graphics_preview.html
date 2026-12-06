@@ -1,0 +1,1916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Pomodoro Technique — Motion Graphics Preview</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #FFFFFF;
+      overflow: hidden;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 9 / 16;
+      object-fit: contain;
+      display: block;
+      background: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="pomodoroCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // 1. LOGICAL CANVAS & DETERMINISTIC TIMELINE CONSTANTS (24 FPS / 60s LOOP)
+      // =========================================================================
+      var W = 720;
+      var H = 1280;
+      var FPS = 24;
+      var TOTAL_SECONDS = 60;
+      var TOTAL_DURATION_MS = TOTAL_SECONDS * 1000; // 60,000 ms
+      var TOTAL_FRAMES = FPS * TOTAL_SECONDS; // 1,440 frames
+      var FRAMES_PER_SCENE = 240; // 10 seconds per scene
+
+      var FONT_STACK = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+
+      // Vibrant Editorial Palette on Pure White (#FFFFFF)
+      var PALETTE = {
+        white: "#FFFFFF",
+        crimson: "#E53935",
+        crimsonDark: "#B71C1C",
+        crimsonLight: "#FFCDD2",
+        ink: "#1E293B",
+        slate: "#475569",
+        muted: "#64748B",
+        track: "#F1F5F9",
+        borderLight: "#E2E8F0",
+        emerald: "#10B981",
+        emeraldDark: "#047857",
+        amber: "#F59E0B",
+        amberDark: "#B45309",
+        cobalt: "#2563EB",
+        violet: "#7C3AED",
+        // Soft Tinted Card Fills
+        tintRed: "#FFF5F5",
+        tintGreen: "#ECFDF5",
+        tintBlue: "#EFF6FF",
+        tintAmber: "#FFFBEB",
+        tintViolet: "#F5F3FF"
+      };
+
+      // =========================================================================
+      // 2. SIX 10-SECOND SCENES & BORDERLESS KINETIC KARAOKE SCRIPTS
+      // =========================================================================
+      var SCENES = [
+        {
+          id: 0,
+          startFrame: 0,
+          endFrame: 239,
+          narration: "Master deep focus with the Pomodoro Technique, created by Francesco Cirillo using a simple tomato timer."
+        },
+        {
+          id: 1,
+          startFrame: 240,
+          endFrame: 479,
+          narration: "Follow five simple steps: pick one task, set twenty-five minutes, work focused, take a short break, and repeat."
+        },
+        {
+          id: 2,
+          startFrame: 480,
+          endFrame: 719,
+          narration: "Each Pomodoro pairs twenty-five minutes of single-task sprint with five minutes of intentional mental recovery."
+        },
+        {
+          id: 3,
+          startFrame: 720,
+          endFrame: 959,
+          narration: "Complete four consecutive Pomodoros to build momentum, then reward your brain with a thirty-minute long break."
+        },
+        {
+          id: 4,
+          startFrame: 960,
+          endFrame: 1199,
+          narration: "Protect every twenty-five minute block using the Inform, Negotiate, Schedule, and Call Back rule for interruptions."
+        },
+        {
+          id: 5,
+          startFrame: 1200,
+          endFrame: 1439,
+          narration: "Beat procrastination, eliminate multitasking, and turn time from an enemy into your greatest productivity ally."
+        }
+      ];
+
+      var SCENE_WORDS = SCENES.map(function (s) {
+        return s.narration.trim().split(/\s+/).filter(Boolean);
+      });
+
+      // =========================================================================
+      // 3. SAFE GEOMETRY, EASING & TEXT HELPERS (NO ctx.roundRect DEPENDENCY)
+      // =========================================================================
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        var radius = Math.max(0, Math.min(r, w / 2, h / 2));
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      function clamp01(v) {
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        var x = clamp01(t);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(t) {
+        var x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        var x = clamp01(t);
+        var c1 = 1.70158;
+        var c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      }
+
+      function segProgress(frame, start, end) {
+        if (end <= start) return frame >= end ? 1 : 0;
+        return clamp01((frame - start) / (end - start));
+      }
+
+      function wrapLines(ctx, text, maxW) {
+        var words = text.split(/\s+/);
+        var lines = [];
+        var line = "";
+        for (var i = 0; i < words.length; i++) {
+          var test = line ? line + " " + words[i] : words[i];
+          if (ctx.measureText(test).width <= maxW || !line) {
+            line = test;
+          } else {
+            lines.push(line);
+            line = words[i];
+          }
+        }
+        if (line) lines.push(line);
+        return lines;
+      }
+
+      function drawWrappedText(ctx, text, x, y, maxW, lineH, opts) {
+        var o = opts || {};
+        ctx.save();
+        ctx.font = o.font || ("500 20px " + FONT_STACK);
+        ctx.fillStyle = o.color || PALETTE.slate;
+        ctx.textAlign = o.align || "left";
+        ctx.textBaseline = o.baseline || "top";
+        var lines = wrapLines(ctx, text, maxW).slice(0, o.maxLines || 4);
+        for (var i = 0; i < lines.length; i++) {
+          ctx.fillText(lines[i], x, y + i * lineH);
+        }
+        ctx.restore();
+        return lines.length * lineH;
+      }
+
+      // =========================================================================
+      // 4. FEMALE ENGLISH SPEECH SYNTHESIS + DETERMINISTIC KARAOKE SYNC
+      // =========================================================================
+      var SpeechController = (function () {
+        var hasSpeech =
+          typeof window !== "undefined" &&
+          "speechSynthesis" in window &&
+          typeof SpeechSynthesisUtterance !== "undefined";
+
+        var retainedUtterances = [];
+        var chosenVoice = null;
+        var currentSceneIdx = -1;
+        var spokenWordIdx = 0;
+        var lastCharIndex = -1;
+        var debounceTimer = null;
+        var pendingSceneIdx = null;
+        var speakingActive = false;
+
+        function selectFemaleEnglishVoice() {
+          if (!hasSpeech) return null;
+          var voices = [];
+          try {
+            voices = window.speechSynthesis.getVoices() || [];
+          } catch (e) {
+            voices = [];
+          }
+          if (!voices.length) return null;
+
+          var enVoices = voices.filter(function (v) {
+            return /^en([-_]|$)/i.test(v.lang || "");
+          });
+          var candidates = enVoices.length ? enVoices : voices;
+
+          var preferredFemale = [
+            "google us english",
+            "google uk english female",
+            "samantha",
+            "zira",
+            "aria",
+            "jenny",
+            "victoria",
+            "karen",
+            "moira",
+            "tessa",
+            "ava",
+            "allison",
+            "female",
+            "woman"
+          ];
+
+          for (var p = 0; p < preferredFemale.length; p++) {
+            var token = preferredFemale[p];
+            for (var c = 0; c < candidates.length; c++) {
+              if ((candidates[c].name || "").toLowerCase().indexOf(token) !== -1) {
+                return candidates[c];
+              }
+            }
+          }
+          return candidates[0] || null;
+        }
+
+        function charOffsetToWordIndex(sceneIdx, charIndex) {
+          var words = SCENE_WORDS[sceneIdx] || [];
+          if (!words.length || charIndex <= 0) return 0;
+          var cursor = 0;
+          for (var i = 0; i < words.length; i++) {
+            var end = cursor + words[i].length;
+            if (charIndex >= cursor && charIndex <= end + 1) {
+              return i;
+            }
+            cursor = end + 1;
+          }
+          return words.length - 1;
+        }
+
+        function triggerSpeechNow(sceneIdx) {
+          if (!hasSpeech) return;
+          var scene = SCENES[sceneIdx];
+          if (!scene) return;
+
+          try {
+            window.speechSynthesis.cancel();
+          } catch (e) {}
+
+          currentSceneIdx = sceneIdx;
+          spokenWordIdx = 0;
+          lastCharIndex = -1;
+          speakingActive = false;
+
+          if (!chosenVoice) {
+            chosenVoice = selectFemaleEnglishVoice();
+          }
+
+          try {
+            var utter = new SpeechSynthesisUtterance(scene.narration);
+            utter.lang = chosenVoice && chosenVoice.lang ? chosenVoice.lang : "en-US";
+            if (chosenVoice) {
+              utter.voice = chosenVoice;
+            }
+            utter.rate = 0.98;
+            utter.pitch = 1.04;
+            utter.volume = 1.0;
+
+            utter.onstart = function () {
+              if (currentSceneIdx === sceneIdx) {
+                speakingActive = true;
+              }
+            };
+
+            utter.onboundary = function (ev) {
+              if (currentSceneIdx !== sceneIdx) return;
+              speakingActive = true;
+              if (ev.name === "word" || typeof ev.charIndex === "number") {
+                var ci = typeof ev.charIndex === "number" ? ev.charIndex : 0;
+                if (ci !== lastCharIndex) {
+                  lastCharIndex = ci;
+                  spokenWordIdx = charOffsetToWordIndex(sceneIdx, ci);
+                }
+              }
+            };
+
+            utter.onend = function () {
+              if (currentSceneIdx === sceneIdx) {
+                speakingActive = false;
+              }
+              var idx = retainedUtterances.indexOf(utter);
+              if (idx !== -1) retainedUtterances.splice(idx, 1);
+            };
+
+            utter.onerror = function () {
+              if (currentSceneIdx === sceneIdx) {
+                speakingActive = false;
+              }
+              var idx = retainedUtterances.indexOf(utter);
+              if (idx !== -1) retainedUtterances.splice(idx, 1);
+            };
+
+            retainedUtterances.push(utter);
+            if (retainedUtterances.length > 6) {
+              retainedUtterances.shift();
+            }
+
+            window.speechSynthesis.speak(utter);
+          } catch (e) {
+            speakingActive = false;
+          }
+        }
+
+        function requestScene(sceneIdx) {
+          if (sceneIdx === currentSceneIdx && debounceTimer === null) {
+            return;
+          }
+          pendingSceneIdx = sceneIdx;
+          if (debounceTimer !== null) {
+            clearTimeout(debounceTimer);
+          }
+          debounceTimer = setTimeout(function () {
+            debounceTimer = null;
+            if (pendingSceneIdx !== null) {
+              var next = pendingSceneIdx;
+              pendingSceneIdx = null;
+              triggerSpeechNow(next);
+            }
+          }, 140);
+        }
+
+        function unlockOnGesture() {
+          chosenVoice = selectFemaleEnglishVoice();
+          if (currentSceneIdx >= 0 && !speakingActive) {
+            triggerSpeechNow(currentSceneIdx);
+          } else if (pendingSceneIdx !== null) {
+            triggerSpeechNow(pendingSceneIdx);
+          }
+        }
+
+        function getActiveWordIndex(sceneIdx, localFrame) {
+          var words = SCENE_WORDS[sceneIdx] || [];
+          if (!words.length) return 0;
+
+          // Smooth deterministic elapsed-time progression across ~8.2s (196 frames) of each 10s scene
+          var narrationFrames = 196;
+          var ratio = clamp01(localFrame / narrationFrames);
+          var deterministicIdx = Math.min(words.length - 1, Math.floor(ratio * words.length));
+
+          if (currentSceneIdx === sceneIdx && speakingActive && spokenWordIdx >= 0) {
+            return Math.min(words.length - 1, spokenWordIdx);
+          }
+          return deterministicIdx;
+        }
+
+        function getVoiceEnergy(sceneIdx, localFrame) {
+          var words = SCENE_WORDS[sceneIdx] || [];
+          var narrationFrames = 196;
+          if (localFrame > narrationFrames && !speakingActive) {
+            return 0.14;
+          }
+          var wordPhase = ((localFrame / narrationFrames) * words.length) % 1;
+          var syllableWave = Math.max(0, Math.sin(wordPhase * Math.PI));
+          return speakingActive ? 0.34 + 0.66 * syllableWave : 0.28 + 0.64 * syllableWave;
+        }
+
+        if (hasSpeech) {
+          try {
+            window.speechSynthesis.onvoiceschanged = function () {
+              chosenVoice = selectFemaleEnglishVoice();
+            };
+          } catch (e) {}
+        }
+
+        return {
+          requestScene: requestScene,
+          unlockOnGesture: unlockOnGesture,
+          getActiveWordIndex: getActiveWordIndex,
+          getVoiceEnergy: getVoiceEnergy
+        };
+      })();
+
+      ["pointerdown", "touchstart", "keydown", "click"].forEach(function (evName) {
+        window.addEventListener(
+          evName,
+          function () {
+            SpeechController.unlockOnGesture();
+          },
+          { passive: true }
+        );
+      });
+
+      // =========================================================================
+      // 5. PERSISTENT CHROME: HAIRLINE BAR, TOP BORDERLESS KARAOKE, FOOTER BAR
+      // =========================================================================
+
+      /**
+       * Top 3px hairline progress bar (y = 0, height = 3, #E53935 over #F1F5F9)
+       */
+      function drawTopProgressBar(ctx, frame) {
+        var pct = clamp01((frame + 1) / TOTAL_FRAMES);
+        ctx.save();
+        ctx.fillStyle = PALETTE.track;
+        ctx.fillRect(0, 0, W, 3);
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.fillRect(0, 0, W * pct, 3);
+        ctx.restore();
+      }
+
+      /**
+       * Top 2-to-3 Line Borderless Kinetic Karaoke Subtitles
+       * Strictly positioned at y: 56px..184px, safe margins >= 54px, max line width 612px.
+       * ZERO rectangular boxes, ZERO borders, ZERO background cards.
+       */
+      function drawTopKaraokeSubtitles(ctx, frame, sceneIdx) {
+        var scene = SCENES[sceneIdx];
+        var words = SCENE_WORDS[sceneIdx];
+        var localFrame = frame - scene.startFrame;
+        var activeIdx = SpeechController.getActiveWordIndex(sceneIdx, localFrame);
+
+        var maxLineW = 612; // 720 - 54*2
+        var topY = 60;
+        var lineH = 40;
+
+        ctx.save();
+        ctx.font = "700 28px " + FONT_STACK;
+        ctx.textBaseline = "top";
+        ctx.textAlign = "left";
+        var spaceW = ctx.measureText(" ").width;
+
+        // Wrap words cleanly into up to 3 balanced lines
+        var rows = [];
+        var currentRow = [];
+        var currentW = 0;
+
+        for (var i = 0; i < words.length; i++) {
+          var wordText = words[i];
+          var wordW = ctx.measureText(wordText).width;
+          var nextW = currentRow.length === 0 ? wordW : currentW + spaceW + wordW;
+          if (nextW > maxLineW && currentRow.length > 0) {
+            rows.push({ items: currentRow, width: currentW });
+            currentRow = [{ text: wordText, idx: i, w: wordW }];
+            currentW = wordW;
+          } else {
+            currentRow.push({ text: wordText, idx: i, w: wordW });
+            currentW = nextW;
+          }
+        }
+        if (currentRow.length > 0) {
+          rows.push({ items: currentRow, width: currentW });
+        }
+
+        var visibleRows = rows.slice(0, 3);
+        // Vertically center 2 or 3 lines nicely inside y = 56..184
+        var totalBlockH = visibleRows.length * lineH;
+        var startY = topY + Math.max(0, (124 - totalBlockH) / 2);
+
+        for (var r = 0; r < visibleRows.length; r++) {
+          var row = visibleRows[r];
+          var rowY = startY + r * lineH;
+          var cursorX = (W - row.width) / 2;
+
+          for (var k = 0; k < row.items.length; k++) {
+            var item = row.items[k];
+            var isCurrent = item.idx === activeIdx;
+            var isCompleted = item.idx < activeIdx;
+
+            if (isCurrent) {
+              // Vibrant crimson (#E53935), -2px vertical lift, 1.07x scale emphasis
+              ctx.save();
+              var wordCenterX = cursorX + item.w / 2;
+              var wordCenterY = rowY + lineH * 0.42;
+              ctx.translate(wordCenterX, wordCenterY - 2);
+              ctx.scale(1.07, 1.07);
+              ctx.fillStyle = PALETTE.crimson;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(item.text, 0, 0);
+              ctx.restore();
+            } else {
+              ctx.fillStyle = isCompleted ? PALETTE.muted : PALETTE.ink;
+              ctx.fillText(item.text, cursorX, rowY);
+            }
+
+            cursorX += item.w + spaceW;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Non-overlapping Footer Bar (y = 1165px to 1255px):
+       * Left (x = 76, y = 1210): Animated mini tomato mascot
+       * Center-Right (x = 140..660, y = 1210): 28-bar rounded audio visualizer strip
+       */
+      function drawFooterBar(ctx, frame, sceneIdx) {
+        var scene = SCENES[sceneIdx];
+        var localFrame = frame - scene.startFrame;
+        var energy = SpeechController.getVoiceEnergy(sceneIdx, localFrame);
+
+        // Subtle separator hairline above footer at y = 1156
+        ctx.save();
+        ctx.strokeStyle = PALETTE.track;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(48, 1156);
+        ctx.lineTo(672, 1156);
+        ctx.stroke();
+
+        // 1. Mini Tomato Mascot at (x = 76, y = 1210)
+        var bounceY = Math.sin(frame * 0.28) * (2.2 + energy * 3.2);
+        var tilt = Math.sin(frame * 0.16) * 0.06;
+        var isBlink = frame % 72 >= 68;
+
+        ctx.save();
+        ctx.translate(76, 1210 + bounceY);
+        ctx.rotate(tilt);
+
+        // Ground shadow
+        ctx.fillStyle = "rgba(30, 41, 59, 0.10)";
+        ctx.beginPath();
+        ctx.ellipse(0, 29 - bounceY, 22, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Plump crimson tomato body
+        var tomGrad = ctx.createRadialGradient(-8, -8, 4, 0, 2, 28);
+        tomGrad.addColorStop(0, "#FF6B6B");
+        tomGrad.addColorStop(0.55, PALETTE.crimson);
+        tomGrad.addColorStop(1, PALETTE.crimsonDark);
+        ctx.fillStyle = tomGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 3, 26, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Green leafy crown & stem
+        ctx.fillStyle = PALETTE.emerald;
+        ctx.beginPath();
+        ctx.moveTo(0, -16);
+        ctx.quadraticCurveTo(-14, -24, -18, -12);
+        ctx.quadraticCurveTo(-8, -13, 0, -14);
+        ctx.quadraticCurveTo(8, -13, 18, -12);
+        ctx.quadraticCurveTo(14, -24, 0, -16);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = PALETTE.emeraldDark;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(0, -16);
+        ctx.quadraticCurveTo(2, -25, 6, -27);
+        ctx.stroke();
+
+        // Expressive eyes
+        if (isBlink) {
+          ctx.strokeStyle = PALETTE.white;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(-11, 1);
+          ctx.lineTo(-5, 1);
+          ctx.moveTo(5, 1);
+          ctx.lineTo(11, 1);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = PALETTE.white;
+          ctx.beginPath();
+          ctx.arc(-8, 1, 4.2, 0, Math.PI * 2);
+          ctx.arc(8, 1, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = PALETTE.ink;
+          ctx.beginPath();
+          ctx.arc(-7.3, 1, 2.1, 0, Math.PI * 2);
+          ctx.arc(8.7, 1, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Cheerful speaking smile
+        ctx.fillStyle = PALETTE.white;
+        ctx.beginPath();
+        ctx.ellipse(0, 11, 5.5, 1.8 + energy * 3.0, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+
+        // 2. 28-Bar Audio Visualizer Strip (x = 140 to x = 660, y = 1210)
+        var startX = 140;
+        var endX = 660;
+        var spanW = endX - startX; // 520px
+        var barCount = 28;
+        var gap = 7;
+        var barW = (spanW - gap * (barCount - 1)) / barCount;
+        var minH = 6;
+        var maxH = 38;
+
+        for (var i = 0; i < barCount; i++) {
+          var wave1 = Math.abs(Math.sin(frame * 0.27 + i * 0.45));
+          var wave2 = 0.42 + 0.58 * Math.cos(i * 0.34 - frame * 0.14);
+          var amp = clamp01(wave1 * wave2 * energy);
+          var barH = lerp(minH, maxH, amp);
+          var bx = startX + i * (barW + gap);
+
+          drawRoundedRect(ctx, bx, 1210 - barH / 2, barW, barH, barW / 2);
+          ctx.fillStyle = i % 2 === 0 ? PALETTE.crimson : PALETTE.amber;
+          ctx.globalAlpha = 0.35 + 0.65 * amp;
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. CUSTOM VECTOR ILLUSTRATIONS (3D-SHADED TOMATO TIMER & ICONS)
+      // =========================================================================
+
+      /**
+       * Custom vector 3D-shaded crimson tomato kitchen timer (#E53935)
+       * with green leafy stem (#10B981), rotating minute ticks (0..25),
+       * and animated ticking red sweep hand.
+       */
+      function drawTomatoTimer(ctx, cx, cy, scale, opts) {
+        var o = opts || {};
+        var tickAngle = typeof o.tickAngle === "number" ? o.tickAngle : 0;
+        var ringPulse = o.ringPulse || 0;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        // Soft studio drop shadow beneath tomato
+        var shadowGrad = ctx.createRadialGradient(0, 152, 12, 0, 152, 150);
+        shadowGrad.addColorStop(0, "rgba(30, 41, 59, 0.16)");
+        shadowGrad.addColorStop(1, "rgba(30, 41, 59, 0)");
+        ctx.fillStyle = shadowGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 152, 145, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Optional kinetic ringing wave arcs
+        if (ringPulse > 0.02) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(229, 57, 53, " + (0.65 * ringPulse).toFixed(3) + ")";
+          ctx.lineWidth = 4;
+          ctx.lineCap = "round";
+          for (var w = 1; w <= 2; w++) {
+            var rArc = 165 + w * 18;
+            ctx.beginPath();
+            ctx.arc(0, 12, rArc, -Math.PI * 0.85, -Math.PI * 0.65);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(0, 12, rArc, -Math.PI * 0.35, -Math.PI * 0.15);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Plump 3D-shaded Tomato Upper & Lower Halves
+        // Lower Base Half
+        var lowerGrad = ctx.createRadialGradient(-45, 10, 20, 0, 35, 165);
+        lowerGrad.addColorStop(0, "#FF6F61");
+        lowerGrad.addColorStop(0.55, PALETTE.crimson);
+        lowerGrad.addColorStop(1, PALETTE.crimsonDark);
+        ctx.fillStyle = lowerGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 22, 154, 126, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp White Mechanical Twist Seam Ring around equator (y = 22)
+        ctx.fillStyle = PALETTE.white;
+        drawRoundedRect(ctx, -156, 12, 312, 22, 11);
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.borderLight;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Rotating Minute Scale Ticks & Numerals (0, 5, 10, 15, 20, 25) along seam
+        var marks = [0, 5, 10, 15, 20, 25];
+        ctx.font = "800 14px " + FONT_STACK;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        for (var m = 0; m < 30; m++) {
+          var phase = ((m / 30) + tickAngle / (Math.PI * 2)) % 1;
+          if (phase < 0) phase += 1;
+          // Project visible front hemisphere (phase between 0.04 and 0.46)
+          if (phase >= 0.04 && phase <= 0.46) {
+            var norm = (phase - 0.25) / 0.21; // -1..1
+            var tx = Math.sin(norm * (Math.PI / 2)) * 138;
+            var isMajor = m % 5 === 0;
+            if (isMajor) {
+              var labelVal = marks[(m / 5) % marks.length];
+              ctx.fillStyle = labelVal === 25 ? PALETTE.crimson : PALETTE.ink;
+              ctx.fillText(String(labelVal), tx, 23);
+            } else {
+              ctx.strokeStyle = PALETTE.muted;
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo(tx, 16);
+              ctx.lineTo(tx, 21);
+              ctx.stroke();
+            }
+          }
+        }
+
+        // Fixed Crimson Pointer Triangle below equator at center
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.beginPath();
+        ctx.moveTo(0, 36);
+        ctx.lineTo(-9, 50);
+        ctx.lineTo(9, 50);
+        ctx.closePath();
+        ctx.fill();
+
+        // Upper Dome Specular Highlight
+        ctx.fillStyle = "rgba(255, 255, 255, 0.24)";
+        ctx.beginPath();
+        ctx.ellipse(-56, -42, 42, 18, -0.45, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Inner Circular Dial Face on lower front for animated ticking red sweep hand
+        ctx.fillStyle = PALETTE.white;
+        ctx.beginPath();
+        ctx.arc(0, 92, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.crimsonLight;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Dial ticks
+        for (var d = 0; d < 12; d++) {
+          var da = (d / 12) * Math.PI * 2 - Math.PI / 2;
+          ctx.strokeStyle = d % 3 === 0 ? PALETTE.ink : PALETTE.muted;
+          ctx.lineWidth = d % 3 === 0 ? 2.4 : 1.4;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(da) * 31, 92 + Math.sin(da) * 31);
+          ctx.lineTo(Math.cos(da) * 37, 92 + Math.sin(da) * 37);
+          ctx.stroke();
+        }
+
+        // Animated Ticking Red Sweep Hand
+        ctx.save();
+        ctx.translate(0, 92);
+        ctx.rotate(tickAngle);
+        ctx.strokeStyle = PALETTE.crimson;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(0, 8);
+        ctx.lineTo(0, -30);
+        ctx.stroke();
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Green Leafy Crown (Calyx) & Curved Stem (#10B981) at top
+        ctx.fillStyle = PALETTE.emerald;
+        var leaves = [
+          { rot: -0.78, len: 68, wid: 18 },
+          { rot: -0.28, len: 62, wid: 16 },
+          { rot: 0.28, len: 62, wid: 16 },
+          { rot: 0.78, len: 68, wid: 18 }
+        ];
+        for (var l = 0; l < leaves.length; l++) {
+          var lf = leaves[l];
+          ctx.save();
+          ctx.translate(0, -96);
+          ctx.rotate(lf.rot);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(-lf.wid, -lf.len * 0.55, 0, -lf.len);
+          ctx.quadraticCurveTo(lf.wid, -lf.len * 0.55, 0, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Top Curved Emerald Stem
+        ctx.strokeStyle = PALETTE.emeraldDark;
+        ctx.lineWidth = 11;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(0, -94);
+        ctx.quadraticCurveTo(4, -138, 28, -148);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. SIX 10-SECOND SCENES (SAFE CONTENT ZONE: x: 48..672, y: 215..1140)
+      // =========================================================================
+
+      /**
+       * SCENE 1 (0s–10s | Frames 0–239): Title & Origin Hook
+       * Frame 0 renders at 100% crisp visibility so Frame 0 is never blank.
+       */
+      function renderScene1(ctx, frame) {
+        var exitP = frame >= 224 ? 1 - easeInOutCubic(segProgress(frame, 224, 239)) : 1;
+        if (exitP <= 0.01) return;
+
+        var progress = segProgress(frame, 0, 239);
+        var zoom = lerp(1.00, 1.05, easeInOutCubic(progress));
+        var tickAngle = (frame / FPS) * (Math.PI / 6);
+        var ringPulse =
+          frame >= 18 && frame <= 78
+            ? Math.sin(segProgress(frame, 18, 78) * Math.PI)
+            : 0;
+
+        ctx.save();
+        ctx.globalAlpha = exitP;
+
+        // Camera: Wide centered hero establishing view with gentle 1.00 -> 1.05 zoom-in
+        ctx.translate(W / 2, 670);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W / 2, -670);
+
+        // Origin Badge Pill
+        drawRoundedRect(ctx, W / 2 - 210, 228, 420, 40, 20);
+        ctx.fillStyle = PALETTE.tintRed;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.crimsonLight;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.font = "800 15px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("BY FRANCESCO CIRILLO • LATE 1980s", W / 2, 249);
+
+        // Bold Editorial Title: "THE POMODORO TECHNIQUE"
+        ctx.font = "900 54px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textBaseline = "top";
+        ctx.fillText("THE POMODORO", W / 2, 286);
+
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.fillText("TECHNIQUE", W / 2, 348);
+
+        // Large Custom Vector 3D-Shaded Crimson Tomato Kitchen Timer
+        drawTomatoTimer(ctx, W / 2, 650, 1.18, {
+          tickAngle: tickAngle,
+          ringPulse: ringPulse
+        });
+
+        // Three Core Stat Pills Below (y = 924..1040)
+        var pills = [
+          { top: "25 MIN", sub: "FOCUS", bg: PALETTE.tintRed, border: PALETTE.crimson, accent: PALETTE.crimson },
+          { top: "5 MIN", sub: "BREAK", bg: PALETTE.tintGreen, border: PALETTE.emerald, accent: PALETTE.emeraldDark },
+          { top: "4X", sub: "CYCLES", bg: PALETTE.tintBlue, border: PALETTE.cobalt, accent: PALETTE.cobalt }
+        ];
+
+        var pillW = 192;
+        var pillGap = 20;
+        var startX = (W - (pillW * 3 + pillGap * 2)) / 2;
+
+        for (var i = 0; i < pills.length; i++) {
+          var p = pills[i];
+          var px = startX + i * (pillW + pillGap);
+          var py = 932;
+
+          drawRoundedRect(ctx, px, py, pillW, 112, 22);
+          ctx.fillStyle = p.bg;
+          ctx.fill();
+          ctx.strokeStyle = p.border;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          ctx.font = "900 30px " + FONT_STACK;
+          ctx.fillStyle = p.accent;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillText(p.top, px + pillW / 2, py + 22);
+
+          ctx.font = "800 15px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(p.sub, px + pillW / 2, py + 66);
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 2 (10s–20s | Frames 240–479): The 5-Step Pomodoro Workflow
+       * Camera: Slight upward-to-downward vertical pan glide (+14px to -10px) with 1.03 scale.
+       * Transition: Smooth horizontal slide-wipe from right (easeOutCubic).
+       */
+      function renderScene2(ctx, frame) {
+        var enter = easeOutCubic(segProgress(frame, 240, 260));
+        var exit = 1 - easeInOutCubic(segProgress(frame, 464, 479));
+        var alpha = Math.min(enter, exit);
+        if (alpha <= 0.01) return;
+
+        var localP = segProgress(frame, 240, 479);
+        var slideX = lerp(W * 0.45, 0, enter);
+        var panY = lerp(14, -10, easeInOutCubic(localP));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2 + slideX, 675 + panY);
+        ctx.scale(1.03, 1.03);
+        ctx.translate(-W / 2, -675);
+
+        // Section Heading
+        ctx.font = "900 34px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("THE 5-STEP WORKFLOW", W / 2, 222);
+
+        var steps = [
+          {
+            num: "1",
+            title: "Choose 1 Specific Task",
+            sub: "Pick one clear deliverable before starting.",
+            bg: PALETTE.tintRed,
+            accent: PALETTE.crimson,
+            start: 246
+          },
+          {
+            num: "2",
+            title: "Set Timer for 25 Minutes",
+            sub: "Commit to a single uninterrupted sprint.",
+            bg: PALETTE.tintBlue,
+            accent: PALETTE.cobalt,
+            start: 274
+          },
+          {
+            num: "3",
+            title: "Work With Zero Distractions",
+            sub: "Focus deeply until the timer rings.",
+            bg: PALETTE.tintAmber,
+            accent: PALETTE.amberDark,
+            start: 302
+          },
+          {
+            num: "4",
+            title: "Take a 5-Minute Short Break",
+            sub: "Step away, stretch, and rest your eyes.",
+            bg: PALETTE.tintGreen,
+            accent: PALETTE.emerald,
+            start: 330
+          },
+          {
+            num: "5",
+            title: "After 4 Cycles, Take 15–30m Rest",
+            sub: "Recharge fully before your next set.",
+            bg: PALETTE.tintViolet,
+            accent: PALETTE.violet,
+            start: 358
+          }
+        ];
+
+        for (var i = 0; i < steps.length; i++) {
+          var st = steps[i];
+          var cardReveal = easeOutBack(segProgress(frame, st.start, st.start + 24));
+          var cardY = 282 + i * 168 + lerp(22, 0, cardReveal);
+
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp01(cardReveal * 1.4);
+
+          drawRoundedRect(ctx, 52, cardY, W - 104, 146, 22);
+          ctx.fillStyle = st.bg;
+          ctx.fill();
+          ctx.strokeStyle = st.accent;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          // Numbered Circular Badge
+          ctx.fillStyle = st.accent;
+          ctx.beginPath();
+          ctx.arc(104, cardY + 73, 28, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "900 24px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.white;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(st.num, 104, cardY + 74);
+
+          // Step Title & Subtext
+          ctx.font = "800 24px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(st.title, 152, cardY + 34);
+
+          ctx.font = "500 18px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText(st.sub, 152, cardY + 74);
+
+          // Custom Vector Icon Badge on Right
+          var icx = W - 104;
+          var icy = cardY + 73;
+          ctx.strokeStyle = st.accent;
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          if (i === 0) {
+            // Target Bullseye
+            ctx.beginPath();
+            ctx.arc(icx, icy, 20, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(icx, icy, 8, 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (i === 1) {
+            // Stopwatch
+            ctx.beginPath();
+            ctx.arc(icx, icy + 2, 18, 0, Math.PI * 2);
+            ctx.moveTo(icx, icy + 2);
+            ctx.lineTo(icx, icy - 9);
+            ctx.moveTo(icx - 6, icy - 20);
+            ctx.lineTo(icx + 6, icy - 20);
+            ctx.stroke();
+          } else if (i === 2) {
+            // Lightning Bolt Focus
+            ctx.beginPath();
+            ctx.moveTo(icx + 3, icy - 19);
+            ctx.lineTo(icx - 10, icy + 2);
+            ctx.lineTo(icx + 1, icy + 2);
+            ctx.lineTo(icx - 4, icy + 19);
+            ctx.lineTo(icx + 11, icy - 2);
+            ctx.lineTo(icx, icy - 2);
+            ctx.closePath();
+            ctx.stroke();
+          } else if (i === 3) {
+            // Coffee / Tea Break Cup
+            ctx.beginPath();
+            ctx.moveTo(icx - 14, icy - 6);
+            ctx.lineTo(icx + 10, icy - 6);
+            ctx.lineTo(icx + 7, icy + 14);
+            ctx.lineTo(icx - 11, icy + 14);
+            ctx.closePath();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(icx + 11, icy + 3, 6, -Math.PI / 2, Math.PI / 2);
+            ctx.stroke();
+          } else {
+            // Loop / Repeat Cycle Arrows
+            ctx.beginPath();
+            ctx.arc(icx, icy, 17, -Math.PI * 0.85, Math.PI * 0.25);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(icx, icy, 17, Math.PI * 0.15, Math.PI * 1.25);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 3 (20s–30s | Frames 480–719): The 25 + 5 Minute Cycle Diagram
+       * Camera: Close-up macro focus on dual-ring circular progress dial (1.06 zoom + micro-breathing).
+       * Transition: Radial iris / cross-fade expansion from center.
+       */
+      function renderScene3(ctx, frame) {
+        var enter = easeOutCubic(segProgress(frame, 480, 500));
+        var exit = 1 - easeInOutCubic(segProgress(frame, 704, 719));
+        var alpha = Math.min(enter, exit);
+        if (alpha <= 0.01) return;
+
+        var breath = 1.04 + 0.02 * Math.sin((frame - 480) * 0.06);
+        var sweepP = easeInOutCubic(segProgress(frame, 492, 675));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Radial iris expansion clip during entry
+        if (enter < 0.99) {
+          ctx.beginPath();
+          ctx.arc(W / 2, 650, lerp(140, 900, enter), 0, Math.PI * 2);
+          ctx.clip();
+        }
+
+        ctx.translate(W / 2, 640);
+        ctx.scale(breath, breath);
+        ctx.translate(-W / 2, -640);
+
+        // Section Heading
+        ctx.font = "900 34px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("THE 25 + 5 MINUTE CYCLE", W / 2, 224);
+
+        // Large Dual-Segment Circular Gauge
+        var cx = W / 2;
+        var cy = 536;
+        var r = 188;
+        var startAng = -Math.PI / 2;
+        var splitAng = startAng + Math.PI * 2 * (25 / 30); // 83.3% (300 deg)
+        var endAng = startAng + Math.PI * 2;
+
+        // Soft outer ring halo
+        ctx.strokeStyle = PALETTE.track;
+        ctx.lineWidth = 34;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 83.3% Crimson Arc ("25 MIN DEEP SPRINT")
+        var crimsonSweepEnd = lerp(startAng, splitAng - 0.04, clamp01(sweepP * 1.2));
+        ctx.strokeStyle = PALETTE.crimson;
+        ctx.lineWidth = 34;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, startAng, crimsonSweepEnd);
+        ctx.stroke();
+
+        // 16.7% Emerald Arc ("5 MIN RECOVERY")
+        var greenProgress = clamp01((sweepP - 0.45) / 0.55);
+        if (greenProgress > 0.01) {
+          var greenSweepEnd = lerp(splitAng + 0.04, endAng - 0.04, greenProgress);
+          ctx.strokeStyle = PALETTE.emerald;
+          ctx.lineWidth = 34;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, splitAng + 0.04, greenSweepEnd);
+          ctx.stroke();
+        }
+
+        // Live Digital Countdown (25:00 -> 00:00) inside center of gauge
+        var totalSecsLeft = Math.max(0, Math.round(25 * 60 * (1 - clamp01(sweepP * 1.15))));
+        var mm = Math.floor(totalSecsLeft / 60);
+        var ss = totalSecsLeft % 60;
+        var timeStr = (mm < 10 ? "0" : "") + mm + ":" + (ss < 10 ? "0" : "") + ss;
+
+        ctx.font = "800 15px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("25 MIN DEEP SPRINT", cx, cy - 58);
+
+        ctx.font = "900 72px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText(timeStr, cx, cy + 4);
+
+        // Pulsing 5 MIN RECOVERY pill inside lower gauge
+        var pulseScale = 1 + 0.05 * Math.sin(frame * 0.25);
+        ctx.save();
+        ctx.translate(cx, cy + 68);
+        ctx.scale(pulseScale, pulseScale);
+        drawRoundedRect(ctx, -96, -17, 192, 34, 17);
+        ctx.fillStyle = PALETTE.tintGreen;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.emerald;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.font = "800 14px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.emeraldDark;
+        ctx.fillText("5 MIN RECOVERY", 0, 1);
+        ctx.restore();
+
+        // Two Clean Side-by-Side Comparison Cards Below (y = 788..1100)
+        var cardY = 788;
+        var cardW = 296;
+        var cardH = 304;
+
+        // Left Card: DURING 25M
+        drawRoundedRect(ctx, 52, cardY, cardW, cardH, 24);
+        ctx.fillStyle = PALETTE.tintRed;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.crimson;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        drawRoundedRect(ctx, 76, cardY + 26, 146, 34, 17);
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.fill();
+        ctx.font = "800 14px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("DURING 25M", 149, cardY + 44);
+
+        ctx.font = "800 24px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("Single-Task", 76, cardY + 78);
+        ctx.fillText("Execution", 76, cardY + 108);
+
+        drawWrappedText(
+          ctx,
+          "Full attention on one clear goal. No tab switching, no phone checks.",
+          76,
+          cardY + 154,
+          cardW - 48,
+          26,
+          { font: "500 17px " + FONT_STACK, color: PALETTE.slate }
+        );
+
+        // Right Card: DURING 5M
+        drawRoundedRect(ctx, W - 52 - cardW, cardY, cardW, cardH, 24);
+        ctx.fillStyle = PALETTE.tintGreen;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.emerald;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        var rx = W - 52 - cardW;
+        drawRoundedRect(ctx, rx + 24, cardY + 26, 136, 34, 17);
+        ctx.fillStyle = PALETTE.emerald;
+        ctx.fill();
+        ctx.font = "800 14px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("DURING 5M", rx + 92, cardY + 44);
+
+        ctx.font = "800 24px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("Step Away", rx + 24, cardY + 78);
+        ctx.fillText("& Recharge", rx + 24, cardY + 108);
+
+        drawWrappedText(
+          ctx,
+          "Stand up, hydrate, breathe deeply, and let your brain consolidate focus.",
+          rx + 24,
+          cardY + 154,
+          cardW - 48,
+          26,
+          { font: "500 17px " + FONT_STACK, color: PALETTE.slate }
+        );
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 4 (30s–40s | Frames 720–959): Four-Cycle Rhythm & Long Break
+       * Camera: Left-to-right tracking camera glide across the 4-block timeline (+18px to -18px).
+       * Transition: Smooth directional push from left.
+       */
+      function renderScene4(ctx, frame) {
+        var enter = easeOutCubic(segProgress(frame, 720, 740));
+        var exit = 1 - easeInOutCubic(segProgress(frame, 944, 959));
+        var alpha = Math.min(enter, exit);
+        if (alpha <= 0.01) return;
+
+        var localP = segProgress(frame, 720, 959);
+        var pushX = lerp(-W * 0.42, 0, enter);
+        var trackX = lerp(18, -18, easeInOutCubic(localP));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(pushX + trackX, 0);
+
+        // Section Heading
+        ctx.font = "900 32px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("4-POMODORO RHYTHM (2 HOURS)", W / 2, 224);
+
+        // 4-Block Horizontal Timeline Bar (y = 286..406)
+        var blocks = [
+          { label: "P1", sprint: "25m", rest: "+5m", focusCum: "25m Focus", isLong: false, start: 730 },
+          { label: "P2", sprint: "25m", rest: "+5m", focusCum: "50m Focus", isLong: false, start: 765 },
+          { label: "P3", sprint: "25m", rest: "+5m", focusCum: "75m Focus", isLong: false, start: 800 },
+          { label: "P4", sprint: "25m", rest: "+30m", focusCum: "100m Focus", isLong: true, start: 835 }
+        ];
+
+        var timelineX = 56;
+        var timelineW = W - 112; // 608px
+        var unitW = (timelineW - 30) / 4; // 144.5px each
+
+        for (var i = 0; i < blocks.length; i++) {
+          var b = blocks[i];
+          var bP = easeOutCubic(segProgress(frame, b.start, b.start + 26));
+          var bx = timelineX + i * (unitW + 10);
+          var by = 292;
+
+          // Sprint segment (80% width) + Break segment (20% width)
+          var sprintW = unitW * 0.72;
+          var breakW = unitW - sprintW - 4;
+
+          drawRoundedRect(ctx, bx, by, sprintW, 64, 14);
+          ctx.fillStyle = bP > 0.05 ? PALETTE.crimson : PALETTE.track;
+          ctx.fill();
+
+          ctx.font = "800 18px " + FONT_STACK;
+          ctx.fillStyle = bP > 0.05 ? PALETTE.white : PALETTE.muted;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(b.label, bx + sprintW / 2, by + 23);
+          ctx.font = "700 14px " + FONT_STACK;
+          ctx.fillText(b.sprint, bx + sprintW / 2, by + 45);
+
+          drawRoundedRect(ctx, bx + sprintW + 4, by, breakW, 64, 12);
+          ctx.fillStyle = bP > 0.3 ? (b.isLong ? PALETTE.amber : PALETTE.emerald) : PALETTE.track;
+          ctx.fill();
+
+          ctx.font = "800 12px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.white;
+          ctx.fillText(b.rest, bx + sprintW + 4 + breakW / 2, by + 33);
+        }
+
+        // Minimal Structured Comparison Table Card (y = 382..880)
+        var tableY = 382;
+        drawRoundedRect(ctx, 56, tableY, W - 112, 504, 24);
+        ctx.fillStyle = PALETTE.white;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.borderLight;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Table Header Row
+        drawRoundedRect(ctx, 56, tableY, W - 112, 58, 24);
+        ctx.fillStyle = PALETTE.track;
+        ctx.fill();
+
+        ctx.font = "800 15px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.slate;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("CYCLE", 84, tableY + 30);
+        ctx.fillText("SPRINT + BREAK", 216, tableY + 30);
+        ctx.textAlign = "right";
+        ctx.fillText("CUMULATIVE", W - 84, tableY + 30);
+
+        for (var r = 0; r < blocks.length; r++) {
+          var row = blocks[r];
+          var rActive = easeOutCubic(segProgress(frame, row.start, row.start + 24));
+          var ry = tableY + 72 + r * 104;
+
+          drawRoundedRect(ctx, 74, ry, W - 148, 88, 18);
+          ctx.fillStyle = row.isLong ? PALETTE.tintAmber : rActive > 0.5 ? PALETTE.tintRed : PALETTE.white;
+          ctx.fill();
+          ctx.strokeStyle = row.isLong ? PALETTE.amber : rActive > 0.5 ? PALETTE.crimsonLight : PALETTE.borderLight;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Cycle Badge
+          drawRoundedRect(ctx, 92, ry + 20, 86, 48, 14);
+          ctx.fillStyle = row.isLong ? PALETTE.amber : PALETTE.crimson;
+          ctx.fill();
+          ctx.font = "800 18px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.white;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Cycle " + (r + 1), 135, ry + 45);
+
+          // Sprint + Break Text
+          ctx.font = "800 20px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.fillText(
+            row.isLong ? "25m + 30m LONG BREAK" : "25m + 5m Short Break",
+            198,
+            ry + 45
+          );
+
+          // Cumulative Focus Pill
+          ctx.font = "800 18px " + FONT_STACK;
+          ctx.fillStyle = row.isLong ? PALETTE.amberDark : PALETTE.emeraldDark;
+          ctx.textAlign = "right";
+          ctx.fillText(row.focusCum, W - 94, ry + 45);
+        }
+
+        // Glowing Trophy / Battery Recharge Callout at Cycle 4 (y = 910..1085)
+        var rewardP = easeOutBack(segProgress(frame, 845, 880));
+        var cardTop = 912 + lerp(20, 0, rewardP);
+        drawRoundedRect(ctx, 56, cardTop, W - 112, 168, 24);
+        ctx.fillStyle = PALETTE.tintGreen;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.emerald;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Battery Recharge Vector Icon
+        var bxIcon = 122;
+        var byIcon = cardTop + 84;
+        drawRoundedRect(ctx, bxIcon - 26, byIcon - 42, 52, 84, 12);
+        ctx.strokeStyle = PALETTE.emeraldDark;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        drawRoundedRect(ctx, bxIcon - 12, byIcon - 52, 24, 10, 4);
+        ctx.fillStyle = PALETTE.emeraldDark;
+        ctx.fill();
+
+        // Animated green battery charge bars
+        var barsFilled = Math.max(1, Math.round(rewardP * 4));
+        for (var fb = 0; fb < barsFilled; fb++) {
+          drawRoundedRect(ctx, bxIcon - 18, byIcon + 22 - fb * 18, 36, 13, 4);
+          ctx.fillStyle = PALETTE.emerald;
+          ctx.fill();
+        }
+
+        ctx.font = "900 25px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("100 Mins Deep Work Achieved!", 182, cardTop + 32);
+
+        drawWrappedText(
+          ctx,
+          "Take a 20–30 minute long break to restore mental energy before starting a new 4-cycle block.",
+          182,
+          cardTop + 72,
+          W - 264,
+          26,
+          { font: "500 18px " + FONT_STACK, color: PALETTE.slate }
+        );
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 5 (40s–50s | Frames 960–1199): Handling Interruptions Rule
+       * Camera: Angled dynamic perspective tilt (-0.8 deg to +0.6 deg) with 1.04 zoom.
+       * Transition: Vertical curtain reveal (easeInOutCubic).
+       */
+      function renderScene5(ctx, frame) {
+        var enter = easeInOutCubic(segProgress(frame, 960, 982));
+        var exit = 1 - easeInOutCubic(segProgress(frame, 1184, 1199));
+        var alpha = Math.min(enter, exit);
+        if (alpha <= 0.01) return;
+
+        var localP = segProgress(frame, 960, 1199);
+        var tiltDeg = lerp(-0.8, 0.6, easeInOutCubic(localP));
+        var tiltRad = (tiltDeg * Math.PI) / 180;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Vertical curtain reveal clip on entry
+        if (enter < 0.99) {
+          var halfRevealH = lerp(60, 520, enter);
+          ctx.beginPath();
+          ctx.rect(0, 660 - halfRevealH, W, halfRevealH * 2);
+          ctx.clip();
+        }
+
+        ctx.translate(W / 2, 675);
+        ctx.rotate(tiltRad);
+        ctx.scale(1.04, 1.04);
+        ctx.translate(-W / 2, -675);
+
+        // Section Heading
+        ctx.font = "900 34px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("HANDLING INTERRUPTIONS", W / 2, 224);
+
+        // Top Card: INTERNAL DISTRACTIONS (y = 282..502)
+        drawRoundedRect(ctx, 52, 282, W - 104, 214, 24);
+        ctx.fillStyle = PALETTE.tintAmber;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Notepad / Capture Sheet Vector Icon
+        drawRoundedRect(ctx, 82, 326, 76, 94, 14);
+        ctx.fillStyle = PALETTE.white;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.amberDark;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(98, 352);
+        ctx.lineTo(142, 352);
+        ctx.moveTo(98, 372);
+        ctx.lineTo(142, 372);
+        ctx.moveTo(98, 392);
+        ctx.lineTo(128, 392);
+        ctx.stroke();
+
+        drawRoundedRect(ctx, 182, 308, 252, 32, 16);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+        ctx.font = "800 14px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("INTERNAL DISTRACTIONS", 308, 325);
+
+        ctx.font = "800 24px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("Capture & Return Immediately", 182, 354);
+
+        drawWrappedText(
+          ctx,
+          "Jot stray ideas onto an Unplanned Sheet in 5 seconds, then resume your sprint.",
+          182,
+          392,
+          W - 260,
+          26,
+          { font: "500 18px " + FONT_STACK, color: PALETTE.slate }
+        );
+
+        // Subheading for Bottom 2x2 Grid
+        ctx.font = "800 20px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.textAlign = "center";
+        ctx.fillText("EXTERNAL INTERRUPTIONS (I-N-S-C RULE)", W / 2, 526);
+
+        // Bottom 2x2 Grid: 1. INFORM, 2. NEGOTIATE, 3. SCHEDULE, 4. CALL BACK
+        var insc = [
+          {
+            num: "1",
+            word: "INFORM",
+            quote: "\"I'm mid-sprint right now.\"",
+            bg: PALETTE.tintRed,
+            accent: PALETTE.crimson,
+            start: 985
+          },
+          {
+            num: "2",
+            word: "NEGOTIATE",
+            quote: "\"Can this wait 15 mins?\"",
+            bg: PALETTE.tintBlue,
+            accent: PALETTE.cobalt,
+            start: 1015
+          },
+          {
+            num: "3",
+            word: "SCHEDULE",
+            quote: "\"Add to task list.\"",
+            bg: PALETTE.tintGreen,
+            accent: PALETTE.emeraldDark,
+            start: 1045
+          },
+          {
+            num: "4",
+            word: "CALL BACK",
+            quote: "\"Follow up on break.\"",
+            bg: PALETTE.tintViolet,
+            accent: PALETTE.violet,
+            start: 1075
+          }
+        ];
+
+        var boxW = 296;
+        var boxH = 240;
+        var gapX = 24;
+        var gapY = 24;
+
+        for (var k = 0; k < insc.length; k++) {
+          var item = insc[k];
+          var col = k % 2;
+          var rIdx = Math.floor(k / 2);
+          var pop = easeOutBack(segProgress(frame, item.start, item.start + 24));
+          var bx = 52 + col * (boxW + gapX);
+          var by = 568 + rIdx * (boxH + gapY) + lerp(18, 0, pop);
+
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp01(pop * 1.4);
+
+          drawRoundedRect(ctx, bx, by, boxW, boxH, 24);
+          ctx.fillStyle = item.bg;
+          ctx.fill();
+          ctx.strokeStyle = item.accent;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          // Number Badge
+          drawRoundedRect(ctx, bx + 24, by + 24, 46, 46, 14);
+          ctx.fillStyle = item.accent;
+          ctx.fill();
+
+          ctx.font = "900 22px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.white;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(item.num, bx + 47, by + 48);
+
+          // Step Word
+          ctx.font = "900 24px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(item.word, bx + 24, by + 92);
+
+          // Quote Text
+          drawWrappedText(
+            ctx,
+            item.quote,
+            bx + 24,
+            by + 134,
+            boxW - 48,
+            28,
+            { font: "600 19px " + FONT_STACK, color: PALETTE.slate }
+          );
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 6 (50s–60s | Frames 1200–1439): Key Takeaways & Action Summary
+       * Camera: Wide triumphant pull-back (1.07 -> 1.00) settling cleanly to match Frame 0.
+       * Transition: Smooth cross-dissolve into summary bento layout.
+       */
+      function renderScene6(ctx, frame) {
+        var enter = easeOutCubic(segProgress(frame, 1200, 1222));
+        if (enter <= 0.01) return;
+
+        var localP = segProgress(frame, 1200, 1439);
+        var zoom = lerp(1.07, 1.00, easeInOutCubic(localP));
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.translate(W / 2, 675);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W / 2, -675);
+
+        // Section Heading
+        ctx.font = "900 36px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("WHY POMODORO WORKS", W / 2, 224);
+
+        var takeaways = [
+          {
+            badge: "-40% MENTAL FATIGUE",
+            title: "Beat Procrastination Effortlessly",
+            desc: "Starting a 25-minute timer lowers resistance and turns overwhelming projects into small wins.",
+            bg: PALETTE.tintRed,
+            accent: PALETTE.crimson,
+            start: 1210
+          },
+          {
+            badge: "100% SINGLE-TASK FOCUS",
+            title: "Eliminate Costly Multitasking",
+            desc: "Deep single-task blocks protect cognitive flow and dramatically raise output quality.",
+            bg: PALETTE.tintBlue,
+            accent: PALETTE.cobalt,
+            start: 1245
+          },
+          {
+            badge: "ZERO BURNOUT",
+            title: "Turn Time Into Your Ally",
+            desc: "Scheduled breaks keep energy steady all day so you finish strong without exhaustion.",
+            bg: PALETTE.tintGreen,
+            accent: PALETTE.emeraldDark,
+            start: 1280
+          }
+        ];
+
+        for (var i = 0; i < takeaways.length; i++) {
+          var t = takeaways[i];
+          var pop = easeOutBack(segProgress(frame, t.start, t.start + 26));
+          var cy = 286 + i * 224 + lerp(22, 0, pop);
+
+          ctx.save();
+          ctx.globalAlpha = enter * clamp01(pop * 1.4);
+
+          drawRoundedRect(ctx, 52, cy, W - 104, 198, 24);
+          ctx.fillStyle = t.bg;
+          ctx.fill();
+          ctx.strokeStyle = t.accent;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          // Animated Checkmark Circle
+          ctx.fillStyle = t.accent;
+          ctx.beginPath();
+          ctx.arc(102, cy + 54, 24, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = PALETTE.white;
+          ctx.lineWidth = 4;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          ctx.moveTo(92, cy + 54);
+          ctx.lineTo(99, cy + 62);
+          ctx.lineTo(114, cy + 46);
+          ctx.stroke();
+
+          // Metric Badge Pill
+          drawRoundedRect(ctx, 144, cy + 36, 250, 34, 17);
+          ctx.fillStyle = PALETTE.white;
+          ctx.fill();
+          ctx.strokeStyle = t.accent;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.font = "800 14px " + FONT_STACK;
+          ctx.fillStyle = t.accent;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(t.badge, 269, cy + 54);
+
+          // Card Headline
+          ctx.font = "800 24px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(t.title, 82, cy + 92);
+
+          // Card Description
+          drawWrappedText(
+            ctx,
+            t.desc,
+            82,
+            cy + 128,
+            W - 164,
+            25,
+            { font: "500 17px " + FONT_STACK, color: PALETTE.slate }
+          );
+
+          ctx.restore();
+        }
+
+        // Bold Closing Callout Pill (y = 976..1074)
+        var ctaReveal = easeOutBack(segProgress(frame, 1320, 1355));
+        var pulse = 1 + 0.018 * Math.sin(frame * 0.2);
+
+        ctx.save();
+        ctx.translate(W / 2, 1026);
+        ctx.scale(pulse * lerp(0.92, 1, ctaReveal), pulse * lerp(0.92, 1, ctaReveal));
+
+        drawRoundedRect(ctx, -304, -44, 608, 88, 44);
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.fill();
+
+        ctx.font = "900 23px " + FONT_STACK;
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("START YOUR FIRST 25-MINUTE TIMER TODAY", 0, 1);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. DEFENSIVE CRISP WHITE FALLBACK RENDERER (NEVER BLACK OR BLANK)
+      // =========================================================================
+      function drawSafeWhiteFallback(ctx) {
+        try {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = PALETTE.white;
+          ctx.fillRect(0, 0, W, H);
+
+          ctx.fillStyle = PALETTE.crimson;
+          ctx.fillRect(0, 0, W, 3);
+
+          ctx.font = "900 48px " + FONT_STACK;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("THE POMODORO", W / 2, 310);
+
+          ctx.fillStyle = PALETTE.crimson;
+          ctx.fillText("TECHNIQUE", W / 2, 370);
+
+          drawTomatoTimer(ctx, W / 2, 650, 1.15, { tickAngle: 0, ringPulse: 0 });
+        } catch (fallbackErr) {
+          console.error("Fallback render error:", fallbackErr);
+        }
+      }
+
+      // =========================================================================
+      // 9. MASTER FRAME RENDERER & 24 FPS DETERMINISTIC LOOP
+      // =========================================================================
+      var canvas = document.getElementById("pomodoroCanvas");
+      var ctx = canvas ? canvas.getContext("2d") : null;
+
+      function getSceneIndex(frame) {
+        var idx = Math.floor(frame / FRAMES_PER_SCENE);
+        return idx < 0 ? 0 : idx >= SCENES.length ? SCENES.length - 1 : idx;
+      }
+
+      function renderFrame(rawFrame) {
+        if (!canvas) {
+          canvas = document.getElementById("pomodoroCanvas");
+          ctx = canvas ? canvas.getContext("2d") : null;
+        }
+        if (!ctx) return;
+
+        var frame = ((rawFrame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        var sceneIdx = getSceneIndex(frame);
+
+        try {
+          SpeechController.requestScene(sceneIdx);
+        } catch (speechErr) {}
+
+        try {
+          // Paint crisp pure white (#FFFFFF) background on EVERY frame before transforms
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = PALETTE.white;
+          ctx.fillRect(0, 0, W, H);
+
+          // Render Active Scene & Smooth Cross-Scene Transitions
+          if (sceneIdx === 0) {
+            renderScene1(ctx, frame);
+            if (frame >= 224) renderScene2(ctx, frame);
+          } else if (sceneIdx === 1) {
+            if (frame < 260) renderScene1(ctx, frame);
+            renderScene2(ctx, frame);
+            if (frame >= 464) renderScene3(ctx, frame);
+          } else if (sceneIdx === 2) {
+            if (frame < 500) renderScene2(ctx, frame);
+            renderScene3(ctx, frame);
+            if (frame >= 704) renderScene4(ctx, frame);
+          } else if (sceneIdx === 3) {
+            if (frame < 740) renderScene3(ctx, frame);
+            renderScene4(ctx, frame);
+            if (frame >= 944) renderScene5(ctx, frame);
+          } else if (sceneIdx === 4) {
+            if (frame < 982) renderScene4(ctx, frame);
+            renderScene5(ctx, frame);
+            if (frame >= 1184) renderScene6(ctx, frame);
+          } else {
+            if (frame < 1222) renderScene5(ctx, frame);
+            renderScene6(ctx, frame);
+          }
+
+          // Top 3px Hairline Progress Bar, Top Borderless Karaoke Subtitles & Footer Bar
+          drawTopProgressBar(ctx, frame);
+          drawTopKaraokeSubtitles(ctx, frame, sceneIdx);
+          drawFooterBar(ctx, frame, sceneIdx);
+        } catch (err) {
+          console.error("Frame render error, activating white fallback:", err);
+          drawSafeWhiteFallback(ctx);
+        }
+      }
+
+      var started = false;
+      var startTimestamp = null;
+      var lastRenderedFrame = -1;
+
+      function loop(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+        var elapsedMs = (now - startTimestamp) % TOTAL_DURATION_MS;
+        var currentFrame = Math.floor((elapsedMs / TOTAL_DURATION_MS) * TOTAL_FRAMES) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          lastRenderedFrame = currentFrame;
+          renderFrame(currentFrame);
+        }
+        requestAnimationFrame(loop);
+      }
+
+      function bootstrap() {
+        // Render Frame 0 synchronously immediately on script execution before rAF
+        lastRenderedFrame = 0;
+        renderFrame(0);
+
+        if (!started) {
+          started = true;
+          requestAnimationFrame(loop);
+        }
+      }
+
+      bootstrap();
+    })();
+  </script>
+</body>
+</html>

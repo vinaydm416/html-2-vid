@@ -1,0 +1,2363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why We Procrastinate — And How to Finally Take Action</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0E0F12;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    #reel-canvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      object-fit: contain;
+      background-color: #FAF8F2;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="reel-canvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // 1. CANVAS & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+      // =========================================================================
+      const canvas = document.getElementById("reel-canvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const TOTAL_SECONDS = 60;
+      const TOTAL_FRAMES = FPS * TOTAL_SECONDS; // 1,440 frames
+      const BEAT_FRAMES = 240; // 10 seconds per beat (6 beats)
+
+      // Brand & Visual Palette matching "WHY WE PROCRASTINATE" sketchnote
+      const COLORS = {
+        paper: "#FAF8F2",
+        paperWarm: "#F2EFE6",
+        paperPill: "rgba(255, 253, 248, 0.95)",
+        ink: "#1A1B1E",
+        inkSoft: "#3E4148",
+        mustard: "#F4C145",
+        mustardDeep: "#D99E1E",
+        mustardTint: "#FDF3D6",
+        coral: "#E87A64",
+        coralTint: "#FCE8E3",
+        slateBlue: "#8BA3B8",
+        slateTint: "#E7EEF4",
+        white: "#FFFFFF",
+        gridDot: "rgba(26, 27, 30, 0.055)"
+      };
+
+      // =========================================================================
+      // 2. 6-BEAT NARRATION SCRIPT & FEMALE ENGLISH SPEECH SYNTHESIS ENGINE
+      // =========================================================================
+      const BEATS = [
+        {
+          id: 0,
+          startFrame: 0,
+          endFrame: 239,
+          text: "Procrastination isn't about laziness. It's about how our brain, emotions, and environment are wired between temporary pleasure and long-term purpose."
+        },
+        {
+          id: 1,
+          startFrame: 240,
+          endFrame: 479,
+          text: "The core truth is you're not lazy, you're conditioned. Modern apps hijack your attention with instant dopamine, making hard tasks feel painful."
+        },
+        {
+          id: 2,
+          startFrame: 480,
+          endFrame: 719,
+          text: "Three hidden reasons keep us stuck: instant gratification addiction, a weak why that makes big goals feel distant, and negative emotions around hard tasks."
+        },
+        {
+          id: 3,
+          startFrame: 720,
+          endFrame: 959,
+          text: "Every delay trades your future for temporary comfort. Dreams stay on hold, opportunities slip away, confidence fades, and regret grows stronger."
+        },
+        {
+          id: 4,
+          startFrame: 960,
+          endFrame: 1199,
+          text: "Break the cycle in four steps: reduce distractions, find your real reason, make work feel better, and take clear action, because action beats motivation."
+        },
+        {
+          id: 5,
+          startFrame: 1200,
+          endFrame: 1439,
+          text: "Pause on purpose to rest, reflect, and plan with clarity. Start small and act today, because your future self is counting on your decisions."
+        }
+      ];
+
+      // Precompute word tokens with 0-based char indices and character weights for deterministic fallback
+      BEATS.forEach((beat) => {
+        const tokens = [];
+        const regex = /\S+/g;
+        let m;
+        let totalWeight = 0;
+        while ((m = regex.exec(beat.text)) !== null) {
+          // Weight by syllable/character length + punctuation pause for natural timing
+          const raw = m[0];
+          const pauseBonus = /[,.:;!?]$/.test(raw) ? 4 : 0;
+          const weight = Math.max(2, raw.length) + pauseBonus;
+          tokens.push({
+            word: raw,
+            startChar: m.index,
+            endChar: m.index + raw.length,
+            weight,
+            cumStartWeight: totalWeight
+          });
+          totalWeight += weight;
+        }
+        tokens.forEach((tok) => {
+          tok.normStart = tok.cumStartWeight / Math.max(1, totalWeight);
+          tok.normEnd = (tok.cumStartWeight + tok.weight) / Math.max(1, totalWeight);
+        });
+        beat.tokens = tokens;
+      });
+
+      // Global retention reference to prevent garbage collection cutoff
+      window._activeUtterance = null;
+      window._utteranceHistory = [];
+
+      const speechEngine = {
+        available: typeof window !== "undefined" && "speechSynthesis" in window,
+        voice: null,
+        unlocked: false,
+        activeBeat: -1,
+        speaking: false,
+        boundaryWordIdx: 0,
+        lastBoundaryAt: 0,
+        debounceId: null
+      };
+
+      function selectFemaleEnglishVoice() {
+        if (!speechEngine.available) return null;
+        const voices = window.speechSynthesis.getVoices() || [];
+        if (!voices.length) return null;
+
+        const preferredFemaleList = [
+          "Google US English",
+          "Google UK English Female",
+          "Samantha",
+          "Microsoft Zira",
+          "Microsoft Aria",
+          "Microsoft Jenny",
+          "Victoria",
+          "Karen",
+          "Tessa",
+          "Moira",
+          "Ava",
+          "Allison",
+          "Susan",
+          "Nicky",
+          "Veena"
+        ];
+
+        const maleFilter = /(david|mark|george|daniel|alex|fred|tom|oliver|arthur|male|guy|ryan|christopher|eric|steffan|roger|lee|gordon)/i;
+
+        // 1. Preferred female voices
+        for (const target of preferredFemaleList) {
+          const match = voices.find(
+            (v) =>
+              v.lang &&
+              v.lang.toLowerCase().startsWith("en") &&
+              v.name.toLowerCase().includes(target.toLowerCase())
+          );
+          if (match) return match;
+        }
+
+        // 2. Any English voice explicitly labeled Female
+        const explicitFemale = voices.find(
+          (v) =>
+            v.lang &&
+            v.lang.toLowerCase().startsWith("en") &&
+            /female|woman|girl/i.test(v.name)
+        );
+        if (explicitFemale) return explicitFemale;
+
+        // 3. Any en-US / en-GB voice excluding known male voices
+        const cleanEn = voices.find(
+          (v) =>
+            v.lang &&
+            /^en-(US|GB|AU|CA|IN)/i.test(v.lang) &&
+            !maleFilter.test(v.name)
+        );
+        if (cleanEn) return cleanEn;
+
+        // 4. First English voice fallback
+        return voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en")) || voices[0];
+      }
+
+      function updateVoiceSelection() {
+        const picked = selectFemaleEnglishVoice();
+        if (picked) speechEngine.voice = picked;
+      }
+
+      if (speechEngine.available) {
+        updateVoiceSelection();
+        if (typeof window.speechSynthesis.onvoiceschanged !== "undefined") {
+          window.speechSynthesis.onvoiceschanged = updateVoiceSelection;
+        }
+        // Keep-alive heartbeat to prevent browser speechSynthesis pause bugs
+        setInterval(() => {
+          if (speechEngine.available && window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+            try {
+              window.speechSynthesis.resume();
+            } catch (err) {}
+          }
+        }, 3200);
+      }
+
+      function speakBeatNarration(beatIndex) {
+        if (!speechEngine.available) return;
+        const beat = BEATS[beatIndex];
+        if (!beat) return;
+
+        if (speechEngine.debounceId) {
+          clearTimeout(speechEngine.debounceId);
+          speechEngine.debounceId = null;
+        }
+
+        speechEngine.debounceId = setTimeout(() => {
+          try {
+            window.speechSynthesis.cancel();
+          } catch (err) {}
+
+          updateVoiceSelection();
+          const utter = new SpeechSynthesisUtterance(beat.text);
+          if (speechEngine.voice) {
+            utter.voice = speechEngine.voice;
+          }
+          utter.lang = (speechEngine.voice && speechEngine.voice.lang) || "en-US";
+          utter.rate = 1.01;
+          utter.pitch = 1.05;
+          utter.volume = 1.0;
+
+          utter.onstart = () => {
+            speechEngine.speaking = true;
+            speechEngine.boundaryWordIdx = 0;
+            speechEngine.lastBoundaryAt = performance.now();
+          };
+
+          utter.onboundary = (ev) => {
+            if (ev.name === "word" || typeof ev.charIndex === "number") {
+              const cIdx = ev.charIndex || 0;
+              let idx = 0;
+              for (let i = 0; i < beat.tokens.length; i++) {
+                if (cIdx >= beat.tokens[i].startChar) {
+                  idx = i;
+                } else {
+                  break;
+                }
+              }
+              speechEngine.boundaryWordIdx = idx;
+              speechEngine.lastBoundaryAt = performance.now();
+            }
+          };
+
+          utter.onend = () => {
+            speechEngine.speaking = false;
+            if (window._activeUtterance === utter) {
+              window._activeUtterance = null;
+            }
+          };
+
+          utter.onerror = () => {
+            speechEngine.speaking = false;
+            if (window._activeUtterance === utter) {
+              window._activeUtterance = null;
+            }
+          };
+
+          window._activeUtterance = utter;
+          window._utteranceHistory.push(utter);
+          if (window._utteranceHistory.length > 6) {
+            window._utteranceHistory.shift();
+          }
+
+          try {
+            window.speechSynthesis.speak(utter);
+            speechEngine.unlocked = true;
+          } catch (err) {}
+        }, 150);
+      }
+
+      // Multi-event gesture unlock fallback for autoplay-restricted browsers
+      function unlockSpeechOnGesture() {
+        if (!speechEngine.available) return;
+        updateVoiceSelection();
+        if (!speechEngine.unlocked || !window.speechSynthesis.speaking) {
+          speechEngine.unlocked = true;
+          const idx = Math.max(0, speechEngine.activeBeat);
+          speakBeatNarration(idx);
+        }
+      }
+
+      ["click", "touchstart", "pointerdown", "keydown"].forEach((evt) => {
+        window.addEventListener(evt, unlockSpeechOnGesture, { passive: true });
+      });
+
+      // =========================================================================
+      // 3. PROCEDURAL PAPER GRAIN TEXTURE (PRE-RENDERED ONCE)
+      // =========================================================================
+      const grainCanvas = document.createElement("canvas");
+      grainCanvas.width = 240;
+      grainCanvas.height = 240;
+      const gCtx = grainCanvas.getContext("2d");
+      (function buildPaperGrain() {
+        gCtx.fillStyle = COLORS.paper;
+        gCtx.fillRect(0, 0, 240, 240);
+        let s = 7919;
+        function rand() {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        }
+        for (let i = 0; i < 2600; i++) {
+          const x = rand() * 240;
+          const y = rand() * 240;
+          const a = 0.014 + rand() * 0.024;
+          gCtx.fillStyle = rand() > 0.45 ? `rgba(26,27,30,${a})` : `rgba(255,255,255,${a * 1.5})`;
+          gCtx.fillRect(x, y, 1.5, 1.5);
+        }
+      })();
+      const paperPattern = ctx.createPattern(grainCanvas, "repeat");
+
+      // =========================================================================
+      // 4. EASING & TIMELINE HELPERS
+      // =========================================================================
+      function clamp(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function subProg(localFrame, startF, durF) {
+        return clamp((localFrame - startF) / durF, 0, 1);
+      }
+
+      // =========================================================================
+      // 5. HAND-DRAWN SKETCHNOTE VECTOR PRIMITIVES
+      // =========================================================================
+      function roundRect(c, x, y, w, h, r) {
+        r = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + r, y);
+        c.arcTo(x + w, y, x + w, y + h, r);
+        c.arcTo(x + w, y + h, x, y + h, r);
+        c.arcTo(x, y + h, x, y, r);
+        c.arcTo(x, y, x + w, y, r);
+        c.closePath();
+      }
+
+      function drawPaperCard(x, y, w, h, opts = {}) {
+        const {
+          fill = COLORS.white,
+          stroke = COLORS.ink,
+          lineWidth = 3,
+          radius = 16,
+          shadow = 4
+        } = opts;
+
+        ctx.save();
+        if (shadow > 0) {
+          ctx.fillStyle = "rgba(26, 27, 30, 0.13)";
+          roundRect(ctx, x + shadow, y + shadow, w, h, radius);
+          ctx.fill();
+        }
+        ctx.fillStyle = fill;
+        roundRect(ctx, x, y, w, h, radius);
+        ctx.fill();
+        ctx.lineWidth = lineWidth;
+        ctx.strokeStyle = stroke;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Hand-painted mustard-gold highlighter brush stroke behind text
+      function drawMustardBrush(x, y, w, h, progress = 1) {
+        const p = easeOutCubic(progress);
+        if (p <= 0.01) return;
+        ctx.save();
+        ctx.fillStyle = COLORS.mustard;
+        const curW = w * p;
+        ctx.beginPath();
+        ctx.moveTo(x - 4, y + 3);
+        ctx.lineTo(x + curW + 4, y);
+        ctx.lineTo(x + curW - 2, y + h);
+        ctx.lineTo(x - 8, y + h - 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Dark charcoal hand-brushed badge (like "THE CORE TRUTH", "THE REAL COST", "SMART REMINDER")
+      function drawCharcoalBrushBanner(lines, cx, y, w, h, progress = 1) {
+        const p = easeOutBack(progress);
+        if (p <= 0.01) return;
+        ctx.save();
+        ctx.translate(cx, y + h / 2);
+        ctx.scale(p, p);
+
+        const x = -w / 2;
+        const top = -h / 2;
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.moveTo(x + 6, top + 2);
+        ctx.lineTo(x + w - 4, top);
+        ctx.lineTo(x + w + 6, top + h * 0.35);
+        ctx.lineTo(x + w - 2, top + h * 0.68);
+        ctx.lineTo(x + w + 4, top + h);
+        ctx.lineTo(x - 4, top + h - 2);
+        ctx.lineTo(x + 3, top + h * 0.55);
+        ctx.lineTo(x - 6, top + h * 0.25);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        if (lines.length === 1) {
+          ctx.font = "900 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText(lines[0], 0, 1);
+        } else {
+          ctx.font = "900 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText(lines[0], 0, -12);
+          ctx.fillText(lines[1], 0, 13);
+        }
+        ctx.restore();
+      }
+
+      // Section Header with horizontal hand-drawn divider rules + mustard highlight word
+      function drawSectionTitleBar(prefixText, highlightText, y, progress = 1) {
+        const p = easeOutCubic(progress);
+        if (p <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = p;
+
+        ctx.font = "900 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        const w1 = ctx.measureText(prefixText + " ").width;
+        const w2 = ctx.measureText(highlightText).width;
+        const totalW = w1 + w2;
+        const startX = (W - totalW) / 2;
+
+        // Left and right flanking ink rules
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(46, y);
+        ctx.lineTo(Math.max(54, startX - 16), y);
+        ctx.moveTo(Math.min(W - 54, startX + totalW + 16), y);
+        ctx.lineTo(W - 46, y);
+        ctx.stroke();
+
+        // Mustard highlight behind the second phrase
+        if (highlightText) {
+          drawMustardBrush(startX + w1 - 4, y - 14, w2 + 8, 28, p);
+        }
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(prefixText + " ", startX, y + 1);
+        if (highlightText) {
+          ctx.fillText(highlightText, startX + w1, y + 1);
+        }
+
+        ctx.restore();
+      }
+
+      // Numbered Circle Badge (charcoal or mustard)
+      function drawNumberBadge(numStr, cx, cy, r, bg = COLORS.ink, fg = COLORS.white) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = bg;
+        ctx.fill();
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.stroke();
+
+        ctx.fillStyle = fg;
+        ctx.font = `900 ${Math.round(r * 1.05)}px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(numStr, cx, cy + 1);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. BEAT SCENE RENDERERS (10 SECONDS / 240 FRAMES EACH)
+      // =========================================================================
+
+      // -------------------------------------------------------------------------
+      // BEAT 1 (0s–10s | Frames 0–239): Hook & Contrast
+      // -------------------------------------------------------------------------
+      function renderBeat1(lf, gf) {
+        // Bold hand-lettered Hero Title "WHY WE PROCRASTINATE"
+        const titleP = easeOutCubic(subProg(lf, 0, 20));
+        ctx.save();
+        ctx.globalAlpha = titleP;
+        ctx.translate(0, (1 - titleP) * -14);
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "900 54px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("WHY WE", W / 2, 212);
+        ctx.font = "900 62px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillText("PROCRASTINATE", W / 2, 276);
+
+        // Mustard brush ribbon + italic subtitle "And How to Finally Take Action"
+        drawMustardBrush(78, 294, 564, 38, subProg(lf, 10, 22));
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "italic 800 30px Georgia, 'Times New Roman', serif";
+        ctx.fillText("And How to Finally Take Action", W / 2, 321);
+
+        // Intro thesis copy
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillText("Procrastination isn't about laziness.", W / 2, 378);
+
+        // "It's about how our brain, emotions, and environment are wired."
+        ctx.fillText("It's about how our ", W / 2 - 145, 412);
+        ctx.fillStyle = COLORS.mustardDeep;
+        ctx.font = "800 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillText("brain, emotions,", W / 2 + 44, 412);
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillText("and ", W / 2 - 108, 444);
+        ctx.fillStyle = COLORS.mustardDeep;
+        ctx.font = "800 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillText("environment", W / 2 - 18, 444);
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "600 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillText("are wired.", W / 2 + 104, 444);
+        ctx.restore();
+
+        // Split Visual Comparison Card (y: 486 to 1085)
+        const cardP = easeOutCubic(subProg(lf, 18, 24));
+        if (cardP <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = cardP;
+        drawPaperCard(38, 486, 644, 600, {
+          fill: COLORS.white,
+          radius: 20,
+          lineWidth: 3.2,
+          shadow: 5
+        });
+
+        // Subtle center vertical dashed divider
+        ctx.strokeStyle = "rgba(26, 27, 30, 0.16)";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(W / 2, 520);
+        ctx.lineTo(W / 2, 955);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // --- LEFT SIDE: Slouched Phone-Scrolling Person ("TEMPORARY PLEASURE") ---
+        const leftCx = 195;
+        const slouchBob = Math.sin(gf * 0.14) * 3;
+
+        // Thought bubble: "I'LL DO IT TOMORROW..."
+        drawPaperCard(74, 514, 242, 66, {
+          fill: COLORS.paper,
+          radius: 30,
+          lineWidth: 2.6,
+          shadow: 2
+        });
+        // Bubble tail dots
+        ctx.fillStyle = COLORS.paper;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(178, 592, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(166, 608, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "900 17px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("I'LL DO IT", 195, 541);
+        ctx.fillText("TOMORROW...", 195, 563);
+
+        // Floating social distraction icons around phone scroller
+        const floatY = Math.sin(gf * 0.2) * 5;
+        // Coral Play badge
+        drawPaperCard(254, 616 + floatY, 44, 34, { fill: COLORS.coralTint, radius: 8, lineWidth: 2.2, shadow: 0 });
+        ctx.fillStyle = COLORS.coral;
+        ctx.beginPath();
+        ctx.moveTo(271, 625 + floatY);
+        ctx.lineTo(285, 633 + floatY);
+        ctx.lineTo(271, 641 + floatY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Mustard Like/Heart circle
+        ctx.fillStyle = COLORS.mustardTint;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(294, 672 - floatY, 17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = COLORS.coral;
+        ctx.font = "900 16px sans-serif";
+        ctx.fillText("♥", 294, 677 - floatY);
+
+        // Armchair & Slouched Character
+        ctx.save();
+        ctx.translate(leftCx, 785);
+        // Cozy Slate-Blue Armchair
+        ctx.fillStyle = COLORS.slateBlue;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3;
+        roundRect(ctx, -96, -34, 152, 132, 22);
+        ctx.fill();
+        ctx.stroke();
+
+        // Slouched hoodie torso
+        ctx.fillStyle = COLORS.paperWarm;
+        ctx.beginPath();
+        ctx.moveTo(-58, 72);
+        ctx.quadraticCurveTo(-68, -18, -22, -42);
+        ctx.quadraticCurveTo(18, -42, 34, 24);
+        ctx.lineTo(44, 72);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Head tilted down toward phone
+        ctx.save();
+        ctx.translate(-22, -66 + slouchBob);
+        ctx.rotate(0.24);
+        ctx.fillStyle = COLORS.white;
+        ctx.beginPath();
+        ctx.arc(0, 0, 24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Hair tuft
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(-4, -12, 21, Math.PI * 0.9, Math.PI * 2.05);
+        ctx.fill();
+        // Half-closed sleepy eyes
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(4, -2);
+        ctx.lineTo(13, 0);
+        ctx.moveTo(5, 11);
+        ctx.quadraticCurveTo(10, 14, 15, 11);
+        ctx.stroke();
+        ctx.restore();
+
+        // Glowing Smartphone in hands
+        ctx.fillStyle = COLORS.ink;
+        roundRect(ctx, 22, -36 + slouchBob, 24, 42, 5);
+        ctx.fill();
+        ctx.fillStyle = COLORS.mustardTint;
+        ctx.fillRect(25, -32 + slouchBob, 18, 32);
+        ctx.restore();
+
+        // Dark Charcoal Pill Banner: TEMPORARY PLEASURE / SHORT-TERM COMFORT
+        drawPaperCard(62, 976, 266, 76, {
+          fill: COLORS.ink,
+          stroke: COLORS.ink,
+          radius: 16,
+          shadow: 3
+        });
+        ctx.fillStyle = COLORS.white;
+        ctx.font = "900 18px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("TEMPORARY PLEASURE", 195, 1007);
+        ctx.fillStyle = COLORS.mustard;
+        ctx.font = "700 14px sans-serif";
+        ctx.fillText("SHORT-TERM COMFORT", 195, 1031);
+
+        // --- GOLDEN TRANSITION ARROW IN CENTER ---
+        const arrowPulse = Math.sin(gf * 0.25) * 5;
+        ctx.save();
+        ctx.translate(W / 2 + arrowPulse, 765);
+        ctx.fillStyle = COLORS.mustard;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-26, -14);
+        ctx.lineTo(4, -14);
+        ctx.lineTo(4, -28);
+        ctx.lineTo(32, 0);
+        ctx.lineTo(4, 28);
+        ctx.lineTo(4, 14);
+        ctx.lineTo(-26, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // --- RIGHT SIDE: Focused Desk Worker at Laptop ("LONG-TERM PURPOSE") ---
+        const rightCx = 525;
+        const focusNod = Math.sin(gf * 0.16) * 2;
+
+        // Checkmark goal frame on wall behind desk
+        drawPaperCard(574, 524, 68, 68, {
+          fill: COLORS.mustardTint,
+          radius: 12,
+          lineWidth: 2.5,
+          shadow: 0
+        });
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(608, 558, 20, 0, Math.PI * 2);
+        ctx.moveTo(599, 558);
+        ctx.lineTo(606, 565);
+        ctx.lineTo(619, 550);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(rightCx, 785);
+
+        // Upright Focused Person
+        ctx.fillStyle = COLORS.white;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3;
+        // Torso
+        roundRect(ctx, -42, -32, 76, 86, 18);
+        ctx.fill();
+        ctx.stroke();
+
+        // Head upright & alert
+        ctx.save();
+        ctx.translate(-4, -64 + focusNod);
+        ctx.fillStyle = COLORS.white;
+        ctx.beginPath();
+        ctx.arc(0, 0, 23, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Hair
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(-2, -10, 21, Math.PI * 0.95, Math.PI * 2.1);
+        ctx.fill();
+        // Bright eyes & confident smile
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(6, -2, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(5, 6, 6, 0.1, Math.PI - 0.1);
+        ctx.stroke();
+        ctx.restore();
+
+        // Open Laptop on Desk
+        ctx.fillStyle = COLORS.slateBlue;
+        ctx.beginPath();
+        ctx.moveTo(8, 28);
+        ctx.lineTo(24, -22);
+        ctx.lineTo(94, -22);
+        ctx.lineTo(78, 28);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Desk Surface
+        ctx.fillStyle = COLORS.paperWarm;
+        ctx.fillRect(-105, 28, 212, 14);
+        ctx.strokeRect(-105, 28, 212, 14);
+
+        // Desk legs
+        ctx.fillRect(-90, 42, 10, 56);
+        ctx.strokeRect(-90, 42, 10, 56);
+        ctx.fillRect(82, 42, 10, 56);
+        ctx.strokeRect(82, 42, 10, 56);
+        ctx.restore();
+
+        // Mustard-Gold Pill Banner: LONG-TERM PURPOSE / BIG RESULTS
+        drawPaperCard(392, 976, 266, 76, {
+          fill: COLORS.mustard,
+          stroke: COLORS.ink,
+          radius: 16,
+          shadow: 3
+        });
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "900 18px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("LONG-TERM PURPOSE", 525, 1007);
+        ctx.font = "800 14px sans-serif";
+        ctx.fillText("BIG RESULTS", 525, 1031);
+
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // BEAT 2 (10s–20s | Frames 240–479): The Core Truth
+      // -------------------------------------------------------------------------
+      function renderBeat2(lf, gf) {
+        // Dark Charcoal Brush Banner "THE CORE TRUTH"
+        drawCharcoalBrushBanner(["THE CORE TRUTH"], W / 2, 184, 330, 52, subProg(lf, 0, 18));
+
+        // Bold Two-Tone Headline: "You're Not Lazy." / "You're Conditioned."
+        const headP = easeOutCubic(subProg(lf, 10, 20));
+        ctx.save();
+        ctx.globalAlpha = headP;
+        ctx.translate(0, (1 - headP) * 14);
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "900 46px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("You're Not Lazy.", W / 2, 304);
+
+        drawMustardBrush(118, 326, 484, 52, subProg(lf, 18, 22));
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText("You're Conditioned.", W / 2, 366);
+        ctx.restore();
+
+        // Three Horizontal Sketchnote Insight Cards
+        const cards = [
+          {
+            title: "Modern apps are designed to",
+            highlight: "hijack your attention.",
+            type: "brain",
+            delay: 30
+          },
+          {
+            title: "Your brain gets used to",
+            highlight: "instant rewards.",
+            type: "dopamine",
+            delay: 64
+          },
+          {
+            title: "Hard tasks feel painful — so",
+            highlight: "you avoid them.",
+            type: "frown",
+            delay: 98
+          }
+        ];
+
+        cards.forEach((c, idx) => {
+          const p = easeOutCubic(subProg(lf, c.delay, 24));
+          if (p <= 0.01) return;
+
+          const y = 424 + idx * 222;
+          const cardH = 196;
+
+          ctx.save();
+          ctx.globalAlpha = p;
+          ctx.translate((1 - p) * 28, 0);
+
+          drawPaperCard(42, y, 636, cardH, {
+            fill: COLORS.white,
+            radius: 20,
+            lineWidth: 3.2,
+            shadow: 5
+          });
+
+          // Left Sketchnote Illustration Box
+          const iconCx = 148;
+          const iconCy = y + cardH / 2;
+          ctx.fillStyle = idx === 0 ? COLORS.coralTint : idx === 1 ? COLORS.mustardTint : COLORS.slateTint;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 2.6;
+          roundRect(ctx, 68, y + 26, 160, 144, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          if (c.type === "brain") {
+            // Sketchnote Brain
+            ctx.save();
+            ctx.translate(iconCx - 12, iconCy + 6);
+            ctx.fillStyle = COLORS.white;
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 2.8;
+            ctx.beginPath();
+            ctx.arc(-14, -8, 18, Math.PI * 0.5, Math.PI * 1.65);
+            ctx.arc(2, -16, 18, Math.PI, Math.PI * 2);
+            ctx.arc(16, -6, 17, Math.PI * 1.4, Math.PI * 0.45);
+            ctx.arc(2, 12, 16, 0, Math.PI);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            // Brain folds
+            ctx.beginPath();
+            ctx.moveTo(0, -24);
+            ctx.lineTo(0, 22);
+            ctx.moveTo(-14, -4);
+            ctx.quadraticCurveTo(-6, -10, -2, -2);
+            ctx.moveTo(14, 2);
+            ctx.quadraticCurveTo(6, -4, 2, 4);
+            ctx.stroke();
+
+            // Pulsing Coral Heart Notification Bubble
+            const beatScale = 1 + 0.1 * Math.sin(gf * 0.35);
+            ctx.translate(34, -28);
+            ctx.scale(beatScale, beatScale);
+            ctx.fillStyle = COLORS.white;
+            ctx.beginPath();
+            ctx.arc(0, 0, 18, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = COLORS.coral;
+            ctx.font = "900 20px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("♥", 0, 1);
+            ctx.restore();
+          } else if (c.type === "dopamine") {
+            // Dopamine Chemical Molecule Diagram
+            ctx.save();
+            ctx.translate(iconCx, iconCy);
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 3;
+            const r = 24;
+            // Hexagon ring
+            ctx.beginPath();
+            for (let k = 0; k < 6; k++) {
+              const ang = (k * Math.PI) / 3 - Math.PI / 6;
+              const px = -14 + Math.cos(ang) * r;
+              const py = Math.sin(ang) * r;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.stroke();
+
+            // Side chain
+            ctx.beginPath();
+            ctx.moveTo(7, -12);
+            ctx.lineTo(28, -22);
+            ctx.lineTo(44, -8);
+            ctx.stroke();
+
+            // Glowing Mustard-Gold Atom Nodes
+            const nodes = [
+              [-35, -12],
+              [-35, 12],
+              [44, -8],
+              [7, -12]
+            ];
+            nodes.forEach(([nx, ny], ni) => {
+              ctx.beginPath();
+              ctx.arc(nx, ny, 8, 0, Math.PI * 2);
+              ctx.fillStyle = ni % 2 === 0 ? COLORS.mustard : COLORS.coral;
+              ctx.fill();
+              ctx.stroke();
+            });
+            ctx.restore();
+          } else {
+            // Frowning Face with Stress Swirl
+            ctx.save();
+            ctx.translate(iconCx, iconCy + 4);
+            ctx.fillStyle = COLORS.white;
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, 32, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Eyes & Sad Frown
+            ctx.fillStyle = COLORS.ink;
+            ctx.beginPath();
+            ctx.arc(-11, -7, 3, 0, Math.PI * 2);
+            ctx.arc(11, -7, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(0, 18, 12, Math.PI * 1.15, Math.PI * 1.85);
+            ctx.stroke();
+
+            // Stress scribble above right
+            ctx.strokeStyle = COLORS.coral;
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(22, -38);
+            ctx.quadraticCurveTo(38, -44, 28, -32);
+            ctx.quadraticCurveTo(42, -30, 30, -24);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Right Side Card Text
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "700 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(c.title, 254, y + 82);
+
+          // Highlighted bottom phrase
+          const hlW = ctx.measureText(c.highlight).width;
+          drawMustardBrush(252, y + 98, hlW + 12, 34, subProg(lf, c.delay + 12, 20));
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 25px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText(c.highlight, 254, y + 123);
+
+          ctx.restore();
+        });
+      }
+
+      // -------------------------------------------------------------------------
+      // BEAT 3 (20s–30s | Frames 480–719): 3 Hidden Reasons We Procrastinate
+      // -------------------------------------------------------------------------
+      function renderBeat3(lf, gf) {
+        drawSectionTitleBar("3 HIDDEN REASONS", "WE PROCRASTINATE", 198, subProg(lf, 0, 18));
+
+        const reasons = [
+          {
+            num: "1",
+            title: "INSTANT GRATIFICATION ADDICTION",
+            line1: "Apps, videos, games, and social media give",
+            hl: "quick dopamine",
+            line2: "with zero effort—so our brain picks easy pleasure.",
+            icon: "phone",
+            delay: 16
+          },
+          {
+            num: "2",
+            title: "WEAK “WHY”",
+            line1: "Big goals feel distant and unclear. Without a",
+            hl: "deep, personal reason,",
+            line2: "it's effortless to delay or quit.",
+            icon: "mountain",
+            delay: 64
+          },
+          {
+            num: "3",
+            title: "NEGATIVE EMOTIONS ABOUT TASKS",
+            line1: "We associate hard work with",
+            hl: "stress, boredom, or pressure,",
+            line2: "so our brain avoids starting.",
+            icon: "raincloud",
+            delay: 112
+          }
+        ];
+
+        reasons.forEach((r, idx) => {
+          const p = easeOutCubic(subProg(lf, r.delay, 24));
+          if (p <= 0.01) return;
+
+          const y = 248 + idx * 284;
+          const cardH = 260;
+
+          ctx.save();
+          ctx.globalAlpha = p;
+          ctx.translate(0, (1 - p) * 20);
+
+          drawPaperCard(42, y, 636, cardH, {
+            fill: COLORS.white,
+            radius: 20,
+            lineWidth: 3.2,
+            shadow: 5
+          });
+
+          // Top Number Badge + Reason Title
+          drawNumberBadge(r.num, 84, y + 42, 22, COLORS.ink, COLORS.mustard);
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 23px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(r.title, 120, y + 49);
+
+          // Divider line under title
+          ctx.strokeStyle = COLORS.paperWarm;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(64, y + 74);
+          ctx.lineTo(654, y + 74);
+          ctx.stroke();
+
+          // Left Sketchnote Illustration
+          const ix = 136;
+          const iy = y + 164;
+
+          if (r.icon === "phone") {
+            // Smartphone with Play & Heart
+            drawPaperCard(ix - 34, iy - 54, 68, 108, {
+              fill: COLORS.paper,
+              radius: 12,
+              lineWidth: 3,
+              shadow: 2
+            });
+            ctx.fillStyle = COLORS.coralTint;
+            ctx.fillRect(ix - 26, iy - 38, 52, 74);
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(ix - 26, iy - 38, 52, 74);
+
+            // Coral Play Button
+            ctx.fillStyle = COLORS.coral;
+            ctx.beginPath();
+            ctx.moveTo(ix - 8, iy - 12);
+            ctx.lineTo(ix + 12, iy - 1);
+            ctx.lineTo(ix - 8, iy + 10);
+            ctx.closePath();
+            ctx.fill();
+
+            // Floating heart badge
+            const bob = Math.sin(gf * 0.25) * 3;
+            ctx.fillStyle = COLORS.white;
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.arc(ix + 42, iy - 22 + bob, 16, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = COLORS.coral;
+            ctx.font = "900 17px sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("♥", ix + 42, iy - 16 + bob);
+          } else if (r.icon === "mountain") {
+            // Question Mark & Mountain Peak with Mustard Flag
+            ctx.fillStyle = COLORS.ink;
+            ctx.font = "900 36px sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("?", ix - 44, iy - 8);
+
+            // Mountain triangle
+            ctx.fillStyle = COLORS.slateTint;
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(ix - 36, iy + 48);
+            ctx.lineTo(ix + 14, iy - 34);
+            ctx.lineTo(ix + 64, iy + 48);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Snow cap
+            ctx.fillStyle = COLORS.white;
+            ctx.beginPath();
+            ctx.moveTo(ix + 14, iy - 34);
+            ctx.lineTo(ix - 2, iy - 8);
+            ctx.lineTo(ix + 14, iy - 14);
+            ctx.lineTo(ix + 29, iy - 8);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Flagpole & Mustard Flag
+            ctx.beginPath();
+            ctx.moveTo(ix + 14, iy - 34);
+            ctx.lineTo(ix + 14, iy - 62);
+            ctx.stroke();
+            ctx.fillStyle = COLORS.mustard;
+            ctx.beginPath();
+            ctx.moveTo(ix + 14, iy - 62);
+            ctx.lineTo(ix + 42, iy - 54);
+            ctx.lineTo(ix + 14, iy - 46);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            // Gloomy Raincloud with Falling Raindrops
+            ctx.fillStyle = COLORS.slateBlue;
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(ix - 24, iy - 14, 20, Math.PI * 0.5, Math.PI * 1.5);
+            ctx.arc(ix - 2, iy - 28, 24, Math.PI, Math.PI * 2);
+            ctx.arc(ix + 24, iy - 16, 20, Math.PI * 1.5, Math.PI * 0.5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Sad face on cloud
+            ctx.fillStyle = COLORS.ink;
+            ctx.beginPath();
+            ctx.arc(ix - 8, iy - 16, 2.5, 0, Math.PI * 2);
+            ctx.arc(ix + 8, iy - 16, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(ix, iy - 4, 7, Math.PI * 1.15, Math.PI * 1.85);
+            ctx.stroke();
+
+            // Animated Raindrops
+            const rainShift = (gf * 2.5) % 18;
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 2.4;
+            [-22, -6, 10, 24].forEach((dx, ri) => {
+              const ry = iy + 14 + ((rainShift + ri * 5) % 18);
+              ctx.beginPath();
+              ctx.moveTo(ix + dx, ry);
+              ctx.lineTo(ix + dx - 4, ry + 12);
+              ctx.stroke();
+            });
+          }
+
+          // Right Explanatory Text
+          const tx = 232;
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "600 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(r.line1, tx, y + 122);
+
+          ctx.font = "900 21px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          const hlw = ctx.measureText(r.hl).width;
+          drawMustardBrush(tx - 2, y + 136, hlw + 8, 28, subProg(lf, r.delay + 12, 18));
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(r.hl, tx, y + 157);
+
+          ctx.font = "600 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText(r.line2, tx, y + 192);
+
+          ctx.restore();
+        });
+      }
+
+      // -------------------------------------------------------------------------
+      // BEAT 4 (30s–40s | Frames 720–959): The Real Cost
+      // -------------------------------------------------------------------------
+      function renderBeat4(lf, gf) {
+        drawCharcoalBrushBanner(["THE REAL", "COST"], W / 2, 178, 260, 68, subProg(lf, 0, 18));
+
+        // Top Equation Card: Animated Hourglass + Golden Dollar Coin + "Every delay = trading your future for temporary comfort."
+        const topP = easeOutCubic(subProg(lf, 12, 22));
+        if (topP > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = topP;
+          drawPaperCard(42, 268, 636, 226, {
+            fill: COLORS.white,
+            radius: 20,
+            lineWidth: 3.2,
+            shadow: 5
+          });
+
+          // Animated Hourglass at x: 130, y: 382
+          const hx = 124;
+          const hy = 382;
+          const sandLevel = 0.25 + 0.55 * ((lf % 120) / 120);
+
+          ctx.save();
+          ctx.translate(hx, hy);
+          // Top & bottom wooden caps
+          ctx.fillStyle = COLORS.ink;
+          roundRect(ctx, -34, -56, 68, 10, 4);
+          ctx.fill();
+          roundRect(ctx, -34, 46, 68, 10, 4);
+          ctx.fill();
+
+          // Glass bulbs
+          ctx.fillStyle = COLORS.paper;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(-26, -46);
+          ctx.lineTo(26, -46);
+          ctx.lineTo(5, 0);
+          ctx.lineTo(26, 46);
+          ctx.lineTo(-26, 46);
+          ctx.lineTo(-5, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Upper mustard sand draining
+          const topH = 38 * (1 - sandLevel);
+          if (topH > 2) {
+            ctx.fillStyle = COLORS.mustard;
+            ctx.beginPath();
+            ctx.moveTo(-topH * 0.6, -topH);
+            ctx.lineTo(topH * 0.6, -topH);
+            ctx.lineTo(0, -2);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Falling sand stream
+          ctx.strokeStyle = COLORS.mustardDeep;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, 44);
+          ctx.stroke();
+
+          // Lower mustard sand mound
+          const botH = 36 * sandLevel;
+          ctx.fillStyle = COLORS.mustard;
+          ctx.beginPath();
+          ctx.moveTo(-22, 44);
+          ctx.lineTo(22, 44);
+          ctx.lineTo(0, 44 - botH);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+
+          // Golden Dollar Coin beside Hourglass
+          ctx.save();
+          ctx.translate(184, 412);
+          ctx.beginPath();
+          ctx.arc(0, 0, 26, 0, Math.PI * 2);
+          ctx.fillStyle = COLORS.mustard;
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.stroke();
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 28px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("$", 0, 2);
+          ctx.restore();
+
+          // Equation Copy
+          const ex = 236;
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "800 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText("Every delay", ex, 344);
+
+          ctx.fillText("= trading your ", ex, 386);
+          ctx.fillStyle = COLORS.mustardDeep;
+          ctx.font = "900 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText("future", ex + 182, 386);
+
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "800 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText("for ", ex, 428);
+          drawMustardBrush(ex + 42, 405, 256, 32, subProg(lf, 24, 20));
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 25px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText("temporary comfort.", ex + 46, 428);
+
+          ctx.restore();
+        }
+
+        // Four Coral/Red X Cost Items
+        const costs = [
+          { text: "Dreams stay on hold", delay: 44 },
+          { text: "Opportunities are missed", delay: 72 },
+          { text: "Confidence slowly fades", delay: 100 },
+          { text: "Regret grows stronger", delay: 128 }
+        ];
+
+        costs.forEach((item, idx) => {
+          const p = easeOutCubic(subProg(lf, item.delay, 20));
+          if (p <= 0.01) return;
+
+          const y = 524 + idx * 96;
+          ctx.save();
+          ctx.globalAlpha = p;
+          ctx.translate((1 - p) * -24, 0);
+
+          drawPaperCard(42, y, 636, 78, {
+            fill: COLORS.white,
+            radius: 16,
+            lineWidth: 3,
+            shadow: 4
+          });
+
+          // Coral X Circle Badge
+          ctx.beginPath();
+          ctx.arc(92, y + 39, 21, 0, Math.PI * 2);
+          ctx.fillStyle = COLORS.coralTint;
+          ctx.fill();
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = COLORS.coral;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(84, y + 31);
+          ctx.lineTo(100, y + 47);
+          ctx.moveTo(100, y + 31);
+          ctx.lineTo(84, y + 47);
+          ctx.stroke();
+
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "800 25px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(item.text, 134, y + 47);
+
+          ctx.restore();
+        });
+
+        // Bottom Golden Trophy Callout Card ("DON'T LEAVE YOUR POTENTIAL UNCLAIMED")
+        const trophyP = easeOutBack(subProg(lf, 150, 24));
+        if (trophyP > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 998);
+          ctx.scale(trophyP, trophyP);
+
+          drawPaperCard(-318, -64, 636, 128, {
+            fill: COLORS.mustardTint,
+            radius: 20,
+            lineWidth: 3.2,
+            shadow: 5
+          });
+
+          // Golden Trophy Vector at x: -232, y: 0
+          ctx.save();
+          ctx.translate(-232, 2);
+          ctx.fillStyle = COLORS.mustard;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 3;
+          // Cup body
+          ctx.beginPath();
+          ctx.moveTo(-26, -34);
+          ctx.lineTo(26, -34);
+          ctx.lineTo(18, 6);
+          ctx.quadraticCurveTo(0, 18, -18, 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Handles
+          ctx.beginPath();
+          ctx.arc(-24, -18, 10, Math.PI * 0.5, Math.PI * 1.5);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(24, -18, 10, Math.PI * 1.5, Math.PI * 0.5);
+          ctx.stroke();
+          // Stem & Pedestal
+          ctx.fillRect(-5, 12, 10, 16);
+          ctx.strokeRect(-5, 12, 10, 16);
+          ctx.fillStyle = COLORS.ink;
+          roundRect(ctx, -22, 28, 44, 12, 4);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 22px sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText("YOUR POTENTIAL IS WAITING.", -170, -10);
+          ctx.fillStyle = COLORS.inkSoft;
+          ctx.font = "700 18px sans-serif";
+          ctx.fillText("Stop paying the price of tomorrow.", -170, 22);
+
+          ctx.restore();
+        }
+      }
+
+      // -------------------------------------------------------------------------
+      // BEAT 5 (40s–50s | Frames 960–1199): How to Break the Procrastination Cycle
+      // -------------------------------------------------------------------------
+      function renderBeat5(lf, gf) {
+        drawSectionTitleBar("HOW TO", "BREAK THE PROCRASTINATION CYCLE", 198, subProg(lf, 0, 18));
+
+        const steps = [
+          {
+            num: "1",
+            title: "REDUCE DISTRACTIONS",
+            bullets: [
+              "• Turn off unnecessary notifications",
+              "• Limit social media feeds",
+              "• Create clean focus time"
+            ],
+            icon: "nophone",
+            delay: 16
+          },
+          {
+            num: "2",
+            title: "FIND YOUR REAL REASON",
+            bullets: [
+              "• Make your goal deeply personal",
+              "• Make it emotionally meaningful",
+              "• Remind yourself why it matters daily"
+            ],
+            icon: "target",
+            delay: 52
+          },
+          {
+            num: "3",
+            title: "MAKE WORK FEEL BETTER",
+            bullets: [
+              "• Enjoy the craft & process",
+              "• Use focus music & a tidy workspace",
+              "• Celebrate small daily wins"
+            ],
+            icon: "headphones",
+            delay: 88
+          },
+          {
+            num: "4",
+            title: "TAKE CLEAR ACTION",
+            bullets: [
+              "• Make a simple, concrete plan",
+              "• Set a specific start time",
+              "• “I will do X at time Y in place Z.”"
+            ],
+            icon: "checklist",
+            delay: 124
+          }
+        ];
+
+        steps.forEach((st, idx) => {
+          const p = easeOutCubic(subProg(lf, st.delay, 22));
+          if (p <= 0.01) return;
+
+          const y = 244 + idx * 194;
+          const cardH = 176;
+
+          ctx.save();
+          ctx.globalAlpha = p;
+          ctx.translate((1 - p) * 26, 0);
+
+          drawPaperCard(42, y, 636, cardH, {
+            fill: COLORS.white,
+            radius: 18,
+            lineWidth: 3,
+            shadow: 4
+          });
+
+          // Golden Numbered Circle at top-left
+          drawNumberBadge(st.num, 82, y + 36, 21, COLORS.mustard, COLORS.ink);
+
+          // Step Title
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(st.title, 116, y + 43);
+
+          // Left Sketchnote Icon Box
+          const icx = 96;
+          const icy = y + 114;
+          ctx.fillStyle = COLORS.paper;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 2.4;
+          roundRect(ctx, 60, y + 72, 72, 84, 12);
+          ctx.fill();
+          ctx.stroke();
+
+          if (st.icon === "nophone") {
+            ctx.fillStyle = COLORS.white;
+            roundRect(ctx, icx - 13, icy - 24, 26, 48, 4);
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = COLORS.coral;
+            ctx.lineWidth = 3.2;
+            ctx.beginPath();
+            ctx.arc(icx, icy, 22, 0, Math.PI * 2);
+            ctx.moveTo(icx - 15, icy - 15);
+            ctx.lineTo(icx + 15, icy + 15);
+            ctx.stroke();
+          } else if (st.icon === "target") {
+            ctx.beginPath();
+            ctx.arc(icx, icy, 23, 0, Math.PI * 2);
+            ctx.fillStyle = COLORS.coral;
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(icx, icy, 15, 0, Math.PI * 2);
+            ctx.fillStyle = COLORS.white;
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(icx, icy, 7, 0, Math.PI * 2);
+            ctx.fillStyle = COLORS.mustard;
+            ctx.fill();
+            ctx.stroke();
+          } else if (st.icon === "headphones") {
+            ctx.strokeStyle = COLORS.ink;
+            ctx.lineWidth = 3.5;
+            ctx.beginPath();
+            ctx.arc(icx, icy + 2, 20, Math.PI, 0);
+            ctx.stroke();
+            ctx.fillStyle = COLORS.mustard;
+            roundRect(ctx, icx - 25, icy - 2, 10, 22, 4);
+            ctx.fill();
+            ctx.stroke();
+            roundRect(ctx, icx + 15, icy - 2, 10, 22, 4);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = COLORS.coral;
+            ctx.font = "900 18px sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("♪", icx, icy + 8);
+          } else if (st.icon === "checklist") {
+            ctx.fillStyle = COLORS.white;
+            roundRect(ctx, icx - 18, icy - 24, 36, 48, 5);
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = COLORS.mustardDeep;
+            ctx.lineWidth = 2.6;
+            [-10, 2, 14].forEach((dy) => {
+              ctx.beginPath();
+              ctx.moveTo(icx - 11, icy + dy);
+              ctx.lineTo(icx - 7, icy + dy + 4);
+              ctx.lineTo(icx - 1, icy + dy - 4);
+              ctx.stroke();
+            });
+          }
+
+          // Right Bullet List
+          st.bullets.forEach((b, bi) => {
+            const isLastQuote = idx === 3 && bi === 2;
+            ctx.fillStyle = isLastQuote ? COLORS.mustardDeep : COLORS.inkSoft;
+            ctx.font = isLastQuote
+              ? "800 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+              : "600 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+            ctx.textAlign = "left";
+            ctx.fillText(b, 152, y + 88 + bi * 31);
+          });
+
+          ctx.restore();
+        });
+
+        // Bottom Star Callout: "☆ Action beats motivation every time."
+        const starP = easeOutBack(subProg(lf, 158, 22));
+        if (starP > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 1068);
+          ctx.scale(starP, starP);
+
+          drawPaperCard(-296, -34, 592, 68, {
+            fill: COLORS.mustardTint,
+            radius: 34,
+            lineWidth: 3,
+            shadow: 4
+          });
+
+          drawStarShape(-235, 0, 5, 16, 7, COLORS.mustard, COLORS.ink);
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "italic 900 23px Georgia, 'Times New Roman', serif";
+          ctx.textAlign = "center";
+          ctx.fillText("Action beats motivation every time.", 14, 7);
+          ctx.restore();
+        }
+      }
+
+      // -------------------------------------------------------------------------
+      // BEAT 6 (50s–60s | Frames 1200–1439): Smart Reminder & Call to Action Finale
+      // -------------------------------------------------------------------------
+      function renderBeat6(lf, gf) {
+        // TOP CARD: SMART REMINDER (Meditating Character -> PLAN Checklist -> "Pause to plan, then act with clarity.")
+        const topP = easeOutCubic(subProg(lf, 0, 22));
+        if (topP > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = topP;
+          drawPaperCard(42, 178, 636, 372, {
+            fill: COLORS.white,
+            radius: 20,
+            lineWidth: 3.2,
+            shadow: 5
+          });
+
+          drawCharcoalBrushBanner(["SMART", "REMINDER"], 154, 198, 186, 62, subProg(lf, 4, 18));
+
+          // Meditating Character at x: 154, y: 368
+          const breath = Math.sin(gf * 0.16) * 3;
+          ctx.save();
+          ctx.translate(154, 374 + breath);
+          // Cross-legged base
+          ctx.fillStyle = COLORS.slateBlue;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(0, 34, 52, 16, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Calm torso
+          ctx.fillStyle = COLORS.paperWarm;
+          roundRect(ctx, -30, -18, 60, 48, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          // Head with peaceful closed eyes
+          ctx.fillStyle = COLORS.white;
+          ctx.beginPath();
+          ctx.arc(0, -44, 22, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          // Hair
+          ctx.fillStyle = COLORS.ink;
+          ctx.beginPath();
+          ctx.arc(0, -52, 20, Math.PI, Math.PI * 2);
+          ctx.fill();
+          // Peaceful closed eyes & smile
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(-8, -44, 4, 0, Math.PI);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(8, -44, 4, 0, Math.PI);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(0, -36, 5, 0.2, Math.PI - 0.2);
+          ctx.stroke();
+          ctx.restore();
+
+          // Center Copy: "Not all procrastination is bad..."
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 21px sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText("Not all procrastination is bad.", 272, 240);
+
+          ctx.fillStyle = COLORS.inkSoft;
+          ctx.font = "600 18px sans-serif";
+          ctx.fillText("Sometimes, you need to", 272, 272);
+          ctx.fillStyle = COLORS.mustardDeep;
+          ctx.font = "800 18px sans-serif";
+          ctx.fillText("pause", 482, 272);
+          ctx.fillStyle = COLORS.inkSoft;
+          ctx.font = "600 18px sans-serif";
+          ctx.fillText("on purpose—to rest, reflect,", 272, 298);
+          ctx.fillText("and ", 272, 324);
+          ctx.fillStyle = COLORS.mustardDeep;
+          ctx.font = "800 18px sans-serif";
+          ctx.fillText("plan better.", 310, 324);
+
+          // Arrow -> Tilted PLAN Checklist -> "Pause to plan, then act with clarity."
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(268, 412);
+          ctx.lineTo(316, 412);
+          ctx.lineTo(306, 402);
+          ctx.moveTo(316, 412);
+          ctx.lineTo(306, 422);
+          ctx.stroke();
+
+          // PLAN Notepad Card
+          ctx.save();
+          ctx.translate(384, 414);
+          ctx.rotate(-0.08);
+          drawPaperCard(-48, -56, 96, 112, {
+            fill: COLORS.paper,
+            radius: 10,
+            lineWidth: 2.8,
+            shadow: 3
+          });
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 15px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("PLAN", 0, -32);
+          [-10, 12, 34].forEach((dy) => {
+            ctx.strokeStyle = COLORS.mustardDeep;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(-30, dy);
+            ctx.lineTo(-24, dy + 5);
+            ctx.lineTo(-16, dy - 5);
+            ctx.stroke();
+            ctx.strokeStyle = COLORS.ink;
+            ctx.beginPath();
+            ctx.moveTo(-8, dy);
+            ctx.lineTo(30, dy);
+            ctx.stroke();
+          });
+          ctx.restore();
+
+          // Right handwritten takeaway
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "italic 800 20px Georgia, 'Times New Roman', serif";
+          ctx.textAlign = "left";
+          ctx.fillText("Pause to plan,", 468, 396);
+          ctx.fillText("then act with", 468, 424);
+          drawMustardBrush(464, 434, 96, 26, subProg(lf, 32, 20));
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText("clarity.", 468, 454);
+
+          ctx.restore();
+        }
+
+        // BOTTOM FINALE HERO BLOCK (Rocket + "START SMALL. ACT TODAY. CHANGE YOUR LIFE." + Mountain Climber)
+        const botP = easeOutCubic(subProg(lf, 48, 24));
+        if (botP > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = botP;
+
+          drawPaperCard(42, 574, 636, 468, {
+            fill: COLORS.white,
+            radius: 20,
+            lineWidth: 3.2,
+            shadow: 5
+          });
+
+          // Left Launching Rocket at x: 146, y: 716
+          const rocketBob = Math.sin(gf * 0.3) * 5;
+          ctx.save();
+          ctx.translate(146, 712 + rocketBob);
+          ctx.rotate(0.65);
+
+          // Exhaust Flame
+          const flameScale = 0.85 + 0.3 * Math.sin(gf * 0.55);
+          ctx.fillStyle = COLORS.mustard;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(-14, 34);
+          ctx.lineTo(0, 34 + 34 * flameScale);
+          ctx.lineTo(14, 34);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Coral Fins
+          ctx.fillStyle = COLORS.coral;
+          ctx.beginPath();
+          ctx.moveTo(-20, 12);
+          ctx.lineTo(-36, 36);
+          ctx.lineTo(-16, 32);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(20, 12);
+          ctx.lineTo(36, 36);
+          ctx.lineTo(16, 32);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Rocket Fuselage
+          ctx.fillStyle = COLORS.paper;
+          ctx.beginPath();
+          ctx.moveTo(0, -48);
+          ctx.quadraticCurveTo(26, -12, 20, 34);
+          ctx.lineTo(-20, 34);
+          ctx.quadraticCurveTo(-26, -12, 0, -48);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Nose cone & Window
+          ctx.fillStyle = COLORS.coral;
+          ctx.beginPath();
+          ctx.moveTo(0, -48);
+          ctx.quadraticCurveTo(13, -30, 15, -20);
+          ctx.lineTo(-15, -20);
+          ctx.quadraticCurveTo(-13, -30, 0, -48);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = COLORS.slateBlue;
+          ctx.beginPath();
+          ctx.arc(0, 2, 10, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+
+          // Center Bold Finale Typography
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 34px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("START SMALL.", 424, 654);
+
+          drawMustardBrush(288, 668, 272, 42, subProg(lf, 68, 22));
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 38px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText("ACT TODAY.", 424, 702);
+
+          ctx.font = "900 32px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.fillText("CHANGE YOUR LIFE.", 424, 750);
+
+          // Divider
+          ctx.strokeStyle = COLORS.paperWarm;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(74, 788);
+          ctx.lineTo(646, 788);
+          ctx.stroke();
+
+          // Bottom-Left Star & Quote: "Your future self is counting on the decisions you make today."
+          drawStarShape(98, 846, 5, 16, 7, COLORS.mustard, COLORS.ink);
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "italic 700 20px Georgia, 'Times New Roman', serif";
+          ctx.textAlign = "left";
+          ctx.fillText("Your future self is", 126, 848);
+          ctx.fillText("counting on the", 126, 876);
+          ctx.fillText("decisions you make", 126, 904);
+          ctx.fillText("today.", 126, 932);
+
+          // Bottom-Right Mountain Climber Planting Gold Flag
+          const mx = 524;
+          const my = 1022;
+          ctx.fillStyle = COLORS.slateBlue;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(mx - 125, my);
+          ctx.lineTo(mx, my - 146);
+          ctx.lineTo(mx + 125, my);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Snow cap
+          ctx.fillStyle = COLORS.white;
+          ctx.beginPath();
+          ctx.moveTo(mx, my - 146);
+          ctx.lineTo(mx - 34, my - 106);
+          ctx.lineTo(mx - 10, my - 114);
+          ctx.lineTo(mx + 12, my - 102);
+          ctx.lineTo(mx + 34, my - 108);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Climber Stick Figure at Summit + Mustard Flag
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.arc(mx - 14, my - 166, 6.5, 0, Math.PI * 2);
+          ctx.moveTo(mx - 14, my - 159);
+          ctx.lineTo(mx - 14, my - 142);
+          ctx.moveTo(mx - 14, my - 154);
+          ctx.lineTo(mx + 4, my - 162);
+          ctx.stroke();
+
+          // Flagpole & Waving Gold Flag
+          const wave = Math.sin(gf * 0.25) * 4;
+          ctx.beginPath();
+          ctx.moveTo(mx + 4, my - 146);
+          ctx.lineTo(mx + 4, my - 196);
+          ctx.stroke();
+
+          ctx.fillStyle = COLORS.mustard;
+          ctx.beginPath();
+          ctx.moveTo(mx + 4, my - 196);
+          ctx.lineTo(mx + 44, my - 186 + wave);
+          ctx.lineTo(mx + 4, my - 174);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // Brand Footer Pill: "JamesTheMarketer.com | Better Focus. Better Actions. Better Life."
+        const footP = easeOutCubic(subProg(lf, 84, 22));
+        if (footP > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = footP;
+          drawPaperCard(42, 1062, 636, 54, {
+            fill: COLORS.ink,
+            stroke: COLORS.ink,
+            radius: 14,
+            shadow: 3
+          });
+
+          // Small J Badge
+          drawPaperCard(56, 1072, 32, 34, {
+            fill: COLORS.white,
+            radius: 6,
+            lineWidth: 2,
+            shadow: 0
+          });
+          ctx.fillStyle = COLORS.ink;
+          ctx.font = "900 18px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("J", 72, 1095);
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = "800 16px sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText("JamesTheMarketer.com", 98, 1094);
+
+          ctx.fillStyle = COLORS.mustard;
+          ctx.font = "italic 700 15px Georgia, serif";
+          ctx.fillText("|  Better Focus. Better Actions. Better Life.", 286, 1094);
+          ctx.restore();
+        }
+      }
+
+      function drawStarShape(cx, cy, spikes, outerR, innerR, fill, stroke) {
+        let rot = (Math.PI / 2) * 3;
+        const step = Math.PI / spikes;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - outerR);
+        for (let i = 0; i < spikes; i++) {
+          ctx.lineTo(cx + Math.cos(rot) * outerR, cy + Math.sin(rot) * outerR);
+          rot += step;
+          ctx.lineTo(cx + Math.cos(rot) * innerR, cy + Math.sin(rot) * innerR);
+          rot += step;
+        }
+        ctx.closePath();
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = stroke;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. PERSISTENT HUD OVERLAYS (PROGRESS BAR, KARAOKE SUBTITLES, MASCOT, AUDIO BAR)
+      // =========================================================================
+
+      // 7A. Top 3px Hairline Progress Bar (#F4C145 / #1A1B1E)
+      function renderTopHairlineProgress(globalFrame) {
+        const progress = clamp(globalFrame / (TOTAL_FRAMES - 1), 0, 1);
+        const h = 3;
+
+        // Charcoal base track
+        ctx.fillStyle = "rgba(26, 27, 30, 0.22)";
+        ctx.fillRect(0, 0, W, h);
+
+        // Mustard-gold progress fill with crisp dark charcoal tip
+        const fillW = W * progress;
+        ctx.fillStyle = COLORS.mustard;
+        ctx.fillRect(0, 0, fillW, h);
+
+        if (fillW > 4) {
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillRect(Math.max(0, fillW - 18), 0, Math.min(18, fillW), h);
+        }
+      }
+
+      // 7B. Top-Aligned Kinetic Karaoke Subtitles (y: 36 to 130)
+      function renderKineticKaraokeSubtitles(beatIdx, localFrame) {
+        const beat = BEATS[beatIdx];
+        if (!beat || !beat.tokens.length) return;
+
+        // Deterministic character-weighted fallback index over active speech frames (4..222)
+        const normSpeechT = clamp((localFrame - 4) / (222 - 4), 0, 0.999);
+        let fallbackWordIdx = 0;
+        for (let i = 0; i < beat.tokens.length; i++) {
+          if (normSpeechT >= beat.tokens[i].normStart) {
+            fallbackWordIdx = i;
+          } else {
+            break;
+          }
+        }
+
+        // Prefer live speechSynthesis boundary index when fresh (< 1.5s)
+        const now = performance.now();
+        const liveBoundaryValid =
+          speechEngine.speaking &&
+          speechEngine.activeBeat === beatIdx &&
+          now - speechEngine.lastBoundaryAt < 1500;
+
+        const activeIdx = liveBoundaryValid
+          ? clamp(speechEngine.boundaryWordIdx, 0, beat.tokens.length - 1)
+          : fallbackWordIdx;
+
+        // Sliding 11-word window so subtitle text stays bold, legible, and fits cleanly in 2 lines
+        const winSize = 11;
+        let startIdx = Math.max(0, activeIdx - Math.floor(winSize / 2));
+        let endIdx = Math.min(beat.tokens.length, startIdx + winSize);
+        if (endIdx - startIdx < winSize) {
+          startIdx = Math.max(0, endIdx - winSize);
+        }
+
+        const visibleWords = [];
+        for (let i = startIdx; i < endIdx; i++) {
+          visibleWords.push({
+            text: beat.tokens[i].word,
+            active: i === activeIdx,
+            spoken: i < activeIdx
+          });
+        }
+
+        // Subtitle pill strictly inside y: 36 to 130 (height = 94px)
+        const pillX = 36;
+        const pillY = 36;
+        const pillW = W - 72;
+        const pillH = 94;
+
+        ctx.save();
+        drawPaperCard(pillX, pillY, pillW, pillH, {
+          fill: COLORS.paperPill,
+          stroke: "rgba(26, 27, 30, 0.24)",
+          lineWidth: 2,
+          radius: 18,
+          shadow: 3
+        });
+
+        ctx.font = "800 21px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        const maxLineW = pillW - 44;
+        const lines = [[]];
+        let curW = 0;
+
+        visibleWords.forEach((item) => {
+          const wordW = ctx.measureText(item.text).width;
+          const spaceW = ctx.measureText(" ").width;
+          if (lines[lines.length - 1].length > 0 && curW + wordW > maxLineW && lines.length < 2) {
+            lines.push([]);
+            curW = 0;
+          }
+          lines[lines.length - 1].push({ ...item, wordW, spaceW });
+          curW += wordW + spaceW;
+        });
+
+        const lineH = 32;
+        const blockH = lines.length * lineH;
+        const startY = pillY + (pillH - blockH) / 2 + lineH * 0.72;
+
+        lines.forEach((line, lIdx) => {
+          const lineW = line.reduce((sum, w, idx) => sum + w.wordW + (idx < line.length - 1 ? w.spaceW : 0), 0);
+          let drawX = pillX + (pillW - lineW) / 2;
+          const drawY = startY + lIdx * lineH;
+
+          line.forEach((w) => {
+            if (w.active) {
+              // Bold mustard-gold pill behind active spoken word with dark charcoal text
+              ctx.fillStyle = COLORS.mustard;
+              roundRect(ctx, drawX - 6, drawY - 21, w.wordW + 12, 28, 7);
+              ctx.fill();
+
+              ctx.fillStyle = COLORS.ink;
+              ctx.font = "900 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+              ctx.textAlign = "left";
+              ctx.fillText(w.text, drawX, drawY);
+            } else {
+              ctx.fillStyle = w.spoken ? COLORS.ink : COLORS.inkSoft;
+              ctx.font = "700 21px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+              ctx.textAlign = "left";
+              ctx.fillText(w.text, drawX, drawY);
+            }
+            drawX += w.wordW + w.spaceW;
+          });
+        });
+
+        ctx.restore();
+      }
+
+      // 7C. Small Non-Overlapping Corner Mascot (bottom-left at x=54, y=1215)
+      function renderCornerMascot(globalFrame, localFrame) {
+        const isSpeaking = speechEngine.speaking || (localFrame >= 4 && localFrame <= 222);
+        const nodY = isSpeaking ? Math.sin(globalFrame * 0.48) * 3 : Math.sin(globalFrame * 0.14) * 1.5;
+        const isBlinking = (globalFrame % 84) >= 80;
+
+        ctx.save();
+        ctx.translate(54, 1215 + nodY);
+
+        // Compact sketchnote sticker medallion
+        ctx.fillStyle = COLORS.white;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Mustard-gold rocket/buddy helmet crest
+        ctx.fillStyle = COLORS.mustard;
+        ctx.beginPath();
+        ctx.moveTo(-10, -14);
+        ctx.lineTo(0, -24);
+        ctx.lineTo(10, -14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Buddy face
+        ctx.fillStyle = COLORS.paper;
+        ctx.beginPath();
+        ctx.arc(0, -2, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Eyes (blinking gently)
+        ctx.fillStyle = COLORS.ink;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 2;
+        if (isBlinking) {
+          ctx.beginPath();
+          ctx.moveTo(-7, -4);
+          ctx.lineTo(-2, -4);
+          ctx.moveTo(2, -4);
+          ctx.lineTo(7, -4);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(-4.5, -4, 1.8, 0, Math.PI * 2);
+          ctx.arc(4.5, -4, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Animated mouth synced with speech
+        if (isSpeaking && Math.sin(globalFrame * 0.65) > 0) {
+          ctx.fillStyle = COLORS.coral;
+          ctx.beginPath();
+          ctx.ellipse(0, 3.5, 3.5, 2.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 2.5, 4.5, 0.15, Math.PI - 0.15);
+          ctx.stroke();
+        }
+
+        // Shoulders
+        ctx.fillStyle = COLORS.slateBlue;
+        ctx.beginPath();
+        ctx.arc(0, 21, 13, Math.PI, 0);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // 7D. Bottom Audio Visualizer Strip (centered at y=1235, width=260, height=28)
+      function renderBottomAudioVisualizer(globalFrame, localFrame) {
+        const cx = W / 2;
+        const cy = 1235;
+        const totalW = 260;
+        const maxH = 28;
+        const halfH = maxH / 2;
+
+        const isSpeaking = speechEngine.speaking || (localFrame >= 4 && localFrame <= 222);
+        const barCount = 25;
+        const stepX = totalW / (barCount - 1);
+        const startX = cx - totalW / 2;
+
+        ctx.save();
+        for (let i = 0; i < barCount; i++) {
+          const norm = i / (barCount - 1);
+          const taper = Math.sin(norm * Math.PI);
+
+          let amp;
+          if (isSpeaking) {
+            const waveA = Math.sin(globalFrame * 0.52 + i * 0.72);
+            const waveB = Math.cos(globalFrame * 0.31 - i * 0.95);
+            const syllabic = 0.52 + 0.48 * Math.sin(globalFrame * 0.22);
+            amp = clamp((0.24 + 0.76 * Math.abs(waveA * 0.62 + waveB * 0.38) * syllabic) * taper, 0.14, 1);
+          } else {
+            amp = 0.14 + 0.05 * Math.sin(globalFrame * 0.12 + i * 0.5) * taper;
+          }
+
+          const barHalf = Math.max(2, amp * halfH);
+          const bx = startX + i * stepX;
+
+          // Alternating charcoal & mustard-gold waveform bars
+          ctx.fillStyle = i % 2 === 0 ? COLORS.ink : COLORS.mustardDeep;
+          roundRect(ctx, bx - 2.5, cy - barHalf, 5, barHalf * 2, 2.5);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. DETERMINISTIC 24FPS RENDER LOOP
+      // =========================================================================
+      let startTimeMs = null;
+      let prevFrame = -1;
+
+      function drawFrame(globalFrame) {
+        const frame = ((globalFrame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const beatIdx = Math.floor(frame / BEAT_FRAMES);
+        const localFrame = frame % BEAT_FRAMES;
+
+        // Trigger speech synthesis when entering a new 10-second beat
+        if (beatIdx !== speechEngine.activeBeat) {
+          speechEngine.activeBeat = beatIdx;
+          speechEngine.boundaryWordIdx = 0;
+          speakBeatNarration(beatIdx);
+        }
+
+        // 1. Warm Sketchnote Cream Paper Background (#FAF8F2) + Subtle Procedural Paper Grain
+        ctx.fillStyle = paperPattern || COLORS.paper;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle notebook dot matrix in central stage
+        ctx.fillStyle = COLORS.gridDot;
+        for (let gx = 42; gx < W; gx += 36) {
+          for (let gy = 152; gy < 1165; gy += 36) {
+            ctx.fillRect(gx, gy, 1.5, 1.5);
+          }
+        }
+
+        // 2. Smooth 8-frame entrance dissolve between beats
+        const beatFade = clamp(localFrame / 8, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = beatFade;
+
+        switch (beatIdx) {
+          case 0:
+            renderBeat1(localFrame, frame);
+            break;
+          case 1:
+            renderBeat2(localFrame, frame);
+            break;
+          case 2:
+            renderBeat3(localFrame, frame);
+            break;
+          case 3:
+            renderBeat4(localFrame, frame);
+            break;
+          case 4:
+            renderBeat5(localFrame, frame);
+            break;
+          case 5:
+            renderBeat6(localFrame, frame);
+            break;
+        }
+        ctx.restore();
+
+        // 3. Persistent Upper Safe-Zone Kinetic Karaoke Subtitles (y: 36 to 130)
+        renderKineticKaraokeSubtitles(beatIdx, localFrame);
+
+        // 4. Persistent Bottom-Left Corner Mascot (x: 54, y: 1215)
+        renderCornerMascot(frame, localFrame);
+
+        // 5. Persistent Bottom Audio Visualizer Strip (centered at y: 1235, w: 260, h: 28)
+        renderBottomAudioVisualizer(frame, localFrame);
+
+        // 6. Persistent Top 3px Hairline Progress Bar (#F4C145 / #1A1B1E)
+        renderTopHairlineProgress(frame);
+      }
+
+      function loop(now) {
+        if (startTimeMs === null) {
+          startTimeMs = now;
+        }
+        const elapsedSec = (now - startTimeMs) / 1000;
+        const deterministicFrame = Math.floor(elapsedSec * FPS) % TOTAL_FRAMES;
+
+        if (deterministicFrame !== prevFrame) {
+          prevFrame = deterministicFrame;
+          drawFrame(deterministicFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      window.addEventListener("load", () => {
+        updateVoiceSelection();
+        drawFrame(0);
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>
