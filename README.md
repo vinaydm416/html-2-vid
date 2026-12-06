@@ -3,13 +3,13 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-**Total Templates: 153**
+**Total Templates: 190**
 
 | Section | Link | Count |
 | :--- | :--- | :---: |
 | **3D WEBSITES** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES) | 20 |
 | **EXTRA** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA) | 47 |
-| **Motion Graphics 50** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050) | 86 |
+| **Motion Graphics 50** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050) | 123 |
 
 <details>
 <summary><b>📁 3D WEBSITES (20)</b></summary>
@@ -97,7 +97,45 @@
 </details>
 
 <details>
-<summary><b>📁 Motion Graphics 50 (86)</b></summary>
+<summary><b>📁 Motion Graphics 50 (123)</b></summary>
+
+- [▶ AI in Architecture & Interiors Infographic Video (1)](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/AI%20in%20Architecture%20%26%20Interiors%20Infographic%20Video%20%281%29.html)
+- [▶ AI in Architecture & Interiors Infographic Video](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/AI%20in%20Architecture%20%26%20Interiors%20Infographic%20Video.html)
+- [▶ Atomic Habits Explained - Animated Sketchnote](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Atomic%20Habits%20Explained%20-%20Animated%20Sketchnote.html)
+- [▶ Creativity & Imperfection - 9 16 Motion Graphics](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Creativity%20%26%20Imperfection%20-%209_16%20Motion%20Graphics.html)
+- [▶ DOF 33cm  Quiet Promenade Anime Scene](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/DOF%2033cm_%20Quiet%20Promenade%20Anime%20Scene.html)
+- [▶ How To Use AI In Architecture & Interiors — Infographic Video](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/How_To_Use_AI_In_Architecture_%26_Interiors_%E2%80%94_Infographic_Video.html)
+- [▶ Nutrition Fuels the Body](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Nutrition%20Fuels%20the%20Body.html)
+- [▶ Rust vs Python for AI — 9 16 Motion Graphics Reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Rust%20vs%20Python%20for%20AI%20%E2%80%94%209_16%20Motion%20Graphics%20Reel.html)
+- [▶ Rust vs Python for AI — Animated 9 16 Motion Graphics Reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Rust_vs_Python_for_AI_%E2%80%94_Animated_9_16_Motion_Graphics_Reel.html)
+- [▶ Study Like A Genius — Editorial Motion Guide](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Study%20Like%20A%20Genius%20%E2%80%94%20Editorial%20Motion%20Guide.html)
+- [▶ The 8+8+8 Rule - Animated 9 16 Motion Infographic](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/The%208%2B8%2B8%20Rule%20-%20Animated%209_16%20Motion%20Infographic.html)
+- [▶ The 8+8+8 Rule - Animated Infographic](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/The%208%2B8%2B8%20Rule%20-%20Animated%20Infographic.html)
+- [▶ The 8+8+8 Rule — Dark High-Impact Infographic Video](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/The%208%2B8%2B8%20Rule%20%E2%80%94%20Dark%20High-Impact%20Infographic%20Video.html)
+- [▶ Too Many Interests - Illustrated Guide Video](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Too%20Many%20Interests%20-%20Illustrated%20Guide%20Video.html)
+- [▶ Too Many Interests Illustrated Guide Reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Too%20Many%20Interests%20Illustrated%20Guide%20Reel.html)
+- [▶ What You Think You Become - Kinetic Typography Video](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/What%20You%20Think%20You%20Become%20-%20Kinetic%20Typography%20Video.html)
+- [▶ awaken the giant within 9 16 animated book infographic](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/awaken_the_giant_within_9_16_animated_book_infographic.html)
+- [▶ awaken the giant within motion graphics preview](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/awaken_the_giant_within_motion_graphics_preview.html)
+- [▶ claude code agent 1 minute instagram reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/claude_code_agent_1_minute_instagram_reel.html)
+- [▶ deep work book summary motion graphics (1)](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/deep_work_book_summary_motion_graphics%20%281%29.html)
+- [▶ deep work book summary motion graphics](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/deep_work_book_summary_motion_graphics.html)
+- [▶ deep work infographic motion graphics](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/deep_work_infographic_motion_graphics.html)
+- [▶ don t believe everything you think motion infographic](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/don_t_believe_everything_you_think_motion_infographic.html)
+- [▶ how to use ai in architecture interiors motion infographic](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/how_to_use_ai_in_architecture_interiors_motion_infographic.html)
+- [▶ metacognition motion graphics reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/metacognition_motion_graphics_reel.html)
+- [▶ rich dad poor dad 60s kinetic infographic video](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/rich_dad_poor_dad_60s_kinetic_infographic_video.html)
+- [▶ rich dad poor dad simple summary motion reel (1)](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/rich_dad_poor_dad_simple_summary_motion_reel%20%281%29.html)
+- [▶ rich dad poor dad simple summary motion reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/rich_dad_poor_dad_simple_summary_motion_reel.html)
+- [▶ steps to achieve success 60s motion reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/steps_to_achieve_success_60s_motion_reel.html)
+- [▶ success starts with self discipline motion graphics preview](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/success_starts_with_self_discipline_motion_graphics_preview.html)
+- [▶ the 21 90 rule 60s wellness motion reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/the_21_90_rule_60s_wellness_motion_reel.html)
+- [▶ the 7 habits of highly effective people 60s kinetic video](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/the_7_habits_of_highly_effective_people_60s_kinetic_video.html)
+- [▶ the one thing motion graphics preview (1)](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/the_one_thing_motion_graphics_preview%20%281%29.html)
+- [▶ the one thing motion graphics preview](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/the_one_thing_motion_graphics_preview.html)
+- [▶ the pomodoro technique motion graphics preview](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/the_pomodoro_technique_motion_graphics_preview.html)
+- [▶ why we procrastinate 60s sketchnote motion reel (1)](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/why_we_procrastinate_60s_sketchnote_motion_reel%20%281%29.html)
+- [▶ why we procrastinate 60s sketchnote motion reel](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/why_we_procrastinate_60s_sketchnote_motion_reel.html)
 
 ### 📂 AI_AND_TECH (22)
 
