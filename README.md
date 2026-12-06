@@ -1,5 +1,10 @@
 - [index.html](https://vinaydm416.github.io/html-2-videos-templates/)
+
+---
+
 - [motion_graphics_guide_with_images.html](https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html)
+
+---
 
 # 🎬 HTML-2-VIDEOS Studio
 
