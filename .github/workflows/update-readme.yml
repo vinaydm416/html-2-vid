@@ -14,10 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Generate README.md
+      - name: Generate README.md and sync index.html
         run: |
           python3 - << 'EOF'
-          import os, urllib.parse
+          import os, re, json, urllib.parse
           from collections import defaultdict
 
           exclude = {'index.html', 'motion_graphics_guide_with_images.html'}
@@ -39,6 +39,49 @@ jobs:
           total = sum(len(v) for v in groups.values())
           sections = sorted(groups.keys())
 
+          folder_styles = {
+              'EXTRA': ('✨', 'orange'),
+              'Motion Graphics 50': ('🎞️', 'violet'),
+              'YOUTUBE 16X9': ('📺', 'red'),
+              '3D WEBSITES': ('🌐', 'teal'),
+              'Motion_Graphics_Styles': ('🎨', 'blueviolet'),
+          }
+          fallback_colors = ['cyan', 'yellowgreen', 'ff69b4', 'informational', 'success', 'important']
+
+          def badge_esc(text):
+              return urllib.parse.quote(str(text).replace('-', '--').replace('_', '__'), safe='')
+
+          def make_badge(label, msg, color, style='for-the-badge'):
+              return f'https://img.shields.io/badge/{badge_esc(label)}-{badge_esc(msg)}-{color}?style={style}'
+
+          sec_meta = {}
+          fb_idx = 0
+          for sec in sections:
+              if sec in folder_styles:
+                  sec_meta[sec] = folder_styles[sec]
+              else:
+                  sec_meta[sec] = ('📁', fallback_colors[fb_idx % len(fallback_colors)])
+                  fb_idx += 1
+
+          folder_badges = []
+          for sec in sections:
+              icon, color = sec_meta[sec]
+              enc = urllib.parse.quote(sec)
+              b_url = make_badge(f'{icon} {sec}', len(groups[sec]), color)
+              folder_badges.append(
+                  f'[![{sec}]({b_url})](https://github.com/vinaydm416/html-2-videos-templates/tree/main/{enc})'
+              )
+
+          total_badge = f'![Total Templates]({make_badge("Total Templates", total, "purple")})'
+          gallery_badge = (
+              f'[![Live Gallery]({make_badge("Live Gallery", "Open", "brightgreen")})]'
+              '(https://vinaydm416.github.io/html-2-videos-templates/)'
+          )
+          guide_badge = (
+              f'[![Style Guide]({make_badge("Style Guide", "Open", "blue")})]'
+              '(https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html)'
+          )
+
           lines = [
               '- [index.html](https://vinaydm416.github.io/html-2-videos-templates/)',
               '',
@@ -50,14 +93,19 @@ jobs:
               '',
               '# 🎬 HTML-2-VIDEOS Studio',
               '',
+              f'{total_badge} {gallery_badge} {guide_badge}',
+              '',
+              ' '.join(folder_badges),
+              '',
               f'**Total Templates: {total}**',
               '',
               '```text',
               f'📦 html-2-videos-templates ({total} templates)',
           ]
           for i, sec in enumerate(sections):
+              icon, _ = sec_meta[sec]
               branch = '└──' if i == len(sections) - 1 else '├──'
-              lines.append(f'{branch} 📁 {sec}/ ({len(groups[sec])})')
+              lines.append(f'{branch} {icon} {sec}/ ({len(groups[sec])})')
           lines.extend([
               '```',
               '',
@@ -65,15 +113,18 @@ jobs:
               '| :--- | :--- | :---: |',
           ])
           for sec in sections:
+              icon, color = sec_meta[sec]
               enc = urllib.parse.quote(sec)
-              lines.append(f'| **{sec}** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/{enc}) | {len(groups[sec])} |')
+              cnt_badge = f'![{sec}]({make_badge(sec, len(groups[sec]), color, "flat-square")})'
+              lines.append(f'| {icon} **{sec}** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/{enc}) | {cnt_badge} |')
           lines.append('')
 
           for sec in sections:
+              icon, _ = sec_meta[sec]
               lines.append('---')
               lines.append('')
               lines.append('<details>')
-              lines.append(f'<summary><b>📁 {sec} ({len(groups[sec])})</b></summary>')
+              lines.append(f'<summary><b>{icon} {sec} ({len(groups[sec])})</b></summary>')
               lines.append('')
               sub_groups = defaultdict(list)
               for rel in groups[sec]:
@@ -94,14 +145,29 @@ jobs:
 
           with open('README.md', 'w', encoding='utf-8') as out:
               out.write('\n'.join(lines))
+
+          all_files = sorted(rel for sec in sections for rel in groups[sec])
+          if os.path.exists('index.html'):
+              with open('index.html', 'r', encoding='utf-8') as f:
+                  idx_html = f.read()
+              new_idx_html = re.sub(
+                  r'const STATIC_FILES = \[.*?\];',
+                  f'const STATIC_FILES = {json.dumps(all_files)};',
+                  idx_html,
+                  count=1,
+                  flags=re.S,
+              )
+              if new_idx_html != idx_html:
+                  with open('index.html', 'w', encoding='utf-8') as f:
+                      f.write(new_idx_html)
           EOF
 
-      - name: Commit README.md if changed
+      - name: Commit README.md and index.html if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add README.md
+          git add README.md index.html
           if ! git diff --cached --quiet; then
-            git commit -m "Auto-update README.md [skip ci]"
+            git commit -m "Auto-update README.md and index.html [skip ci]"
             git push
           fi
