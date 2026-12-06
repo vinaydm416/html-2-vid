@@ -8,25 +8,29 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
+![Total Templates](https://img.shields.io/badge/Total%20Templates-190-purple?style=for-the-badge) [![Live Gallery](https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge)](https://vinaydm416.github.io/html-2-videos-templates/) [![Style Guide](https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge)](https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html)
+
+[![3D WEBSITES](https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge)](https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES) [![EXTRA](https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge)](https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA) [![Motion Graphics 50](https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-123-violet?style=for-the-badge)](https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050)
+
 **Total Templates: 190**
 
 ```text
 📦 html-2-videos-templates (190 templates)
-├── 📁 3D WEBSITES/ (20)
-├── 📁 EXTRA/ (47)
-└── 📁 Motion Graphics 50/ (123)
+├── 🌐 3D WEBSITES/ (20)
+├── ✨ EXTRA/ (47)
+└── 🎞️ Motion Graphics 50/ (123)
 ```
 
 | Section | Link | Count |
 | :--- | :--- | :---: |
-| **3D WEBSITES** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES) | 20 |
-| **EXTRA** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA) | 47 |
-| **Motion Graphics 50** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050) | 123 |
+| 🌐 **3D WEBSITES** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES) | ![3D WEBSITES](https://img.shields.io/badge/3D%20WEBSITES-20-teal?style=flat-square) |
+| ✨ **EXTRA** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA) | ![EXTRA](https://img.shields.io/badge/EXTRA-47-orange?style=flat-square) |
+| 🎞️ **Motion Graphics 50** | [Open Folder](https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050) | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-123-violet?style=flat-square) |
 
 ---
 
 <details>
-<summary><b>📁 3D WEBSITES (20)</b></summary>
+<summary><b>🌐 3D WEBSITES (20)</b></summary>
 
 1. [▶ 10x deeper zoom and thought names in neural knowledge map brain](https://vinaydm416.github.io/html-2-videos-templates/3D%20WEBSITES/10x_deeper_zoom_and_thought_names_in_neural_knowledge_map_brain.html)
 2. [▶ 16 9 brain knowledge map explorer](https://vinaydm416.github.io/html-2-videos-templates/3D%20WEBSITES/16_9_brain_knowledge_map_explorer.html)
@@ -54,7 +58,7 @@
 ---
 
 <details>
-<summary><b>📁 EXTRA (47)</b></summary>
+<summary><b>✨ EXTRA (47)</b></summary>
 
 1. [▶ 7 style 60s vertical motion graphics reel studio](https://vinaydm416.github.io/html-2-videos-templates/EXTRA/7_style_60s_vertical_motion_graphics_reel_studio.html)
 2. [▶ creativity imperfection 9 16 motion graphics](https://vinaydm416.github.io/html-2-videos-templates/EXTRA/creativity_imperfection_9_16_motion_graphics.html)
@@ -115,7 +119,7 @@
 ---
 
 <details>
-<summary><b>📁 Motion Graphics 50 (123)</b></summary>
+<summary><b>🎞️ Motion Graphics 50 (123)</b></summary>
 
 1. [▶ AI in Architecture & Interiors Infographic Video (1)](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/AI%20in%20Architecture%20%26%20Interiors%20Infographic%20Video%20%281%29.html)
 2. [▶ AI in Architecture & Interiors Infographic Video](https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/AI%20in%20Architecture%20%26%20Interiors%20Infographic%20Video.html)
