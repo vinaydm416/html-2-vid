@@ -1,4 +1,4 @@
-﻿# 🎨 Motion Graphics Styles — Specification Guide (101 Styles)
+﻿﻿# 🎨 Motion Graphics Styles — Specification Guide (101 Styles)
 
 > Full-screen template rules, motion & transitions, color palettes, typography, and generation prompts.
 
@@ -6,7 +6,7 @@
 
 ## 1. Kurzgesagt-Inspired (Full-Screen Vector Worlds)
 
-<img src="assets/style-previews/style_1.jpg" align="right" width="160" alt="1. Kurzgesagt-Inspired (Full-Screen Vector Worlds)" />
+<img src="assets/style-previews/style_1.jpg" align="right" width="340" alt="1. Kurzgesagt-Inspired (Full-Screen Vector Worlds)" />
 
 - **STYLE TITLE:** 1. Kurzgesagt-Inspired (Full-Screen Vector Worlds)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen stylized vector environment filling 100% of the viewport with layered depth, atmospheric gradients, and zero boxed cards.
@@ -21,7 +21,7 @@
 
 ## 2. Apple Keynote & Product Film (Gradients & Depth)
 
-<img src="assets/style-previews/style_2.jpg" align="right" width="160" alt="2. Apple Keynote & Product Film (Gradients & Depth)" />
+<img src="assets/style-previews/style_2.jpg" align="right" width="340" alt="2. Apple Keynote & Product Film (Gradients & Depth)" />
 
 - **STYLE TITLE:** 2. Apple Keynote & Product Film (Gradients & Depth)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-bleed dark studio stage with sweeping ambient mesh gradients, soft specular depth, and unframed spatial composition across the entire viewport.
@@ -36,7 +36,7 @@
 
 ## 3. Economist Illustration (Conceptual Metaphor)
 
-<img src="assets/style-previews/style_3.jpg" align="right" width="160" alt="3. Economist Illustration (Conceptual Metaphor)" />
+<img src="assets/style-previews/style_3.jpg" align="right" width="340" alt="3. Economist Illustration (Conceptual Metaphor)" />
 
 - **STYLE TITLE:** 3. Economist Illustration (Conceptual Metaphor)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen editorial illustration canvas with symbolic visual metaphors occupying the entire frame without borders or sidebars.
@@ -51,7 +51,7 @@
 
 ## 4. Editorial Newspaper (Broadsheet Print Motion)
 
-<img src="assets/style-previews/style_4.jpg" align="right" width="160" alt="4. Editorial Newspaper (Broadsheet Print Motion)" />
+<img src="assets/style-previews/style_4.jpg" align="right" width="340" alt="4. Editorial Newspaper (Broadsheet Print Motion)" />
 
 - **STYLE TITLE:** 4. Editorial Newspaper (Broadsheet Print Motion)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen broadsheet print layout spanning 100% of the viewport with flowing typographic columns, hairline rules, and newsprint grain.
@@ -66,7 +66,7 @@
 
 ## 5. Investigative Files (Dossier & Evidence Board)
 
-<img src="assets/style-previews/style_5.jpg" align="right" width="160" alt="5. Investigative Files (Dossier & Evidence Board)" />
+<img src="assets/style-previews/style_5.jpg" align="right" width="340" alt="5. Investigative Files (Dossier & Evidence Board)" />
 
 - **STYLE TITLE:** 5. Investigative Files (Dossier & Evidence Board)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen archival evidence and dossier canvas spanning the entire viewport with connected clues, stamps, and document layers.
@@ -81,7 +81,7 @@
 
 ## 6. Data Journalism (Proportional Scale & Counters)
 
-<img src="assets/style-previews/style_6.jpg" align="right" width="160" alt="6. Data Journalism (Proportional Scale & Counters)" />
+<img src="assets/style-previews/style_6.jpg" align="right" width="340" alt="6. Data Journalism (Proportional Scale & Counters)" />
 
 - **STYLE TITLE:** 6. Data Journalism (Proportional Scale & Counters)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen statistical canvas where charts, proportional shapes, and live counters fill the entire viewport cleanly without clutter.
@@ -96,7 +96,7 @@
 
 ## 7. Geopolitical Maps (Borders, Routes & Shifts)
 
-<img src="assets/style-previews/style_7.jpg" align="right" width="160" alt="7. Geopolitical Maps (Borders, Routes & Shifts)" />
+<img src="assets/style-previews/style_7.jpg" align="right" width="340" alt="7. Geopolitical Maps (Borders, Routes & Shifts)" />
 
 - **STYLE TITLE:** 7. Geopolitical Maps (Borders, Routes & Shifts)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen cartographic map and globe space filling 100% of the viewport with terrain relief, borders, and directional flow lines.
@@ -111,7 +111,7 @@
 
 ## 8. Swiss Typography (Mathematical Grid System)
 
-<img src="assets/style-previews/style_8.jpg" align="right" width="160" alt="8. Swiss Typography (Mathematical Grid System)" />
+<img src="assets/style-previews/style_8.jpg" align="right" width="340" alt="8. Swiss Typography (Mathematical Grid System)" />
 
 - **STYLE TITLE:** 8. Swiss Typography (Mathematical Grid System)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen modular grid composition across 100% of the viewport governed by strict mathematical alignment, whitespace, and bold type.
@@ -126,7 +126,7 @@
 
 ## 9. Bauhaus Motion (Geometric & Primary Abstraction)
 
-<img src="assets/style-previews/style_9.jpg" align="right" width="160" alt="9. Bauhaus Motion (Geometric & Primary Abstraction)" />
+<img src="assets/style-previews/style_9.jpg" align="right" width="340" alt="9. Bauhaus Motion (Geometric & Primary Abstraction)" />
 
 - **STYLE TITLE:** 9. Bauhaus Motion (Geometric & Primary Abstraction)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen geometric stage across 100% of the viewport composed of circles, triangles, squares, and intersecting lines.
@@ -141,7 +141,7 @@
 
 ## 10. Blueprint Animation (CAD & Engineering Lines)
 
-<img src="assets/style-previews/style_10.jpg" align="right" width="160" alt="10. Blueprint Animation (CAD & Engineering Lines)" />
+<img src="assets/style-previews/style_10.jpg" align="right" width="340" alt="10. Blueprint Animation (CAD & Engineering Lines)" />
 
 - **STYLE TITLE:** 10. Blueprint Animation (CAD & Engineering Lines)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen technical drafting sheet spanning 100% of the viewport with fine coordinate grids, elevation/section views, and dimension lines.
@@ -156,7 +156,7 @@
 
 ## 11. Paper Cutout (Layered Cardstock & Torn Edges)
 
-<img src="assets/style-previews/style_11.jpg" align="right" width="160" alt="11. Paper Cutout (Layered Cardstock & Torn Edges)" />
+<img src="assets/style-previews/style_11.jpg" align="right" width="340" alt="11. Paper Cutout (Layered Cardstock & Torn Edges)" />
 
 - **STYLE TITLE:** 11. Paper Cutout (Layered Cardstock & Torn Edges)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen tactile paper diorama filling 100% of the viewport with overlapping cardstock layers, torn edges, and soft cast shadows.
@@ -171,7 +171,7 @@
 
 ## 12. Museum Exhibition (Curatorial Gallery & Spotlights)
 
-<img src="assets/style-previews/style_12.jpg" align="right" width="160" alt="12. Museum Exhibition (Curatorial Gallery & Spotlights)" />
+<img src="assets/style-previews/style_12.jpg" align="right" width="340" alt="12. Museum Exhibition (Curatorial Gallery & Spotlights)" />
 
 - **STYLE TITLE:** 12. Museum Exhibition (Curatorial Gallery & Spotlights)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen gallery wall and exhibition space across 100% of the viewport with dramatic spotlighting, framed works, and curatorial plaques.
@@ -186,7 +186,7 @@
 
 ## 13. Comic Book Motion (Halftones & Action Panels)
 
-<img src="assets/style-previews/style_13.jpg" align="right" width="160" alt="13. Comic Book Motion (Halftones & Action Panels)" />
+<img src="assets/style-previews/style_13.jpg" align="right" width="340" alt="13. Comic Book Motion (Halftones & Action Panels)" />
 
 - **STYLE TITLE:** 13. Comic Book Motion (Halftones & Action Panels)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen comic action canvas spanning 100% of the viewport with dynamic panel layouts, halftone dot textures, and action bursts.
@@ -201,7 +201,7 @@
 
 ## 14. 3D Product Cinematic (Studio Rim & Exploded View)
 
-<img src="assets/style-previews/style_14.jpg" align="right" width="160" alt="14. 3D Product Cinematic (Studio Rim & Exploded View)" />
+<img src="assets/style-previews/style_14.jpg" align="right" width="340" alt="14. 3D Product Cinematic (Studio Rim & Exploded View)" />
 
 - **STYLE TITLE:** 14. 3D Product Cinematic (Studio Rim & Exploded View)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 3D hardware and object stage across 100% of the viewport showcasing sculpted form, materials, and exploded components.
@@ -216,7 +216,7 @@
 
 ## 15. Architectural Visualization (Spatial & Cutaway Motion)
 
-<img src="assets/style-previews/style_15.jpg" align="right" width="160" alt="15. Architectural Visualization (Spatial & Cutaway Motion)" />
+<img src="assets/style-previews/style_15.jpg" align="right" width="340" alt="15. Architectural Visualization (Spatial & Cutaway Motion)" />
 
 - **STYLE TITLE:** 15. Architectural Visualization (Spatial & Cutaway Motion)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen architectural space showing exterior massing, floor/wall cutaways, and interior spatial flow across 100% of the viewport.
@@ -231,7 +231,7 @@
 
 ## 16. Newspaper Archive Collage (Historical Clippings)
 
-<img src="assets/style-previews/style_16.jpg" align="right" width="160" alt="16. Newspaper Archive Collage (Historical Clippings)" />
+<img src="assets/style-previews/style_16.jpg" align="right" width="340" alt="16. Newspaper Archive Collage (Historical Clippings)" />
 
 - **STYLE TITLE:** 16. Newspaper Archive Collage (Historical Clippings)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen archival collage canvas spanning 100% of the viewport with layered historical clippings, vintage print textures, and archival notes.
@@ -246,7 +246,7 @@
 
 ## Preview Style 1. Automated Cold Chain Hub — Holographic Isometric Facility
 
-<img src="assets/style-previews/style_17.jpg" align="right" width="160" alt="Preview Style 1. Automated Cold Chain Hub — Holographic Isometric Facility" />
+<img src="assets/style-previews/style_17.jpg" align="right" width="340" alt="Preview Style 1. Automated Cold Chain Hub — Holographic Isometric Facility" />
 
 - **STYLE TITLE:** Preview Style 1. Automated Cold Chain Hub — Holographic Isometric Facility
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -261,7 +261,7 @@
 
 ## Preview Style 2. Autonomous Ocean Gliders — Minimalist Reel
 
-<img src="assets/style-previews/style_18.jpg" align="right" width="160" alt="Preview Style 2. Autonomous Ocean Gliders — Minimalist Reel" />
+<img src="assets/style-previews/style_18.jpg" align="right" width="340" alt="Preview Style 2. Autonomous Ocean Gliders — Minimalist Reel" />
 
 - **STYLE TITLE:** Preview Style 2. Autonomous Ocean Gliders — Minimalist Reel
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -276,7 +276,7 @@
 
 ## Preview Style 3. Autonomous Port Yard Logistics — Full Bleed Holographic Isometric
 
-<img src="assets/style-previews/style_19.jpg" align="right" width="160" alt="Preview Style 3. Autonomous Port Yard Logistics — Full Bleed Holographic Isometric" />
+<img src="assets/style-previews/style_19.jpg" align="right" width="340" alt="Preview Style 3. Autonomous Port Yard Logistics — Full Bleed Holographic Isometric" />
 
 - **STYLE TITLE:** Preview Style 3. Autonomous Port Yard Logistics — Full Bleed Holographic Isometric
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -291,7 +291,7 @@
 
 ## Preview Style 4. Autonomous Sandbox Patching — Motion Reel
 
-<img src="assets/style-previews/style_20.jpg" align="right" width="160" alt="Preview Style 4. Autonomous Sandbox Patching — Motion Reel" />
+<img src="assets/style-previews/style_20.jpg" align="right" width="340" alt="Preview Style 4. Autonomous Sandbox Patching — Motion Reel" />
 
 - **STYLE TITLE:** Preview Style 4. Autonomous Sandbox Patching — Motion Reel
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -306,7 +306,7 @@
 
 ## Preview Style 5. Bay of Bengal Cyclogenesis — Atmospheric Streamline
 
-<img src="assets/style-previews/style_21.jpg" align="right" width="160" alt="Preview Style 5. Bay of Bengal Cyclogenesis — Atmospheric Streamline" />
+<img src="assets/style-previews/style_21.jpg" align="right" width="340" alt="Preview Style 5. Bay of Bengal Cyclogenesis — Atmospheric Streamline" />
 
 - **STYLE TITLE:** Preview Style 5. Bay of Bengal Cyclogenesis — Atmospheric Streamline
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -321,7 +321,7 @@
 
 ## Preview Style 6. Bioluminescent Ocean Zones — Dark Studio Painterly
 
-<img src="assets/style-previews/style_22.jpg" align="right" width="160" alt="Preview Style 6. Bioluminescent Ocean Zones — Dark Studio Painterly" />
+<img src="assets/style-previews/style_22.jpg" align="right" width="340" alt="Preview Style 6. Bioluminescent Ocean Zones — Dark Studio Painterly" />
 
 - **STYLE TITLE:** Preview Style 6. Bioluminescent Ocean Zones — Dark Studio Painterly
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -336,7 +336,7 @@
 
 ## Preview Style 7. Bio-Acoustic Reef Recovery — Vector Otter & Acoustic Display
 
-<img src="assets/style-previews/style_23.jpg" align="right" width="160" alt="Preview Style 7. Bio-Acoustic Reef Recovery — Vector Otter & Acoustic Display" />
+<img src="assets/style-previews/style_23.jpg" align="right" width="340" alt="Preview Style 7. Bio-Acoustic Reef Recovery — Vector Otter & Acoustic Display" />
 
 - **STYLE TITLE:** Preview Style 7. Bio-Acoustic Reef Recovery — Vector Otter & Acoustic Display
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -351,7 +351,7 @@
 
 ## Preview Style 8. Creator Retention Engine
 
-<img src="assets/style-previews/style_24.jpg" align="right" width="160" alt="Preview Style 8. Creator Retention Engine" />
+<img src="assets/style-previews/style_24.jpg" align="right" width="340" alt="Preview Style 8. Creator Retention Engine" />
 
 - **STYLE TITLE:** Preview Style 8. Creator Retention Engine
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -366,7 +366,7 @@
 
 ## Preview Style 9. Crossing the Unknown Chasm — Torn Frame Collage
 
-<img src="assets/style-previews/style_25.jpg" align="right" width="160" alt="Preview Style 9. Crossing the Unknown Chasm — Torn Frame Collage" />
+<img src="assets/style-previews/style_25.jpg" align="right" width="340" alt="Preview Style 9. Crossing the Unknown Chasm — Torn Frame Collage" />
 
 - **STYLE TITLE:** Preview Style 9. Crossing the Unknown Chasm — Torn Frame Collage
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -381,7 +381,7 @@
 
 ## Preview Style 10. Dichotomy of Control — Neo-Classical Stoic 3D Collage
 
-<img src="assets/style-previews/style_26.jpg" align="right" width="160" alt="Preview Style 10. Dichotomy of Control — Neo-Classical Stoic 3D Collage" />
+<img src="assets/style-previews/style_26.jpg" align="right" width="340" alt="Preview Style 10. Dichotomy of Control — Neo-Classical Stoic 3D Collage" />
 
 - **STYLE TITLE:** Preview Style 10. Dichotomy of Control — Neo-Classical Stoic 3D Collage
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -396,7 +396,7 @@
 
 ## Preview Style 11. Direct Ocean Carbon Capture — Science Diagram
 
-<img src="assets/style-previews/style_27.jpg" align="right" width="160" alt="Preview Style 11. Direct Ocean Carbon Capture — Science Diagram" />
+<img src="assets/style-previews/style_27.jpg" align="right" width="340" alt="Preview Style 11. Direct Ocean Carbon Capture — Science Diagram" />
 
 - **STYLE TITLE:** Preview Style 11. Direct Ocean Carbon Capture — Science Diagram
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -411,7 +411,7 @@
 
 ## Preview Style 12. Edge AI Inference Stack — Plus Grid Radial Node
 
-<img src="assets/style-previews/style_28.jpg" align="right" width="160" alt="Preview Style 12. Edge AI Inference Stack — Plus Grid Radial Node" />
+<img src="assets/style-previews/style_28.jpg" align="right" width="340" alt="Preview Style 12. Edge AI Inference Stack — Plus Grid Radial Node" />
 
 - **STYLE TITLE:** Preview Style 12. Edge AI Inference Stack — Plus Grid Radial Node
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -426,7 +426,7 @@
 
 ## Preview Style 13. Flow State Neurobiology — Liquid Morphing Blob Gradient Mesh
 
-<img src="assets/style-previews/style_29.jpg" align="right" width="160" alt="Preview Style 13. Flow State Neurobiology — Liquid Morphing Blob Gradient Mesh" />
+<img src="assets/style-previews/style_29.jpg" align="right" width="340" alt="Preview Style 13. Flow State Neurobiology — Liquid Morphing Blob Gradient Mesh" />
 
 - **STYLE TITLE:** Preview Style 13. Flow State Neurobiology — Liquid Morphing Blob Gradient Mesh
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -441,7 +441,7 @@
 
 ## Preview Style 16. Frontier AI Encryption — Real Findings vs Live Reality
 
-<img src="assets/style-previews/style_30.jpg" align="right" width="160" alt="Preview Style 16. Frontier AI Encryption — Real Findings vs Live Reality" />
+<img src="assets/style-previews/style_30.jpg" align="right" width="340" alt="Preview Style 16. Frontier AI Encryption — Real Findings vs Live Reality" />
 
 - **STYLE TITLE:** Preview Style 16. Frontier AI Encryption — Real Findings vs Live Reality
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -456,7 +456,7 @@
 
 ## Preview Style 17. Geothermal Lithium Brine — Paper Cutout
 
-<img src="assets/style-previews/style_31.jpg" align="right" width="160" alt="Preview Style 17. Geothermal Lithium Brine — Paper Cutout" />
+<img src="assets/style-previews/style_31.jpg" align="right" width="340" alt="Preview Style 17. Geothermal Lithium Brine — Paper Cutout" />
 
 - **STYLE TITLE:** Preview Style 17. Geothermal Lithium Brine — Paper Cutout
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -471,7 +471,7 @@
 
 ## Preview Style 18. Hand-Drawn Animation
 
-<img src="assets/style-previews/style_32.jpg" align="right" width="160" alt="Preview Style 18. Hand-Drawn Animation" />
+<img src="assets/style-previews/style_32.jpg" align="right" width="340" alt="Preview Style 18. Hand-Drawn Animation" />
 
 - **STYLE TITLE:** Preview Style 18. Hand-Drawn Animation
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -486,7 +486,7 @@
 
 ## Preview Style 19. How Bioluminescence Works — Otter Explainer
 
-<img src="assets/style-previews/style_33.jpg" align="right" width="160" alt="Preview Style 19. How Bioluminescence Works — Otter Explainer" />
+<img src="assets/style-previews/style_33.jpg" align="right" width="340" alt="Preview Style 19. How Bioluminescence Works — Otter Explainer" />
 
 - **STYLE TITLE:** Preview Style 19. How Bioluminescence Works — Otter Explainer
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -501,7 +501,7 @@
 
 ## Preview Style 20. Kinetic Blade Resonance — Anime Animation Motion
 
-<img src="assets/style-previews/style_34.jpg" align="right" width="160" alt="Preview Style 20. Kinetic Blade Resonance — Anime Animation Motion" />
+<img src="assets/style-previews/style_34.jpg" align="right" width="340" alt="Preview Style 20. Kinetic Blade Resonance — Anime Animation Motion" />
 
 - **STYLE TITLE:** Preview Style 20. Kinetic Blade Resonance — Anime Animation Motion
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -516,7 +516,7 @@
 
 ## Preview Style 21. Liquid Cooled AI Server Blade — 3D CAD Cutaway
 
-<img src="assets/style-previews/style_35.jpg" align="right" width="160" alt="Preview Style 21. Liquid Cooled AI Server Blade — 3D CAD Cutaway" />
+<img src="assets/style-previews/style_35.jpg" align="right" width="340" alt="Preview Style 21. Liquid Cooled AI Server Blade — 3D CAD Cutaway" />
 
 - **STYLE TITLE:** Preview Style 21. Liquid Cooled AI Server Blade — 3D CAD Cutaway
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -531,7 +531,7 @@
 
 ## Preview Style 22. LLM vs SLM — Pros & Cons Motion
 
-<img src="assets/style-previews/style_36.jpg" align="right" width="160" alt="Preview Style 22. LLM vs SLM — Pros & Cons Motion" />
+<img src="assets/style-previews/style_36.jpg" align="right" width="340" alt="Preview Style 22. LLM vs SLM — Pros & Cons Motion" />
 
 - **STYLE TITLE:** Preview Style 22. LLM vs SLM — Pros & Cons Motion
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -546,7 +546,7 @@
 
 ## Preview Style 23. Maglev Linear Actuator — 2D to 3D Assembly
 
-<img src="assets/style-previews/style_37.jpg" align="right" width="160" alt="Preview Style 23. Maglev Linear Actuator — 2D to 3D Assembly" />
+<img src="assets/style-previews/style_37.jpg" align="right" width="340" alt="Preview Style 23. Maglev Linear Actuator — 2D to 3D Assembly" />
 
 - **STYLE TITLE:** Preview Style 23. Maglev Linear Actuator — 2D to 3D Assembly
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -561,7 +561,7 @@
 
 ## Preview Style 24. Micro Escrow Smart Contracts — Browser UI Paper Cutout
 
-<img src="assets/style-previews/style_38.jpg" align="right" width="160" alt="Preview Style 24. Micro Escrow Smart Contracts — Browser UI Paper Cutout" />
+<img src="assets/style-previews/style_38.jpg" align="right" width="340" alt="Preview Style 24. Micro Escrow Smart Contracts — Browser UI Paper Cutout" />
 
 - **STYLE TITLE:** Preview Style 24. Micro Escrow Smart Contracts — Browser UI Paper Cutout
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -576,7 +576,7 @@
 
 ## Preview Style 25. Micro Transit Grid Sync — Warm Editorial Multi-Screen Showcase
 
-<img src="assets/style-previews/style_39.jpg" align="right" width="160" alt="Preview Style 25. Micro Transit Grid Sync — Warm Editorial Multi-Screen Showcase" />
+<img src="assets/style-previews/style_39.jpg" align="right" width="340" alt="Preview Style 25. Micro Transit Grid Sync — Warm Editorial Multi-Screen Showcase" />
 
 - **STYLE TITLE:** Preview Style 25. Micro Transit Grid Sync — Warm Editorial Multi-Screen Showcase
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -591,7 +591,7 @@
 
 ## Preview Style 26. Micro Turbojet Engine — 2D/3D Disassembly
 
-<img src="assets/style-previews/style_40.jpg" align="right" width="160" alt="Preview Style 26. Micro Turbojet Engine — 2D/3D Disassembly" />
+<img src="assets/style-previews/style_40.jpg" align="right" width="340" alt="Preview Style 26. Micro Turbojet Engine — 2D/3D Disassembly" />
 
 - **STYLE TITLE:** Preview Style 26. Micro Turbojet Engine — 2D/3D Disassembly
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -606,7 +606,7 @@
 
 ## Preview Style 27. Minimalist Editorial Newsprint
 
-<img src="assets/style-previews/style_41.jpg" align="right" width="160" alt="Preview Style 27. Minimalist Editorial Newsprint" />
+<img src="assets/style-previews/style_41.jpg" align="right" width="340" alt="Preview Style 27. Minimalist Editorial Newsprint" />
 
 - **STYLE TITLE:** Preview Style 27. Minimalist Editorial Newsprint
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -621,7 +621,7 @@
 
 ## Preview Style 28. Momentum Transfer — Stickman Shockwave Physics
 
-<img src="assets/style-previews/style_42.jpg" align="right" width="160" alt="Preview Style 28. Momentum Transfer — Stickman Shockwave Physics" />
+<img src="assets/style-previews/style_42.jpg" align="right" width="340" alt="Preview Style 28. Momentum Transfer — Stickman Shockwave Physics" />
 
 - **STYLE TITLE:** Preview Style 28. Momentum Transfer — Stickman Shockwave Physics
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -636,7 +636,7 @@
 
 ## Preview Style 29. Orbital Debris Capture
 
-<img src="assets/style-previews/style_43.jpg" align="right" width="160" alt="Preview Style 29. Orbital Debris Capture" />
+<img src="assets/style-previews/style_43.jpg" align="right" width="340" alt="Preview Style 29. Orbital Debris Capture" />
 
 - **STYLE TITLE:** Preview Style 29. Orbital Debris Capture
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -651,7 +651,7 @@
 
 ## Preview Style 30. Pencil Flipbook Sprinter
 
-<img src="assets/style-previews/style_44.jpg" align="right" width="160" alt="Preview Style 30. Pencil Flipbook Sprinter" />
+<img src="assets/style-previews/style_44.jpg" align="right" width="340" alt="Preview Style 30. Pencil Flipbook Sprinter" />
 
 - **STYLE TITLE:** Preview Style 30. Pencil Flipbook Sprinter
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -666,7 +666,7 @@
 
 ## Preview Style 32. Post-Quantum Cryptography — Tactile Broadsheet Page Flip Editorial
 
-<img src="assets/style-previews/style_45.jpg" align="right" width="160" alt="Preview Style 32. Post-Quantum Cryptography — Tactile Broadsheet Page Flip Editorial" />
+<img src="assets/style-previews/style_45.jpg" align="right" width="340" alt="Preview Style 32. Post-Quantum Cryptography — Tactile Broadsheet Page Flip Editorial" />
 
 - **STYLE TITLE:** Preview Style 32. Post-Quantum Cryptography — Tactile Broadsheet Page Flip Editorial
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -681,7 +681,7 @@
 
 ## Preview Style 33. Post-Quantum Encryption Shift
 
-<img src="assets/style-previews/style_46.jpg" align="right" width="160" alt="Preview Style 33. Post-Quantum Encryption Shift" />
+<img src="assets/style-previews/style_46.jpg" align="right" width="340" alt="Preview Style 33. Post-Quantum Encryption Shift" />
 
 - **STYLE TITLE:** Preview Style 33. Post-Quantum Encryption Shift
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -696,7 +696,7 @@
 
 ## Preview Style 34. Post-Quantum Security Shift — 9:16 Canvas
 
-<img src="assets/style-previews/style_47.jpg" align="right" width="160" alt="Preview Style 34. Post-Quantum Security Shift — 9:16 Canvas" />
+<img src="assets/style-previews/style_47.jpg" align="right" width="340" alt="Preview Style 34. Post-Quantum Security Shift — 9:16 Canvas" />
 
 - **STYLE TITLE:** Preview Style 34. Post-Quantum Security Shift — 9:16 Canvas
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -711,7 +711,7 @@
 
 ## Preview Style 35. Projectile Kinematics
 
-<img src="assets/style-previews/style_48.jpg" align="right" width="160" alt="Preview Style 35. Projectile Kinematics" />
+<img src="assets/style-previews/style_48.jpg" align="right" width="340" alt="Preview Style 35. Projectile Kinematics" />
 
 - **STYLE TITLE:** Preview Style 35. Projectile Kinematics
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -726,7 +726,7 @@
 
 ## Preview Style 36. Quantum Error Correction — Kinetic Pop Caption 3D
 
-<img src="assets/style-previews/style_49.jpg" align="right" width="160" alt="Preview Style 36. Quantum Error Correction — Kinetic Pop Caption 3D" />
+<img src="assets/style-previews/style_49.jpg" align="right" width="340" alt="Preview Style 36. Quantum Error Correction — Kinetic Pop Caption 3D" />
 
 - **STYLE TITLE:** Preview Style 36. Quantum Error Correction — Kinetic Pop Caption 3D
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -741,7 +741,7 @@
 
 ## Preview Style 37. Skyline Duel Protocol — Retro Sunset Stickman Action
 
-<img src="assets/style-previews/style_50.jpg" align="right" width="160" alt="Preview Style 37. Skyline Duel Protocol — Retro Sunset Stickman Action" />
+<img src="assets/style-previews/style_50.jpg" align="right" width="340" alt="Preview Style 37. Skyline Duel Protocol — Retro Sunset Stickman Action" />
 
 - **STYLE TITLE:** Preview Style 37. Skyline Duel Protocol — Retro Sunset Stickman Action
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -756,7 +756,7 @@
 
 ## Preview Style 38. Solid-State Silicon Anodes — Dark Editorial Serif Card
 
-<img src="assets/style-previews/style_51.jpg" align="right" width="160" alt="Preview Style 38. Solid-State Silicon Anodes — Dark Editorial Serif Card" />
+<img src="assets/style-previews/style_51.jpg" align="right" width="340" alt="Preview Style 38. Solid-State Silicon Anodes — Dark Editorial Serif Card" />
 
 - **STYLE TITLE:** Preview Style 38. Solid-State Silicon Anodes — Dark Editorial Serif Card
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -771,7 +771,7 @@
 
 ## Preview Style 39. Solid-State vs Lithium-Ion Batteries — Split-Screen Comparison
 
-<img src="assets/style-previews/style_52.jpg" align="right" width="160" alt="Preview Style 39. Solid-State vs Lithium-Ion Batteries — Split-Screen Comparison" />
+<img src="assets/style-previews/style_52.jpg" align="right" width="340" alt="Preview Style 39. Solid-State vs Lithium-Ion Batteries — Split-Screen Comparison" />
 
 - **STYLE TITLE:** Preview Style 39. Solid-State vs Lithium-Ion Batteries — Split-Screen Comparison
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -786,7 +786,7 @@
 
 ## Preview Style 40. Spatial Audio Engine — 3D Isometric SaaS Card Grid
 
-<img src="assets/style-previews/style_53.jpg" align="right" width="160" alt="Preview Style 40. Spatial Audio Engine — 3D Isometric SaaS Card Grid" />
+<img src="assets/style-previews/style_53.jpg" align="right" width="340" alt="Preview Style 40. Spatial Audio Engine — 3D Isometric SaaS Card Grid" />
 
 - **STYLE TITLE:** Preview Style 40. Spatial Audio Engine — 3D Isometric SaaS Card Grid
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -801,7 +801,7 @@
 
 ## Preview Style 41. Studio-Grade Motion
 
-<img src="assets/style-previews/style_54.jpg" align="right" width="160" alt="Preview Style 41. Studio-Grade Motion" />
+<img src="assets/style-previews/style_54.jpg" align="right" width="340" alt="Preview Style 41. Studio-Grade Motion" />
 
 - **STYLE TITLE:** Preview Style 41. Studio-Grade Motion
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -816,7 +816,7 @@
 
 ## Preview Style 42. Subduction Zone Volcanism — Flat Geological Cross-Section
 
-<img src="assets/style-previews/style_55.jpg" align="right" width="160" alt="Preview Style 42. Subduction Zone Volcanism — Flat Geological Cross-Section" />
+<img src="assets/style-previews/style_55.jpg" align="right" width="340" alt="Preview Style 42. Subduction Zone Volcanism — Flat Geological Cross-Section" />
 
 - **STYLE TITLE:** Preview Style 42. Subduction Zone Volcanism — Flat Geological Cross-Section
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -831,7 +831,7 @@
 
 ## Preview Style 43. Subsea Fiber Mesh — 3D Globe Arcs Number Counter
 
-<img src="assets/style-previews/style_56.jpg" align="right" width="160" alt="Preview Style 43. Subsea Fiber Mesh — 3D Globe Arcs Number Counter" />
+<img src="assets/style-previews/style_56.jpg" align="right" width="340" alt="Preview Style 43. Subsea Fiber Mesh — 3D Globe Arcs Number Counter" />
 
 - **STYLE TITLE:** Preview Style 43. Subsea Fiber Mesh — 3D Globe Arcs Number Counter
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -846,7 +846,7 @@
 
 ## Preview Style 44. Swiss Typographic Grid
 
-<img src="assets/style-previews/style_57.jpg" align="right" width="160" alt="Preview Style 44. Swiss Typographic Grid" />
+<img src="assets/style-previews/style_57.jpg" align="right" width="340" alt="Preview Style 44. Swiss Typographic Grid" />
 
 - **STYLE TITLE:** Preview Style 44. Swiss Typographic Grid
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -861,7 +861,7 @@
 
 ## Preview Style 45. The \$450M Painting Mystery — Minimalist Editorial
 
-<img src="assets/style-previews/style_58.jpg" align="right" width="160" alt="Preview Style 45. The \$450M Painting Mystery — Minimalist Editorial" />
+<img src="assets/style-previews/style_58.jpg" align="right" width="340" alt="Preview Style 45. The \$450M Painting Mystery — Minimalist Editorial" />
 
 - **STYLE TITLE:** Preview Style 45. The \$450M Painting Mystery — Minimalist Editorial
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -876,7 +876,7 @@
 
 ## Preview Style 46. The Feynman Study Loop — Whiteboard
 
-<img src="assets/style-previews/style_59.jpg" align="right" width="160" alt="Preview Style 46. The Feynman Study Loop — Whiteboard" />
+<img src="assets/style-previews/style_59.jpg" align="right" width="340" alt="Preview Style 46. The Feynman Study Loop — Whiteboard" />
 
 - **STYLE TITLE:** Preview Style 46. The Feynman Study Loop — Whiteboard
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -891,7 +891,7 @@
 
 ## Preview Style 47. The Harbor Lightkeeper — Storybook
 
-<img src="assets/style-previews/style_60.jpg" align="right" width="160" alt="Preview Style 47. The Harbor Lightkeeper — Storybook" />
+<img src="assets/style-previews/style_60.jpg" align="right" width="340" alt="Preview Style 47. The Harbor Lightkeeper — Storybook" />
 
 - **STYLE TITLE:** Preview Style 47. The Harbor Lightkeeper — Storybook
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -906,7 +906,7 @@
 
 ## Preview Style 48. Token Bucket Rate Limiting — 2D Visualization Motion
 
-<img src="assets/style-previews/style_61.jpg" align="right" width="160" alt="Preview Style 48. Token Bucket Rate Limiting — 2D Visualization Motion" />
+<img src="assets/style-previews/style_61.jpg" align="right" width="340" alt="Preview Style 48. Token Bucket Rate Limiting — 2D Visualization Motion" />
 
 - **STYLE TITLE:** Preview Style 48. Token Bucket Rate Limiting — 2D Visualization Motion
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -921,7 +921,7 @@
 
 ## Preview Style 49. What Is a Nebula in Space — 9:16 Motion Graphics
 
-<img src="assets/style-previews/style_62.jpg" align="right" width="160" alt="Preview Style 49. What Is a Nebula in Space — 9:16 Motion Graphics" />
+<img src="assets/style-previews/style_62.jpg" align="right" width="340" alt="Preview Style 49. What Is a Nebula in Space — 9:16 Motion Graphics" />
 
 - **STYLE TITLE:** Preview Style 49. What Is a Nebula in Space — 9:16 Motion Graphics
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -936,7 +936,7 @@
 
 ## Preview Style 50. Why Airplane Windows Have Tiny Holes — Vox Style
 
-<img src="assets/style-previews/style_63.jpg" align="right" width="160" alt="Preview Style 50. Why Airplane Windows Have Tiny Holes — Vox Style" />
+<img src="assets/style-previews/style_63.jpg" align="right" width="340" alt="Preview Style 50. Why Airplane Windows Have Tiny Holes — Vox Style" />
 
 - **STYLE TITLE:** Preview Style 50. Why Airplane Windows Have Tiny Holes — Vox Style
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -951,7 +951,7 @@
 
 ## Preview Style 51. Why Time Zones Exist — Vox Style 9:16 Motion Graphics
 
-<img src="assets/style-previews/style_64.jpg" align="right" width="160" alt="Preview Style 51. Why Time Zones Exist — Vox Style 9:16 Motion Graphics" />
+<img src="assets/style-previews/style_64.jpg" align="right" width="340" alt="Preview Style 51. Why Time Zones Exist — Vox Style 9:16 Motion Graphics" />
 
 - **STYLE TITLE:** Preview Style 51. Why Time Zones Exist — Vox Style 9:16 Motion Graphics
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -966,7 +966,7 @@
 
 ## Preview Style 52. Zero-Knowledge Proofs — Soft Neumorphic Vector Diagram
 
-<img src="assets/style-previews/style_65.jpg" align="right" width="160" alt="Preview Style 52. Zero-Knowledge Proofs — Soft Neumorphic Vector Diagram" />
+<img src="assets/style-previews/style_65.jpg" align="right" width="340" alt="Preview Style 52. Zero-Knowledge Proofs — Soft Neumorphic Vector Diagram" />
 
 - **STYLE TITLE:** Preview Style 52. Zero-Knowledge Proofs — Soft Neumorphic Vector Diagram
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -981,7 +981,7 @@
 
 ## Preview Style 53: 3D Product Cinematic — Chrono Acoustic M1
 
-<img src="assets/style-previews/style_66.jpg" align="right" width="160" alt="Preview Style 53: 3D Product Cinematic — Chrono Acoustic M1" />
+<img src="assets/style-previews/style_66.jpg" align="right" width="340" alt="Preview Style 53: 3D Product Cinematic — Chrono Acoustic M1" />
 
 - **STYLE TITLE:** Preview Style 53: 3D Product Cinematic — Chrono Acoustic M1
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -996,7 +996,7 @@
 
 ## Preview Style 54: AI Servers Water Consumption
 
-<img src="assets/style-previews/style_67.jpg" align="right" width="160" alt="Preview Style 54: AI Servers Water Consumption" />
+<img src="assets/style-previews/style_67.jpg" align="right" width="340" alt="Preview Style 54: AI Servers Water Consumption" />
 
 - **STYLE TITLE:** Preview Style 54: AI Servers Water Consumption
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1011,7 +1011,7 @@
 
 ## Preview Style 55: Architecture of Quiet Light — Documentary Editorial
 
-<img src="assets/style-previews/style_68.jpg" align="right" width="160" alt="Preview Style 55: Architecture of Quiet Light — Documentary Editorial" />
+<img src="assets/style-previews/style_68.jpg" align="right" width="340" alt="Preview Style 55: Architecture of Quiet Light — Documentary Editorial" />
 
 - **STYLE TITLE:** Preview Style 55: Architecture of Quiet Light — Documentary Editorial
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1026,7 +1026,7 @@
 
 ## Preview Style 57: Bauhaus Form Follows Function
 
-<img src="assets/style-previews/style_69.jpg" align="right" width="160" alt="Preview Style 57: Bauhaus Form Follows Function" />
+<img src="assets/style-previews/style_69.jpg" align="right" width="340" alt="Preview Style 57: Bauhaus Form Follows Function" />
 
 - **STYLE TITLE:** Preview Style 57: Bauhaus Form Follows Function
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1041,7 +1041,7 @@
 
 ## Preview Style 58: BBC Investigative — Shadow Fleet Oil Transfers
 
-<img src="assets/style-previews/style_70.jpg" align="right" width="160" alt="Preview Style 58: BBC Investigative — Shadow Fleet Oil Transfers" />
+<img src="assets/style-previews/style_70.jpg" align="right" width="340" alt="Preview Style 58: BBC Investigative — Shadow Fleet Oil Transfers" />
 
 - **STYLE TITLE:** Preview Style 58: BBC Investigative — Shadow Fleet Oil Transfers
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1056,7 +1056,7 @@
 
 ## Preview Style 59: Biophilic Tower Spatial Architecture
 
-<img src="assets/style-previews/style_71.jpg" align="right" width="160" alt="Preview Style 59: Biophilic Tower Spatial Architecture" />
+<img src="assets/style-previews/style_71.jpg" align="right" width="340" alt="Preview Style 59: Biophilic Tower Spatial Architecture" />
 
 - **STYLE TITLE:** Preview Style 59: Biophilic Tower Spatial Architecture
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1071,7 +1071,7 @@
 
 ## Preview Style 60: Blueprint Animation — Precision Engineering
 
-<img src="assets/style-previews/style_72.jpg" align="right" width="160" alt="Preview Style 60: Blueprint Animation — Precision Engineering" />
+<img src="assets/style-previews/style_72.jpg" align="right" width="340" alt="Preview Style 60: Blueprint Animation — Precision Engineering" />
 
 - **STYLE TITLE:** Preview Style 60: Blueprint Animation — Precision Engineering
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1086,7 +1086,7 @@
 
 ## Preview Style 61: Chrono Striker Solarpunk Sky Wardens — Comic Book
 
-<img src="assets/style-previews/style_73.jpg" align="right" width="160" alt="Preview Style 61: Chrono Striker Solarpunk Sky Wardens — Comic Book" />
+<img src="assets/style-previews/style_73.jpg" align="right" width="340" alt="Preview Style 61: Chrono Striker Solarpunk Sky Wardens — Comic Book" />
 
 - **STYLE TITLE:** Preview Style 61: Chrono Striker Solarpunk Sky Wardens — Comic Book
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1101,7 +1101,7 @@
 
 ## Preview Style 62: Clean Voice Narration Engine
 
-<img src="assets/style-previews/style_74.jpg" align="right" width="160" alt="Preview Style 62: Clean Voice Narration Engine" />
+<img src="assets/style-previews/style_74.jpg" align="right" width="340" alt="Preview Style 62: Clean Voice Narration Engine" />
 
 - **STYLE TITLE:** Preview Style 62: Clean Voice Narration Engine
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1116,7 +1116,7 @@
 
 ## Preview Style 63: Horology Core — Exploded View
 
-<img src="assets/style-previews/style_75.jpg" align="right" width="160" alt="Preview Style 63: Horology Core — Exploded View" />
+<img src="assets/style-previews/style_75.jpg" align="right" width="340" alt="Preview Style 63: Horology Core — Exploded View" />
 
 - **STYLE TITLE:** Preview Style 63: Horology Core — Exploded View
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1131,7 +1131,7 @@
 
 ## Preview Style 64: Lithium: The Race for Battery Metal
 
-<img src="assets/style-previews/style_76.jpg" align="right" width="160" alt="Preview Style 64: Lithium: The Race for Battery Metal" />
+<img src="assets/style-previews/style_76.jpg" align="right" width="340" alt="Preview Style 64: Lithium: The Race for Battery Metal" />
 
 - **STYLE TITLE:** Preview Style 64: Lithium: The Race for Battery Metal
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1146,7 +1146,7 @@
 
 ## Preview Style 65: Maritime Chokepoints — Territorial Shifts
 
-<img src="assets/style-previews/style_77.jpg" align="right" width="160" alt="Preview Style 65: Maritime Chokepoints — Territorial Shifts" />
+<img src="assets/style-previews/style_77.jpg" align="right" width="340" alt="Preview Style 65: Maritime Chokepoints — Territorial Shifts" />
 
 - **STYLE TITLE:** Preview Style 65: Maritime Chokepoints — Territorial Shifts
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1161,7 +1161,7 @@
 
 ## Preview Style 66: Monocle Nordic Civic Architecture — Editorial
 
-<img src="assets/style-previews/style_78.jpg" align="right" width="160" alt="Preview Style 66: Monocle Nordic Civic Architecture — Editorial" />
+<img src="assets/style-previews/style_78.jpg" align="right" width="340" alt="Preview Style 66: Monocle Nordic Civic Architecture — Editorial" />
 
 - **STYLE TITLE:** Preview Style 66: Monocle Nordic Civic Architecture — Editorial
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1176,7 +1176,7 @@
 
 ## Preview Style 67: Operation Paperclip File 45 — Investigative Files
 
-<img src="assets/style-previews/style_79.jpg" align="right" width="160" alt="Preview Style 67: Operation Paperclip File 45 — Investigative Files" />
+<img src="assets/style-previews/style_79.jpg" align="right" width="340" alt="Preview Style 67: Operation Paperclip File 45 — Investigative Files" />
 
 - **STYLE TITLE:** Preview Style 67: Operation Paperclip File 45 — Investigative Files
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1191,7 +1191,7 @@
 
 ## Preview Style 68: Sovereign Debt — The Interest Rate Squeeze
 
-<img src="assets/style-previews/style_80.jpg" align="right" width="160" alt="Preview Style 68: Sovereign Debt — The Interest Rate Squeeze" />
+<img src="assets/style-previews/style_80.jpg" align="right" width="340" alt="Preview Style 68: Sovereign Debt — The Interest Rate Squeeze" />
 
 - **STYLE TITLE:** Preview Style 68: Sovereign Debt — The Interest Rate Squeeze
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1206,7 +1206,7 @@
 
 ## Preview Style 69: Sovereign Debt — Pendulum of Rates (Economist Style)
 
-<img src="assets/style-previews/style_81.jpg" align="right" width="160" alt="Preview Style 69: Sovereign Debt — Pendulum of Rates (Economist Style)" />
+<img src="assets/style-previews/style_81.jpg" align="right" width="340" alt="Preview Style 69: Sovereign Debt — Pendulum of Rates (Economist Style)" />
 
 - **STYLE TITLE:** Preview Style 69: Sovereign Debt — Pendulum of Rates (Economist Style)
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1221,7 +1221,7 @@
 
 ## Preview Style 70: Spatial Silicon M4 Architecture — Apple Keynote
 
-<img src="assets/style-previews/style_82.jpg" align="right" width="160" alt="Preview Style 70: Spatial Silicon M4 Architecture — Apple Keynote" />
+<img src="assets/style-previews/style_82.jpg" align="right" width="340" alt="Preview Style 70: Spatial Silicon M4 Architecture — Apple Keynote" />
 
 - **STYLE TITLE:** Preview Style 70: Spatial Silicon M4 Architecture — Apple Keynote
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1236,7 +1236,7 @@
 
 ## Preview Style 71: Strategic Chokepoints — Hormuz Documentary
 
-<img src="assets/style-previews/style_83.jpg" align="right" width="160" alt="Preview Style 71: Strategic Chokepoints — Hormuz Documentary" />
+<img src="assets/style-previews/style_83.jpg" align="right" width="340" alt="Preview Style 71: Strategic Chokepoints — Hormuz Documentary" />
 
 - **STYLE TITLE:** Preview Style 71: Strategic Chokepoints — Hormuz Documentary
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1251,7 +1251,7 @@
 
 ## Preview Style 72: Subsea Cables — The Hidden Spine of the Internet
 
-<img src="assets/style-previews/style_84.jpg" align="right" width="160" alt="Preview Style 72: Subsea Cables — The Hidden Spine of the Internet" />
+<img src="assets/style-previews/style_84.jpg" align="right" width="340" alt="Preview Style 72: Subsea Cables — The Hidden Spine of the Internet" />
 
 - **STYLE TITLE:** Preview Style 72: Subsea Cables — The Hidden Spine of the Internet
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1266,7 +1266,7 @@
 
 ## Preview Style 73: Swiss Grid Architecture — Modular System
 
-<img src="assets/style-previews/style_85.jpg" align="right" width="160" alt="Preview Style 73: Swiss Grid Architecture — Modular System" />
+<img src="assets/style-previews/style_85.jpg" align="right" width="340" alt="Preview Style 73: Swiss Grid Architecture — Modular System" />
 
 - **STYLE TITLE:** Preview Style 73: Swiss Grid Architecture — Modular System
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1281,7 +1281,7 @@
 
 ## Preview Style 74: Swiss Typography — International Style Motion
 
-<img src="assets/style-previews/style_86.jpg" align="right" width="160" alt="Preview Style 74: Swiss Typography — International Style Motion" />
+<img src="assets/style-previews/style_86.jpg" align="right" width="340" alt="Preview Style 74: Swiss Typography — International Style Motion" />
 
 - **STYLE TITLE:** Preview Style 74: Swiss Typography — International Style Motion
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1296,7 +1296,7 @@
 
 ## Preview Style 75: Synaptic Signaling Inside the Neuron
 
-<img src="assets/style-previews/style_87.jpg" align="right" width="160" alt="Preview Style 75: Synaptic Signaling Inside the Neuron" />
+<img src="assets/style-previews/style_87.jpg" align="right" width="340" alt="Preview Style 75: Synaptic Signaling Inside the Neuron" />
 
 - **STYLE TITLE:** Preview Style 75: Synaptic Signaling Inside the Neuron
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1311,7 +1311,7 @@
 
 ## Preview Style 76: The AI Water Footprint — Editorial Broadsheet
 
-<img src="assets/style-previews/style_88.jpg" align="right" width="160" alt="Preview Style 76: The AI Water Footprint — Editorial Broadsheet" />
+<img src="assets/style-previews/style_88.jpg" align="right" width="340" alt="Preview Style 76: The AI Water Footprint — Editorial Broadsheet" />
 
 - **STYLE TITLE:** Preview Style 76: The AI Water Footprint — Editorial Broadsheet
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1326,7 +1326,7 @@
 
 ## Preview Style 77: The Antikythera Mechanism — Ancient Cosmos in Bronze
 
-<img src="assets/style-previews/style_89.jpg" align="right" width="160" alt="Preview Style 77: The Antikythera Mechanism — Ancient Cosmos in Bronze" />
+<img src="assets/style-previews/style_89.jpg" align="right" width="340" alt="Preview Style 77: The Antikythera Mechanism — Ancient Cosmos in Bronze" />
 
 - **STYLE TITLE:** Preview Style 77: The Antikythera Mechanism — Ancient Cosmos in Bronze
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1341,7 +1341,7 @@
 
 ## Preview Style 78: The Gyroscope — Conservation of Angular Momentum
 
-<img src="assets/style-previews/style_90.jpg" align="right" width="160" alt="Preview Style 78: The Gyroscope — Conservation of Angular Momentum" />
+<img src="assets/style-previews/style_90.jpg" align="right" width="340" alt="Preview Style 78: The Gyroscope — Conservation of Angular Momentum" />
 
 - **STYLE TITLE:** Preview Style 78: The Gyroscope — Conservation of Angular Momentum
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1356,7 +1356,7 @@
 
 ## Preview Style 79: The Monarch Butterfly — 3,000-Mile Paper Migration
 
-<img src="assets/style-previews/style_91.jpg" align="right" width="160" alt="Preview Style 79: The Monarch Butterfly — 3,000-Mile Paper Migration" />
+<img src="assets/style-previews/style_91.jpg" align="right" width="340" alt="Preview Style 79: The Monarch Butterfly — 3,000-Mile Paper Migration" />
 
 - **STYLE TITLE:** Preview Style 79: The Monarch Butterfly — 3,000-Mile Paper Migration
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1371,7 +1371,7 @@
 
 ## Preview Style 80: The Silent Water Hunger of AI
 
-<img src="assets/style-previews/style_92.jpg" align="right" width="160" alt="Preview Style 80: The Silent Water Hunger of AI" />
+<img src="assets/style-previews/style_92.jpg" align="right" width="340" alt="Preview Style 80: The Silent Water Hunger of AI" />
 
 - **STYLE TITLE:** Preview Style 80: The Silent Water Hunger of AI
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1386,7 +1386,7 @@
 
 ## Preview Style 81: The Silk Road — Archive Collage
 
-<img src="assets/style-previews/style_93.jpg" align="right" width="160" alt="Preview Style 81: The Silk Road — Archive Collage" />
+<img src="assets/style-previews/style_93.jpg" align="right" width="340" alt="Preview Style 81: The Silk Road — Archive Collage" />
 
 - **STYLE TITLE:** Preview Style 81: The Silk Road — Archive Collage
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1401,7 +1401,7 @@
 
 ## Preview Style 82: The Vanishing Signal — Netflix Documentary Investigative
 
-<img src="assets/style-previews/style_94.jpg" align="right" width="160" alt="Preview Style 82: The Vanishing Signal — Netflix Documentary Investigative" />
+<img src="assets/style-previews/style_94.jpg" align="right" width="340" alt="Preview Style 82: The Vanishing Signal — Netflix Documentary Investigative" />
 
 - **STYLE TITLE:** Preview Style 82: The Vanishing Signal — Netflix Documentary Investigative
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1416,7 +1416,7 @@
 
 ## Preview Style 83: The Yield Curve Inversion — Financial Journalism
 
-<img src="assets/style-previews/style_95.jpg" align="right" width="160" alt="Preview Style 83: The Yield Curve Inversion — Financial Journalism" />
+<img src="assets/style-previews/style_95.jpg" align="right" width="340" alt="Preview Style 83: The Yield Curve Inversion — Financial Journalism" />
 
 - **STYLE TITLE:** Preview Style 83: The Yield Curve Inversion — Financial Journalism
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1431,7 +1431,7 @@
 
 ## Preview Style 85: Top AI Tools by Web Traffic (Late 2026) — Live Routing
 
-<img src="assets/style-previews/style_96.jpg" align="right" width="160" alt="Preview Style 85: Top AI Tools by Web Traffic (Late 2026) — Live Routing" />
+<img src="assets/style-previews/style_96.jpg" align="right" width="340" alt="Preview Style 85: Top AI Tools by Web Traffic (Late 2026) — Live Routing" />
 
 - **STYLE TITLE:** Preview Style 85: Top AI Tools by Web Traffic (Late 2026) — Live Routing
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1446,7 +1446,7 @@
 
 ## Preview Style 86: Power Grid Storage — Peak Load Broadsheet Motion
 
-<img src="assets/style-previews/style_97.jpg" align="right" width="160" alt="Preview Style 86: Power Grid Storage — Peak Load Broadsheet Motion" />
+<img src="assets/style-previews/style_97.jpg" align="right" width="340" alt="Preview Style 86: Power Grid Storage — Peak Load Broadsheet Motion" />
 
 - **STYLE TITLE:** Preview Style 86: Power Grid Storage — Peak Load Broadsheet Motion
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1461,7 +1461,7 @@
 
 ## Preview Style 87: Suspension Bridge Wind Load — Blueprint Schematic
 
-<img src="assets/style-previews/style_98.jpg" align="right" width="160" alt="Preview Style 87: Suspension Bridge Wind Load — Blueprint Schematic" />
+<img src="assets/style-previews/style_98.jpg" align="right" width="340" alt="Preview Style 87: Suspension Bridge Wind Load — Blueprint Schematic" />
 
 - **STYLE TITLE:** Preview Style 87: Suspension Bridge Wind Load — Blueprint Schematic
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
@@ -1476,7 +1476,7 @@
 
 ## Preview Style 88: Clean Light-UI Self-Help Flowchart & Action Cards
 
-<img src="assets/style-previews/style_99.jpg" align="right" width="160" alt="Preview Style 88: Clean Light-UI Self-Help Flowchart & Action Cards" />
+<img src="assets/style-previews/style_99.jpg" align="right" width="340" alt="Preview Style 88: Clean Light-UI Self-Help Flowchart & Action Cards" />
 
 - **STYLE TITLE:** Preview Style 88: Clean Light-UI Self-Help Flowchart & Action Cards
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Crisp soft ice-white 9:16 viewport (#F6F9FC) with centered topic title, blue scene subtitle, white comparison card, and blue-bordered action card stack, zero UI buttons, and 4px top progress bar.
@@ -1491,7 +1491,7 @@
 
 ## Preview Style 89: Tactile Coral Paper-Relief & Pixel Mascot Motion
 
-<img src="assets/style-previews/style_100.jpg" align="right" width="160" alt="Preview Style 89: Tactile Coral Paper-Relief & Pixel Mascot Motion" />
+<img src="assets/style-previews/style_100.jpg" align="right" width="340" alt="Preview Style 89: Tactile Coral Paper-Relief & Pixel Mascot Motion" />
 
 - **STYLE TITLE:** Preview Style 89: Tactile Coral Paper-Relief & Pixel Mascot Motion
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Clean matte off-white 9:16 surface (#F5F5F4) with soft directional drop shadows, oversized coral starbursts in top-left and bottom-right corners, 3D-extruded coral pixel mascot, subtle footer tags, zero UI buttons, and 4px top progress bar.
@@ -1506,7 +1506,7 @@
 
 ## Preview Style 90: Dark Cinematic Serif-Sans & Radial Glow Typography
 
-<img src="assets/style-previews/style_101.jpg" align="right" width="160" alt="Preview Style 90: Dark Cinematic Serif-Sans & Radial Glow Typography" />
+<img src="assets/style-previews/style_101.jpg" align="right" width="340" alt="Preview Style 90: Dark Cinematic Serif-Sans & Radial Glow Typography" />
 
 - **STYLE TITLE:** Preview Style 90: Dark Cinematic Serif-Sans & Radial Glow Typography
 - **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Deep obsidian black 9:16 canvas (#0A0A0C) with ambient gold and indigo radial spotlights, uppercase gold tracking tags, outlined pills, bottom caption block framed by thin white rules, zero UI buttons, and 4px top progress bar.
@@ -1518,4 +1518,5 @@
 <br clear="both" />
 
 ---
+
 
