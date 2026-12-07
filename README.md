@@ -6,6 +6,10 @@
 
 ---
 
+- <a href="https://github.com/vinaydm416/html-2-videos-templates/blob/main/Motion%20Graphics%20Styles.md" target="_blank" rel="noopener noreferrer">Motion Graphics Styles.md</a>
+
+---
+
 # 🎬 HTML-2-VIDEOS Studio
 
 ![Total Templates](https://img.shields.io/badge/Total%20Templates-190-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
