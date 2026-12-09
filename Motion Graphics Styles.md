@@ -485,45 +485,6 @@
 
 ---
 
-## Preview Style 28. Momentum Transfer — Stickman Shockwave Physics
-
-<img src="assets/style-previews/style_42.jpg" width="480" alt="Preview Style 28. Momentum Transfer — Stickman Shockwave Physics" />
-
-- **STYLE TITLE:** Preview Style 28. Momentum Transfer — Stickman Shockwave Physics
-- **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
-- **MOTION & TRANSITIONS:** Motion & Transitions: Smooth keyframe transitions, parallax, and kinetic callouts.
-- **COLOR PALETTE:** Color Palette: Curated high-contrast editorial/technical palette.
-- **TYPOGRAPHY:** Typography: Clean sans-serif and monospace telemetry labels.
-- **PROMPT:** Prompt: Full-screen 28. Momentum Transfer — Stickman Shockwave Physics motion graphics across the entire viewport.
-
----
-
-## Preview Style 29. Orbital Debris Capture
-
-<img src="assets/style-previews/style_43.jpg" width="480" alt="Preview Style 29. Orbital Debris Capture" />
-
-- **STYLE TITLE:** Preview Style 29. Orbital Debris Capture
-- **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
-- **MOTION & TRANSITIONS:** Motion & Transitions: Smooth keyframe transitions, parallax, and kinetic callouts.
-- **COLOR PALETTE:** Color Palette: Curated high-contrast editorial/technical palette.
-- **TYPOGRAPHY:** Typography: Clean sans-serif and monospace telemetry labels.
-- **PROMPT:** Prompt: Full-screen 29. Orbital Debris Capture motion graphics across the entire viewport.
-
----
-
-## Preview Style 30. Pencil Flipbook Sprinter
-
-<img src="assets/style-previews/style_44.jpg" width="480" alt="Preview Style 30. Pencil Flipbook Sprinter" />
-
-- **STYLE TITLE:** Preview Style 30. Pencil Flipbook Sprinter
-- **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen 100% viewport motion graphics template.
-- **MOTION & TRANSITIONS:** Motion & Transitions: Smooth keyframe transitions, parallax, and kinetic callouts.
-- **COLOR PALETTE:** Color Palette: Curated high-contrast editorial/technical palette.
-- **TYPOGRAPHY:** Typography: Clean sans-serif and monospace telemetry labels.
-- **PROMPT:** Prompt: Full-screen 30. Pencil Flipbook Sprinter motion graphics across the entire viewport.
-
----
-
 ## Preview Style 89: Tactile Coral Paper-Relief & Pixel Mascot Motion
 
 <img src="assets/style-previews/style_100.jpg" width="480" alt="Preview Style 89: Tactile Coral Paper-Relief & Pixel Mascot Motion" />
