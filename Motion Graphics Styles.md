@@ -4,58 +4,6 @@
 
 ---
 
-## 1. Kurzgesagt-Inspired (Full-Screen Vector Worlds)
-
-<img src="assets/style-previews/style_1.jpg" width="480" alt="1. Kurzgesagt-Inspired (Full-Screen Vector Worlds)" />
-
-- **STYLE TITLE:** 1. Kurzgesagt-Inspired (Full-Screen Vector Worlds)
-- **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen stylized vector environment filling 100% of the viewport with layered depth, atmospheric gradients, and zero boxed cards.
-- **MOTION & TRANSITIONS:** Motion & Transitions: Elastic spring easing, smooth orbital parallax, animated cutaway reveals, and energetic zoom-through transitions.
-- **COLOR PALETTE:** Color Palette: Deep cosmic navy (#0E132B), vibrant coral orange (#FF6B4A), teal (#14B8A6), warm gold (#FBBF24), and soft lavender (#A78BFA).
-- **TYPOGRAPHY:** Typography: Bold rounded geometric sans-serif (Plus Jakarta Sans or Nunito) with high-contrast callout labels.
-- **PROMPT:** Prompt: Full-screen Kurzgesagt-inspired vector motion graphics scene filling the entire frame with layered cosmic and scientific worlds, elastic spring motion, smooth camera parallax, and cutaway visual storytelling. Rich navy, coral, teal, and gold palette with bold geometric typography.
-
----
-
-## 2. Apple Keynote & Product Film (Gradients & Depth)
-
-<img src="assets/style-previews/style_2.jpg" width="480" alt="2. Apple Keynote & Product Film (Gradients & Depth)" />
-
-- **STYLE TITLE:** 2. Apple Keynote & Product Film (Gradients & Depth)
-- **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-bleed dark studio stage with sweeping ambient mesh gradients, soft specular depth, and unframed spatial composition across the entire viewport.
-- **MOTION & TRANSITIONS:** Motion & Transitions: Fluid damped keyframe curves, slow depth-of-field camera drifts, subtle light-sweep transitions, and crisp reveal masking.
-- **COLOR PALETTE:** Color Palette: Obsidian black (#090A0F), electric cobalt blue (#2563EB), violet pulse (#9333EA), warm amber rim (#F59E0B), and crisp white (#F8FAFC).
-- **TYPOGRAPHY:** Typography: Tightly tracked modern sans-serif (SF Pro Display or Inter) with clean hierarchy and minimal secondary labels.
-- **PROMPT:** Prompt: Full-screen Apple keynote style product motion film across the entire viewport featuring fluid mesh gradients, studio rim lighting, smooth damped motion curves, and refined depth transitions. Deep obsidian background with cobalt, violet, amber, and crisp white accents and clean modern sans-serif typography.
-
----
-
-## 3. Economist Illustration (Conceptual Metaphor)
-
-<img src="assets/style-previews/style_3.jpg" width="480" alt="3. Economist Illustration (Conceptual Metaphor)" />
-
-- **STYLE TITLE:** 3. Economist Illustration (Conceptual Metaphor)
-- **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen editorial illustration canvas with symbolic visual metaphors occupying the entire frame without borders or sidebars.
-- **MOTION & TRANSITIONS:** Motion & Transitions: Deliberate, witty visual transformations, weighted mechanical pivots, symbolic morphing, and calm editorial cross-fades.
-- **COLOR PALETTE:** Color Palette: Economist warm cream (#F6F1E7), signature crimson red (#E3120B), slate navy (#1E3A5F), ochre gold (#C2820A), and charcoal ink (#1F2937).
-- **TYPOGRAPHY:** Typography: Authoritative editorial serif (Playfair Display or Georgia) paired with crisp analytical captions.
-- **PROMPT:** Prompt: Full-screen Economist-style conceptual motion illustration filling the entire frame with symbolic visual metaphors, weighted transitions, and smart editorial storytelling. Warm cream background with signature crimson red, slate navy, and charcoal ink accents and refined editorial serif typography.
-
----
-
-## 4. Editorial Newspaper (Broadsheet Print Motion)
-
-<img src="assets/style-previews/style_4.jpg" width="480" alt="4. Editorial Newspaper (Broadsheet Print Motion)" />
-
-- **STYLE TITLE:** 4. Editorial Newspaper (Broadsheet Print Motion)
-- **FULL-SCREEN TEMPLATE RULE:** Full-Screen Template Rule: Full-screen broadsheet print layout spanning 100% of the viewport with flowing typographic columns, hairline rules, and newsprint grain.
-- **MOTION & TRANSITIONS:** Motion & Transitions: Mechanical column shifts, crisp hairline rule draws, headline kinetic tracking, and page-fold or slip-sheet cuts.
-- **COLOR PALETTE:** Color Palette: Aged newsprint (#EAE4D7), editorial crimson (#B91C1C), press black (#141413), muted stone gray (#6B665C), and warm parchment (#F5F0E6).
-- **TYPOGRAPHY:** Typography: High-contrast broadsheet serif headlines (Newsreader or Georgia) contrasted with condensed editorial subheads.
-- **PROMPT:** Prompt: Full-screen editorial newspaper motion graphics across the entire frame featuring broadsheet column motion, animated hairline rules, kinetic headline shifts, and subtle newsprint grain. Warm newsprint, press black, stone gray, and editorial red accents with classic broadsheet serif typography.
-
----
-
 ## 5. Investigative Files (Dossier & Evidence Board)
 
 <img src="assets/style-previews/style_5.jpg" width="480" alt="5. Investigative Files (Dossier & Evidence Board)" />
