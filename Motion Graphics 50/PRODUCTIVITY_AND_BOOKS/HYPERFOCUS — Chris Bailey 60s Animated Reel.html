@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HYPERFOCUS — Chris Bailey 60s Animated Reel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800;900&family=JetBrains+Mono:wght@500;600&family=Playfair+Display:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    canvas#hyperfocusCanvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      height: 100vh;
+      max-height: 100dvh;
+      width: auto;
+      max-width: 100vw;
+      object-fit: contain;
+      background-color: #FFFFFF;
+    }
+
+    @media (max-aspect-ratio: 9/16) {
+      canvas#hyperfocusCanvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="hyperfocusCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. TECHNICAL & LAYOUT SPECIFICATIONS (9:16 | 720x1280 | 60s | 24 FPS)
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames (0 .. 1440 inclusive)
+      const FRAME_MS = 1000 / FPS;
+
+      // Safe margin constants
+      const SAFE_LEFT = 44;
+      const SAFE_RIGHT = 676;
+      const SAFE_MAX_W = SAFE_RIGHT - SAFE_LEFT; // 632px
+
+      // Exact focal center of the scribbled 'o' in "focus"
+      const ORB_CX = 232;
+      const ORB_CY = 636;
+
+      const canvas = document.getElementById('hyperfocusCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function configureCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      configureCanvas();
+      window.addEventListener('resize', configureCanvas);
+
+      // =========================================================================
+      // 2. DETERMINISTIC MATH, EASING & PRNG UTILITIES
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+
+      const easeInOutCubic = (t) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+      const easeInCubic = (t) => t * t * t;
+      const easeOutBack = (t) => {
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
+
+      function frameWindow(f, f0, f1, easeFn = easeInOutCubic) {
+        return easeFn(invLerp(f0, f1, f));
+      }
+
+      // Deterministic Mulberry32 PRNG
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rand = mulberry32(1000028844);
+
+      // Offscreen subtle tactile paper grain micro-dots (rgba(24,24,24,0.018))
+      const paperGrainCanvas = document.createElement('canvas');
+      paperGrainCanvas.width = 240;
+      paperGrainCanvas.height = 240;
+      const pgCtx = paperGrainCanvas.getContext('2d');
+      pgCtx.fillStyle = 'rgba(24, 24, 24, 0.018)';
+      for (let i = 0; i < 420; i++) {
+        const gx = rand() * 240;
+        const gy = rand() * 240;
+        const gr = 0.6 + rand() * 0.9;
+        pgCtx.beginPath();
+        pgCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+        pgCtx.fill();
+      }
+
+      // =========================================================================
+      // 3. EXACT COVER VECTOR DATA: 9 CONVERGING YELLOW MARKER ARROWS (#F6D316)
+      // =========================================================================
+      // Curved quadratic/cubic marker trajectories matching the reference book cover:
+      // Sweeping in from top, top-left, upper-right, left, bottom-left, bottom,
+      // and bottom-right toward the 'o' focal point (ORB_CX = 232, ORB_CY = 636).
+      const COVER_ARROWS = [
+        // 1. Top-center vertical sweeping arrow curving down between 'H' & 'y'
+        {
+          pts: [[375, -20], [362, 240], [285, 420], [212, 535]],
+          headAngle: 2.08,
+          headLen: 52,
+          headSpread: 0.48,
+          width: 14.5,
+          delay: 0.0
+        },
+        // 2. Top-left sweeping arc curving down into 'H'/'y' gap above 'o'
+        {
+          pts: [[36, 78], [132, 210], [166, 395], [176, 540]],
+          headAngle: 1.48,
+          headLen: 52,
+          headSpread: 0.46,
+          width: 14.5,
+          delay: 0.07
+        },
+        // 3. Upper-right sweeping arrow cutting diagonally through 'e'/'r' toward 'o'
+        {
+          pts: [[636, 304], [520, 428], [412, 502], [312, 546]],
+          headAngle: 2.74,
+          headLen: 54,
+          headSpread: 0.44,
+          width: 14.5,
+          delay: 0.14
+        },
+        // 4. Mid-left upper arrow pointing right into 'f' / 'o'
+        {
+          pts: [[-24, 464], [24, 492], [58, 514], [74, 524]],
+          headAngle: 0.48,
+          headLen: 46,
+          headSpread: 0.52,
+          width: 14.0,
+          delay: 0.21
+        },
+        // 5. Mid-left lower horizontal arrow pointing right toward 'f' / 'o'
+        {
+          pts: [[-24, 658], [18, 661], [52, 663], [78, 664]],
+          headAngle: 0.02,
+          headLen: 46,
+          headSpread: 0.52,
+          width: 14.0,
+          delay: 0.28
+        },
+        // 6. Bottom-left long sweeping curve rising from lower-left edge up into 'o'
+        {
+          pts: [[-24, 995], [38, 865], [96, 775], [148, 728]],
+          headAngle: -0.78,
+          headLen: 54,
+          headSpread: 0.48,
+          width: 14.5,
+          delay: 0.35
+        },
+        // 7. Bottom-center sweeping curve rising from bottom-right through subtitle up to 'o'
+        {
+          pts: [[475, 1044], [324, 945], [245, 835], [218, 732]],
+          headAngle: -1.78,
+          headLen: 54,
+          headSpread: 0.48,
+          width: 14.5,
+          delay: 0.42
+        },
+        // 8. Bottom-right sweeping horizontal-up curve pointing into lower-right of 'o'
+        {
+          pts: [[636, 916], [492, 912], [368, 845], [286, 738]],
+          headAngle: -2.28,
+          headLen: 54,
+          headSpread: 0.48,
+          width: 14.5,
+          delay: 0.49
+        }
+      ];
+
+      // Evaluate cubic Bezier point & tangent at t in [0, 1]
+      function evalCubic(pts, t) {
+        const [p0, p1, p2, p3] = pts;
+        const mt = 1 - t;
+        const mt2 = mt * mt;
+        const t2 = t * t;
+        const x = mt2 * mt * p0[0] + 3 * mt2 * t * p1[0] + 3 * mt * t2 * p2[0] + t2 * t * p3[0];
+        const y = mt2 * mt * p0[1] + 3 * mt2 * t * p1[1] + 3 * mt * t2 * p2[1] + t2 * t * p3[1];
+        return [x, y];
+      }
+
+      /**
+       * Draws a hand-drawn rounded yellow marker arrow (#F6D316) with progressive
+       * path draw-in (`progress` in 0..1), organic breathing pulse, and optional
+       * travelling energy highlight along the shaft.
+       */
+      function drawYellowMarkerArrow(arrow, progress, pulsePhase, energyGlow = 0) {
+        if (progress <= 0.005) return;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const steps = 36;
+        const maxStep = Math.max(1, Math.floor(steps * progress));
+
+        // 1. Primary vivid yellow marker shaft (#F6D316)
+        ctx.strokeStyle = '#F6D316';
+        ctx.lineWidth = arrow.width;
+        ctx.beginPath();
+        const [sx, sy] = evalCubic(arrow.pts, 0);
+        ctx.moveTo(sx, sy);
+        for (let i = 1; i <= maxStep; i++) {
+          const u = (i / steps) * progress;
+          const [px, py] = evalCubic(arrow.pts, u);
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // 2. Subtle travelling golden-white kinetic pulse along shaft
+        if (energyGlow > 0.02 && progress > 0.6) {
+          const headU = ((pulsePhase + arrow.delay * 1.4) % 1) * progress;
+          const tailU = Math.max(0, headU - 0.18);
+          const [hx, hy] = evalCubic(arrow.pts, headU);
+          const [tx, ty] = evalCubic(arrow.pts, tailU);
+
+          const pulseGrad = ctx.createLinearGradient(tx, ty, hx, hy);
+          pulseGrad.addColorStop(0, 'rgba(255, 252, 220, 0)');
+          pulseGrad.addColorStop(1, `rgba(255, 253, 232, ${0.72 * energyGlow})`);
+
+          ctx.strokeStyle = pulseGrad;
+          ctx.lineWidth = arrow.width * 0.55;
+          ctx.beginPath();
+          const pSteps = 10;
+          for (let k = 0; k <= pSteps; k++) {
+            const u = lerp(tailU, headU, k / pSteps);
+            const [px, py] = evalCubic(arrow.pts, u);
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+
+        // 3. Rounded V-shaped marker arrowhead at current tip
+        const tipT = progress;
+        const [tipX, tipY] = evalCubic(arrow.pts, tipT);
+        const [prevX, prevY] = evalCubic(arrow.pts, Math.max(0, tipT - 0.04));
+        const tangentAngle =
+          progress > 0.96
+            ? arrow.headAngle
+            : Math.atan2(tipY - prevY, tipX - prevX);
+
+        const headScale = clamp((progress - 0.15) / 0.85, 0.25, 1);
+        const hLen = arrow.headLen * headScale;
+        const spread = arrow.headSpread;
+
+        const leftWingX = tipX - Math.cos(tangentAngle - spread) * hLen;
+        const leftWingY = tipY - Math.sin(tangentAngle - spread) * hLen;
+        const rightWingX = tipX - Math.cos(tangentAngle + spread) * hLen;
+        const rightWingY = tipY - Math.sin(tangentAngle + spread) * hLen;
+
+        ctx.strokeStyle = '#F6D316';
+        ctx.lineWidth = arrow.width;
+        ctx.beginPath();
+        ctx.moveTo(leftWingX, leftWingY);
+        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(rightWingX, rightWingY);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. SCRIBBLED CHARCOAL CORE ('o' IN 'focus') RENDERER (#181818)
+      // =========================================================================
+      /**
+       * Renders the signature hand-drawn tangled charcoal ink ball inside 'o'
+       * of "focus" — a solid charcoal core (#181818) wrapped in 7 organic
+       * overlapping bezier wire-like ink loops that rotate, breathe, and
+       * tighten/expand dynamically.
+       */
+      function renderScribbledCharcoalCore(opts) {
+        const {
+          cx,
+          cy,
+          radius,
+          f,
+          tightness = 1.0, // 0 = loose scattered loops, 1 = tight focused orb
+          spinRate = 0.025,
+          opacity = 1.0
+        } = opts;
+
+        if (opacity <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = opacity;
+        ctx.translate(cx, cy);
+
+        // 1. Solid organic charcoal core disc (#181818)
+        const coreR = radius * lerp(0.45, 0.84, tightness);
+        const breathe = 1 + 0.025 * Math.sin(f * 0.08);
+
+        ctx.fillStyle = '#181818';
+        ctx.beginPath();
+        const corePts = 24;
+        for (let i = 0; i <= corePts; i++) {
+          const a = (i / corePts) * Math.PI * 2;
+          const wobble =
+            1 +
+            0.045 * Math.sin(a * 3 + f * 0.04) +
+            0.03 * Math.cos(a * 5 - f * 0.03);
+          const r = coreR * breathe * wobble;
+          const x = Math.cos(a) * r;
+          const y = Math.sin(a) * r * 1.03;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Seven overlapping organic hand-drawn charcoal ink loops (#181818)
+        const loopConfigs = [
+          { rx: 1.03, ry: 0.94, rot: 0.22, dir: 1, lw: 3.2 },
+          { rx: 0.96, ry: 1.05, rot: -0.48, dir: -1, lw: 2.8 },
+          { rx: 1.06, ry: 0.91, rot: 1.05, dir: 1, lw: 2.6 },
+          { rx: 0.93, ry: 1.03, rot: -1.18, dir: -1, lw: 3.0 },
+          { rx: 1.02, ry: 0.97, rot: 0.68, dir: 1, lw: 2.4 },
+          { rx: 0.98, ry: 1.04, rot: -0.82, dir: -1, lw: 2.2 },
+          { rx: 1.05, ry: 0.95, rot: 1.48, dir: 1, lw: 2.5 }
+        ];
+
+        const spreadFactor = lerp(1.55, 1.0, tightness);
+
+        for (let l = 0; l < loopConfigs.length; l++) {
+          const cfg = loopConfigs[l];
+          ctx.save();
+          ctx.rotate(cfg.rot + f * spinRate * cfg.dir * (0.8 + l * 0.12));
+
+          ctx.strokeStyle = '#181818';
+          ctx.lineWidth = cfg.lw * lerp(0.85, 1.0, tightness);
+          ctx.beginPath();
+
+          const segs = 32;
+          for (let s = 0; s <= segs; s++) {
+            const t = (s / segs) * Math.PI * 2;
+            const organic =
+              1 +
+              0.055 * Math.sin(t * 2 + l * 1.7) +
+              0.035 * Math.cos(t * 3 - l * 1.1);
+            const lx = Math.cos(t) * radius * cfg.rx * spreadFactor * organic;
+            const ly = Math.sin(t) * radius * cfg.ry * spreadFactor * organic;
+            if (s === 0) ctx.moveTo(lx, ly);
+            else ctx.lineTo(lx, ly);
+          }
+          ctx.closePath();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. EDITORIAL COVER TYPOGRAPHY & SAFE-MARGIN TEXT HELPER
+      // =========================================================================
+      /**
+       * Draws text strictly clamped within SAFE_LEFT..SAFE_RIGHT using measureText().
+       */
+      function drawSafeText(text, x, y, font, fillStyle, align = 'left', maxWidth = SAFE_MAX_W) {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = fillStyle;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'alphabetic';
+
+        const measured = ctx.measureText(text).width;
+        const effectiveMax = Math.min(maxWidth, SAFE_MAX_W);
+        let drawX = x;
+
+        if (align === 'left') {
+          drawX = clamp(x, SAFE_LEFT, SAFE_RIGHT - Math.min(measured, effectiveMax));
+        } else if (align === 'right') {
+          drawX = clamp(x, SAFE_LEFT + Math.min(measured, effectiveMax), SAFE_RIGHT);
+        } else {
+          const half = Math.min(measured, effectiveMax) * 0.5;
+          drawX = clamp(x, SAFE_LEFT + half, SAFE_RIGHT - half);
+        }
+
+        ctx.fillText(text, drawX, y, effectiveMax);
+        ctx.restore();
+      }
+
+      /**
+       * Renders the full iconic book cover layer:
+       * - Converging yellow marker arrows
+       * - Stacked grotesque headline "Hyper" / "focus" with scribbled 'o'
+       * - Top-right TED endorsement quote
+       * - Lower-left subtitle "How to Work Less and Achieve More"
+       * - Bottom author block "Chris Bailey" + "International Bestseller of The Productivity Project"
+       */
+      function renderCoverComposition(opts) {
+        const {
+          f,
+          arrowProgress,
+          pulsePhase,
+          energyGlow,
+          headlineProgress,
+          orbTightness,
+          orbSpinRate,
+          tedProgress,
+          subtitleProgress,
+          authorProgress,
+          opacity = 1.0
+        } = opts;
+
+        if (opacity <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = opacity;
+
+        // 1. Converging Yellow Marker Arrows (behind "Hyper / focus" letters just like cover)
+        for (let i = 0; i < COVER_ARROWS.length; i++) {
+          const arr = COVER_ARROWS[i];
+          const localP = clamp((arrowProgress - arr.delay * 0.45) / (1 - arr.delay * 0.45), 0, 1);
+          drawYellowMarkerArrow(arr, easeOutCubic(localP), pulsePhase, energyGlow);
+        }
+
+        // 2. Massive Stacked Grotesque Headline: "Hyper" over "focus" (#181818)
+        if (headlineProgress > 0.005) {
+          ctx.save();
+          const hScale = lerp(0.86, 1.0, headlineProgress);
+          const hAlpha = clamp(headlineProgress * 1.3, 0, 1);
+          ctx.globalAlpha *= hAlpha;
+
+          // "Hyper" (y = 502, x = 84)
+          ctx.save();
+          ctx.translate(340, 445);
+          ctx.scale(hScale, hScale);
+          ctx.translate(-340, -445);
+          if ('letterSpacing' in ctx) ctx.letterSpacing = '-6px';
+          drawSafeText(
+            'Hyper',
+            84,
+            502,
+            '800 176px "Inter", -apple-system, BlinkMacSystemFont, sans-serif',
+            '#181818',
+            'left',
+            590
+          );
+          if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+          ctx.restore();
+
+          // "focus" (y = 696): "f" on left, scribbled charcoal core for "o" at (232, 636), "cus" on right
+          ctx.save();
+          ctx.translate(340, 640);
+          ctx.scale(hScale, hScale);
+          ctx.translate(-340, -640);
+          if ('letterSpacing' in ctx) ctx.letterSpacing = '-6px';
+          drawSafeText(
+            'f',
+            86,
+            696,
+            '800 176px "Inter", -apple-system, BlinkMacSystemFont, sans-serif',
+            '#181818',
+            'left',
+            120
+          );
+          drawSafeText(
+            'cus',
+            306,
+            696,
+            '800 176px "Inter", -apple-system, BlinkMacSystemFont, sans-serif',
+            '#181818',
+            'left',
+            365
+          );
+          if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+          ctx.restore();
+
+          ctx.restore();
+        }
+
+        // 3. Scribbled Charcoal Core ('o' in "focus") at (ORB_CX = 232, ORB_CY = 636)
+        renderScribbledCharcoalCore({
+          cx: ORB_CX,
+          cy: ORB_CY,
+          radius: 63,
+          f,
+          tightness: orbTightness,
+          spinRate: orbSpinRate,
+          opacity: 1.0
+        });
+
+        // 4. Top-Right Editorial Serif Endorsement Quote:
+        //    ‘The most / productive man / you’d ever hope / to meet’ / TED
+        if (tedProgress > 0.005) {
+          ctx.save();
+          ctx.globalAlpha *= tedProgress;
+          const slideY = (1 - tedProgress) * 14;
+          const tedCenterX = 548;
+
+          const quoteLines = [
+            { text: '‘The most', y: 126 },
+            { text: 'productive man', y: 158 },
+            { text: 'you’d ever hope', y: 190 },
+            { text: 'to meet’', y: 222 }
+          ];
+          for (const ql of quoteLines) {
+            drawSafeText(
+              ql.text,
+              tedCenterX,
+              ql.y + slideY,
+              '400 26px "Playfair Display", Georgia, serif',
+              '#262626',
+              'center',
+              240
+            );
+          }
+
+          drawSafeText(
+            'TED',
+            tedCenterX,
+            268 + slideY,
+            '500 36px "Playfair Display", Georgia, serif',
+            '#181818',
+            'center',
+            200
+          );
+          ctx.restore();
+        }
+
+        // 5. Lower-Left Editorial Serif Subtitle:
+        //    How to Work Less / and Achieve More
+        if (subtitleProgress > 0.005) {
+          ctx.save();
+          ctx.globalAlpha *= subtitleProgress;
+          const subSlideY = (1 - subtitleProgress) * 16;
+
+          drawSafeText(
+            'How to Work Less',
+            88,
+            882 + subSlideY,
+            '400 44px "Playfair Display", Georgia, serif',
+            '#262626',
+            'left',
+            560
+          );
+          drawSafeText(
+            'and Achieve More',
+            88,
+            936 + subSlideY,
+            '400 44px "Playfair Display", Georgia, serif',
+            '#262626',
+            'left',
+            560
+          );
+          ctx.restore();
+        }
+
+        // 6. Bottom Author Signature Block:
+        //    Chris Bailey / International Bestseller of The Productivity Project
+        if (authorProgress > 0.005) {
+          ctx.save();
+          ctx.globalAlpha *= authorProgress;
+          const authSlideY = (1 - authorProgress) * 18;
+
+          drawSafeText(
+            'Chris Bailey',
+            88,
+            1140 + authSlideY,
+            '400 72px "Playfair Display", Georgia, serif',
+            '#181818',
+            'left',
+            580
+          );
+
+          // Combined baseline text with italic "The Productivity Project"
+          const prefix = 'International Bestseller of ';
+          const italicPart = 'The Productivity Project';
+          ctx.font = '400 22px "Playfair Display", Georgia, serif';
+          const prefixW = ctx.measureText(prefix).width;
+
+          drawSafeText(
+            prefix,
+            90,
+            1186 + authSlideY,
+            '400 22px "Playfair Display", Georgia, serif',
+            '#262626',
+            'left',
+            340
+          );
+          drawSafeText(
+            italicPart,
+            90 + prefixW,
+            1186 + authSlideY,
+            'italic 400 22px "Playfair Display", Georgia, serif',
+            '#262626',
+            'left',
+            320
+          );
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. ABSTRACT CONCEPTUAL SCENES (BEATS 5 TO 9: FRAMES 480 .. 1080)
+      // =========================================================================
+
+      // --- BEAT 5 (Frames 480–600): Attentional Space Portal ---
+      function renderAttentionalSpaceScene(f, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = invLerp(480, 600, f);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const cx = 360;
+        const cy = 640;
+        const spaceR = lerp(175, 225, easeOutCubic(localT));
+
+        // 1. Finite Attentional Space Outer Boundary Ring (#181818)
+        ctx.strokeStyle = 'rgba(24, 24, 24, 0.22)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, spaceR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 2. Large Yellow Primary Intention Circle (#F6D316) expanding inside capacity ring
+        const primaryR = lerp(52, 118, easeInOutCubic(localT));
+        const pX = cx - 28 + Math.sin(f * 0.04) * 10;
+        const pY = cy - 16 + Math.cos(f * 0.035) * 10;
+
+        ctx.fillStyle = '#F6D316';
+        ctx.beginPath();
+        ctx.arc(pX, pY, primaryR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Small Charcoal Task & Thought Dots (#181818) orbiting inside finite capacity
+        const taskDots = [
+          { r: 16, orbitR: 138, speed: 0.032, phase: 0.2 },
+          { r: 12, orbitR: 152, speed: -0.028, phase: 1.5 },
+          { r: 19, orbitR: 126, speed: 0.024, phase: 2.8 },
+          { r: 10, orbitR: 165, speed: -0.036, phase: 4.1 },
+          { r: 14, orbitR: 144, speed: 0.029, phase: 5.3 }
+        ];
+        for (const d of taskDots) {
+          const a = d.phase + f * d.speed;
+          const dx = cx + Math.cos(a) * d.orbitR;
+          const dy = cy + Math.sin(a) * d.orbitR;
+          ctx.fillStyle = '#181818';
+          ctx.beginPath();
+          ctx.arc(dx, dy, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Minimal 2-word kinetic typography within safe upper & lower margins
+        drawSafeText(
+          'ATTENTIONAL SPACE',
+          360,
+          255,
+          '800 38px "Inter", sans-serif',
+          '#181818',
+          'center',
+          SAFE_MAX_W
+        );
+        drawSafeText(
+          'Finite mental capacity.',
+          360,
+          985,
+          'italic 400 30px "Playfair Display", Georgia, serif',
+          '#262626',
+          'center',
+          SAFE_MAX_W
+        );
+
+        ctx.restore();
+      }
+
+      // --- BEAT 6 (Frames 600–720): Hyperfocus Mode vs. Distraction ---
+      function renderHyperfocusShieldScene(f, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = invLerp(600, 720, f);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const cx = 360;
+        const cy = 640;
+        const shieldR = 165;
+
+        // 1. Protective Golden Yellow Circular Boundary (#F6D316)
+        const pulse = 1 + 0.025 * Math.sin(f * 0.12);
+        ctx.strokeStyle = '#F6D316';
+        ctx.lineWidth = 14;
+        ctx.beginPath();
+        ctx.arc(cx, cy, shieldR * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 2. Single Bold Focal Core Dot (#181818) anchored calmly at center
+        renderScribbledCharcoalCore({
+          cx,
+          cy,
+          radius: 44,
+          f,
+          tightness: 1.0,
+          spinRate: 0.015,
+          opacity: 1.0
+        });
+
+        // 3. Distracting Charcoal Micro-Arrows approaching & deflecting off shield
+        const distractors = [
+          { angle: -2.45, phaseOffset: 0.0 },
+          { angle: -0.62, phaseOffset: 0.22 },
+          { angle: 0.48, phaseOffset: 0.44 },
+          { angle: 2.38, phaseOffset: 0.66 },
+          { angle: 3.10, phaseOffset: 0.82 }
+        ];
+
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let i = 0; i < distractors.length; i++) {
+          const d = distractors[i];
+          const cycle = ((localT * 2.4 + d.phaseOffset) % 1);
+          // Approach shield from r = 340 down to r = 182, then bounce/deflect away
+          let dist;
+          let deflectAngle = d.angle;
+          let dAlpha;
+
+          if (cycle < 0.52) {
+            const u = cycle / 0.52;
+            dist = lerp(335, shieldR + 18, easeOutCubic(u));
+            dAlpha = clamp(u * 2.5, 0, 0.75);
+          } else {
+            const u = (cycle - 0.52) / 0.48;
+            dist = lerp(shieldR + 18, 290, easeOutCubic(u));
+            deflectAngle = d.angle + u * 0.65 * (i % 2 === 0 ? 1 : -1);
+            dAlpha = (1 - u) * 0.75;
+          }
+
+          const tipX = cx + Math.cos(deflectAngle) * dist;
+          const tipY = cy + Math.sin(deflectAngle) * dist;
+          const dirAngle = cycle < 0.52 ? d.angle + Math.PI : deflectAngle + 0.35;
+          const tailX = tipX - Math.cos(dirAngle) * 44;
+          const tailY = tipY - Math.sin(dirAngle) * 44;
+
+          ctx.strokeStyle = `rgba(38, 38, 38, ${dAlpha})`;
+          ctx.lineWidth = 5.5;
+          ctx.beginPath();
+          ctx.moveTo(tailX, tailY);
+          ctx.lineTo(tipX, tipY);
+          // Micro arrowhead
+          ctx.moveTo(
+            tipX - Math.cos(dirAngle - 0.48) * 16,
+            tipY - Math.sin(dirAngle - 0.48) * 16
+          );
+          ctx.lineTo(tipX, tipY);
+          ctx.lineTo(
+            tipX - Math.cos(dirAngle + 0.48) * 16,
+            tipY - Math.sin(dirAngle + 0.48) * 16
+          );
+          ctx.stroke();
+        }
+
+        // Minimal 2-word kinetic callout: SINGLE TASK / DEEP FOCUS
+        drawSafeText(
+          'SINGLE TASK',
+          360,
+          245,
+          '800 46px "Inter", sans-serif',
+          '#181818',
+          'center',
+          SAFE_MAX_W
+        );
+        drawSafeText(
+          'DEEP FOCUS',
+          360,
+          995,
+          '800 46px "Inter", sans-serif',
+          '#F2C911',
+          'center',
+          SAFE_MAX_W
+        );
+
+        ctx.restore();
+      }
+
+      // --- BEAT 7 (Frames 720–840): Scatterfocus Mode (Creative Expansion) ---
+      function renderScatterfocusScene(f, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = invLerp(720, 840, f);
+        const expand = easeInOutCubic(localT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Floating charcoal idea nodes expanding outward across white canvas
+        const ideaNodes = [
+          { x: 185, y: 440, r: 22 },
+          { x: 525, y: 415, r: 26 },
+          { x: 350, y: 565, r: 30 },
+          { x: 155, y: 715, r: 24 },
+          { x: 545, y: 745, r: 28 },
+          { x: 365, y: 845, r: 20 }
+        ];
+
+        const animatedNodes = ideaNodes.map((n, idx) => ({
+          x: lerp(360, n.x, expand) + Math.sin(f * 0.04 + idx * 1.3) * 12,
+          y: lerp(640, n.y, expand) + Math.cos(f * 0.035 + idx * 1.7) * 10,
+          r: n.r
+        }));
+
+        // Fluid wandering yellow marker curves connecting floating idea nodes (#F6D316)
+        ctx.strokeStyle = '#F6D316';
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const pairs = [
+          [0, 2],
+          [2, 1],
+          [0, 3],
+          [2, 4],
+          [3, 5],
+          [5, 4],
+          [1, 4]
+        ];
+        for (let p = 0; p < pairs.length; p++) {
+          const [iA, iB] = pairs[p];
+          const a = animatedNodes[iA];
+          const b = animatedNodes[iB];
+          const ctrlX = (a.x + b.x) * 0.5 + Math.sin(f * 0.03 + p * 2.1) * 48;
+          const ctrlY = (a.y + b.y) * 0.5 + Math.cos(f * 0.028 + p * 1.6) * 44;
+
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.quadraticCurveTo(ctrlX, ctrlY, b.x, b.y);
+          ctx.stroke();
+        }
+
+        // Draw charcoal idea nodes (#181818)
+        for (let i = 0; i < animatedNodes.length; i++) {
+          const n = animatedNodes[i];
+          ctx.fillStyle = '#181818';
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Minimal 2-word kinetic labels: SCATTERFOCUS / CONNECT IDEAS
+        drawSafeText(
+          'SCATTERFOCUS',
+          360,
+          245,
+          '800 46px "Inter", sans-serif',
+          '#181818',
+          'center',
+          SAFE_MAX_W
+        );
+        drawSafeText(
+          'CONNECT IDEAS',
+          360,
+          995,
+          '800 44px "Inter", sans-serif',
+          '#F2C911',
+          'center',
+          SAFE_MAX_W
+        );
+
+        ctx.restore();
+      }
+
+      // --- BEAT 8 (Frames 840–960): Taming Distractions (4 Matrix-Free Anchors) ---
+      function renderTamingDistractionsScene(f, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = invLerp(840, 960, f);
+        const sweep = easeInOutCubic(localT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Four floating typographic anchors (strictly borderless—no boxes or grid lines)
+        const anchors = [
+          { label: 'STIMULATION', x: 196, y: 390, align: 'center' },
+          { label: 'COMPLEXITY', x: 524, y: 390, align: 'center' },
+          { label: 'UNPRODUCTIVE', x: 196, y: 890, align: 'center' },
+          { label: 'NECESSARY', x: 524, y: 890, align: 'center' }
+        ];
+
+        for (let i = 0; i < anchors.length; i++) {
+          const a = anchors[i];
+          const dim = i === 3 ? 1.0 : lerp(0.85, 0.28, sweep);
+          drawSafeText(
+            a.label,
+            a.x,
+            a.y,
+            '800 24px "Inter", sans-serif',
+            `rgba(24, 24, 24, ${dim})`,
+            a.align,
+            270
+          );
+
+          // Yellow marker stroke sweeping clutter away toward central focal core
+          const startX = a.x;
+          const startY = a.y + (i < 2 ? 32 : -44);
+          const endX = lerp(startX, 360, sweep);
+          const endY = lerp(startY, 640, sweep);
+
+          ctx.strokeStyle = '#F6D316';
+          ctx.lineWidth = 11;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(startX, startY);
+          ctx.quadraticCurveTo(
+            (startX + endX) * 0.5 + (i % 2 === 0 ? -36 : 36),
+            (startY + endY) * 0.5,
+            endX,
+            endY
+          );
+          ctx.stroke();
+        }
+
+        // Central calm focal anchor
+        renderScribbledCharcoalCore({
+          cx: 360,
+          cy: 640,
+          radius: lerp(28, 54, sweep),
+          f,
+          tightness: 1.0,
+          spinRate: 0.02,
+          opacity: 1.0
+        });
+
+        ctx.restore();
+      }
+
+      // --- BEAT 9 (Frames 960–1080): Working Less, Achieving More Lever ---
+      function renderEffortImpactLeverScene(f, alpha) {
+        if (alpha <= 0.005) return;
+        const localT = invLerp(960, 1080, f);
+        const tilt = lerp(0.24, -0.22, easeInOutCubic(localT));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const pivotX = 360;
+        const pivotY = 660;
+
+        // Fulcrum triangle in deep charcoal (#181818)
+        ctx.fillStyle = '#181818';
+        ctx.beginPath();
+        ctx.moveTo(pivotX, pivotY + 10);
+        ctx.lineTo(pivotX - 34, pivotY + 68);
+        ctx.lineTo(pivotX + 34, pivotY + 68);
+        ctx.closePath();
+        ctx.fill();
+
+        // Tilting thick yellow marker lever bar (#F6D316)
+        ctx.save();
+        ctx.translate(pivotX, pivotY);
+        ctx.rotate(tilt);
+
+        ctx.strokeStyle = '#F6D316';
+        ctx.lineWidth = 18;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-220, 0);
+        ctx.lineTo(220, 0);
+        ctx.stroke();
+
+        // Left side: small crisp charcoal block (LESS EFFORT)
+        ctx.fillStyle = '#181818';
+        ctx.beginPath();
+        ctx.roundRect(-185, -52, 42, 42, 6);
+        ctx.fill();
+
+        // Right side: larger elevated impact sphere (MORE IMPACT)
+        ctx.fillStyle = '#181818';
+        ctx.beginPath();
+        ctx.arc(165, -56, 46, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#F6D316';
+        ctx.beginPath();
+        ctx.arc(165, -56, 18, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+
+        // Clean borderless kinetic labels within safe margins
+        drawSafeText(
+          'LESS EFFORT',
+          175,
+          870,
+          '800 30px "Inter", sans-serif',
+          '#262626',
+          'center',
+          260
+        );
+        drawSafeText(
+          'MORE IMPACT',
+          545,
+          410,
+          '800 34px "Inter", sans-serif',
+          '#181818',
+          'center',
+          280
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. MINIMAL TOP PROGRESS BAR & SAFE-MARGIN HEADER (00:00 / 01:00)
+      // =========================================================================
+      function formatClockMMSS(frameIdx) {
+        if (frameIdx >= TOTAL_FRAMES) return '01:00';
+        const sec = Math.floor(frameIdx / FPS);
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        return `${mm}:${ss}`;
+      }
+
+      function renderMinimalTopHUD(frameIdx, progress) {
+        ctx.save();
+
+        // 1. Ultra-thin 3px progress bar at absolute top edge (y = 0)
+        ctx.fillStyle = 'rgba(24, 24, 24, 0.08)';
+        ctx.fillRect(0, 0, W, 3);
+
+        ctx.fillStyle = '#F5D014';
+        ctx.fillRect(0, 0, W * progress, 3);
+
+        // 2. Minimal top header inside safe margins (y = 34px)
+        drawSafeText(
+          'HYPERFOCUS',
+          SAFE_LEFT,
+          40,
+          '800 18px "Inter", sans-serif',
+          '#181818',
+          'left',
+          320
+        );
+
+        drawSafeText(
+          `${formatClockMMSS(frameIdx)} / 01:00`,
+          SAFE_RIGHT,
+          40,
+          '600 16px "JetBrains Mono", monospace',
+          '#181818',
+          'right',
+          240
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. CONTINUOUS 60-SECOND (1,440-FRAME) 12-BEAT CHOREOGRAPHY ENGINE
+      // =========================================================================
+      function renderFrame(frameIdx) {
+        const f = clamp(frameIdx, 0, TOTAL_FRAMES);
+        const progress = f / TOTAL_FRAMES; // 0.0 at frame 0 -> 1.0 at frame 1440
+
+        // Base crisp pure paper white background (#FFFFFF) + tactile paper grain
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, W, H);
+
+        for (let gx = 0; gx < W; gx += 240) {
+          for (let gy = 0; gy < H; gy += 240) {
+            ctx.drawImage(paperGrainCanvas, gx, gy);
+          }
+        }
+
+        // ---------------------------------------------------------------------
+        // ACT I: COVER OPENING & LOCKUP (Frames 0 .. 520 | 00:00 – 00:21.6)
+        // ---------------------------------------------------------------------
+        if (f < 520) {
+          // Beat 1 (0–120): Scattered loops tighten & "Hyper / focus" punches in
+          const b1Snap = frameWindow(f, 18, 96, easeOutBack);
+          const orbTight = frameWindow(f, 0, 95, easeOutCubic);
+
+          // Beat 2 (120–240): All 8 yellow marker arrows draw inward onto 'o'
+          const arrowIn = frameWindow(f, 108, 232, easeInOutCubic);
+
+          // Beat 3 (240–360): Camera tilts subtly up for TED quote & subtitle reveal
+          const tedReveal = frameWindow(f, 240, 315, easeOutCubic);
+          const subReveal = frameWindow(f, 285, 360, easeOutCubic);
+
+          // Beat 4 (360–480): Full cover pull-back & Chris Bailey author lockup
+          const authReveal = frameWindow(f, 360, 440, easeOutCubic);
+
+          // Beat 5 Transition (460–520): Smooth portal dive into the 'o' core
+          const portalDive = frameWindow(f, 460, 520, easeInCubic);
+
+          // Camera transform across Beats 1–5
+          const tiltUp =
+            frameWindow(f, 235, 310, easeInOutSine) *
+            (1 - frameWindow(f, 355, 420, easeInOutSine));
+          const zoom = lerp(1.0, 4.4, portalDive) - 0.04 * (1 - b1Snap);
+          const focusX = lerp(360, ORB_CX, portalDive);
+          const focusY = lerp(640 - tiltUp * 75, ORB_CY, portalDive);
+
+          ctx.save();
+          ctx.translate(W / 2, H / 2);
+          ctx.scale(zoom, zoom);
+          ctx.translate(-focusX, -focusY);
+
+          renderCoverComposition({
+            f,
+            arrowProgress: arrowIn,
+            pulsePhase: (f * 0.018) % 1,
+            energyGlow: frameWindow(f, 340, 460, easeInOutSine),
+            headlineProgress: clamp(b1Snap, 0, 1.05),
+            orbTightness: orbTight,
+            orbSpinRate: lerp(0.11, 0.022, orbTight),
+            tedProgress: tedReveal,
+            subtitleProgress: subReveal,
+            authorProgress: authReveal,
+            opacity: 1 - portalDive
+          });
+
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
+        // ACT II: ABSTRACT CONCEPTUAL VISUALIZATIONS (Frames 480 .. 1110)
+        // ---------------------------------------------------------------------
+        // Beat 5 (480–600): Attentional Space
+        if (f >= 480 && f <= 620) {
+          const alpha5 =
+            frameWindow(f, 480, 515, easeOutCubic) *
+            (1 - frameWindow(f, 585, 620, easeInOutCubic));
+          renderAttentionalSpaceScene(f, alpha5);
+        }
+
+        // Beat 6 (600–720): Hyperfocus Mode vs. Distraction
+        if (f >= 590 && f <= 740) {
+          const alpha6 =
+            frameWindow(f, 590, 625, easeOutCubic) *
+            (1 - frameWindow(f, 705, 740, easeInOutCubic));
+          renderHyperfocusShieldScene(f, alpha6);
+        }
+
+        // Beat 7 (720–840): Scatterfocus Mode
+        if (f >= 710 && f <= 860) {
+          const alpha7 =
+            frameWindow(f, 710, 745, easeOutCubic) *
+            (1 - frameWindow(f, 825, 860, easeInOutCubic));
+          renderScatterfocusScene(f, alpha7);
+        }
+
+        // Beat 8 (840–960): Taming Distractions (4 Matrix-Free Anchors)
+        if (f >= 830 && f <= 980) {
+          const alpha8 =
+            frameWindow(f, 830, 865, easeOutCubic) *
+            (1 - frameWindow(f, 945, 980, easeInOutCubic));
+          renderTamingDistractionsScene(f, alpha8);
+        }
+
+        // Beat 9 (960–1080): Working Less, Achieving More Lever
+        if (f >= 950 && f <= 1110) {
+          const alpha9 =
+            frameWindow(f, 950, 985, easeOutCubic) *
+            (1 - frameWindow(f, 1070, 1110, easeInOutCubic));
+          renderEffortImpactLeverScene(f, alpha9);
+        }
+
+        // ---------------------------------------------------------------------
+        // ACT III: RE-CONVERGENCE SPIRAL & HERO FINALE (Frames 1080 .. 1440)
+        // ---------------------------------------------------------------------
+        if (f >= 1080) {
+          // Beat 10 (1080–1200): Yellow marker ribbons & charcoal loops spiral inward to (ORB_CX, ORB_CY)
+          const b10Spiral = frameWindow(f, 1080, 1200, easeInOutCubic);
+
+          if (f < 1215) {
+            ctx.save();
+            const spiralAlpha =
+              frameWindow(f, 1080, 1115, easeOutCubic) *
+              (1 - frameWindow(f, 1190, 1215, easeInOutCubic));
+            ctx.globalAlpha = spiralAlpha;
+
+            const centerX = lerp(360, ORB_CX, b10Spiral);
+            const centerY = lerp(640, ORB_CY, b10Spiral);
+
+            // 8 golden marker ribbons spiraling into the scribbled 'o' vortex
+            ctx.strokeStyle = '#F6D316';
+            ctx.lineWidth = 13;
+            ctx.lineCap = 'round';
+            for (let r = 0; r < 8; r++) {
+              const baseAngle = (r / 8) * Math.PI * 2 + b10Spiral * 3.2;
+              const outerR = lerp(340, 55, b10Spiral);
+              const innerR = lerp(120, 18, b10Spiral);
+
+              const x0 = centerX + Math.cos(baseAngle) * outerR;
+              const y0 = centerY + Math.sin(baseAngle) * outerR;
+              const ctrlA = baseAngle + 0.85;
+              const cx1 = centerX + Math.cos(ctrlA) * ((outerR + innerR) * 0.55);
+              const cy1 = centerY + Math.sin(ctrlA) * ((outerR + innerR) * 0.55);
+              const x1 = centerX + Math.cos(baseAngle + 1.4) * innerR;
+              const y1 = centerY + Math.sin(baseAngle + 1.4) * innerR;
+
+              ctx.beginPath();
+              ctx.moveTo(x0, y0);
+              ctx.quadraticCurveTo(cx1, cy1, x1, y1);
+              ctx.stroke();
+            }
+
+            renderScribbledCharcoalCore({
+              cx: centerX,
+              cy: centerY,
+              radius: lerp(38, 63, b10Spiral),
+              f,
+              tightness: lerp(0.5, 1.0, b10Spiral),
+              spinRate: lerp(0.14, 0.03, b10Spiral),
+              opacity: 1.0
+            });
+
+            ctx.restore();
+          }
+
+          // Beat 11 (1200–1320): High-Energy Cover Reassembly
+          // Beat 12 (1320–1440): Iconic Hero Finale with radiant pulse waves & living micro-breath
+          const reassemble = frameWindow(f, 1190, 1285, easeOutCubic);
+          const arrowsBack = frameWindow(f, 1205, 1300, easeOutCubic);
+          const editorialBack = frameWindow(f, 1235, 1315, easeOutCubic);
+          const finaleBreath = 1 + 0.008 * Math.sin(frameWindow(f, 1320, 1440, easeInOutSine) * Math.PI);
+
+          if (reassemble > 0.005) {
+            ctx.save();
+            ctx.translate(W / 2, H / 2);
+            ctx.scale(finaleBreath, finaleBreath);
+            ctx.translate(-W / 2, -H / 2);
+
+            renderCoverComposition({
+              f,
+              arrowProgress: arrowsBack,
+              pulsePhase: (f * 0.022) % 1,
+              energyGlow: 0.75 + 0.25 * Math.sin(f * 0.09),
+              headlineProgress: reassemble,
+              orbTightness: 1.0,
+              orbSpinRate: 0.022,
+              tedProgress: editorialBack,
+              subtitleProgress: editorialBack,
+              authorProgress: editorialBack,
+              opacity: reassemble
+            });
+
+            ctx.restore();
+          }
+        }
+
+        // Minimal top 3px progress bar & safe-margin header (00:00 / 01:00)
+        renderMinimalTopHUD(f, progress);
+      }
+
+      // =========================================================================
+      // 9. DETERMINISTIC 24 FPS PLAYBACK ENGINE (1,440 FRAMES = 60.0s, LANDS AT 01:00)
+      // =========================================================================
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function playbackLoop(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+        const elapsedMs = nowMs - startTimeMs;
+        const currentFrame = Math.min(
+          TOTAL_FRAMES,
+          Math.floor(elapsedMs / FRAME_MS)
+        );
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(playbackLoop);
+        }
+      }
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(playbackLoop);
+      });
+    })();
+  </script>
+</body>
+</html>

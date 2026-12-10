@@ -1,0 +1,1381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Key Learnings from Deep Work — 60s Vertical Canvas Preview</title>
+  <style>
+    /* Minimal full-viewport centering on solid #14120F background with zero chrome */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #14120F;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Strictly maintain 9:16 vertical aspect ratio without distortion */
+    canvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #FAF4EA;
+    }
+  </style>
+</head>
+<body>
+  <!-- Exact 720x1280 logical resolution for 720p 9:16 vertical Reel -->
+  <canvas id="reelCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('reelCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Video Specifications: Exactly 60 seconds @ 24 FPS = 1,440 deterministic frames
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_MS = 60000;
+      const TOTAL_FRAMES = 1440; // FPS * 60
+
+      // Exact Color Palette sampled from the uploaded 'KEY LEARNINGS from Deep Work' infographic
+      const PALETTE = {
+        creamBg: '#FAF4EA',
+        creamWarm: '#F5EDE0',
+        inkBlack: '#1E1C1A',
+        inkSoft: '#4A4640',
+        inkMuted: '#6E685F',
+        spineYellow: '#E8C53A',
+        spineShade: '#D4B12B',
+        lampCone: '#F5CF47',
+        nodeHalo: '#F5E6B8',
+        nodeHaloActive: '#F7DC88',
+        orbitRing: '#C9BFA9',
+        goldAccent: '#E2B32A',
+        bannerFill: '#F8E2A2',
+        bannerBorder: '#EAD088',
+        hudTrack: 'rgba(30, 28, 26, 0.14)',
+        hudText: '#1E1C1A'
+      };
+
+      const TAU = Math.PI * 2;
+      const clamp01 = (v) => Math.max(0, Math.min(1, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+      const smootherstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * t * (t * (t * 6 - 15) + 10);
+      };
+
+      // Pre-rendered warm cream paper grain tile (256x256 offscreen canvas)
+      const paperGrainPattern = (function createPaperPattern() {
+        const tile = document.createElement('canvas');
+        tile.width = 256;
+        tile.height = 256;
+        const pctx = tile.getContext('2d');
+
+        pctx.fillStyle = PALETTE.creamBg;
+        pctx.fillRect(0, 0, 256, 256);
+
+        let seed = 2026;
+        const rand = () => {
+          seed = (seed * 16807) % 2147483647;
+          return (seed - 1) / 2147483646;
+        };
+
+        for (let i = 0; i < 2400; i++) {
+          const x = rand() * 256;
+          const y = rand() * 256;
+          const sz = 0.6 + rand() * 1.1;
+          pctx.fillStyle = rand() > 0.45
+            ? 'rgba(160, 142, 114, 0.032)'
+            : 'rgba(255, 253, 248, 0.28)';
+          pctx.fillRect(x, y, sz, sz);
+        }
+
+        return ctx.createPattern(tile, 'repeat');
+      })();
+
+      // Orbital geometry & 8 numbered learning nodes matching exact infographic proportions
+      const ORBIT = {
+        cx: 360,
+        cy: 646,
+        ringR: 232
+      };
+
+      const NODES = [
+        {
+          id: 1,
+          x: 360,
+          y: 124,
+          anchorX: 360,
+          anchorY: 414,
+          camX: 360,
+          camY: 222,
+          title: ['DEEP WORK IS', 'VALUABLE'],
+          subtitle: ['It creates new value, improves', 'your skills and is hard to', 'replicate.']
+        },
+        {
+          id: 2,
+          x: 586,
+          y: 288,
+          anchorX: 524,
+          anchorY: 482,
+          camX: 505,
+          camY: 368,
+          title: ['FOCUS IS A', 'SUPERPOWER'],
+          subtitle: ['In a distracted world,', 'the ability to focus deeply', 'is rare and powerful.']
+        },
+        {
+          id: 3,
+          x: 632,
+          y: 594,
+          anchorX: 592,
+          anchorY: 646,
+          camX: 528,
+          camY: 635,
+          title: ['ELIMINATE', 'DISTRACTIONS'],
+          subtitle: ['Reduce or remove shallow', 'work, notifications and', 'interruptions.']
+        },
+        {
+          id: 4,
+          x: 576,
+          y: 868,
+          anchorX: 524,
+          anchorY: 810,
+          camX: 502,
+          camY: 830,
+          title: ['SCHEDULE DEEP', 'WORK'],
+          subtitle: ['Block time on your calendar', 'and treat it as a non-', 'negotiable.']
+        },
+        {
+          id: 5,
+          x: 360,
+          y: 970,
+          anchorX: 360,
+          anchorY: 878,
+          camX: 360,
+          camY: 896,
+          title: ['EMBRACE', 'BOREDOM'],
+          subtitle: ['Boredom builds your focus', 'muscle. Avoid distraction', 'impulses.']
+        },
+        {
+          id: 6,
+          x: 144,
+          y: 868,
+          anchorX: 196,
+          anchorY: 810,
+          camX: 218,
+          camY: 830,
+          title: ['QUICKLY RECOVER', 'FOCUS'],
+          subtitle: ['If distracted, acknowledge', 'it and gently return to', 'your deep work.']
+        },
+        {
+          id: 7,
+          x: 88,
+          y: 594,
+          anchorX: 128,
+          anchorY: 646,
+          camX: 192,
+          camY: 635,
+          title: ['MEASURE WHAT', 'MATTERS'],
+          subtitle: ['Track your deep work hours.', 'What gets measured gets', 'improved.']
+        },
+        {
+          id: 8,
+          x: 134,
+          y: 288,
+          anchorX: 196,
+          anchorY: 482,
+          camX: 215,
+          camY: 368,
+          title: ['CRAFT YOUR', 'PHILOSOPHY'],
+          subtitle: ['Define what deep work', 'means to you and design', 'your rules.']
+        }
+      ];
+
+      // Ambient warm golden focus motes drifting gently around the book & ring
+      const FOCUS_MOTES = Array.from({ length: 28 }, (_, i) => {
+        const angle = (i / 28) * TAU;
+        const r = 175 + ((i * 53) % 110);
+        return {
+          baseAngle: angle,
+          radius: r,
+          size: 1.5 + (i % 3) * 0.8,
+          speed: (i % 2 === 0 ? 1 : -1) * (1 + (i % 2)),
+          phase: (i * 1.37) % TAU
+        };
+      });
+
+      /**
+       * Computes continuous, deterministic 60-second choreography for frame 0..1439.
+       * - Frames 0..144 (0-6s): Establishing glide-in + sequential node bloom
+       * - Frames 144..1152 (6-48s, 126 frames/node): Continuous clockwise tour Node 1 -> 8
+       * - Frames 1152..1320 (48-55s): Pullback to overview + bottom takeaway banner radiance
+       * - Frames 1320..1440 (55-60s): Seamless return to exact frame 0 state
+       */
+      function getChoreography(frame) {
+        const t = frame / TOTAL_FRAMES; // [0, 1)
+        const sin1 = Math.sin(t * TAU);
+        const cos1 = 1 - Math.cos(t * TAU); // 0 at frame 0 and frame 1440
+
+        // Default overview framing (center of canvas = 360, 640, zoom = 1.0)
+        let focusX = WIDTH * 0.5;
+        let focusY = HEIGHT * 0.5;
+        let zoom = 1.0;
+
+        // Per-node active emphasis [0..1]
+        const nodeFocus = new Array(8).fill(0);
+        // Sequential entrance bloom during frames 0..144 (and full 1.0 thereafter)
+        const nodeBloom = new Array(8).fill(1);
+
+        if (frame < 144) {
+          // Act 1: Frames 0..144 (0-6s) Establishing glide-in
+          const p = frame / 144;
+          const ease = smootherstep(0, 1, p);
+          // Subtle initial zoom breathing from 1.00 -> 1.035 -> transition to Node 1
+          const introPulse = Math.sin(p * Math.PI);
+          zoom = 1.0 + 0.035 * introPulse;
+          focusX = WIDTH * 0.5;
+          focusY = HEIGHT * 0.5 - 12 * introPulse;
+
+          // Progressive node bloom around the clock
+          for (let i = 0; i < 8; i++) {
+            const start = i * 0.09;
+            nodeBloom[i] = 0.35 + 0.65 * smootherstep(start, start + 0.25, p);
+          }
+
+          // Smooth blend into Node 1 during final 36 frames of Act 1 (frames 108..144)
+          const blendToNode1 = smootherstep(108, 144, frame);
+          focusX = lerp(focusX, NODES[0].camX, blendToNode1);
+          focusY = lerp(focusY, NODES[0].camY, blendToNode1);
+          zoom = lerp(zoom, 1.36, blendToNode1);
+          nodeFocus[0] = blendToNode1;
+        } else if (frame < 1152) {
+          // Act 2: Frames 144..1152 (6-48s, 1,008 frames = 126 frames per node)
+          const tourFrame = frame - 144;
+          const segLen = 126;
+          const rawIdx = tourFrame / segLen; // 0.0 .. 8.0
+          const currIdx = Math.min(7, Math.floor(rawIdx));
+          const localP = rawIdx - currIdx; // [0, 1) within this node's 5.25s window
+
+          // During first 82% of window (~4.3s), gently drift around active node;
+          // during final 18% (~0.95s), glide smoothly along the orbital arc to the next node
+          const glideStart = 0.76;
+          const moveT = localP > glideStart ? smootherstep(glideStart, 1.0, localP) : 0.0;
+
+          const currNode = NODES[currIdx];
+          const nextNode = currIdx < 7 ? NODES[currIdx + 1] : null;
+
+          // Subtle organic micro-drift while inspecting the active node
+          const inspectDriftX = Math.sin(localP * Math.PI) * (currNode.x > 360 ? -8 : currNode.x < 360 ? 8 : 0);
+          const inspectDriftY = Math.sin(localP * Math.PI) * 6;
+          const inspectZoom = 1.36 + 0.04 * Math.sin(localP * Math.PI);
+
+          if (nextNode) {
+            // Arc-curved interpolation so camera follows the circular ring rather than cutting straight across
+            const midAngle = Math.atan2(
+              (currNode.camY + nextNode.camY) * 0.5 - ORBIT.cy,
+              (currNode.camX + nextNode.camX) * 0.5 - ORBIT.cx
+            );
+            const arcPull = Math.sin(moveT * Math.PI) * 26;
+
+            focusX = lerp(currNode.camX + inspectDriftX, nextNode.camX, moveT) + Math.cos(midAngle) * arcPull;
+            focusY = lerp(currNode.camY + inspectDriftY, nextNode.camY, moveT) + Math.sin(midAngle) * arcPull;
+            // Slight zoom breath between nodes (1.36 -> 1.29 -> 1.36)
+            zoom = lerp(inspectZoom, 1.36, moveT) - Math.sin(moveT * Math.PI) * 0.06;
+
+            nodeFocus[currIdx] = 1.0 - moveT;
+            nodeFocus[currIdx + 1] = moveT;
+          } else {
+            // Node 8 (frames 1026..1152) smoothly transitions out toward full overview pullback
+            const exitT = localP > 0.72 ? smootherstep(0.72, 1.0, localP) : 0.0;
+            focusX = lerp(currNode.camX + inspectDriftX, WIDTH * 0.5, exitT);
+            focusY = lerp(currNode.camY + inspectDriftY, HEIGHT * 0.5 + 36, exitT);
+            zoom = lerp(inspectZoom, 1.03, exitT);
+            nodeFocus[7] = 1.0 - exitT;
+          }
+        } else if (frame < 1320) {
+          // Act 3: Frames 1152..1320 (48-55s) Full overview & bottom golden takeaway banner spotlight
+          const p = (frame - 1152) / (1320 - 1152);
+          const bannerFocus = Math.sin(p * Math.PI);
+          focusX = WIDTH * 0.5;
+          focusY = HEIGHT * 0.5 + 36 * (1 - smootherstep(0.55, 1.0, p)) + 16 * bannerFocus;
+          zoom = 1.0 + 0.03 * (1 - smootherstep(0.55, 1.0, p)) + 0.02 * bannerFocus;
+        } else {
+          // Act 4: Frames 1320..1440 (55-60s) Seamless loop return to exact frame 0 state
+          const p = (frame - 1320) / (1440 - 1320);
+          const settle = smootherstep(0, 1, p);
+          focusX = WIDTH * 0.5;
+          focusY = HEIGHT * 0.5;
+          zoom = lerp(1.005, 1.0, settle);
+        }
+
+        // Lamp cone warm illumination pulse (integer cycles over 60s -> exact loop closure)
+        const lampGlow = 0.86 + 0.14 * Math.sin(t * TAU * 8);
+
+        // Book subtle 3D breathing float & tilt (integer cycles over 60s)
+        const bookFloatY = Math.sin(t * TAU * 5) * 3.5;
+        const bookTiltAngle = Math.sin(t * TAU * 4) * 0.008;
+
+        // Bottom takeaway banner radiance (peaks during Act 3 frames 1152..1320)
+        const bannerGlow = frame >= 1120 && frame <= 1350
+          ? Math.sin(((frame - 1120) / (1350 - 1120)) * Math.PI)
+          : 0.15 + 0.15 * Math.sin(t * TAU * 6);
+
+        return {
+          frame,
+          t,
+          sin1,
+          cos1,
+          focusX,
+          focusY,
+          zoom,
+          nodeFocus,
+          nodeBloom,
+          lampGlow,
+          bookFloatY,
+          bookTiltAngle,
+          bannerGlow
+        };
+      }
+
+      /**
+       * Helper: Apply 2.5D camera transform for a given depth factor (1.0 = primary plane)
+       */
+      function beginCameraLayer(state, depth = 1.0) {
+        const effZoom = 1 + (state.zoom - 1) * depth;
+        const dx = (WIDTH * 0.5 - state.focusX) * depth;
+        const dy = (HEIGHT * 0.5 - state.focusY) * depth;
+
+        ctx.save();
+        ctx.translate(WIDTH * 0.5 + dx, HEIGHT * 0.5 + dy);
+        ctx.scale(effZoom, effZoom);
+        ctx.translate(-WIDTH * 0.5, -HEIGHT * 0.5);
+      }
+
+      function endCameraLayer() {
+        ctx.restore();
+      }
+
+      /**
+       * Layer 1: Warm Cream Paper Backdrop (#FAF4EA) & Subtle Ambient Radiance
+       */
+      function renderPaperBackdrop(state) {
+        ctx.fillStyle = paperGrainPattern;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Soft warm vignette around outer edges
+        const vig = ctx.createRadialGradient(360, 620, 260, 360, 640, 780);
+        vig.addColorStop(0, 'rgba(255, 252, 245, 0.25)');
+        vig.addColorStop(0.7, 'rgba(245, 237, 224, 0.0)');
+        vig.addColorStop(1, 'rgba(226, 214, 194, 0.36)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle warm aura centered behind the book
+        const bookAura = ctx.createRadialGradient(360, 645, 40, 360, 645, 340);
+        bookAura.addColorStop(0, `rgba(245, 207, 71, ${(0.09 * state.lampGlow).toFixed(3)})`);
+        bookAura.addColorStop(1, 'rgba(245, 207, 71, 0)');
+        ctx.fillStyle = bookAura;
+        ctx.fillRect(0, 260, WIDTH, 780);
+      }
+
+      /**
+       * Layer 2: Circular Orbital Ring, Spoke Connectors, Traveling Light Pulses & Arched Title
+       */
+      function renderOrbitalTrackAndHeader(state) {
+        const { t, nodeFocus, nodeBloom } = state;
+
+        beginCameraLayer(state, 0.94);
+
+        // 1. Subtle circular orbital track (#C9BFA9)
+        ctx.save();
+        ctx.strokeStyle = PALETTE.orbitRing;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(ORBIT.cx, ORBIT.cy, ORBIT.ringR, 0, TAU);
+        ctx.stroke();
+
+        // Highlighted active arc segment & traveling golden pulses flowing clockwise
+        const pulseCount = 4;
+        for (let p = 0; p < pulseCount; p++) {
+          const baseAngle = -Math.PI * 0.5 + ((t * 6 + p / pulseCount) % 1) * TAU;
+          const tailSpan = 0.28;
+
+          const grad = ctx.createRadialGradient(
+            ORBIT.cx + Math.cos(baseAngle) * ORBIT.ringR,
+            ORBIT.cy + Math.sin(baseAngle) * ORBIT.ringR,
+            1,
+            ORBIT.cx + Math.cos(baseAngle) * ORBIT.ringR,
+            ORBIT.cy + Math.sin(baseAngle) * ORBIT.ringR,
+            34
+          );
+          grad.addColorStop(0, 'rgba(232, 197, 58, 0.95)');
+          grad.addColorStop(0.5, 'rgba(232, 197, 58, 0.35)');
+          grad.addColorStop(1, 'rgba(232, 197, 58, 0)');
+
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(ORBIT.cx, ORBIT.cy, ORBIT.ringR, baseAngle - tailSpan, baseAngle);
+          ctx.stroke();
+
+          // Leading golden bead
+          ctx.fillStyle = PALETTE.spineYellow;
+          ctx.beginPath();
+          ctx.arc(
+            ORBIT.cx + Math.cos(baseAngle) * ORBIT.ringR,
+            ORBIT.cy + Math.sin(baseAngle) * ORBIT.ringR,
+            3.2,
+            0,
+            TAU
+          );
+          ctx.fill();
+        }
+
+        // 2. Dotted connectors & anchor dots linking each of the 8 nodes to the orbital ring
+        for (let i = 0; i < NODES.length; i++) {
+          const n = NODES[i];
+          const focus = nodeFocus[i];
+          const bloom = nodeBloom[i];
+
+          // Anchor dot on the circular ring
+          ctx.fillStyle = focus > 0.1 ? PALETTE.goldAccent : '#A69B84';
+          ctx.beginPath();
+          ctx.arc(n.anchorX, n.anchorY, 3.6 + focus * 1.8, 0, TAU);
+          ctx.fill();
+
+          // Dotted line connecting ring anchor to node halo
+          const dx = n.x - n.anchorX;
+          const dy = n.y - n.anchorY;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 48) {
+            const ux = dx / dist;
+            const uy = dy / dist;
+            const startX = n.anchorX + ux * 8;
+            const startY = n.anchorY + uy * 8;
+            const endX = n.x - ux * 46 * bloom;
+            const endY = n.y - uy * 46 * bloom;
+
+            ctx.save();
+            ctx.setLineDash([3, 5]);
+            ctx.strokeStyle = focus > 0.1 ? PALETTE.goldAccent : '#8E8471';
+            ctx.lineWidth = 1.6 + focus * 0.8;
+            ctx.beginPath();
+            ctx.moveTo(startX, startY);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+        ctx.restore();
+
+        // 3. Arched Header Above Book: Curved "KEY LEARNINGS" & "— from Deep Work —"
+        drawArchedHeader(360, 565, 232);
+
+        endCameraLayer();
+      }
+
+      /**
+       * Helper: Renders curved text along a circular arc above the book cover
+       */
+      function drawCurvedText(text, cx, cy, radius, startAngle, endAngle, font, color) {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        const chars = text.split('');
+        const widths = chars.map((ch) => ctx.measureText(ch).width);
+        const totalW = widths.reduce((a, b) => a + b, 0);
+        const totalAngle = endAngle - startAngle;
+
+        let currentAngle = startAngle;
+        for (let i = 0; i < chars.length; i++) {
+          const charAngle = (widths[i] / totalW) * totalAngle;
+          const theta = currentAngle + charAngle * 0.5;
+          const x = cx + Math.cos(theta) * radius;
+          const y = cy + Math.sin(theta) * radius;
+
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(theta + Math.PI * 0.5);
+          ctx.fillText(chars[i], 0, 0);
+          ctx.restore();
+
+          currentAngle += charAngle;
+        }
+        ctx.restore();
+      }
+
+      function drawArchedHeader(cx, cy, radius) {
+        // Curved bold "KEY LEARNINGS"
+        drawCurvedText(
+          'KEY LEARNINGS',
+          cx,
+          cy,
+          radius,
+          -Math.PI * 0.675,
+          -Math.PI * 0.325,
+          '800 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif',
+          PALETTE.inkBlack
+        );
+
+        // Curved italic/script "— from Deep Work —" nested cleanly below
+        drawCurvedText(
+          '— from Deep Work —',
+          cx,
+          cy,
+          radius - 27,
+          -Math.PI * 0.66,
+          -Math.PI * 0.34,
+          'italic 600 18.5px Georgia, "Times New Roman", serif',
+          PALETTE.inkSoft
+        );
+      }
+
+      /**
+       * Layer 3: Central 3D Hardcover Book "DEEP WORK" by Cal Newport (1.06x 2.5D parallax)
+       */
+      function renderDeepWorkBook(state) {
+        const { t, lampGlow, bookFloatY, bookTiltAngle } = state;
+
+        beginCameraLayer(state, 1.06);
+
+        // Book dimensions & position matching reference (x = 240..486, y = 434..852)
+        const bookX = 242;
+        const bookY = 435 + bookFloatY;
+        const spineW = 16;
+        const coverW = 228;
+        const bookH = 416;
+
+        ctx.save();
+        ctx.translate(bookX + (spineW + coverW) * 0.5, bookY + bookH * 0.5);
+        ctx.rotate(bookTiltAngle);
+        ctx.translate(-(bookX + (spineW + coverW) * 0.5), -(bookY + bookH * 0.5));
+
+        // 1. Realistic soft multi-layered hardcover drop shadow
+        ctx.save();
+        ctx.shadowColor = 'rgba(30, 26, 20, 0.28)';
+        ctx.shadowBlur = 28;
+        ctx.shadowOffsetX = -6;
+        ctx.shadowOffsetY = 16;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.roundRect(bookX, bookY, spineW + coverW, bookH, [4, 5, 5, 4]);
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Left Yellow Hardcover Spine (#E8C53A) with subtle 3D cylindrical shading
+        const spineGrad = ctx.createLinearGradient(bookX, bookY, bookX + spineW, bookY);
+        spineGrad.addColorStop(0.0, PALETTE.spineShade);
+        spineGrad.addColorStop(0.35, PALETTE.spineYellow);
+        spineGrad.addColorStop(0.85, '#F0CF48');
+        spineGrad.addColorStop(1.0, '#C7A424');
+
+        ctx.fillStyle = spineGrad;
+        ctx.beginPath();
+        ctx.roundRect(bookX, bookY, spineW, bookH, [4, 0, 0, 4]);
+        ctx.fill();
+
+        // Vertical Spine Typography ("DEEP WORK" & "Cal Newport")
+        ctx.save();
+        ctx.translate(bookX + spineW * 0.52, bookY + 128);
+        ctx.rotate(Math.PI * 0.5);
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.font = '800 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('D E E P   W O R K', 0, 0);
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(bookX + spineW * 0.52, bookY + 340);
+        ctx.rotate(Math.PI * 0.5);
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.font = '600 9.5px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('Cal Newport', 0, 0);
+        ctx.restore();
+
+        // 3. Crisp White Front Cover (#FFFFFF) with subtle spine crease groove
+        const coverX = bookX + spineW;
+        const coverGrad = ctx.createLinearGradient(coverX, bookY, coverX + coverW, bookY);
+        coverGrad.addColorStop(0.0, '#F1EFEA');
+        coverGrad.addColorStop(0.04, '#FFFFFF');
+        coverGrad.addColorStop(0.96, '#FCFBF9');
+        coverGrad.addColorStop(1.0, '#F3F0EA');
+
+        ctx.fillStyle = coverGrad;
+        ctx.beginPath();
+        ctx.roundRect(coverX, bookY, coverW, bookH, [0, 5, 5, 0]);
+        ctx.fill();
+
+        // Subtle spine hinge crease line
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.09)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(coverX + 3, bookY);
+        ctx.lineTo(coverX + 3, bookY + bookH);
+        ctx.stroke();
+
+        const coverCenterX = coverX + coverW * 0.5;
+
+        // 4. Bold Cover Title: "DEEP" / "WORK"
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.font = '900 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif';
+        ctx.fillText('DEEP', coverCenterX, bookY + 20);
+        ctx.fillText('WORK', coverCenterX, bookY + 66);
+
+        // 5. Seth Godin Endorsement Quote
+        ctx.fillStyle = PALETTE.inkSoft;
+        ctx.font = '600 7.4px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.fillText('‘Cal Newport is a clear voice in a sea of noise,', coverCenterX, bookY + 120);
+        ctx.fillText('bringing science and passion in equal measure’', coverCenterX, bookY + 130);
+        ctx.font = 'italic 600 7.2px Georgia, serif';
+        ctx.fillText('—Seth Godin, author of Linchpin', coverCenterX, bookY + 141);
+
+        // 6. Yellow Circular Wall Street Journal Sticker Badge (upper right of lamp)
+        const stickerX = coverX + 183;
+        const stickerY = bookY + 184;
+        const stickerR = 26;
+
+        ctx.save();
+        ctx.translate(stickerX, stickerY);
+        ctx.rotate(-0.08 + Math.sin(t * TAU * 4) * 0.02);
+        ctx.fillStyle = PALETTE.spineYellow;
+        ctx.beginPath();
+        ctx.arc(0, 0, stickerR, 0, TAU);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.font = '700 6.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('‘Engaging and', 0, -9);
+        ctx.fillText('substantive’', 0, -1);
+        ctx.font = '500 5.8px Georgia, serif';
+        ctx.fillText('Wall Street', 0, 8);
+        ctx.fillText('Journal', 0, 15);
+        ctx.restore();
+
+        // 7. Articulated Architect Desk Lamp & Warm Golden Light Cone (#F5CF47)
+        const lampHeadX = coverX + 86;
+        const lampHeadY = bookY + 194;
+        const coneBottomY = bookY + 356;
+
+        // Glowing golden light cone cast downward from the lamp shade
+        ctx.save();
+        const coneGrad = ctx.createLinearGradient(lampHeadX, lampHeadY, lampHeadX, coneBottomY);
+        coneGrad.addColorStop(0.0, `rgba(245, 207, 71, ${(0.95 * lampGlow).toFixed(3)})`);
+        coneGrad.addColorStop(0.65, `rgba(245, 207, 71, ${(0.62 * lampGlow).toFixed(3)})`);
+        coneGrad.addColorStop(1.0, 'rgba(245, 207, 71, 0.04)');
+
+        ctx.fillStyle = coneGrad;
+        ctx.beginPath();
+        ctx.moveTo(lampHeadX - 18, lampHeadY);
+        ctx.lineTo(lampHeadX + 18, lampHeadY);
+        ctx.lineTo(lampHeadX + 64, coneBottomY);
+        ctx.lineTo(lampHeadX - 64, coneBottomY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Cover Subtitle Illuminated Inside the Golden Light Cone:
+        // "RULES FOR FOCUSED SUCCESS IN A DISTRACTED WORLD"
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.font = '800 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const coneLines = [
+          'RULES FOR',
+          'FOCUSED',
+          'SUCCESS',
+          'IN A',
+          'DISTRACTED',
+          'WORLD'
+        ];
+        for (let l = 0; l < coneLines.length; l++) {
+          ctx.fillText(coneLines[l], lampHeadX + 1, bookY + 236 + l * 13);
+        }
+
+        // Articulated black architect desk lamp arm, base & shade
+        ctx.save();
+        ctx.strokeStyle = PALETTE.inkBlack;
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Heavy lamp base on right side of cover bottom
+        const baseX = coverX + 132;
+        const baseY = bookY + 356;
+        ctx.beginPath();
+        ctx.roundRect(baseX - 28, baseY - 6, 56, 7, 3);
+        ctx.fill();
+        ctx.fillRect(baseX - 6, baseY - 12, 12, 6);
+
+        // Lower dual-rod arm rising up-right to elbow joint
+        const elbowX = coverX + 174;
+        const elbowY = bookY + 242;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(baseX - 3, baseY - 10);
+        ctx.lineTo(elbowX - 3, elbowY);
+        ctx.moveTo(baseX + 3, baseY - 10);
+        ctx.lineTo(elbowX + 3, elbowY);
+        ctx.stroke();
+
+        // Upper dual-rod arm extending up-left to lamp head swivel
+        const swivelX = lampHeadX + 14;
+        const swivelY = lampHeadY - 26;
+        ctx.beginPath();
+        ctx.moveTo(elbowX - 2, elbowY - 2);
+        ctx.lineTo(swivelX, swivelY - 2);
+        ctx.moveTo(elbowX + 2, elbowY + 2);
+        ctx.lineTo(swivelX, swivelY + 3);
+        ctx.stroke();
+
+        // Joint pivot circles
+        ctx.beginPath();
+        ctx.arc(elbowX, elbowY, 5.5, 0, TAU);
+        ctx.arc(swivelX, swivelY, 4.2, 0, TAU);
+        ctx.fill();
+
+        // Lamp shade dome & wide flared reflector bell
+        ctx.beginPath();
+        ctx.arc(lampHeadX, lampHeadY - 18, 12, Math.PI, TAU);
+        ctx.lineTo(lampHeadX + 21, lampHeadY);
+        ctx.lineTo(lampHeadX - 21, lampHeadY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing warm bulb filament peeking at bottom of lamp shade
+        ctx.fillStyle = '#FFF7C2';
+        ctx.beginPath();
+        ctx.arc(lampHeadX, lampHeadY + 1, 5.5, 0, Math.PI);
+        ctx.fill();
+        ctx.restore();
+
+        // 8. Author Name & Previous Book Credit at Bottom of Cover
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.font = '600 18.5px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText('Cal Newport', coverCenterX, bookY + 372);
+
+        ctx.fillStyle = PALETTE.inkSoft;
+        ctx.font = 'italic 500 8.2px Georgia, "Times New Roman", serif';
+        ctx.fillText('Author of So Good They Can’t Ignore You', coverCenterX, bookY + 394);
+
+        ctx.restore();
+        endCameraLayer();
+      }
+
+      /**
+       * Helper: Draws custom animated vector iconography for each of the 8 Deep Work nodes
+       */
+      function drawNodeIcon(id, cx, cy, t, focus) {
+        const pulse = 0.5 + 0.5 * Math.sin(t * TAU * 8 + id);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.strokeStyle = PALETTE.inkBlack;
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        switch (id) {
+          case 1: {
+            // Node 1: Crosshair Target with golden bullseye core
+            const ringScale = 1 + focus * 0.06 * pulse;
+            ctx.scale(ringScale, ringScale);
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.arc(0, 0, 21, 0, TAU);
+            ctx.stroke();
+
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.arc(0, 0, 12.5, 0, TAU);
+            ctx.stroke();
+
+            // Golden bullseye core
+            ctx.fillStyle = PALETTE.goldAccent;
+            ctx.beginPath();
+            ctx.arc(0, 0, 5.2 + focus * 1.2 * pulse, 0, TAU);
+            ctx.fill();
+
+            // 4 Crosshair ticks
+            ctx.strokeStyle = PALETTE.inkBlack;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(0, -26); ctx.lineTo(0, -16);
+            ctx.moveTo(0, 16);  ctx.lineTo(0, 26);
+            ctx.moveTo(-26, 0); ctx.lineTo(-16, 0);
+            ctx.moveTo(16, 0);  ctx.lineTo(26, 0);
+            ctx.stroke();
+            break;
+          }
+
+          case 2: {
+            // Node 2: Brain with golden neural spark rays
+            const breathe = 1 + (0.03 + focus * 0.04) * pulse;
+            ctx.scale(breathe, breathe);
+            ctx.lineWidth = 2.2;
+
+            // Left hemisphere
+            ctx.beginPath();
+            ctx.moveTo(-2, -19);
+            ctx.bezierCurveTo(-14, -20, -21, -11, -18, -2);
+            ctx.bezierCurveTo(-23, 4, -20, 15, -11, 18);
+            ctx.bezierCurveTo(-7, 21, -2, 19, -2, 14);
+            ctx.lineTo(-2, -19);
+            ctx.stroke();
+
+            // Right hemisphere
+            ctx.beginPath();
+            ctx.moveTo(2, -19);
+            ctx.bezierCurveTo(14, -20, 21, -11, 18, -2);
+            ctx.bezierCurveTo(23, 4, 20, 15, 11, 18);
+            ctx.bezierCurveTo(7, 21, 2, 19, 2, 14);
+            ctx.lineTo(2, -19);
+            ctx.stroke();
+
+            // Internal cortical folds
+            ctx.lineWidth = 1.7;
+            ctx.beginPath();
+            ctx.arc(-9, -7, 4.5, 0.2, Math.PI * 1.2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(-10, 6, 4.5, -0.4, Math.PI * 0.9);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(9, -7, 4.5, Math.PI * 1.8, Math.PI * 0.8);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(10, 6, 4.5, Math.PI * 0.1, Math.PI * 1.3);
+            ctx.stroke();
+
+            // Golden neural spark rays at top-right
+            ctx.strokeStyle = PALETTE.goldAccent;
+            ctx.lineWidth = 2.0;
+            const sparkLen = 4 + focus * 3 * pulse;
+            ctx.beginPath();
+            ctx.moveTo(21, -15); ctx.lineTo(21 + sparkLen, -18 - sparkLen * 0.5);
+            ctx.moveTo(24, -7);  ctx.lineTo(25 + sparkLen, -7);
+            ctx.moveTo(15, -21); ctx.lineTo(17 + sparkLen * 0.5, -22 - sparkLen);
+            ctx.stroke();
+            break;
+          }
+
+          case 3: {
+            // Node 3: Smartphone with golden muted notification bell
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.roundRect(-14, -22, 28, 44, 5);
+            ctx.stroke();
+
+            // Top speaker & home dot
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(-4, -17); ctx.lineTo(4, -17);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(0, 17, 1.5, 0, TAU);
+            ctx.fill();
+
+            // Subtle bell ring wiggle
+            const bellTilt = focus * Math.sin(t * TAU * 16) * 0.14;
+            ctx.save();
+            ctx.rotate(bellTilt);
+            ctx.fillStyle = PALETTE.goldAccent;
+            ctx.beginPath();
+            ctx.arc(0, -3, 7, Math.PI, TAU);
+            ctx.lineTo(9, 6);
+            ctx.lineTo(-9, 6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(0, 8, 2.2, 0, TAU);
+            ctx.fill();
+            ctx.restore();
+            break;
+          }
+
+          case 4: {
+            // Node 4: Calendar Grid with highlighted golden deep-work time blocks
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.roundRect(-20, -18, 40, 38, 4);
+            ctx.stroke();
+
+            // Top header bar & binder rings
+            ctx.beginPath();
+            ctx.moveTo(-20, -8); ctx.lineTo(20, -8);
+            ctx.moveTo(-10, -23); ctx.lineTo(-10, -14);
+            ctx.moveTo(10, -23);  ctx.lineTo(10, -14);
+            ctx.stroke();
+
+            // 3x3 calendar day blocks (with golden deep-work time blocks pulsing)
+            const blocks = [
+              { x: -13, y: -2, gold: false },
+              { x: -3,  y: -2, gold: true },
+              { x: 7,   y: -2, gold: true },
+              { x: -13, y: 8,  gold: true },
+              { x: -3,  y: 8,  gold: false },
+              { x: 7,   y: 8,  gold: false }
+            ];
+            for (let b = 0; b < blocks.length; b++) {
+              const blk = blocks[b];
+              ctx.fillStyle = blk.gold ? PALETTE.goldAccent : PALETTE.inkBlack;
+              ctx.beginPath();
+              ctx.roundRect(blk.x, blk.y, 6, 5.5, 1.2);
+              ctx.fill();
+            }
+            break;
+          }
+
+          case 5: {
+            // Node 5: Ascending Bar Chart with rising golden arrow
+            const barCount = 4;
+            const heights = [9, 14, 19, 25];
+            for (let b = 0; b < barCount; b++) {
+              const bx = -18 + b * 10;
+              const grow = 1 + focus * 0.12 * Math.sin(t * TAU * 8 - b * 0.6);
+              const bh = heights[b] * grow;
+              ctx.fillStyle = PALETTE.inkBlack;
+              ctx.beginPath();
+              ctx.roundRect(bx, 18 - bh, 6.5, bh, 1.5);
+              ctx.fill();
+            }
+
+            // Rising golden trend arrow above bars
+            const arrowShift = focus * pulse * 2.2;
+            ctx.strokeStyle = PALETTE.goldAccent;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(-18, 2 - arrowShift);
+            ctx.lineTo(-4, -8 - arrowShift);
+            ctx.lineTo(4, -5 - arrowShift);
+            ctx.lineTo(18, -19 - arrowShift);
+            // Arrowhead
+            ctx.moveTo(11, -19 - arrowShift);
+            ctx.lineTo(18, -19 - arrowShift);
+            ctx.lineTo(18, -12 - arrowShift);
+            ctx.stroke();
+            break;
+          }
+
+          case 6: {
+            // Node 6: Meditating / Breathing Figure Icon
+            const breathY = -focus * pulse * 2.4;
+            ctx.lineWidth = 2.2;
+
+            // Head
+            ctx.beginPath();
+            ctx.arc(0, -14 + breathY, 5.5, 0, TAU);
+            ctx.stroke();
+
+            // Calm torso & crossed lotus legs
+            ctx.beginPath();
+            ctx.moveTo(-13, 6 + breathY * 0.4);
+            ctx.quadraticCurveTo(-11, -5 + breathY, 0, -5 + breathY);
+            ctx.quadraticCurveTo(11, -5 + breathY, 13, 6 + breathY * 0.4);
+            ctx.stroke();
+
+            // Lotus base & hands
+            ctx.beginPath();
+            ctx.ellipse(0, 12, 19, 5.5, 0, 0, TAU);
+            ctx.stroke();
+
+            // Golden focus aura arc above head
+            if (focus > 0.05) {
+              ctx.strokeStyle = `rgba(226, 179, 42, ${(focus * (0.4 + 0.5 * pulse)).toFixed(3)})`;
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.arc(0, -14 + breathY, 10 + pulse * 3, Math.PI * 1.15, Math.PI * 1.85);
+              ctx.stroke();
+            }
+            break;
+          }
+
+          case 7: {
+            // Node 7: Spiral Ledger / Checklist Document with golden checkmarks
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.roundRect(-16, -20, 32, 40, 4);
+            ctx.stroke();
+
+            // Left binder rings
+            for (let r = -12; r <= 12; r += 8) {
+              ctx.beginPath();
+              ctx.moveTo(-20, r);
+              ctx.lineTo(-13, r);
+              ctx.stroke();
+            }
+
+            // Golden checkmarks & task lines
+            ctx.strokeStyle = PALETTE.goldAccent;
+            ctx.lineWidth = 2.1;
+            ctx.beginPath();
+            ctx.moveTo(-9, -7); ctx.lineTo(-6, -4); ctx.lineTo(-1, -10);
+            ctx.moveTo(-9, 6);  ctx.lineTo(-6, 9);  ctx.lineTo(-1, 3);
+            ctx.stroke();
+
+            ctx.strokeStyle = PALETTE.inkBlack;
+            ctx.lineWidth = 2.0;
+            ctx.beginPath();
+            ctx.moveTo(3, -7); ctx.lineTo(11, -7);
+            ctx.moveTo(3, 6);  ctx.lineTo(11, 6);
+            ctx.stroke();
+            break;
+          }
+
+          case 8: {
+            // Node 8: Faceted Diamond with sparkling golden rays
+            const sparkle = 1 + focus * 0.07 * pulse;
+            ctx.scale(sparkle, sparkle);
+            ctx.lineWidth = 2.1;
+
+            // Outer diamond silhouette
+            ctx.beginPath();
+            ctx.moveTo(-12, -11);
+            ctx.lineTo(12, -11);
+            ctx.lineTo(20, -2);
+            ctx.lineTo(0, 20);
+            ctx.lineTo(-20, -2);
+            ctx.closePath();
+            ctx.stroke();
+
+            // Facet lines
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(-20, -2); ctx.lineTo(20, -2);
+            ctx.moveTo(-12, -11); ctx.lineTo(-7, -2); ctx.lineTo(0, 20);
+            ctx.moveTo(12, -11);  ctx.lineTo(7, -2);  ctx.lineTo(0, 20);
+            ctx.moveTo(-7, -2);   ctx.lineTo(0, -11); ctx.lineTo(7, -2);
+            ctx.stroke();
+
+            // Golden sparkle rays above crown
+            ctx.strokeStyle = PALETTE.goldAccent;
+            ctx.lineWidth = 1.9;
+            const ray = 3.5 + focus * 3 * pulse;
+            ctx.beginPath();
+            ctx.moveTo(0, -16);   ctx.lineTo(0, -16 - ray);
+            ctx.moveTo(-12, -15); ctx.lineTo(-14 - ray * 0.6, -16 - ray * 0.6);
+            ctx.moveTo(12, -15);  ctx.lineTo(14 + ray * 0.6, -16 - ray * 0.6);
+            ctx.stroke();
+            break;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Layer 4: 8 Numbered Learning Nodes (1 to 8) with Circular Halos, Badges & Crisp Typography
+       */
+      function renderLearningNodes(state) {
+        const { t, nodeFocus, nodeBloom } = state;
+
+        beginCameraLayer(state, 1.0);
+
+        for (let i = 0; i < NODES.length; i++) {
+          const n = NODES[i];
+          const focus = nodeFocus[i];
+          const bloom = nodeBloom[i];
+
+          ctx.save();
+          ctx.translate(n.x, n.y);
+          ctx.scale(bloom, bloom);
+          ctx.translate(-n.x, -n.y);
+
+          const haloR = 45 + focus * 4.5;
+
+          // 1. Active expanding focus ring when camera highlights this node
+          if (focus > 0.02) {
+            const pulseRing = (t * 8 + i * 0.3) % 1;
+            ctx.save();
+            ctx.strokeStyle = `rgba(226, 179, 42, ${(focus * (1 - pulseRing) * 0.55).toFixed(3)})`;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, haloR + pulseRing * 16, 0, TAU);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // 2. Soft Warm Yellow Circular Halo (#F5E6B8 -> #F7DC88 when active)
+          ctx.save();
+          if (focus > 0.05) {
+            ctx.shadowColor = `rgba(232, 197, 58, ${(0.38 * focus).toFixed(3)})`;
+            ctx.shadowBlur = 18 * focus;
+          }
+          ctx.fillStyle = focus > 0.35 ? PALETTE.nodeHaloActive : PALETTE.nodeHalo;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, haloR, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+
+          // 3. Animated Vector Icon inside the Halo
+          drawNodeIcon(n.id, n.x, n.y + 4, t, focus);
+
+          // 4. Solid Black Circular Number Badge ('1'..'8') overlapping top of halo
+          const badgeY = n.y - haloR + 3;
+          const badgeR = 14.5 + focus * 1.2;
+          ctx.fillStyle = PALETTE.inkBlack;
+          ctx.beginPath();
+          ctx.arc(n.x, badgeY, badgeR, 0, TAU);
+          ctx.fill();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(n.id), n.x, badgeY + 0.5);
+
+          // 5. Crisp Uppercase Title & Multi-line Subtitle below each node halo
+          let textY = n.y + haloR + 14;
+          ctx.fillStyle = PALETTE.inkBlack;
+          ctx.font = '800 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+
+          for (let tl = 0; tl < n.title.length; tl++) {
+            ctx.fillText(n.title[tl], n.x, textY);
+            textY += 16;
+          }
+
+          textY += 4;
+          ctx.fillStyle = focus > 0.2 ? PALETTE.inkBlack : PALETTE.inkSoft;
+          ctx.font = '500 11.2px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif';
+          for (let sl = 0; sl < n.subtitle.length; sl++) {
+            ctx.fillText(n.subtitle[sl], n.x, textY);
+            textY += 14.5;
+          }
+
+          ctx.restore();
+        }
+
+        endCameraLayer();
+      }
+
+      /**
+       * Layer 5: Bottom Golden-Cream Rounded Takeaway Pill Banner (#F8E2A2) with Glowing Lightbulb
+       */
+      function renderBottomTakeawayBanner(state) {
+        const { t, bannerGlow } = state;
+
+        beginCameraLayer(state, 1.0);
+
+        const bx = 94;
+        const by = 1134;
+        const bw = 532;
+        const bh = 78;
+
+        ctx.save();
+
+        // Warm radiance glow behind banner (intensifies during frames 1152-1320)
+        ctx.shadowColor = `rgba(232, 197, 58, ${(0.18 + 0.34 * bannerGlow).toFixed(3)})`;
+        ctx.shadowBlur = 14 + 16 * bannerGlow;
+        ctx.shadowOffsetY = 4;
+
+        ctx.fillStyle = PALETTE.bannerFill;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 14);
+        ctx.fill();
+        ctx.restore();
+
+        // Subtle warm golden border
+        ctx.strokeStyle = PALETTE.bannerBorder;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 14);
+        ctx.stroke();
+
+        // Animated Glowing Lightbulb Icon on the left (x = 138, y = 1173)
+        const bulbX = bx + 44;
+        const bulbY = by + bh * 0.5;
+        const rayPulse = 0.5 + 0.5 * Math.sin(t * TAU * 10);
+
+        ctx.save();
+        ctx.translate(bulbX, bulbY);
+
+        // Warm bulb aura
+        const bulbAura = ctx.createRadialGradient(0, -3, 2, 0, -3, 24 + bannerGlow * 8);
+        bulbAura.addColorStop(0, `rgba(255, 224, 102, ${(0.55 + 0.35 * bannerGlow).toFixed(3)})`);
+        bulbAura.addColorStop(1, 'rgba(255, 224, 102, 0)');
+        ctx.fillStyle = bulbAura;
+        ctx.beginPath();
+        ctx.arc(0, -3, 30, 0, TAU);
+        ctx.fill();
+
+        // Lightbulb glass envelope
+        ctx.fillStyle = '#FFF3B8';
+        ctx.strokeStyle = PALETTE.inkBlack;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(0, -4, 10.5, Math.PI * 0.78, Math.PI * 2.22);
+        ctx.lineTo(5.5, 9);
+        ctx.lineTo(-5.5, 9);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Screw base
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.fillRect(-4.5, 10, 9, 2.5);
+        ctx.fillRect(-3.5, 13.5, 7, 2.5);
+
+        // Radiant light rays around bulb
+        ctx.strokeStyle = PALETTE.inkBlack;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = 'round';
+        const rayAngles = [-Math.PI * 0.5, -Math.PI * 0.25, 0, Math.PI * 0.75, Math.PI, -Math.PI * 0.75];
+        const rInner = 14;
+        const rOuter = 17.5 + (bannerGlow * 2.5 * rayPulse);
+        for (const ang of rayAngles) {
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang) * rInner, -4 + Math.sin(ang) * rInner);
+          ctx.lineTo(Math.cos(ang) * rOuter, -4 + Math.sin(ang) * rOuter);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Takeaway Banner Typography
+        const textX = bx + 78;
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.font = '800 13.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('DEEP WORK ISN’T JUST ABOUT GETTING MORE DONE.', textX, by + 20);
+
+        ctx.fillStyle = PALETTE.inkSoft;
+        ctx.font = '600 13.8px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif';
+        ctx.fillText('It’s about doing what matters most, at your best.', textX, by + 42);
+
+        endCameraLayer();
+      }
+
+      /**
+       * Layer 5.5: Ambient Floating Golden Focus Dust Motes
+       */
+      function renderFocusMotes(state) {
+        const { t } = state;
+
+        beginCameraLayer(state, 1.03);
+
+        for (let i = 0; i < FOCUS_MOTES.length; i++) {
+          const m = FOCUS_MOTES[i];
+          const ang = m.baseAngle + t * TAU * m.speed;
+          const mx = ORBIT.cx + Math.cos(ang) * m.radius;
+          const my = ORBIT.cy + Math.sin(ang) * m.radius;
+          const alpha = 0.16 + 0.18 * (0.5 + 0.5 * Math.sin(t * TAU * 6 + m.phase));
+
+          ctx.fillStyle = `rgba(226, 179, 42, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.size, 0, TAU);
+          ctx.fill();
+        }
+
+        endCameraLayer();
+      }
+
+      /**
+       * Minimal Top Progress Indicator:
+       * - Subtle 3px progress bar at the very top edge (y = 0..3)
+       * - Clean tabular-nums timer '00:00 / 01:00' at top-right safe margin (x = 688, y = 26)
+       */
+      function renderTopProgressHud(frame, progress) {
+        ctx.save();
+
+        // 1. Subtle 3px progress bar across top edge
+        const barH = 3;
+        ctx.fillStyle = PALETTE.hudTrack;
+        ctx.fillRect(0, 0, WIDTH, barH);
+
+        ctx.fillStyle = PALETTE.goldAccent;
+        ctx.fillRect(0, 0, WIDTH * progress, barH);
+
+        // 2. Clean tabular-nums timer '00:00 / 01:00' at top-right safe margin (x = 688, y = 26)
+        const elapsedSec = Math.min(60, Math.floor(frame / FPS));
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+        const ss = String(elapsedSec % 60).padStart(2, '0');
+        const timerLabel = `${mm}:${ss} / 01:00`;
+
+        ctx.font = '600 16.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = PALETTE.hudText;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillText(timerLabel, 688, 26);
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a single deterministic frame (0 .. 1439)
+       */
+      function renderFrame(frameIndex) {
+        const frame = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const progress = frame / TOTAL_FRAMES;
+        const state = getChoreography(progress * TOTAL_FRAMES);
+
+        // Composite all 2.5D infographic layers back-to-front
+        renderPaperBackdrop(state);
+        renderOrbitalTrackAndHeader(state);
+        renderDeepWorkBook(state);
+        renderLearningNodes(state);
+        renderBottomTakeawayBanner(state);
+        renderFocusMotes(state);
+        renderTopProgressHud(frame, progress);
+      }
+
+      // Deterministic 60-second (1,440-frame @ 24 FPS) clock-indexed playback loop
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function animate(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+        const elapsed = now - startTime;
+        const frame = Math.floor((elapsed / DURATION_MS) * TOTAL_FRAMES) % TOTAL_FRAMES;
+
+        if (frame !== lastRenderedFrame) {
+          lastRenderedFrame = frame;
+          renderFrame(frame);
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      // Render frame 0 immediately and begin continuous 24 FPS playback on load
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>

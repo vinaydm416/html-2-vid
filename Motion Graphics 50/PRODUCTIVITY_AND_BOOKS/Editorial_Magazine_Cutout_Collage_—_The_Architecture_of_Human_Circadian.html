@@ -1,0 +1,1250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Editorial Magazine Cutout Collage — The Architecture of Human Circadian Rhythms</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #120804;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas#collageCanvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: auto;
+      background-color: #1C0D07;
+      box-shadow: 0 28px 72px rgba(0, 0, 0, 0.72);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="collageCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("collageCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // =========================================================================
+      // 1. DETERMINISTIC TIMING & EXACT EDITORIAL PALETTE
+      // =========================================================================
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60;
+      const TOTAL_FRAMES = FPS * DURATION; // 1440 frames
+      const DT = 1000 / FPS; // 41.6667 ms per frame
+
+      const PALETTE = {
+        bgTop: "#1C0D07",
+        bgMid: "#5A240D",
+        bgBottom: "#A84B14",
+        creamPaper: "#F4EFE6",
+        creamWarm: "#EDE4D3",
+        amberHighlight: "#E59848",
+        slateNavy: "#11202A",
+        slateSoft: "#223847",
+        brassOchre: "#C89B54",
+        stoneCurl: "#8E7F72",
+        ringStroke: "rgba(232, 168, 108, 0.32)",
+        dropShadow: "rgba(10, 6, 4, 0.55)"
+      };
+
+      // System Font Stacks (zero external dependencies)
+      const FONTS = {
+        condensed: '"Arial Narrow", "Impact", "Helvetica Neue", sans-serif',
+        serif: 'Georgia, "Times New Roman", serif',
+        sans: 'system-ui, -apple-system, "Helvetica Neue", sans-serif'
+      };
+
+      // =========================================================================
+      // 2. DETERMINISTIC PRNG & CUBIC-BEZIER(0.22, 1, 0.36, 1) EASING
+      // =========================================================================
+      function createPRNG(seed) {
+        let s = seed | 0;
+        return function () {
+          s = (s + 0x6D2B79F5) | 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(e0, e1, x) {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // Exact Newton-Raphson solver for cubic-bezier(0.22, 1, 0.36, 1)
+      const easeEditorial = (function () {
+        const x1 = 0.22, y1 = 1.0, x2 = 0.36, y2 = 1.0;
+        const cx = 3 * x1;
+        const bx = 3 * (x2 - x1) - cx;
+        const ax = 1 - cx - bx;
+
+        const cy = 3 * y1;
+        const by = 3 * (y2 - y1) - cy;
+        const ay = 1 - cy - by;
+
+        function sampleX(t) {
+          return ((ax * t + bx) * t + cx) * t;
+        }
+        function sampleDX(t) {
+          return (3 * ax * t + 2 * bx) * t + cx;
+        }
+        function sampleY(t) {
+          return ((ay * t + by) * t + cy) * t;
+        }
+
+        return function (x) {
+          const u = clamp(x, 0, 1);
+          if (u <= 0) return 0;
+          if (u >= 1) return 1;
+          let t = u;
+          for (let i = 0; i < 6; i++) {
+            const err = sampleX(t) - u;
+            const d = sampleDX(t);
+            if (Math.abs(d) < 1e-6) break;
+            t -= err / d;
+          }
+          t = clamp(t, 0, 1);
+          return sampleY(t);
+        };
+      })();
+
+      function easeInOutSmooth(t) {
+        const u = clamp(t, 0, 1);
+        return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      }
+
+      // =========================================================================
+      // 3. OFFSCREEN PAPER GRAIN & BACKDROP TEXTURE (100% DETERMINISTIC)
+      // =========================================================================
+      const backdropCanvas = document.createElement("canvas");
+      backdropCanvas.width = WIDTH;
+      backdropCanvas.height = HEIGHT;
+
+      (function buildBackdrop() {
+        const bCtx = backdropCanvas.getContext("2d");
+        const rand = createPRNG(194827);
+
+        // Warm amber-to-espresso vertical editorial gradient
+        const vGrad = bCtx.createLinearGradient(0, 0, 0, HEIGHT);
+        vGrad.addColorStop(0.0, PALETTE.bgTop);
+        vGrad.addColorStop(0.46, PALETTE.bgMid);
+        vGrad.addColorStop(1.0, PALETTE.bgBottom);
+        bCtx.fillStyle = vGrad;
+        bCtx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Warm radial luminescence behind central collage
+        const rGrad = bCtx.createRadialGradient(
+          WIDTH * 0.5, HEIGHT * 0.48, 30,
+          WIDTH * 0.5, HEIGHT * 0.48, 520
+        );
+        rGrad.addColorStop(0.0, "rgba(229, 152, 72, 0.26)");
+        rGrad.addColorStop(0.55, "rgba(168, 75, 20, 0.12)");
+        rGrad.addColorStop(1.0, "rgba(28, 13, 7, 0.0)");
+        bCtx.fillStyle = rGrad;
+        bCtx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle tactile editorial print grain across backdrop
+        for (let i = 0; i < 12000; i++) {
+          const x = rand() * WIDTH;
+          const y = rand() * HEIGHT;
+          const a = rand() * 0.032;
+          bCtx.fillStyle = rand() > 0.5
+            ? `rgba(244, 239, 230, ${a.toFixed(4)})`
+            : `rgba(10, 6, 4, ${(a * 1.4).toFixed(4)})`;
+          bCtx.fillRect(x, y, 1.3, 1.3);
+        }
+      })();
+
+      // Pre-generate dust motes pool
+      const DUST_MOTES = [];
+      (function initDustMotes() {
+        const rand = createPRNG(772139);
+        for (let i = 0; i < 64; i++) {
+          DUST_MOTES.push({
+            x0: rand() * WIDTH,
+            y0: rand() * HEIGHT,
+            vx: 4.5 + rand() * 8.5,
+            vy: -9.0 - rand() * 14.0,
+            radius: 1.1 + rand() * 2.4,
+            phase: rand() * Math.PI * 2,
+            swayAmp: 8 + rand() * 16,
+            swayFreq: 0.45 + rand() * 0.75,
+            alpha: 0.18 + rand() * 0.45,
+            isCream: rand() > 0.45
+          });
+        }
+      })();
+
+      // =========================================================================
+      // 4. PAPER CUTOUT SHEET GEOMETRY & TORN / CURLED EDGE ENGINE
+      // =========================================================================
+      // Each magazine sheet has rounded corners (14-18px radius), subtle torn/deckled
+      // bottom or side edge variation, a curled paper corner highlight (#8E7F72 / #F4EFE6),
+      // and soft directional drop shadow (rgba(10, 6, 4, 0.55)).
+      function buildTornSheetPath(ctx, w, h, radius, seed, tornEdge) {
+        const rand = createPRNG(seed);
+        const hw = w / 2;
+        const hh = h / 2;
+
+        ctx.beginPath();
+        // Top-left corner
+        ctx.moveTo(-hw + radius, -hh);
+        // Top edge
+        ctx.lineTo(hw - radius, -hh);
+        // Top-right rounded corner
+        ctx.quadraticCurveTo(hw, -hh, hw, -hh + radius);
+
+        // Right edge (optionally ragged/deckled paper tear)
+        if (tornEdge === "right") {
+          const steps = 22;
+          for (let i = 1; i < steps; i++) {
+            const py = lerp(-hh + radius, hh - radius, i / steps);
+            const jitter = (rand() - 0.5) * 4.5;
+            ctx.lineTo(hw + jitter, py);
+          }
+        }
+        ctx.lineTo(hw, hh - radius);
+
+        // Bottom-right corner (reserved for subtle paper curl if desired)
+        ctx.quadraticCurveTo(hw, hh, hw - radius, hh);
+
+        // Bottom edge (optionally torn paper edge)
+        if (tornEdge === "bottom") {
+          const steps = 20;
+          for (let i = steps - 1; i >= 1; i--) {
+            const px = lerp(-hw + radius, hw - radius, i / steps);
+            const jitter = (rand() - 0.5) * 5.2;
+            ctx.lineTo(px, hh + jitter);
+          }
+        }
+        ctx.lineTo(-hw + radius, hh);
+
+        // Bottom-left rounded corner
+        ctx.quadraticCurveTo(-hw, hh, -hw, hh - radius);
+
+        // Left edge (optionally torn paper edge)
+        if (tornEdge === "left") {
+          const steps = 22;
+          for (let i = steps - 1; i >= 1; i--) {
+            const py = lerp(-hh + radius, hh - radius, i / steps);
+            const jitter = (rand() - 0.5) * 4.5;
+            ctx.lineTo(-hw + jitter, py);
+          }
+        }
+        ctx.lineTo(-hw, -hh + radius);
+
+        // Top-left rounded corner
+        ctx.quadraticCurveTo(-hw, -hh, -hw + radius, -hh);
+        ctx.closePath();
+      }
+
+      function drawPaperSheetBase(ctx, w, h, radius, seed, tornEdge, curlCorner) {
+        const hw = w / 2;
+        const hh = h / 2;
+
+        ctx.save();
+
+        // 1. Soft directional drop shadow beneath layered paper cutout
+        ctx.save();
+        ctx.translate(12, 22);
+        buildTornSheetPath(ctx, w, h, radius, seed, tornEdge);
+        ctx.fillStyle = PALETTE.dropShadow;
+        ctx.shadowColor = "rgba(10, 6, 4, 0.62)";
+        ctx.shadowBlur = 28;
+        ctx.shadowOffsetX = 6;
+        ctx.shadowOffsetY = 14;
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Archival cream-paper stock fill (#F4EFE6)
+        buildTornSheetPath(ctx, w, h, radius, seed, tornEdge);
+        const paperGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+        paperGrad.addColorStop(0.0, "#F7F3EB");
+        paperGrad.addColorStop(0.65, PALETTE.creamPaper);
+        paperGrad.addColorStop(1.0, PALETTE.creamWarm);
+        ctx.fillStyle = paperGrad;
+        ctx.fill();
+
+        // Subtle crisp paper rim highlight
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // 3. Curled Paper Edge Accent (#8E7F72 curl shadow + #F4EFE6 upturned lip)
+        if (curlCorner === "br") {
+          const curlSize = 42;
+          // Under-curl stone-grey shadow
+          ctx.fillStyle = "rgba(142, 127, 114, 0.34)";
+          ctx.beginPath();
+          ctx.moveTo(hw - curlSize - 8, hh);
+          ctx.quadraticCurveTo(hw - 10, hh - 8, hw, hh - curlSize - 8);
+          ctx.lineTo(hw, hh - radius);
+          ctx.quadraticCurveTo(hw, hh, hw - radius, hh);
+          ctx.closePath();
+          ctx.fill();
+
+          // Upturned cream paper curl flap
+          const curlGrad = ctx.createLinearGradient(hw - curlSize, hh - curlSize, hw, hh);
+          curlGrad.addColorStop(0.0, PALETTE.stoneCurl);
+          curlGrad.addColorStop(0.45, PALETTE.creamPaper);
+          curlGrad.addColorStop(1.0, "#DDD3C2");
+
+          ctx.fillStyle = curlGrad;
+          ctx.beginPath();
+          ctx.moveTo(hw - curlSize, hh);
+          ctx.quadraticCurveTo(hw - curlSize * 0.55, hh - curlSize * 0.55, hw, hh - curlSize);
+          ctx.quadraticCurveTo(hw - 6, hh - 6, hw - curlSize, hh);
+          ctx.closePath();
+          ctx.fill();
+        } else if (curlCorner === "bl") {
+          const curlSize = 40;
+          ctx.fillStyle = "rgba(142, 127, 114, 0.32)";
+          ctx.beginPath();
+          ctx.moveTo(-hw + curlSize + 8, hh);
+          ctx.quadraticCurveTo(-hw + 10, hh - 8, -hw, hh - curlSize - 8);
+          ctx.lineTo(-hw, hh - radius);
+          ctx.quadraticCurveTo(-hw, hh, -hw + radius, hh);
+          ctx.closePath();
+          ctx.fill();
+
+          const curlGrad = ctx.createLinearGradient(-hw + curlSize, hh - curlSize, -hw, hh);
+          curlGrad.addColorStop(0.0, PALETTE.stoneCurl);
+          curlGrad.addColorStop(0.45, PALETTE.creamPaper);
+          curlGrad.addColorStop(1.0, "#DDD3C2");
+
+          ctx.fillStyle = curlGrad;
+          ctx.beginPath();
+          ctx.moveTo(-hw + curlSize, hh);
+          ctx.quadraticCurveTo(-hw + curlSize * 0.55, hh - curlSize * 0.55, -hw, hh - curlSize);
+          ctx.quadraticCurveTo(-hw + 6, hh - 6, -hw + curlSize, hh);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. FOUR PROCEDURAL EDITORIAL MAGAZINE CUTOUT SHEETS
+      // =========================================================================
+
+      // SHEET A: Cover / Masthead Cutout ("THE INTERNAL CLOCK")
+      function drawSheetA(ctx, state) {
+        const w = 492;
+        const h = 736;
+        const hw = w / 2;
+        const hh = h / 2;
+
+        drawPaperSheetBase(ctx, w, h, 16, 101, "bottom", "br");
+
+        // Clip interior editorial artwork cleanly inside sheet bounds
+        ctx.save();
+        buildTornSheetPath(ctx, w, h, 16, 101, "bottom");
+        ctx.clip();
+
+        // Top Magazine Masthead Band
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.fillRect(-hw + 26, -hh + 26, w - 52, 42);
+
+        ctx.font = `700 13px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("CHRONO · ISSUE 04", -hw + 40, -hh + 47);
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.fillText("24H BIOLOGICAL ARCHITECTURE", hw - 40, -hh + 47);
+
+        // Editorial Subhead Tag
+        ctx.font = `italic 400 17px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.textAlign = "left";
+        ctx.fillText("The Architecture of Human Circadian Rhythms", -hw + 28, -hh + 90);
+
+        // Thin editorial hairline
+        ctx.strokeStyle = "rgba(17, 32, 42, 0.22)";
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(-hw + 28, -hh + 106);
+        ctx.lineTo(hw - 28, -hh + 106);
+        ctx.stroke();
+
+        // Bold Condensed Magazine Display Headline
+        ctx.font = `900 68px ${FONTS.condensed}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("THE INTERNAL", -hw + 26, -hh + 118);
+
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.fillText("CLOCK", -hw + 26, -hh + 184);
+
+        // Right-side editorial callout badge next to "CLOCK"
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.beginPath();
+        ctx.arc(hw - 96, -hh + 216, 44, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = `700 18px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("24.2h", hw - 96, -hh + 209);
+
+        ctx.font = `600 10px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.brassOchre;
+        ctx.fillText("ENDOGENOUS", hw - 96, -hh + 228);
+
+        // Central Geometric Cutout Collage Artwork: Sun-Moon Quarter-Arc Emblem
+        const artTop = -hh + 268;
+        const artW = w - 56;
+        const artH = 310;
+
+        // Deep slate-navy geometric block
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.fillRect(-hw + 28, artTop, artW, artH);
+
+        // Brass-ochre quarter-arc & golden-amber solar disc inside navy block
+        const cx = 0;
+        const cy = artTop + artH * 0.52;
+        const orbR = 104;
+
+        // Animated solar/lunar phase sweep
+        const phaseAngle = state.t * 0.35;
+
+        // Outer concentric brass-ochre circle
+        ctx.strokeStyle = PALETTE.brassOchre;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(cx, cy, orbR + 18, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Left half: Golden-amber daytime hemisphere
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.beginPath();
+        ctx.arc(cx, cy, orbR, Math.PI * 0.5, Math.PI * 1.5, false);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right upper quarter-arc: Brass-ochre dusk transition
+        ctx.fillStyle = PALETTE.brassOchre;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, orbR, -Math.PI * 0.5, 0, false);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right lower quarter-arc: Archival cream lunar crescent cutout
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, orbR * 0.78, 0, Math.PI * 0.5, false);
+        ctx.closePath();
+        ctx.fill();
+
+        // Orbiting solar/lunar marker dot
+        const markerX = cx + Math.cos(phaseAngle - Math.PI * 0.5) * (orbR + 18);
+        const markerY = cy + Math.sin(phaseAngle - Math.PI * 0.5) * (orbR + 18);
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.beginPath();
+        ctx.arc(markerX, markerY, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 12 radial hour tick marks around emblem
+        ctx.strokeStyle = "rgba(244, 239, 230, 0.45)";
+        ctx.lineWidth = 1.4;
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * (orbR + 24), cy + Math.sin(a) * (orbR + 24));
+          ctx.lineTo(cx + Math.cos(a) * (orbR + 32), cy + Math.sin(a) * (orbR + 32));
+          ctx.stroke();
+        }
+
+        // Concise Editorial Deck Copy at bottom of Sheet A
+        const deckY = artTop + artH + 22;
+        ctx.font = `600 15.5px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("How dawn photons synchronize 37 trillion cells,", -hw + 28, deckY);
+        ctx.fillText("orchestrating hormones, temperature, and deep sleep.", -hw + 28, deckY + 23);
+
+        // Bottom editorial folio line
+        ctx.font = `700 11px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.stoneCurl;
+        ctx.fillText("FIG. 01 — CIRCADIAN PACEMAKER", -hw + 28, deckY + 56);
+
+        ctx.restore();
+      }
+
+      // SHEET B: Core Mechanism Cutout (Suprachiasmatic Nucleus & Photon Input)
+      function drawSheetB(ctx, state) {
+        const w = 488;
+        const h = 720;
+        const hw = w / 2;
+        const hh = h / 2;
+
+        drawPaperSheetBase(ctx, w, h, 16, 202, "right", "bl");
+
+        ctx.save();
+        buildTornSheetPath(ctx, w, h, 16, 202, "right");
+        ctx.clip();
+
+        // Section Header Strip
+        ctx.font = `700 12px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("01 · CORE MECHANISM", -hw + 28, -hh + 28);
+
+        ctx.font = `900 46px ${FONTS.condensed}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.fillText("PHOTONS TO THE", -hw + 28, -hh + 48);
+        ctx.fillText("MASTER CLOCK", -hw + 28, -hh + 94);
+
+        ctx.font = `italic 400 15px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateSoft;
+        ctx.fillText("Retinal ganglion cells relay blue-spectrum dawn light to the SCN.", -hw + 28, -hh + 148);
+
+        // Central Geometric Cutout Diagram Block
+        const boxY = -hh + 182;
+        const boxH = 356;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.fillRect(-hw + 28, boxY, w - 56, boxH);
+
+        // Left side: Animated Photon Wave Beams entering Geometric Eye / Retina
+        const eyeX = -112;
+        const eyeY = boxY + 125;
+
+        // Photon wave rays (golden-amber #E59848)
+        for (let r = -1; r <= 1; r++) {
+          const rayY = eyeY + r * 26;
+          ctx.strokeStyle = PALETTE.amberHighlight;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          for (let px = -hw + 42; px <= eyeX - 24; px += 4) {
+            const wave = Math.sin((px - state.t * 95) * 0.14 + r) * 4.5;
+            if (px === -hw + 42) ctx.moveTo(px, rayY + wave);
+            else ctx.lineTo(px, rayY + wave);
+          }
+          ctx.stroke();
+
+          // Arrow tip
+          ctx.fillStyle = PALETTE.amberHighlight;
+          ctx.beginPath();
+          ctx.moveTo(eyeX - 18, rayY);
+          ctx.lineTo(eyeX - 27, rayY - 4.5);
+          ctx.lineTo(eyeX - 27, rayY + 4.5);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Geometric Eye / Retina Cutout Arc
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.beginPath();
+        ctx.arc(eyeX + 10, eyeY, 34, Math.PI * 0.65, Math.PI * 1.35, false);
+        ctx.lineTo(eyeX + 26, eyeY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.brassOchre;
+        ctx.beginPath();
+        ctx.arc(eyeX - 6, eyeY, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Optic Nerve Pathway (Retinohypothalamic Tract) to SCN
+        const scnX = 56;
+        const scnY = boxY + 155;
+
+        ctx.strokeStyle = PALETTE.brassOchre;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(eyeX + 24, eyeY);
+        ctx.bezierCurveTo(eyeX + 75, eyeY, scnX - 65, scnY, scnX, scnY);
+        ctx.stroke();
+
+        // Traveling Neural Pulse Dot along Optic Tract
+        const pulseU = (state.t * 0.75) % 1;
+        const invU = 1 - pulseU;
+        const p0x = eyeX + 24, p0y = eyeY;
+        const p1x = eyeX + 75, p1y = eyeY;
+        const p2x = scnX - 65, p2y = scnY;
+        const p3x = scnX, p3y = scnY;
+        const dotX = invU * invU * invU * p0x + 3 * invU * invU * pulseU * p1x + 3 * invU * pulseU * pulseU * p2x + pulseU * pulseU * pulseU * p3x;
+        const dotY = invU * invU * invU * p0y + 3 * invU * invU * pulseU * p1y + 3 * invU * pulseU * pulseU * p2y + pulseU * pulseU * pulseU * p3y;
+
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Stylized Geometric Brain Silhouette & Rotating 24-Hour Brass-Ochre SCN Dial
+        ctx.strokeStyle = "rgba(244, 239, 230, 0.24)";
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(scnX + 8, scnY - 12, 108, Math.PI * 0.85, Math.PI * 2.15, false);
+        ctx.stroke();
+
+        // 24-Hour Brass-Ochre SCN Dial
+        const dialR = 68;
+        ctx.fillStyle = PALETTE.brassOchre;
+        ctx.beginPath();
+        ctx.arc(scnX, scnY, dialR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.beginPath();
+        ctx.arc(scnX, scnY, dialR - 14, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Rotating clock hand synced to deterministic timeline
+        const handAngle = state.t * 0.85 - Math.PI * 0.5;
+        ctx.strokeStyle = PALETTE.amberHighlight;
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(scnX, scnY);
+        ctx.lineTo(scnX + Math.cos(handAngle) * (dialR - 20), scnY + Math.sin(handAngle) * (dialR - 20));
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.beginPath();
+        ctx.arc(scnX, scnY, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp Editorial Labels inside navy graphic block
+        ctx.font = `700 11.5px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.textAlign = "left";
+        ctx.fillText("480 NM PHOTONS", -hw + 44, boxY + 26);
+
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.textAlign = "center";
+        ctx.fillText("SUPRACHIASMATIC NUCLEUS", scnX, scnY + dialR + 24);
+        ctx.font = `500 11px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.brassOchre;
+        ctx.fillText("20,000 PACEMAKER NEURONS", scnX, scnY + dialR + 42);
+
+        // Bottom Editorial Caption on Sheet B
+        const capY = boxY + boxH + 22;
+        ctx.font = `700 16px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.textAlign = "left";
+        ctx.fillText("Peripheral Organ Clocks", -hw + 28, capY);
+
+        ctx.font = `400 14.5px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateSoft;
+        ctx.fillText("Once set by morning light, the SCN broadcasts timing", -hw + 28, capY + 24);
+        ctx.fillText("signals to liver, heart, and muscle gene oscillators.", -hw + 28, capY + 45);
+
+        ctx.restore();
+      }
+
+      // SHEET C: Deep Dive / Visual Proof Cutout (Hormonal Counter-Balance)
+      function drawSheetC(ctx, state) {
+        const w = 488;
+        const h = 720;
+        const hw = w / 2;
+        const hh = h / 2;
+
+        drawPaperSheetBase(ctx, w, h, 16, 303, "left", "br");
+
+        ctx.save();
+        buildTornSheetPath(ctx, w, h, 16, 303, "left");
+        ctx.clip();
+
+        // Header
+        ctx.font = `700 12px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("02 · HORMONAL COUNTER-BALANCE", -hw + 28, -hh + 28);
+
+        ctx.font = `900 46px ${FONTS.condensed}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.fillText("CORTISOL &", -hw + 28, -hh + 48);
+        ctx.fillText("MELATONIN", -hw + 28, -hh + 94);
+
+        ctx.font = `italic 400 15px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateSoft;
+        ctx.fillText("Opposing endocrine tides govern daytime drive and night repair.", -hw + 28, -hh + 148);
+
+        // Diagonal Split Geometric Graphic Frame (Day Amber/Ochre vs Night Slate-Navy)
+        const gX = -hw + 28;
+        const gY = -hh + 182;
+        const gW = w - 56;
+        const gH = 344;
+
+        // Upper-left Daytime Solar Triangle/Trapezoid (#E59848 -> #C89B54)
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.beginPath();
+        ctx.moveTo(gX, gY);
+        ctx.lineTo(gX + gW, gY);
+        ctx.lineTo(gX + gW, gY + gH * 0.34);
+        ctx.lineTo(gX, gY + gH * 0.68);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lower-right Nighttime Slate-Navy Block (#11202A)
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.beginPath();
+        ctx.moveTo(gX, gY + gH * 0.68);
+        ctx.lineTo(gX + gW, gY + gH * 0.34);
+        ctx.lineTo(gX + gW, gY + gH);
+        ctx.lineTo(gX, gY + gH);
+        ctx.closePath();
+        ctx.fill();
+
+        // Rising Daytime Sun Disc & Arcs in upper solar zone
+        const sunX = gX + 94;
+        const sunY = gY + 84;
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 34, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = PALETTE.slateNavy;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 46, -Math.PI * 0.85, Math.PI * 0.15);
+        ctx.stroke();
+
+        // Daytime Callout Typography
+        ctx.font = `900 26px ${FONTS.condensed}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.textAlign = "right";
+        ctx.fillText("07:00 · CORTISOL SURGE", gX + gW - 22, gY + 26);
+
+        ctx.font = `600 13.5px ${FONTS.sans}`;
+        ctx.fillText("Elevates blood glucose, core warmth,", gX + gW - 22, gY + 58);
+        ctx.fillText("and alertness within 30 mins of waking.", gX + gW - 22, gY + 77);
+
+        // Smooth Sine Wave Overlay Tracing the 24h Hormonal Balance
+        const waveMidY = gY + gH * 0.52;
+        ctx.strokeStyle = PALETTE.creamPaper;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        for (let i = 0; i <= 60; i++) {
+          const u = i / 60;
+          const wx = gX + 18 + u * (gW - 36);
+          const wy = waveMidY - Math.sin(u * Math.PI * 2 - 0.35) * 44;
+          if (i === 0) ctx.moveTo(wx, wy);
+          else ctx.lineTo(wx, wy);
+        }
+        ctx.stroke();
+
+        // Animated phase bead gliding along the hormonal wave
+        const beadU = (state.t * 0.16) % 1;
+        const beadX = gX + 18 + beadU * (gW - 36);
+        const beadY = waveMidY - Math.sin(beadU * Math.PI * 2 - 0.35) * 44;
+        ctx.fillStyle = PALETTE.brassOchre;
+        ctx.strokeStyle = PALETTE.slateNavy;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(beadX, beadY, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Nighttime Crescent Moon Cutout in lower slate-navy zone
+        const moonX = gX + gW - 88;
+        const moonY = gY + gH - 82;
+        ctx.fillStyle = PALETTE.brassOchre;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, 34, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.beginPath();
+        ctx.arc(moonX - 13, moonY - 9, 30, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Nighttime Callout Typography
+        ctx.font = `900 26px ${FONTS.condensed}`;
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.textAlign = "left";
+        ctx.fillText("21:30 · MELATONIN ONSET", gX + 22, gY + gH - 114);
+
+        ctx.font = `500 13.5px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.creamPaper;
+        ctx.fillText("Dim light unlocks pineal secretion,", gX + 22, gY + gH - 82);
+        ctx.fillText("initiating deep slow-wave recovery.", gX + 22, gY + gH - 63);
+
+        // Bottom Editorial Summary on Sheet C
+        const botY = gY + gH + 22;
+        ctx.font = `700 16px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.fillText("Reciprocal Suppression", -hw + 28, botY);
+
+        ctx.font = `400 14.5px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateSoft;
+        ctx.fillText("Evening blue-screen exposure delays melatonin by up to", -hw + 28, botY + 24);
+        ctx.fillText("90 minutes, compressing restorative REM architecture.", -hw + 28, botY + 45);
+
+        ctx.restore();
+      }
+
+      // SHEET D: Real-World Impact Cutout (Metabolic & Cognitive Sync)
+      function drawSheetD(ctx, state) {
+        const w = 488;
+        const h = 720;
+        const hw = w / 2;
+        const hh = h / 2;
+
+        drawPaperSheetBase(ctx, w, h, 16, 404, "bottom", "bl");
+
+        ctx.save();
+        buildTornSheetPath(ctx, w, h, 16, 404, "bottom");
+        ctx.clip();
+
+        // Header
+        ctx.font = `700 12px ${FONTS.sans}`;
+        ctx.fillStyle = PALETTE.amberHighlight;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("03 · REAL-WORLD IMPACT", -hw + 28, -hh + 28);
+
+        ctx.font = `900 46px ${FONTS.condensed}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.fillText("DAILY BIOLOGICAL", -hw + 28, -hh + 48);
+        ctx.fillText("WINDOWS", -hw + 28, -hh + 94);
+
+        ctx.font = `italic 400 15px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateSoft;
+        ctx.fillText("Aligning light, meals, and focus amplifies human performance.", -hw + 28, -hh + 148);
+
+        // Minimalist Editorial Geometric Arcs & Phase Bars (Zero tables!)
+        const panelX = -hw + 28;
+        const panelY = -hh + 184;
+        const panelW = w - 56;
+        const panelH = 342;
+
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.fillRect(panelX, panelY, panelW, panelH);
+
+        const milestones = [
+          {
+            time: "04:30",
+            title: "CORE TEMPERATURE NADIR",
+            desc: "Lowest metabolic rate & deepest tissue repair",
+            barFrac: 0.36,
+            color: PALETTE.brassOchre
+          },
+          {
+            time: "10:00",
+            title: "PEAK COGNITIVE ALERTNESS",
+            desc: "Highest working memory & analytical precision",
+            barFrac: 0.88,
+            color: PALETTE.amberHighlight
+          },
+          {
+            time: "14:30",
+            title: "MOTOR COORDINATION PEAK",
+            desc: "Fastest reaction velocity & cardiovascular output",
+            barFrac: 0.76,
+            color: PALETTE.creamPaper
+          },
+          {
+            time: "22:30",
+            title: "GLYMPHATIC CLEARANCE",
+            desc: "Metabolic waste flush during slow-wave sleep",
+            barFrac: 0.64,
+            color: PALETTE.brassOchre
+          }
+        ];
+
+        const pulseBar = 0.94 + Math.sin(state.t * 1.6) * 0.06;
+
+        milestones.forEach((m, idx) => {
+          const rowY = panelY + 26 + idx * 78;
+
+          // Time pill badge
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.roundRect(panelX + 20, rowY, 56, 24, 5);
+          ctx.fill();
+
+          ctx.font = `800 12.5px ${FONTS.sans}`;
+          ctx.fillStyle = PALETTE.slateNavy;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(m.time, panelX + 48, rowY + 12);
+
+          // Title & description
+          ctx.font = `800 15px ${FONTS.sans}`;
+          ctx.fillStyle = PALETTE.creamPaper;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(m.title, panelX + 88, rowY - 1);
+
+          ctx.font = `400 12px ${FONTS.sans}`;
+          ctx.fillStyle = "rgba(244, 239, 230, 0.72)";
+          ctx.fillText(m.desc, panelX + 88, rowY + 18);
+
+          // Minimalist geometric intensity bar
+          const trackX = panelX + 20;
+          const trackY = rowY + 42;
+          const trackW = panelW - 40;
+          ctx.fillStyle = "rgba(244, 239, 230, 0.14)";
+          ctx.fillRect(trackX, trackY, trackW, 7);
+
+          ctx.fillStyle = m.color;
+          ctx.fillRect(trackX, trackY, trackW * m.barFrac * pulseBar, 7);
+        });
+
+        // Closing Principle Summary on Sheet D
+        const footY = panelY + panelH + 22;
+        ctx.font = `700 16px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateNavy;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("Circadian Anchoring Protocol", -hw + 28, footY);
+
+        ctx.font = `400 14.5px ${FONTS.serif}`;
+        ctx.fillStyle = PALETTE.slateSoft;
+        ctx.fillText("Outdoor morning sunlight + consistent meal timing", -hw + 28, footY + 24);
+        ctx.fillText("lock peripheral clocks into resilient phase coherence.", -hw + 28, footY + 45);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. 5-STAGE CHOREOGRAPHY POSE & DEPTH INTERPOLATOR (0..1440 FRAMES)
+      // =========================================================================
+      // Pose definitions for Sheets A, B, C, D across the 5 narrative acts:
+      // Each sheet pose has: { x, y, rotDeg, scale, zOrder }
+      const STAGE_POSES = {
+        // 0–8s (Frames 0–192): Fanned magazine cutout spread introducing Sheet A
+        hook: {
+          A: { x: 360, y: 635, rotDeg: -1.5, scale: 1.00, z: 4 },
+          B: { x: 455, y: 605, rotDeg: 7.5,  scale: 0.90, z: 3 },
+          C: { x: 262, y: 625, rotDeg: -8.5, scale: 0.88, z: 2 },
+          D: { x: 428, y: 685, rotDeg: 12.0, scale: 0.84, z: 1 }
+        },
+        // 8–20s (Frames 192–480): Bring Sheet B forward to center stage
+        mechanism: {
+          A: { x: 230, y: 610, rotDeg: -10.5, scale: 0.84, z: 2 },
+          B: { x: 360, y: 635, rotDeg: 1.2,   scale: 1.02, z: 4 },
+          C: { x: 486, y: 650, rotDeg: 9.5,   scale: 0.84, z: 3 },
+          D: { x: 270, y: 695, rotDeg: -13.5, scale: 0.80, z: 1 }
+        },
+        // 20–35s (Frames 480–840): Bring Sheet C angled forward for visual proof
+        deepDive: {
+          A: { x: 478, y: 605, rotDeg: 10.0,  scale: 0.83, z: 2 },
+          B: { x: 235, y: 620, rotDeg: -9.5,  scale: 0.85, z: 3 },
+          C: { x: 360, y: 635, rotDeg: -1.4,  scale: 1.02, z: 4 },
+          D: { x: 460, y: 695, rotDeg: 13.0,  scale: 0.80, z: 1 }
+        },
+        // 35–50s (Frames 840–1200): Bring Sheet D forward with expanded collage spread
+        impact: {
+          A: { x: 245, y: 595, rotDeg: -9.5,  scale: 0.84, z: 2 },
+          B: { x: 482, y: 615, rotDeg: 9.0,   scale: 0.83, z: 1 },
+          C: { x: 248, y: 685, rotDeg: -12.5, scale: 0.84, z: 3 },
+          D: { x: 360, y: 635, rotDeg: 1.2,   scale: 1.02, z: 4 }
+        },
+        // 50–60s (Frames 1200–1440): Balanced editorial cover/spread closing composition
+        closing: {
+          A: { x: 360, y: 618, rotDeg: 0.0,   scale: 0.98, z: 4 },
+          B: { x: 454, y: 595, rotDeg: 6.8,   scale: 0.89, z: 3 },
+          C: { x: 266, y: 605, rotDeg: -7.2,  scale: 0.89, z: 2 },
+          D: { x: 360, y: 668, rotDeg: 2.8,   scale: 0.86, z: 1 }
+        }
+      };
+
+      function interpolatePoseSet(poseFrom, poseTo, t) {
+        const result = {};
+        ["A", "B", "C", "D"].forEach(key => {
+          const p0 = poseFrom[key];
+          const p1 = poseTo[key];
+          result[key] = {
+            x: lerp(p0.x, p1.x, t),
+            y: lerp(p0.y, p1.y, t),
+            rotDeg: lerp(p0.rotDeg, p1.rotDeg, t),
+            scale: lerp(p0.scale, p1.scale, t),
+            z: t < 0.45 ? p0.z : p1.z
+          };
+        });
+        return result;
+      }
+
+      function computeState(frame) {
+        const t = frame / FPS; // seconds 0.0 -> 60.0
+
+        // Entrance fan-in progress during first 2.5s (frames 0..60)
+        const entranceT = easeEditorial(frame / 60);
+
+        // Smooth stage transitions using cubic-bezier(0.22, 1, 0.36, 1)
+        let poses;
+        if (frame < 192) {
+          // 0–8s Hook
+          poses = STAGE_POSES.hook;
+        } else if (frame < 240) {
+          // 8–10s Transition Hook -> Mechanism
+          poses = interpolatePoseSet(STAGE_POSES.hook, STAGE_POSES.mechanism, easeEditorial((frame - 192) / 48));
+        } else if (frame < 480) {
+          // 10–20s Mechanism hold
+          poses = STAGE_POSES.mechanism;
+        } else if (frame < 528) {
+          // 20–22s Transition Mechanism -> Deep Dive
+          poses = interpolatePoseSet(STAGE_POSES.mechanism, STAGE_POSES.deepDive, easeEditorial((frame - 480) / 48));
+        } else if (frame < 840) {
+          // 22–35s Deep Dive hold
+          poses = STAGE_POSES.deepDive;
+        } else if (frame < 888) {
+          // 35–37s Transition Deep Dive -> Real-World Impact
+          poses = interpolatePoseSet(STAGE_POSES.deepDive, STAGE_POSES.impact, easeEditorial((frame - 840) / 48));
+        } else if (frame < 1200) {
+          // 37–50s Real-World Impact hold
+          poses = STAGE_POSES.impact;
+        } else if (frame < 1248) {
+          // 50–52s Transition Impact -> Closing Takeaway
+          poses = interpolatePoseSet(STAGE_POSES.impact, STAGE_POSES.closing, easeEditorial((frame - 1200) / 48));
+        } else {
+          // 52–60s Closing Takeaway settle
+          poses = STAGE_POSES.closing;
+        }
+
+        // Apply staggered fan-in entrance offset on frames 0..60
+        const keys = ["D", "C", "B", "A"];
+        const finalPoses = {};
+        keys.forEach((k, idx) => {
+          const stagger = easeEditorial((frame - idx * 7) / 46);
+          const base = poses[k];
+          finalPoses[k] = {
+            x: lerp(WIDTH / 2 + (idx - 1.5) * 30, base.x, stagger),
+            y: lerp(HEIGHT + 360, base.y, stagger),
+            rotDeg: lerp((idx - 1.5) * 14, base.rotDeg, stagger),
+            scale: lerp(0.82, base.scale, stagger),
+            z: base.z
+          };
+        });
+
+        // Closing takeaway banner visibility (50–60s: frames 1212..1440)
+        const closingBannerAlpha = easeEditorial((frame - 1212) / 36);
+
+        // Top editorial issue header visibility (0–60s fade-in)
+        const headerAlpha = easeEditorial(frame / 32);
+
+        return {
+          frame,
+          t,
+          entranceT,
+          poses: finalPoses,
+          closingBannerAlpha,
+          headerAlpha
+        };
+      }
+
+      // =========================================================================
+      // 7. ATMOSPHERE, ACCENT RING, DUST MOTES & SAFE-ZONE TYPOGRAPHY
+      // =========================================================================
+      function renderAtmosphere(ctx, state) {
+        // 1. Pre-rendered warm amber-to-espresso radial/vertical editorial backdrop
+        ctx.drawImage(backdropCanvas, 0, 0);
+
+        // 2. Thin Circular Accent Ring centered behind the magazine spread
+        const ringBreath = 1.0 + Math.sin(state.t * 0.9) * 0.024;
+        const ringAlpha = (0.28 + Math.sin(state.t * 1.1) * 0.05) * state.headerAlpha;
+        const ringR = 296 * ringBreath;
+
+        ctx.save();
+        ctx.strokeStyle = `rgba(232, 168, 108, ${ringAlpha.toFixed(3)})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(WIDTH / 2, 625, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Subtle secondary concentric hairline arc
+        ctx.strokeStyle = `rgba(244, 239, 230, ${(ringAlpha * 0.45).toFixed(3)})`;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(WIDTH / 2, 625, ringR + 18, -Math.PI * 0.72, Math.PI * 0.28);
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Floating Warm Dust Motes drifting gently upward/diagonally
+        ctx.save();
+        DUST_MOTES.forEach(m => {
+          const rawX = m.x0 + state.t * m.vx + Math.sin(state.t * m.swayFreq + m.phase) * m.swayAmp;
+          const rawY = m.y0 + state.t * m.vy;
+          const x = ((rawX % WIDTH) + WIDTH) % WIDTH;
+          const y = ((rawY % HEIGHT) + HEIGHT) % HEIGHT;
+          const twinkle = 0.65 + 0.35 * Math.sin(state.t * 2.1 + m.phase);
+
+          ctx.globalAlpha = m.alpha * twinkle;
+          ctx.fillStyle = m.isCream ? PALETTE.creamPaper : PALETTE.amberHighlight;
+          ctx.beginPath();
+          ctx.arc(x, y, m.radius, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+      }
+
+      // Top & Bottom Safe-Zone Editorial Framing Typography (>= 44px X, >= 90px Y)
+      function renderSafeZoneTypography(ctx, state) {
+        // Top Masthead Strip (y = 96..158, strictly inside >= 90px top safe zone)
+        if (state.headerAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = state.headerAlpha;
+
+          ctx.font = `700 12.5px ${FONTS.sans}`;
+          ctx.fillStyle = PALETTE.amberHighlight;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillText("CHRONOBIOLOGY ARCHIVE · SPECIAL MONOGRAPH", WIDTH / 2, 96);
+
+          ctx.font = `italic 400 22px ${FONTS.serif}`;
+          ctx.fillStyle = PALETTE.creamPaper;
+          ctx.fillText("How Circadian Rhythms Orchestrate Human Biology", WIDTH / 2, 118);
+
+          // Delicate brass-ochre divider rule
+          ctx.strokeStyle = "rgba(200, 155, 84, 0.42)";
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          ctx.moveTo(116, 152);
+          ctx.lineTo(WIDTH - 116, 152);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // Bottom Closing Takeaway Strip (y = 1085..1185, strictly inside >= 90px bottom safe zone)
+        if (state.closingBannerAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = state.closingBannerAlpha;
+
+          const slideY = (1 - state.closingBannerAlpha) * 14;
+
+          ctx.strokeStyle = "rgba(232, 168, 108, 0.45)";
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          ctx.moveTo(96, 1086 + slideY);
+          ctx.lineTo(WIDTH - 96, 1086 + slideY);
+          ctx.stroke();
+
+          ctx.font = `900 32px ${FONTS.condensed}`;
+          ctx.fillStyle = PALETTE.creamPaper;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillText("ALIGN WITH LIGHT · MASTER YOUR BIOLOGY", WIDTH / 2, 1102 + slideY);
+
+          ctx.font = `italic 400 16.5px ${FONTS.serif}`;
+          ctx.fillStyle = PALETTE.amberHighlight;
+          ctx.fillText("Every cellular clock keeps time by the rising and setting sun.", WIDTH / 2, 1142 + slideY);
+
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 8. MAIN DETERMINISTIC FRAME RENDERER (FRAMES 0..1439)
+      // =========================================================================
+      const SHEET_DRAWERS = {
+        A: drawSheetA,
+        B: drawSheetB,
+        C: drawSheetC,
+        D: drawSheetD
+      };
+
+      function renderFrame(frameIndex) {
+        const frame = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+        const state = computeState(frame);
+
+        // 1. Warm Amber-to-Espresso Backdrop, Ring & Dust Motes
+        renderAtmosphere(ctx, state);
+
+        // 2. Sort the 4 Magazine Cutout Sheets by dynamic z-order (back to front)
+        const orderedKeys = ["A", "B", "C", "D"].sort(
+          (k1, k2) => state.poses[k1].z - state.poses[k2].z
+        );
+
+        // 3. Render each magazine cutout sheet with gentle 1deg-2deg ambient micro-tilt
+        orderedKeys.forEach((key, orderIdx) => {
+          const pose = state.poses[key];
+          // Calm ambient paper micro-breathing (±1.1 deg, damped gently in final seconds)
+          const endDamp = frame > 1260 ? lerp(1.0, 0.35, smoothstep(1260, 1439, frame)) : 1.0;
+          const microTilt = Math.sin(state.t * 0.85 + orderIdx * 1.6) * 1.15 * endDamp;
+          const microFloatY = Math.cos(state.t * 0.95 + orderIdx * 1.3) * 3.0 * endDamp;
+
+          ctx.save();
+          ctx.translate(pose.x, pose.y + microFloatY);
+          ctx.rotate(((pose.rotDeg + microTilt) * Math.PI) / 180);
+          ctx.scale(pose.scale, pose.scale);
+
+          SHEET_DRAWERS[key](ctx, state);
+
+          ctx.restore();
+        });
+
+        // 4. Safe-Zone Editorial Header & Closing Takeaway
+        renderSafeZoneTypography(ctx, state);
+      }
+
+      // =========================================================================
+      // 9. DETERMINISTIC 24FPS FIXED-TIMESTEP ACCUMULATOR LOOP (0..1439)
+      // =========================================================================
+      let currentFrame = 0;
+      let accumulatorMs = 0;
+      let lastTimestamp = null;
+
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+        }
+
+        const deltaMs = Math.min(timestamp - lastTimestamp, 100);
+        lastTimestamp = timestamp;
+        accumulatorMs += deltaMs;
+
+        let needsRender = false;
+        while (accumulatorMs >= DT && currentFrame < TOTAL_FRAMES - 1) {
+          accumulatorMs -= DT;
+          currentFrame++;
+          needsRender = true;
+        }
+
+        if (needsRender) {
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Render Frame 0 immediately and launch deterministic 24fps playback
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

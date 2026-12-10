@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STARBUCKS · THE THIRD PLACE</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #111312;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: 100vh;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    }
+    @media (max-aspect-ratio: 9/16) {
+      canvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="editorialCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. DETERMINISTIC TIMELINE & CANVAS CONFIGURATION
+      // =========================================================================
+      const canvas = document.getElementById('editorialCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames (0 to 1440)
+      const FRAME_INTERVAL_MS = 1000 / FPS;
+
+      // Safe horizontal margin (>= 12% of width -> 88px on each side)
+      const SAFE_MARGIN_X = 88;
+
+      // Palette Constants
+      const PALETTE = {
+        bgCenter: '#DFE3DF',
+        bgOuter: '#C2C7C3',
+        inkPrimary: '#1C1F1D',
+        emeraldPrimary: '#006241',
+        emeraldDeep: '#0A5C3B',
+        emeraldLight: '#177A56',
+        shadowColor: 'rgba(20, 26, 23, 0.22)',
+        watermarkDisc: '#C5CBC7',
+        watermarkAccent: '#BCC3BF',
+        slateCopy: '#4A4F4C',
+        trackBg: 'rgba(28, 31, 29, 0.12)',
+        cupBodyLight: '#F7F8F6',
+        cupBodyMid: '#E8ECE8',
+        cupBodyShadow: '#CFD5D0',
+        sleeveKraft: '#C8B08E',
+        sleeveKraftDark: '#A88E6B',
+        cremaAmber: '#C68642',
+        cremaGold: '#E2A866'
+      };
+
+      // =========================================================================
+      // 2. EASING & INTERPOLATION UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      function easeOutQuart(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 4);
+      }
+
+      // Compute smooth window envelope [0..1] for an act/element with fade-in and fade-out
+      function windowEnvelope(t, start, fadeInEnd, fadeOutStart, end) {
+        if (t < start || t > end) return 0;
+        if (t < fadeInEnd) {
+          return easeOutCubic((t - start) / Math.max(0.0001, fadeInEnd - start));
+        }
+        if (t > fadeOutStart) {
+          return 1 - easeInOutCubic((t - fadeOutStart) / Math.max(0.0001, end - fadeOutStart));
+        }
+        return 1;
+      }
+
+      // Format seconds to MM:SS with tabular zero-padding
+      function formatTimestamp(sec) {
+        const clampedSec = Math.min(DURATION_SEC, Math.max(0, Math.floor(sec)));
+        const mins = Math.floor(clampedSec / 60);
+        const secs = clampedSec % 60;
+        return (
+          String(mins).padStart(2, '0') +
+          ':' +
+          String(secs).padStart(2, '0') +
+          ' / 01:00'
+        );
+      }
+
+      // =========================================================================
+      // 3. NARRATIVE ACTS SCRIPT (60 SECONDS / 5 ACTS)
+      // =========================================================================
+      const ACTS = [
+        {
+          start: 0.0,
+          end: 12.0,
+          upperLead: 'This is how',
+          upperFocus: 'Starbucks',
+          lowerLead: 'built a',
+          lowerFocus: 'Global Ritual.',
+          subtitle: '1971 · From a single Seattle storefront to a daily cultural habit',
+          upperRevealAt: 3.2,
+          lowerRevealAt: 8.2,
+          subRevealAt: 9.0
+        },
+        {
+          start: 12.0,
+          end: 24.0,
+          upperLead: 'Not just a',
+          upperFocus: 'Coffeehouse',
+          lowerLead: 'but the',
+          lowerFocus: 'Third Place.',
+          subtitle: 'Between home and work — a warm, familiar sanctuary',
+          upperRevealAt: 12.4,
+          lowerRevealAt: 13.2,
+          subRevealAt: 14.0
+        },
+        {
+          start: 24.0,
+          end: 36.0,
+          upperLead: 'Every cup',
+          upperFocus: 'Crafted',
+          lowerLead: 'down to the',
+          lowerFocus: 'Last Detail.',
+          subtitle: 'Precision roasting, velvety microfoam, and signature warmth',
+          upperRevealAt: 24.4,
+          lowerRevealAt: 25.2,
+          subRevealAt: 26.0
+        },
+        {
+          start: 36.0,
+          end: 48.0,
+          upperLead: 'One green',
+          upperFocus: 'Emblem',
+          lowerLead: 'shared across',
+          lowerFocus: '80+ Markets.',
+          subtitle: 'A recognizable visual language uniting millions every morning',
+          upperRevealAt: 36.4,
+          lowerRevealAt: 37.2,
+          subRevealAt: 38.0
+        },
+        {
+          start: 48.0,
+          end: 60.05, // Hold cleanly through 01:00
+          upperLead: 'This is how',
+          upperFocus: 'Starbucks',
+          lowerLead: 'became an',
+          lowerFocus: 'Everyday Icon.',
+          subtitle: 'Crafted connection in every cup — day after day',
+          upperRevealAt: 48.4,
+          lowerRevealAt: 49.2,
+          subRevealAt: 50.0
+        }
+      ];
+
+      // =========================================================================
+      // 4. LAYER RENDERING FUNCTIONS
+      // =========================================================================
+
+      // Layer 1: Smooth Studio Backdrop with Radial Light Falloff
+      function drawStudioBackground() {
+        const cx = LOGICAL_W * 0.5;
+        const cy = LOGICAL_H * 0.49;
+        const grad = ctx.createRadialGradient(cx, cy, 60, cx, cy, LOGICAL_H * 0.68);
+        grad.addColorStop(0, PALETTE.bgCenter);
+        grad.addColorStop(0.62, '#D3D8D4');
+        grad.addColorStop(1, PALETTE.bgOuter);
+
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+      }
+
+      // Layer 2: Giant Tonal Watermark Emblem + Act-Specific Ambient Geometry
+      function drawWatermarkEmblem(t) {
+        const cx = LOGICAL_W * 0.5;
+        const cy = LOGICAL_H * 0.495;
+
+        // Blooms in softly during 0s - 2.5s
+        const bloom = easeOutCubic(t / 2.5);
+        const baseScale = lerp(0.92, 1.0, bloom);
+        // Gentle imperceptible rotation + subtle breathing pulse
+        const rotAngle = t * 0.018 + Math.sin(t * 0.45) * 0.015;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rotAngle);
+        ctx.scale(baseScale, baseScale);
+        ctx.globalAlpha = bloom;
+
+        // Primary giant watermark disc (10–14% contrast difference from background)
+        const discRadius = 252;
+        ctx.beginPath();
+        ctx.arc(0, 0, discRadius, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.watermarkDisc;
+        ctx.fill();
+
+        // Subtle inner concentric rings & geometric star-crown emblem cutout
+        ctx.strokeStyle = PALETTE.bgCenter;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, discRadius - 22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, discRadius - 42, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Geometric 5-point crown star in negative studio space
+        drawStarPath(ctx, 0, -108, 5, 34, 14);
+        ctx.fillStyle = PALETTE.bgCenter;
+        ctx.fill();
+
+        // Side twin stars
+        drawStarPath(ctx, -118, -32, 5, 18, 7.5);
+        ctx.fill();
+        drawStarPath(ctx, 118, -32, 5, 18, 7.5);
+        ctx.fill();
+
+        // Stylized symmetric flowing wave lines inside watermark
+        ctx.strokeStyle = PALETTE.bgCenter;
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        for (let i = -1; i <= 1; i += 2) {
+          ctx.beginPath();
+          ctx.moveTo(i * 38, -55);
+          ctx.bezierCurveTo(i * 95, -20, i * 115, 55, i * 68, 138);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(i * 64, -30);
+          ctx.bezierCurveTo(i * 135, 12, i * 145, 85, i * 96, 155);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        // Act 2 (12s - 24s): Concentric acoustic / warm aroma waves pulsing gently
+        const act2Env = windowEnvelope(t, 12.0, 13.5, 22.5, 24.0);
+        if (act2Env > 0) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          for (let w = 0; w < 3; w++) {
+            const phase = ((t - 12.0) * 0.28 + w * 0.33) % 1;
+            const waveRadius = discRadius + phase * 135;
+            const waveAlpha = (1 - phase) * 0.28 * act2Env;
+            ctx.beginPath();
+            ctx.arc(0, 0, waveRadius, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(0, 98, 65, ${waveAlpha.toFixed(3)})`;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Act 4 (36s - 48s): Global architectural meridian arcs framing the emblem
+        const act4Env = windowEnvelope(t, 36.0, 37.5, 46.5, 48.0);
+        if (act4Env > 0) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.globalAlpha = act4Env * 0.32;
+          ctx.strokeStyle = PALETTE.emeraldPrimary;
+          ctx.lineWidth = 1.75;
+
+          const globeR = 305;
+          // Outer meridian circle
+          ctx.beginPath();
+          ctx.arc(0, 0, globeR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Longitude ellipses rotating slowly
+          const lonPhase = (t - 36.0) * 0.14;
+          for (let m = 0; m < 3; m++) {
+            const rx = Math.abs(Math.cos(lonPhase + (m * Math.PI) / 3)) * globeR;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, Math.max(8, rx), globeR, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // Latitude parallels
+          ctx.beginPath();
+          ctx.moveTo(-globeR * 0.86, -globeR * 0.5);
+          ctx.lineTo(globeR * 0.86, -globeR * 0.5);
+          ctx.moveTo(-globeR * 0.86, globeR * 0.5);
+          ctx.lineTo(globeR * 0.86, globeR * 0.5);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+      }
+
+      // Helper to trace a crisp 5-point star
+      function drawStarPath(ctx, cx, cy, spikes, outerR, innerR) {
+        let rot = (Math.PI / 2) * 3;
+        const step = Math.PI / spikes;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - outerR);
+        for (let i = 0; i < spikes; i++) {
+          ctx.lineTo(cx + Math.cos(rot) * outerR, cy + Math.sin(rot) * outerR);
+          rot += step;
+          ctx.lineTo(cx + Math.cos(rot) * innerR, cy + Math.sin(rot) * innerR);
+          rot += step;
+        }
+        ctx.closePath();
+      }
+
+      // Layer 3: Sweeping Signature Emerald S-Curve Ribbon
+      function drawSweepingRibbon(t) {
+        // Draws smoothly from left to right between 0.9s and 3.8s
+        const drawProgress = easeInOutCubic((t - 0.9) / 2.9);
+        if (drawProgress <= 0) return;
+
+        // Subtle continuous living wave undulation after entrance
+        const waveShift = Math.sin(t * 0.85) * 10;
+
+        // S-curve control points slicing diagonally from upper-left to lower-right
+        // Positioned strictly in the mid-ground band (y ~ 530..750) so it never touches upper/lower text
+        const p0 = { x: -70, y: 535 + waveShift * 0.5 };
+        const p1 = { x: 210, y: 470 - waveShift };
+        const p2 = { x: 495, y: 795 + waveShift };
+        const p3 = { x: 790, y: 720 - waveShift * 0.5 };
+
+        // Sample points along cubic Bezier up to drawProgress
+        const steps = 90;
+        const maxIdx = Math.max(2, Math.floor(steps * drawProgress));
+        const pts = [];
+
+        for (let i = 0; i <= maxIdx; i++) {
+          const u = (i / steps);
+          const inv = 1 - u;
+          const x =
+            inv * inv * inv * p0.x +
+            3 * inv * inv * u * p1.x +
+            3 * inv * u * u * p2.x +
+            u * u * u * p3.x;
+          const y =
+            inv * inv * inv * p0.y +
+            3 * inv * inv * u * p1.y +
+            3 * inv * u * u * p2.y +
+            u * u * u * p3.y;
+          pts.push({ x, y });
+        }
+
+        ctx.save();
+
+        // Soft elevation shadow beneath the ribbon
+        ctx.save();
+        ctx.translate(0, 12);
+        ctx.filter = 'blur(12px)';
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.strokeStyle = 'rgba(12, 34, 24, 0.16)';
+        ctx.lineWidth = 76;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.restore();
+
+        // Main emerald ribbon body with dimensional gradient
+        const ribGrad = ctx.createLinearGradient(0, 500, LOGICAL_W, 780);
+        ribGrad.addColorStop(0, PALETTE.emeraldDeep);
+        ribGrad.addColorStop(0.45, PALETTE.emeraldPrimary);
+        ribGrad.addColorStop(0.75, PALETTE.emeraldLight);
+        ribGrad.addColorStop(1, PALETTE.emeraldDeep);
+
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.strokeStyle = ribGrad;
+        ctx.lineWidth = 76;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+
+        // Crisp subtle specular highlight edge along upper rim of ribbon
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y - 33);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y - 33);
+        }
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Layer 4: Subtle Rising Aroma Steam (Active especially in Act 2 & Act 3)
+      function drawAromaSteam(t, cupX, cupY, cupAngleRad) {
+        const act2Steam = windowEnvelope(t, 13.0, 15.0, 22.5, 24.0) * 0.45;
+        const act3Steam = windowEnvelope(t, 24.5, 26.5, 34.5, 36.0) * 0.95;
+        const intensity = Math.max(act2Steam, act3Steam);
+        if (intensity <= 0.01) return;
+
+        ctx.save();
+        ctx.translate(cupX, cupY);
+        ctx.rotate(cupAngleRad);
+
+        // Sip opening sits near top-right of the lid (-38, -148)
+        const spoutX = 36;
+        const spoutY = -148;
+
+        for (let s = 0; s < 3; s++) {
+          const cycle = ((t * 0.42 + s * 0.33) % 1);
+          const alpha = Math.sin(cycle * Math.PI) * 0.28 * intensity;
+          const riseH = 75 + s * 14;
+          const yStart = spoutY - cycle * 32;
+          const yEnd = yStart - riseH;
+          const sway = Math.sin(t * 2.1 + s * 2.1) * 10;
+
+          ctx.beginPath();
+          ctx.moveTo(spoutX + (s - 1) * 7, yStart);
+          ctx.bezierCurveTo(
+            spoutX + sway,
+            yStart - riseH * 0.35,
+            spoutX - sway,
+            yStart - riseH * 0.7,
+            spoutX + sway * 0.6,
+            yEnd
+          );
+          ctx.strokeStyle = `rgba(0, 98, 65, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = 3.2 - s * 0.5;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Layer 5: Central Hero Object — Studio Starbucks Paper Cup with Ribbed Sleeve & Emblem
+      function drawHeroCoffeeCup(t) {
+        // Glides into center stage smoothly between 5.2s and 8.2s
+        const enterProg = easeOutQuart((t - 5.2) / 3.0);
+        if (enterProg <= 0) return;
+
+        // Continuous floating micro-motion (±4px vertical drift, ±1.2° tilt oscillation)
+        const floatY = Math.sin(t * 1.45) * 4.0;
+        const floatTiltDeg = Math.sin(t * 1.15) * 1.2;
+
+        // Resting position at center stage (y = 638, well clear of upper/lower text)
+        const targetX = LOGICAL_W * 0.5;
+        const targetY = 638;
+
+        const curX = lerp(targetX + 35, targetX, enterProg);
+        const curY = lerp(targetY + 120, targetY, enterProg) + floatY;
+        const baseTiltDeg = lerp(24, -12.8, enterProg) + floatTiltDeg;
+        const rad = (baseTiltDeg * Math.PI) / 180;
+        const scale = lerp(0.84, 1.0, enterProg);
+
+        // Act 3 subtle crema / roast warmth glow behind cup
+        const act3Glow = windowEnvelope(t, 24.5, 26.0, 34.5, 36.0);
+
+        // Draw subtle aroma steam behind/above lid
+        drawAromaSteam(t, curX, curY, rad);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(enterProg * 1.35, 0, 1);
+
+        // 1. Soft Diffused Studio Drop Shadow (offset down-left onto ribbon and backdrop)
+        ctx.save();
+        const shadowOffsetX = -22 - floatY * 0.4;
+        const shadowOffsetY = 26 + floatY * 0.6;
+        ctx.translate(curX + shadowOffsetX, curY + shadowOffsetY);
+        ctx.rotate(rad);
+        ctx.scale(scale, scale);
+        ctx.filter = 'blur(22px)';
+        ctx.fillStyle = PALETTE.shadowColor;
+        traceCupSilhouette(ctx);
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Main Hero Cup Transform
+        ctx.translate(curX, curY);
+        ctx.rotate(rad);
+        ctx.scale(scale, scale);
+
+        // Optional Act 3 warm golden-amber crema aura around upper cup
+        if (act3Glow > 0) {
+          ctx.save();
+          const auraGrad = ctx.createRadialGradient(0, -40, 20, 0, -40, 175);
+          auraGrad.addColorStop(0, `rgba(226, 168, 102, ${(0.24 * act3Glow).toFixed(3)})`);
+          auraGrad.addColorStop(1, 'rgba(226, 168, 102, 0)');
+          ctx.fillStyle = auraGrad;
+          ctx.beginPath();
+          ctx.arc(0, -40, 175, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // --- A. Tapered Paper Cup Body ---
+        const topY = -112;
+        const botY = 136;
+        const topHalfW = 78;
+        const botHalfW = 54;
+
+        const bodyGrad = ctx.createLinearGradient(-topHalfW, 0, topHalfW, 0);
+        bodyGrad.addColorStop(0, '#D4DAD5');
+        bodyGrad.addColorStop(0.28, PALETTE.cupBodyLight);
+        bodyGrad.addColorStop(0.68, PALETTE.cupBodyMid);
+        bodyGrad.addColorStop(1, '#BEC5C0');
+
+        ctx.beginPath();
+        ctx.moveTo(-topHalfW, topY);
+        ctx.lineTo(topHalfW, topY);
+        ctx.lineTo(botHalfW, botY);
+        ctx.quadraticCurveTo(0, botY + 14, -botHalfW, botY);
+        ctx.closePath();
+        ctx.fillStyle = bodyGrad;
+        ctx.fill();
+
+        // Subtle bottom rolled base rim
+        ctx.beginPath();
+        ctx.moveTo(-botHalfW, botY - 4);
+        ctx.quadraticCurveTo(0, botY + 10, botHalfW, botY - 4);
+        ctx.strokeStyle = 'rgba(28, 31, 29, 0.14)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // --- B. Signature Ribbed Kraft & Emerald Sleeve ---
+        const slvTopY = -46;
+        const slvBotY = 66;
+        const slvTopW = lerp(topHalfW, botHalfW, (slvTopY - topY) / (botY - topY)) + 1.5;
+        const slvBotW = lerp(topHalfW, botHalfW, (slvBotY - topY) / (botY - topY)) + 1.5;
+
+        const sleeveGrad = ctx.createLinearGradient(-slvTopW, 0, slvTopW, 0);
+        sleeveGrad.addColorStop(0, '#A58B69');
+        sleeveGrad.addColorStop(0.3, '#D3BC9A');
+        sleeveGrad.addColorStop(0.7, '#C2A884');
+        sleeveGrad.addColorStop(1, '#967C5B');
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-slvTopW, slvTopY);
+        ctx.quadraticCurveTo(0, slvTopY + 8, slvTopW, slvTopY);
+        ctx.lineTo(slvBotW, slvBotY);
+        ctx.quadraticCurveTo(0, slvBotY + 8, -slvBotW, slvBotY);
+        ctx.closePath();
+        ctx.fillStyle = sleeveGrad;
+        ctx.fill();
+
+        // Clip inside sleeve to draw fine vertical kraft corrugation ribs
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(65, 48, 28, 0.11)';
+        ctx.lineWidth = 2;
+        for (let rx = -76; rx <= 76; rx += 7) {
+          ctx.beginPath();
+          ctx.moveTo(rx * 1.08, slvTopY - 4);
+          ctx.lineTo(rx * 0.88, slvBotY + 10);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // --- C. Iconic Circular Green Emblem on Sleeve ---
+        const emblemY = 10;
+        const emblemR = 34;
+
+        // Crisp white outer border ring
+        ctx.beginPath();
+        ctx.arc(0, emblemY, emblemR + 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#F7F8F6';
+        ctx.fill();
+
+        // Rich Starbucks emerald disc
+        const embGrad = ctx.createLinearGradient(-emblemR, emblemY - emblemR, emblemR, emblemY + emblemR);
+        embGrad.addColorStop(0, PALETTE.emeraldLight);
+        embGrad.addColorStop(0.5, PALETTE.emeraldPrimary);
+        embGrad.addColorStop(1, PALETTE.emeraldDeep);
+
+        ctx.beginPath();
+        ctx.arc(0, emblemY, emblemR, 0, Math.PI * 2);
+        ctx.fillStyle = embGrad;
+        ctx.fill();
+
+        // Inner white decorative ring
+        ctx.beginPath();
+        ctx.arc(0, emblemY, emblemR - 4.5, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Minimalist geometric siren crown & star mark inside emblem
+        drawStarPath(ctx, 0, emblemY - 14, 5, 6.2, 2.6);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+
+        // Twin stylized wave curves inside the green medallion
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        for (let side = -1; side <= 1; side += 2) {
+          ctx.beginPath();
+          ctx.moveTo(side * 5, emblemY - 5);
+          ctx.bezierCurveTo(side * 14, emblemY, side * 16, emblemY + 10, side * 9, emblemY + 20);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(side * 10, emblemY - 1);
+          ctx.bezierCurveTo(side * 20, emblemY + 5, side * 21, emblemY + 14, side * 14, emblemY + 23);
+          ctx.stroke();
+        }
+
+        // --- D. Sculpted Architectural White Sip Lid ---
+        // Lower lid skirt overhanging the cup rim
+        const lidGrad = ctx.createLinearGradient(-86, 0, 86, 0);
+        lidGrad.addColorStop(0, '#D6DCD7');
+        lidGrad.addColorStop(0.32, '#FFFFFF');
+        lidGrad.addColorStop(0.72, '#EEF1EE');
+        lidGrad.addColorStop(1, '#C5CCC7');
+
+        // Lower collar
+        ctx.beginPath();
+        ctx.roundRect(-85, topY - 16, 170, 18, 6);
+        ctx.fillStyle = lidGrad;
+        ctx.fill();
+
+        // Subtle shadow line under lid collar
+        ctx.beginPath();
+        ctx.moveTo(-80, topY + 2);
+        ctx.lineTo(80, topY + 2);
+        ctx.strokeStyle = 'rgba(28, 31, 29, 0.16)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Upper tapered lid dome
+        ctx.beginPath();
+        ctx.moveTo(-78, topY - 16);
+        ctx.lineTo(-68, topY - 36);
+        ctx.quadraticCurveTo(0, topY - 41, 68, topY - 36);
+        ctx.lineTo(78, topY - 16);
+        ctx.closePath();
+        ctx.fillStyle = lidGrad;
+        ctx.fill();
+
+        // Raised sip lip & rim ridge
+        ctx.beginPath();
+        ctx.moveTo(-68, topY - 36);
+        ctx.quadraticCurveTo(0, topY - 41, 68, topY - 36);
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Dark sip aperture on the right side of lid top
+        ctx.beginPath();
+        ctx.ellipse(38, topY - 36.5, 9, 2.3, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#2B302D';
+        ctx.fill();
+
+        // Act 3 golden crema shimmer highlight across the sleeve emblem
+        if (act3Glow > 0) {
+          const shimmerX = lerp(-40, 40, ((t - 24.5) * 0.35) % 1);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(0, emblemY, emblemR, 0, Math.PI * 2);
+          ctx.clip();
+          const sGrad = ctx.createLinearGradient(shimmerX - 18, emblemY - 30, shimmerX + 18, emblemY + 30);
+          sGrad.addColorStop(0, 'rgba(255,255,255,0)');
+          sGrad.addColorStop(0.5, `rgba(255, 248, 225, ${(0.35 * act3Glow).toFixed(3)})`);
+          sGrad.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = sGrad;
+          ctx.fillRect(-40, emblemY - 40, 80, 80);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // Helper for drop shadow silhouette of the cup
+      function traceCupSilhouette(ctx) {
+        ctx.beginPath();
+        ctx.moveTo(-85, -128);
+        ctx.lineTo(-68, -148);
+        ctx.lineTo(68, -148);
+        ctx.lineTo(85, -128);
+        ctx.lineTo(85, -110);
+        ctx.lineTo(78, -110);
+        ctx.lineTo(54, 136);
+        ctx.quadraticCurveTo(0, 150, -54, 136);
+        ctx.lineTo(-78, -110);
+        ctx.lineTo(-85, -110);
+        ctx.closePath();
+      }
+
+      // Layer 6: Peripheral Depth Accents (Soft-edged roasted coffee beans near corners)
+      function drawPeripheralCoffeeBeans(t) {
+        const enterProg = easeOutCubic((t - 5.6) / 2.6);
+        if (enterProg <= 0) return;
+
+        // Act 3 boosts bean presence slightly in depth
+        const act3Boost = windowEnvelope(t, 24.5, 26.0, 34.5, 36.0);
+
+        const beans = [
+          // Top-right corner accent (strictly outside headline & header safe zone)
+          {
+            x: 658,
+            y: 235 + Math.sin(t * 1.1) * 7,
+            rot: 0.58 + Math.sin(t * 0.7) * 0.08,
+            scale: 1.05 + act3Boost * 0.08,
+            blur: 5
+          },
+          // Bottom-left corner accent (strictly below lower headline & subtitle)
+          {
+            x: 68,
+            y: 1175 + Math.cos(t * 1.0) * 7,
+            rot: -0.72 + Math.cos(t * 0.65) * 0.08,
+            scale: 1.15 + act3Boost * 0.08,
+            blur: 6
+          }
+        ];
+
+        beans.forEach((b) => {
+          ctx.save();
+          ctx.globalAlpha = enterProg * 0.72;
+          ctx.translate(b.x, b.y);
+          ctx.rotate(b.rot);
+          ctx.scale(b.scale, b.scale);
+          ctx.filter = `blur(${b.blur}px)`;
+
+          // Roasted espresso bean body
+          const beanGrad = ctx.createRadialGradient(-6, -8, 4, 0, 0, 34);
+          beanGrad.addColorStop(0, '#5C3D28');
+          beanGrad.addColorStop(0.65, '#3B2516');
+          beanGrad.addColorStop(1, '#24150B');
+
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 22, 31, 0, 0, Math.PI * 2);
+          ctx.fillStyle = beanGrad;
+          ctx.fill();
+
+          // Signature S-shaped center crease of roasted coffee bean
+          ctx.beginPath();
+          ctx.moveTo(0, -24);
+          ctx.bezierCurveTo(-7, -8, 7, 8, 0, 24);
+          ctx.strokeStyle = '#180D06';
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+
+          ctx.restore();
+        });
+      }
+
+      // Layer 7: Editorial Headlines & Subtitle Typography (Borderless, Collision-Free)
+      function drawEditorialTypography(t) {
+        // Find active act
+        let activeAct = ACTS[ACTS.length - 1];
+        for (let i = 0; i < ACTS.length; i++) {
+          if (t >= ACTS[i].start && t < ACTS[i].end) {
+            activeAct = ACTS[i];
+            break;
+          }
+        }
+
+        const isFirstAct = activeAct.start === 0;
+        const isLastAct = activeAct.end > 60;
+
+        // Upper Headline Envelope (y ≈ 310px – 415px, i.e., 24%–32.5% of 1280px)
+        const upperFadeOut = isLastAct ? 61.0 : activeAct.end - 0.55;
+        const upperEnv = windowEnvelope(
+          t,
+          activeAct.upperRevealAt,
+          activeAct.upperRevealAt + 0.55,
+          upperFadeOut,
+          isLastAct ? 61.0 : activeAct.end
+        );
+
+        if (upperEnv > 0) {
+          const slideY = (1 - upperEnv) * 16;
+          ctx.save();
+          ctx.globalAlpha = upperEnv;
+
+          // Secondary Lead-In Font: clean medium-light italicized sans-serif
+          // Offset slightly to the right for classic editorial contrast
+          ctx.font = 'italic 400 32px "Helvetica Neue", Helvetica, Arial, sans-serif';
+          ctx.fillStyle = PALETTE.slateCopy;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillText(activeAct.upperLead, LOGICAL_W * 0.5 + 36, 332 + slideY);
+
+          // Primary Display Headline Font: high-contrast bold italic editorial serif
+          ctx.font = 'italic 700 84px Georgia, "Times New Roman", serif';
+          ctx.fillStyle = PALETTE.inkPrimary;
+          ctx.fillText(activeAct.upperFocus, LOGICAL_W * 0.5, 412 + slideY);
+
+          ctx.restore();
+        }
+
+        // Lower Payoff Headline Envelope (y ≈ 865px – 970px, i.e., 67.5%–75.8% of 1280px)
+        const lowerFadeOut = isLastAct ? 61.0 : activeAct.end - 0.55;
+        const lowerEnv = windowEnvelope(
+          t,
+          activeAct.lowerRevealAt,
+          activeAct.lowerRevealAt + 0.55,
+          lowerFadeOut,
+          isLastAct ? 61.0 : activeAct.end
+        );
+
+        if (lowerEnv > 0) {
+          const slideY = (1 - lowerEnv) * 16;
+          ctx.save();
+          ctx.globalAlpha = lowerEnv;
+
+          // Secondary Connector Font: italicized sans-serif offset slightly to the left
+          ctx.font = 'italic 400 32px "Helvetica Neue", Helvetica, Arial, sans-serif';
+          ctx.fillStyle = PALETTE.slateCopy;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'alphabetic';
+          ctx.fillText(activeAct.lowerLead, LOGICAL_W * 0.5 - 42, 876 + slideY);
+
+          // Primary Payoff Anchor Font: bold italic editorial serif
+          ctx.font = 'italic 700 78px Georgia, "Times New Roman", serif';
+          ctx.fillStyle = PALETTE.inkPrimary;
+          ctx.fillText(activeAct.lowerFocus, LOGICAL_W * 0.5, 956 + slideY);
+
+          ctx.restore();
+        }
+
+        // Subtitle Zone (y ≈ 1085px, ~84.8% of 1280px — clean, distraction-free, zero collisions)
+        const subFadeOut = isLastAct ? 61.0 : activeAct.end - 0.65;
+        const subEnv = windowEnvelope(
+          t,
+          activeAct.subRevealAt,
+          activeAct.subRevealAt + 0.5,
+          subFadeOut,
+          isLastAct ? 61.0 : activeAct.end - 0.1
+        );
+
+        if (subEnv > 0 && activeAct.subtitle) {
+          const subSlideY = (1 - subEnv) * 8;
+          ctx.save();
+          ctx.globalAlpha = subEnv;
+          ctx.font = '400 22px "Helvetica Neue", Helvetica, Arial, sans-serif';
+          ctx.fillStyle = PALETTE.slateCopy;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          // Ensure subtitle stays strictly inside SAFE_MARGIN_X (maxWidth = 720 - 176 = 544px)
+          ctx.fillText(activeAct.subtitle, LOGICAL_W * 0.5, 1086 + subSlideY, LOGICAL_W - SAFE_MARGIN_X * 2);
+          ctx.restore();
+        }
+      }
+
+      // Layer 8: Top Progress Indicator & Minimal Editorial Title Header
+      function drawTopChrome(frameIndex, t) {
+        const progress = clamp(frameIndex / TOTAL_FRAMES, 0, 1);
+
+        ctx.save();
+
+        // 1. Extremely thin full-width progress bar at absolute top edge (y = 0 to 4px)
+        ctx.fillStyle = PALETTE.trackBg;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+
+        ctx.fillStyle = PALETTE.emeraldPrimary;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+
+        // 2. Clean Editorial Title & Synchronized Timestamp at y = 34px inside SAFE_MARGIN_X
+        const headerY = 36;
+
+        // Left: Topic Name in minimal tracked typography
+        ctx.font = '600 16px "Helvetica Neue", Helvetica, Arial, sans-serif';
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('STARBUCKS  ·  THE THIRD PLACE', SAFE_MARGIN_X, headerY);
+
+        // Right: Synchronized Elapsed / Total Duration (00:00 / 01:00)
+        ctx.font = '500 16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = PALETTE.slateCopy;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(formatTimestamp(t), LOGICAL_W - SAFE_MARGIN_X, headerY);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. MASTER DETERMINISTIC FRAME RENDERER
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const t = clampedFrame / FPS; // Exact deterministic time in seconds [0.00 .. 60.00]
+
+        ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Compositing order from back to front:
+        drawStudioBackground();
+        drawWatermarkEmblem(t);
+        drawSweepingRibbon(t);
+        drawPeripheralCoffeeBeans(t);
+        drawHeroCoffeeCup(t);
+        drawEditorialTypography(t);
+        drawTopChrome(clampedFrame, t);
+      }
+
+      // =========================================================================
+      // 6. EXACT 24 FPS DETERMINISTIC PLAYBACK LOOP (00:00 TO 01:00)
+      // =========================================================================
+      let currentFrame = 0;
+      let startTimeMs = null;
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startTimeMs;
+        const targetFrame = Math.min(
+          TOTAL_FRAMES,
+          Math.floor(elapsedMs / FRAME_INTERVAL_MS)
+        );
+
+        if (targetFrame !== currentFrame || currentFrame === 0) {
+          currentFrame = targetFrame;
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        } else {
+          // Ensure final frame 1440 (01:00) is cleanly locked
+          renderFrame(TOTAL_FRAMES);
+        }
+      }
+
+      // Render initial frame 0 immediately, then begin 24 FPS playback
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

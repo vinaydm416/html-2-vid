@@ -1,0 +1,1241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Squint Test — Soft Matte Clay Motion Graphics</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #DCE6F0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      box-shadow: 0 24px 64px rgba(37, 43, 54, 0.14);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * THE SQUINT TEST — 60-Second (1440-Frame @ 24 FPS) Motion Graphics
+     * Deterministic frame-driven 2D HTML5 Canvas renderer.
+     * Zero external dependencies, zero off-canvas elements, zero DOM UI chrome.
+     */
+    (function () {
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d");
+
+      // Exact Dimensions & Deterministic Timing Constants
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const TOTAL_DURATION = 60; // seconds
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION; // 1440 frames (0 .. 1439)
+
+      // Exact Palette Tokens
+      const PALETTE = {
+        bgTop: "#EBF1F6",
+        bgBottom: "#DCE6F0",
+        clayBase: "#A9CBEB",
+        clayHighlight: "#D6EAFA",
+        clayRim: "#F4FAFF",
+        clayMidShadow: "#86AED6",
+        clayDeepShadow: "#6A93BC",
+        inkPrimary: "#252B36",
+        inkSecondary: "#3B4454",
+        mutedCaption: "#6F7D8E",
+        accentGold: "#F4D58D",
+        accentGoldShadow: "#CFA95A"
+      };
+
+      // Typography Stacks
+      const FONT_DISPLAY = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+      const FONT_MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+      // -----------------------------------------------------------------------
+      // Deterministic Math & Easing Utilities
+      // -----------------------------------------------------------------------
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function windowEnvelope(frame, startF, inEndF, outStartF, endF) {
+        if (frame < startF || frame > endF) return 0;
+        if (frame < inEndF) {
+          return easeInOutCubic((frame - startF) / Math.max(1, inEndF - startF));
+        }
+        if (frame > outStartF) {
+          return 1 - easeInOutCubic((frame - outStartF) / Math.max(1, endF - outStartF));
+        }
+        return 1;
+      }
+
+      function segmentProgress(frame, startF, endF) {
+        return clamp((frame - startF) / Math.max(1, endF - startF), 0, 1);
+      }
+
+      function formatClock(frame) {
+        if (frame >= TOTAL_FRAMES - 1) {
+          return "01:00 / 01:00";
+        }
+        const elapsedSec = Math.floor(frame / FPS);
+        const mins = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+        const secs = String(elapsedSec % 60).padStart(2, "0");
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      // -----------------------------------------------------------------------
+      // Soft Matte Clay Rendering Helpers
+      // -----------------------------------------------------------------------
+      function drawRoundedRectPath(c, x, y, w, h, r) {
+        const radius = Math.min(r, w * 0.5, h * 0.5);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.lineTo(x + w - radius, y);
+        c.quadraticCurveTo(x + w, y, x + w, y + radius);
+        c.lineTo(x + w, y + h - radius);
+        c.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        c.lineTo(x + radius, y + h);
+        c.quadraticCurveTo(x, y + h, x, y + h - radius);
+        c.lineTo(x, y + radius);
+        c.quadraticCurveTo(x, y, x + radius, y);
+        c.closePath();
+      }
+
+      /**
+       * Renders a sculpted matte 3D clay sphere with soft directional lighting,
+       * ambient occlusion, and grounded contact shadow.
+       */
+      function drawClaySphere(c, x, y, r, colors, alpha = 1, blurPx = 0) {
+        if (alpha <= 0.001 || r <= 0.5) return;
+        c.save();
+        c.globalAlpha = alpha;
+        if (blurPx > 0.2) {
+          c.filter = `blur(${blurPx.toFixed(1)}px)`;
+        }
+
+        // Ambient contact drop shadow
+        const shGrad = c.createRadialGradient(x, y + r * 0.85, r * 0.1, x, y + r * 0.85, r * 1.15);
+        shGrad.addColorStop(0, "rgba(59, 68, 84, 0.16)");
+        shGrad.addColorStop(1, "rgba(59, 68, 84, 0)");
+        c.fillStyle = shGrad;
+        c.beginPath();
+        c.ellipse(x, y + r * 0.92, r * 0.95, r * 0.28, 0, 0, Math.PI * 2);
+        c.fill();
+
+        // Main spherical clay body gradient
+        const bodyGrad = c.createRadialGradient(
+          x - r * 0.34,
+          y - r * 0.36,
+          r * 0.08,
+          x + r * 0.1,
+          y + r * 0.14,
+          r * 1.18
+        );
+        bodyGrad.addColorStop(0, colors.highlight);
+        bodyGrad.addColorStop(0.45, colors.base);
+        bodyGrad.addColorStop(0.84, colors.midShadow);
+        bodyGrad.addColorStop(1, colors.deepShadow);
+
+        c.fillStyle = bodyGrad;
+        c.beginPath();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.fill();
+
+        // Subtle warm/cool studio bounce rim at bottom
+        const bounceGrad = c.createRadialGradient(x, y + r * 0.72, r * 0.05, x, y + r * 0.72, r * 0.75);
+        bounceGrad.addColorStop(0, "rgba(255, 255, 255, 0.22)");
+        bounceGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        c.fillStyle = bounceGrad;
+        c.beginPath();
+        c.arc(x, y, r, 0, Math.PI * 2);
+        c.fill();
+
+        c.restore();
+      }
+
+      /**
+       * Renders a sculpted matte 3D clay rounded block/pill with top-left light
+       * and soft bottom-right shadow depth.
+       */
+      function drawClayBlock(c, x, y, w, h, radius, colors, alpha = 1, blurPx = 0) {
+        if (alpha <= 0.001 || w <= 1 || h <= 1) return;
+        c.save();
+        c.globalAlpha = alpha;
+        if (blurPx > 0.2) {
+          c.filter = `blur(${blurPx.toFixed(1)}px)`;
+        }
+
+        // Soft ambient drop shadow
+        c.save();
+        c.shadowColor = "rgba(59, 68, 84, 0.15)";
+        c.shadowBlur = 24;
+        c.shadowOffsetX = 0;
+        c.shadowOffsetY = 14;
+        drawRoundedRectPath(c, x, y, w, h, radius);
+        c.fillStyle = colors.base;
+        c.fill();
+        c.restore();
+
+        // Sculpted directional clay fill
+        const grad = c.createLinearGradient(x, y, x + w * 0.45, y + h);
+        grad.addColorStop(0, colors.highlight);
+        grad.addColorStop(0.35, colors.base);
+        grad.addColorStop(0.82, colors.midShadow);
+        grad.addColorStop(1, colors.deepShadow);
+
+        drawRoundedRectPath(c, x, y, w, h, radius);
+        c.fillStyle = grad;
+        c.fill();
+
+        // Top soft rim highlight
+        c.save();
+        drawRoundedRectPath(c, x, y, w, h, radius);
+        c.clip();
+        const rimGrad = c.createLinearGradient(x, y, x, y + Math.min(26, h * 0.35));
+        rimGrad.addColorStop(0, "rgba(255, 255, 255, 0.38)");
+        rimGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+        c.fillStyle = rimGrad;
+        c.fillRect(x, y, w, Math.min(26, h * 0.35));
+        c.restore();
+
+        c.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Central Sky-Blue Clay Mascot (Matching Reference 1000028927.jpg)
+      // -----------------------------------------------------------------------
+      function drawClayMascot(c, state) {
+        const {
+          x,
+          y,
+          scale,
+          squashX,
+          squashY,
+          tiltRad,
+          eyeLookX,
+          eyeLookY,
+          squintAmount, // 0 = wide cute oval, 1 = focused horizontal squint slit
+          blinkAmount,  // 0 = open, 1 = closed blink
+          armWaveLeft,
+          armWaveRight,
+          alpha
+        } = state;
+
+        if (alpha <= 0.001) return;
+
+        c.save();
+        c.globalAlpha = alpha;
+
+        // Grounded Ambient Contact Shadow beneath the twin feet
+        const shadowY = y + 198 * scale;
+        const shadowW = 205 * scale * (1 + (squashX - 1) * 0.5);
+        const shadowH = 26 * scale;
+        const contactGrad = c.createRadialGradient(x, shadowY, 12 * scale, x, shadowY, shadowW);
+        contactGrad.addColorStop(0, "rgba(59, 68, 84, 0.22)");
+        contactGrad.addColorStop(0.55, "rgba(106, 147, 188, 0.12)");
+        contactGrad.addColorStop(1, "rgba(106, 147, 188, 0)");
+        c.fillStyle = contactGrad;
+        c.beginPath();
+        c.ellipse(x, shadowY, shadowW, shadowH, 0, 0, Math.PI * 2);
+        c.fill();
+
+        // Transform to mascot center
+        c.translate(x, y);
+        c.rotate(tiltRad);
+        c.scale(scale * squashX, scale * squashY);
+
+        // --- 1. Stubby Side Arms (Behind/Merged softly with torso silhouette) ---
+        function drawStubbyArm(side, waveAngle) {
+          c.save();
+          const anchorX = side * 168;
+          const anchorY = 18;
+          c.translate(anchorX, anchorY);
+          c.rotate(side * 0.36 + waveAngle);
+
+          // Soft ambient shadow behind arm
+          const armGrad = c.createRadialGradient(
+            -side * 6,
+            -16,
+            6,
+            side * 12,
+            24,
+            68
+          );
+          armGrad.addColorStop(0, "#CBE3F8");
+          armGrad.addColorStop(0.55, PALETTE.clayBase);
+          armGrad.addColorStop(0.9, PALETTE.clayMidShadow);
+          armGrad.addColorStop(1, PALETTE.clayDeepShadow);
+
+          c.fillStyle = armGrad;
+          c.beginPath();
+          c.ellipse(side * 14, 24, 29, 54, side * 0.14, 0, Math.PI * 2);
+          c.fill();
+          c.restore();
+        }
+
+        drawStubbyArm(-1, armWaveLeft);
+        drawStubbyArm(1, armWaveRight);
+
+        // --- 2. Main Plump Rounded Bean/Pebble Torso with Bottom Twin-Foot Cleft ---
+        function traceMascotBodyPath() {
+          c.beginPath();
+          // Top dome center (0, -182)
+          c.moveTo(0, -182);
+          // Upper-right curve down to right hip
+          c.bezierCurveTo(118, -182, 178, -112, 178, 12);
+          // Lower-right curve into right foot lobe
+          c.bezierCurveTo(178, 122, 128, 194, 64, 194);
+          // Bottom subtle central cleft between twin feet (matching reference!)
+          c.bezierCurveTo(28, 194, 16, 175, 0, 175);
+          c.bezierCurveTo(-16, 175, -28, 194, -64, 194);
+          // Lower-left curve from left foot lobe up to left hip
+          c.bezierCurveTo(-128, 194, -178, 122, -178, 12);
+          // Upper-left curve back to top dome
+          c.bezierCurveTo(-178, -112, -118, -182, 0, -182);
+          c.closePath();
+        }
+
+        traceMascotBodyPath();
+
+        // Main spherical-cylindrical clay shading
+        const torsoGrad = c.createRadialGradient(-52, -96, 24, 18, 28, 275);
+        torsoGrad.addColorStop(0, "#DCF0FF");
+        torsoGrad.addColorStop(0.32, "#B8D7F2");
+        torsoGrad.addColorStop(0.68, PALETTE.clayBase);
+        torsoGrad.addColorStop(0.9, PALETTE.clayMidShadow);
+        torsoGrad.addColorStop(1, PALETTE.clayDeepShadow);
+        c.fillStyle = torsoGrad;
+        c.fill();
+
+        // Clip inside body for internal studio rim light & bottom ambient occlusion
+        c.save();
+        traceMascotBodyPath();
+        c.clip();
+
+        // Top soft studio rim highlight
+        const topRim = c.createRadialGradient(0, -168, 10, 0, -135, 165);
+        topRim.addColorStop(0, "rgba(255, 255, 255, 0.58)");
+        topRim.addColorStop(0.6, "rgba(255, 255, 255, 0.14)");
+        topRim.addColorStop(1, "rgba(255, 255, 255, 0)");
+        c.fillStyle = topRim;
+        c.fillRect(-200, -200, 400, 220);
+
+        // Subtle ambient occlusion around bottom cleft & lower belly
+        const bottomAO = c.createRadialGradient(0, 205, 18, 0, 178, 165);
+        bottomAO.addColorStop(0, "rgba(86, 124, 165, 0.42)");
+        bottomAO.addColorStop(0.55, "rgba(106, 147, 188, 0.15)");
+        bottomAO.addColorStop(1, "rgba(106, 147, 188, 0)");
+        c.fillStyle = bottomAO;
+        c.fillRect(-200, 60, 400, 160);
+
+        // Soft studio floor bounce light on lower cheeks
+        const floorBounce = c.createLinearGradient(0, 130, 0, 195);
+        floorBounce.addColorStop(0, "rgba(235, 241, 246, 0)");
+        floorBounce.addColorStop(0.7, "rgba(235, 241, 246, 0.24)");
+        floorBounce.addColorStop(1, "rgba(106, 147, 188, 0.25)");
+        c.fillStyle = floorBounce;
+        c.fillRect(-200, 125, 400, 80);
+
+        c.restore();
+
+        // --- 3. Two Glossy-Matte Dark Charcoal Oval Eyes ---
+        // Wide-spaced cute oval eyes matching reference (1000028927.jpg)
+        const baseEyeSpacing = 74;
+        const baseEyeY = -24;
+        const combinedClose = clamp(Math.max(squintAmount * 0.78, blinkAmount), 0, 0.94);
+
+        const eyeRx = lerp(18.5, 23.5, squintAmount) * (1 + blinkAmount * 0.12);
+        const eyeRy = lerp(31.5, 5.2, combinedClose);
+
+        [-1, 1].forEach((side) => {
+          const ex = side * baseEyeSpacing + eyeLookX;
+          const ey = baseEyeY + eyeLookY;
+
+          // Subtle soft clay eye socket indentation
+          const socketGrad = c.createRadialGradient(ex, ey + 2, eyeRx * 0.5, ex, ey + 2, eyeRx * 1.65);
+          socketGrad.addColorStop(0, "rgba(106, 147, 188, 0.28)");
+          socketGrad.addColorStop(1, "rgba(106, 147, 188, 0)");
+          c.fillStyle = socketGrad;
+          c.beginPath();
+          c.ellipse(ex, ey + 3, eyeRx * 1.45, eyeRy * 1.25 + 6, 0, 0, Math.PI * 2);
+          c.fill();
+
+          // Dark charcoal clay eye bead
+          const eyeGrad = c.createRadialGradient(
+            ex - eyeRx * 0.28,
+            ey - eyeRy * 0.32,
+            2,
+            ex,
+            ey,
+            Math.max(eyeRx, eyeRy) * 1.25
+          );
+          eyeGrad.addColorStop(0, "#465062");
+          eyeGrad.addColorStop(0.45, PALETTE.inkSecondary);
+          eyeGrad.addColorStop(1, PALETTE.inkPrimary);
+
+          c.fillStyle = eyeGrad;
+          c.beginPath();
+          c.ellipse(ex, ey, eyeRx, eyeRy, 0, 0, Math.PI * 2);
+          c.fill();
+
+          // Soft specular matte sheen on upper-left of eye when open
+          if (combinedClose < 0.65) {
+            c.save();
+            c.globalAlpha = alpha * (1 - combinedClose * 1.3);
+            c.fillStyle = "rgba(235, 241, 246, 0.26)";
+            c.beginPath();
+            c.ellipse(
+              ex - eyeRx * 0.28,
+              ey - eyeRy * 0.34,
+              eyeRx * 0.26,
+              eyeRy * 0.22,
+              -0.25,
+              0,
+              Math.PI * 2
+            );
+            c.fill();
+            c.restore();
+          }
+        });
+
+        // Subtle warm golden cheek glow when squinting intently
+        if (squintAmount > 0.05) {
+          [-1, 1].forEach((side) => {
+            const cx = side * 98 + eyeLookX * 0.7;
+            const cy = 12 + eyeLookY * 0.7;
+            const cheekGrad = c.createRadialGradient(cx, cy, 2, cx, cy, 26);
+            cheekGrad.addColorStop(0, `rgba(244, 213, 141, ${(0.34 * squintAmount).toFixed(3)})`);
+            cheekGrad.addColorStop(1, "rgba(244, 213, 141, 0)");
+            c.fillStyle = cheekGrad;
+            c.beginPath();
+            c.arc(cx, cy, 26, 0, Math.PI * 2);
+            c.fill();
+          });
+        }
+
+        c.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Floating Borderless Typography Helpers
+      // -----------------------------------------------------------------------
+      function drawFloatingHeadline(c, line1, line2, y, alpha, offsetY = 0) {
+        if (alpha <= 0.001) return;
+        c.save();
+        c.globalAlpha = alpha;
+        c.fillStyle = PALETTE.inkPrimary;
+        c.font = `700 44px ${FONT_DISPLAY}`;
+        c.textAlign = "center";
+        c.textBaseline = "top";
+        if ("letterSpacing" in c) c.letterSpacing = "-1.1px";
+
+        c.fillText(line1, W * 0.5, y + offsetY);
+        if (line2) {
+          c.fillText(line2, W * 0.5, y + 54 + offsetY);
+        }
+        c.restore();
+      }
+
+      function drawSubtopicLabel(c, kicker, title, subline, x, y, align, alpha, offsetY = 0) {
+        if (alpha <= 0.001) return;
+        c.save();
+        c.globalAlpha = alpha;
+        c.textAlign = align;
+        c.textBaseline = "top";
+
+        // Kicker (e.g. "01 · NOISE FILTER")
+        if (kicker) {
+          c.fillStyle = PALETTE.mutedCaption;
+          c.font = `600 17px ${FONT_MONO}`;
+          if ("letterSpacing" in c) c.letterSpacing = "1.6px";
+          c.fillText(kicker.toUpperCase(), x, y + offsetY);
+        }
+
+        // Main subtopic title
+        if (title) {
+          c.fillStyle = PALETTE.inkPrimary;
+          c.font = `700 34px ${FONT_DISPLAY}`;
+          if ("letterSpacing" in c) c.letterSpacing = "-0.7px";
+          c.fillText(title, x, y + 28 + offsetY);
+        }
+
+        // Supporting takeaway phrase
+        if (subline) {
+          c.fillStyle = PALETTE.inkSecondary;
+          c.font = `500 23px ${FONT_DISPLAY}`;
+          if ("letterSpacing" in c) c.letterSpacing = "-0.3px";
+          c.fillText(subline, x, y + 72 + offsetY);
+        }
+
+        c.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Scene Prop Renderers (Subtopics 1 to 5)
+      // -----------------------------------------------------------------------
+
+      // SUBTOPIC 1 (Frames 96–311): Floating Mini UI Wireframe + Progressive Squint Blur
+      function drawSubtopic1Props(c, frame) {
+        const env = windowEnvelope(frame, 96, 128, 286, 311);
+        if (env <= 0.001) return;
+
+        // Blur ramps smoothly during 00:09–00:13 (Frames 216–285)
+        const blurT = easeInOutCubic(segmentProgress(frame, 216, 276));
+        const blurPx = blurT * 22;
+
+        const slideX = lerp(-40, 0, easeOutCubic(segmentProgress(frame, 96, 132)));
+        const floatY = Math.sin(frame * 0.11) * 5;
+        const baseX = 72 + slideX;
+        const baseY = 475 + floatY;
+
+        // Soft clay backboard slab
+        drawClayBlock(
+          c,
+          baseX,
+          baseY,
+          264,
+          320,
+          34,
+          {
+            highlight: "#F4F9FD",
+            base: "#E2ECF5",
+            midShadow: "#C8DAEA",
+            deepShadow: "#B3CAE0"
+          },
+          env,
+          blurPx * 0.35
+        );
+
+        // Dominant Hero Image Block inside wireframe
+        drawClayBlock(
+          c,
+          baseX + 24,
+          baseY + 26,
+          216,
+          112,
+          20,
+          {
+            highlight: "#4A5568",
+            base: PALETTE.inkSecondary,
+            midShadow: PALETTE.inkPrimary,
+            deepShadow: "#1A1E26"
+          },
+          env,
+          blurPx * 0.65
+        );
+
+        // Warm gold focal CTA pill
+        drawClayBlock(
+          c,
+          baseX + 24,
+          baseY + 156,
+          118,
+          28,
+          14,
+          {
+            highlight: "#FBE8B8",
+            base: PALETTE.accentGold,
+            midShadow: "#DFBC6E",
+            deepShadow: PALETTE.accentGoldShadow
+          },
+          env,
+          blurPx * 0.7
+        );
+
+        // Fine noisy text lines (dissolve rapidly when squinted)
+        const noiseAlpha = env * lerp(1, 0.18, blurT);
+        const lineWidths = [204, 178, 192, 140];
+        lineWidths.forEach((lw, idx) => {
+          drawClayBlock(
+            c,
+            baseX + 24,
+            baseY + 204 + idx * 22,
+            lw,
+            10,
+            5,
+            {
+              highlight: "#9AA7B8",
+              base: PALETTE.mutedCaption,
+              midShadow: "#5D6B7C",
+              deepShadow: "#4D5A6B"
+            },
+            noiseAlpha,
+            blurPx * 1.15
+          );
+        });
+
+        // Floating Subtopic 1 Labels
+        const labelAlpha1 = windowEnvelope(frame, 108, 134, 290, 311);
+        drawSubtopicLabel(
+          c,
+          "01 · NOISE FILTER",
+          "Blur Out Fine Noise",
+          blurT > 0.35 ? "Tiny details melt away" : "Squint to strip clutter",
+          48,
+          255,
+          "left",
+          labelAlpha1,
+          lerp(14, 0, easeOutCubic(segmentProgress(frame, 108, 134)))
+        );
+      }
+
+      // SUBTOPIC 2 (Frames 312–527): Ranked Clay Hierarchy Blocks ("Big & bold survives the blur")
+      function drawSubtopic2Props(c, frame) {
+        const env = windowEnvelope(frame, 312, 342, 502, 527);
+        if (env <= 0.001) return;
+
+        // Emphasis phase (Frames 432–527)
+        const emphT = easeInOutCubic(segmentProgress(frame, 432, 464));
+        const pulse = emphT * Math.sin((frame - 432) * 0.22) * 0.045;
+        const floatY = Math.sin(frame * 0.1) * 4;
+
+        const baseX = 68;
+        const baseY = 470 + floatY;
+
+        // Tier 1: Primary Heavy Anchor (#252B36)
+        const s1 = 1 + pulse;
+        const w1 = 236 * s1;
+        const h1 = 128 * s1;
+        drawClayBlock(
+          c,
+          baseX - (w1 - 236) * 0.5,
+          baseY - (h1 - 128) * 0.5,
+          w1,
+          h1,
+          30,
+          {
+            highlight: "#4A5466",
+            base: PALETTE.inkSecondary,
+            midShadow: PALETTE.inkPrimary,
+            deepShadow: "#171B22"
+          },
+          env,
+          emphT * 3.5
+        );
+
+        // Tier 2: Secondary Medium Structure (#6A93BC)
+        const t2 = easeOutBack(segmentProgress(frame, 326, 362));
+        drawClayBlock(
+          c,
+          baseX,
+          baseY + 150 + (1 - t2) * 24,
+          176,
+          76,
+          24,
+          {
+            highlight: "#9CC0E3",
+            base: PALETTE.clayMidShadow,
+            midShadow: PALETTE.clayDeepShadow,
+            deepShadow: "#52789E"
+          },
+          env * clamp(t2, 0, 1),
+          emphT * 4.5
+        );
+
+        // Tier 3: Accent Callout Pill (#F4D58D)
+        const t3 = easeOutBack(segmentProgress(frame, 340, 376));
+        drawClayBlock(
+          c,
+          baseX,
+          baseY + 246 + (1 - t3) * 24,
+          116,
+          44,
+          22,
+          {
+            highlight: "#FDF0CC",
+            base: PALETTE.accentGold,
+            midShadow: "#DFBC6E",
+            deepShadow: PALETTE.accentGoldShadow
+          },
+          env * clamp(t3, 0, 1),
+          emphT * 4.5
+        );
+
+        // Floating Subtopic 2 Labels
+        drawSubtopicLabel(
+          c,
+          "02 · VISUAL HIERARCHY",
+          "Spot Visual Hierarchy",
+          emphT > 0.25 ? "Big & bold survives the blur" : "Rank scale by visual weight",
+          48,
+          255,
+          "left",
+          env,
+          lerp(14, 0, easeOutCubic(segmentProgress(frame, 316, 344)))
+        );
+      }
+
+      // SUBTOPIC 3 (Frames 528–743): Contrast & Balance Spheres ("Weak contrast vanishes first")
+      function drawSubtopic3Props(c, frame) {
+        const env = windowEnvelope(frame, 528, 558, 718, 743);
+        if (env <= 0.001) return;
+
+        // Phase 2 (Frames 648–743): Low-contrast sphere fades into background
+        const fadeLowT = easeInOutCubic(segmentProgress(frame, 648, 692));
+        const sway = Math.sin(frame * 0.08) * 6;
+
+        // Left: High-contrast Dark Charcoal Sphere (#3B4454 / #252B36)
+        drawClaySphere(
+          c,
+          154,
+          635 + sway,
+          62,
+          {
+            highlight: "#576378",
+            base: PALETTE.inkSecondary,
+            midShadow: PALETTE.inkPrimary,
+            deepShadow: "#181C24"
+          },
+          env,
+          fadeLowT * 4
+        );
+
+        // Right: Low-contrast Pale Sky-Blue Sphere (blends into #EBF1F6/#DCE6F0)
+        const weakAlpha = env * lerp(0.95, 0.14, fadeLowT);
+        drawClaySphere(
+          c,
+          566,
+          635 - sway,
+          58,
+          {
+            highlight: "#EFF5FA",
+            base: "#D7E5F2",
+            midShadow: "#C2D6E8",
+            deepShadow: "#B1C8DE"
+          },
+          weakAlpha,
+          fadeLowT * 10
+        );
+
+        // Subtle matte balance horizon line
+        c.save();
+        c.globalAlpha = env * 0.32;
+        c.strokeStyle = PALETTE.mutedCaption;
+        c.lineWidth = 2;
+        c.setLineDash([6, 8]);
+        c.beginPath();
+        c.moveTo(92, 735);
+        c.lineTo(628, 735);
+        c.stroke();
+        c.restore();
+
+        // Floating Subtopic 3 Labels
+        drawSubtopicLabel(
+          c,
+          "03 · TONAL CONTRAST",
+          "Test Contrast & Balance",
+          fadeLowT > 0.2 ? "Weak contrast vanishes first" : "Compare dark vs. pale mass",
+          W * 0.5,
+          255,
+          "center",
+          env,
+          lerp(14, 0, easeOutCubic(segmentProgress(frame, 532, 560)))
+        );
+      }
+
+      // SUBTOPIC 4 (Frames 744–959): Proximity & Grouping ("Proximity reads as one shape")
+      function drawSubtopic4Props(c, frame) {
+        const env = windowEnvelope(frame, 744, 774, 934, 959);
+        if (env <= 0.001) return;
+
+        // Pull scattered pebbles into two tight clusters during 00:36–00:40 (Frames 864–916)
+        const groupT = easeInOutCubic(segmentProgress(frame, 864, 916));
+
+        const pebbles = [
+          // Cluster A (Left group)
+          { sx: 112, sy: 515, gx: 148, gy: 565, r: 28, gold: false },
+          { sx: 215, sy: 485, gx: 196, gy: 552, r: 24, gold: false },
+          { sx: 135, sy: 655, gx: 162, gy: 616, r: 26, gold: true },
+          { sx: 235, sy: 695, gx: 210, gy: 604, r: 23, gold: false },
+          // Cluster B (Right group)
+          { sx: 510, sy: 490, gx: 528, gy: 556, r: 26, gold: false },
+          { sx: 615, sy: 540, gx: 576, gy: 568, r: 28, gold: true },
+          { sx: 495, sy: 685, gx: 536, gy: 610, r: 24, gold: false },
+          { sx: 605, sy: 660, gx: 582, gy: 616, r: 22, gold: false }
+        ];
+
+        // Soft unified aura behind each formed cluster
+        if (groupT > 0.05) {
+          c.save();
+          c.globalAlpha = env * groupT * 0.45;
+          [
+            { cx: 178, cy: 584 },
+            { cx: 556, cy: 588 }
+          ].forEach((cl) => {
+            const aura = c.createRadialGradient(cl.cx, cl.cy, 12, cl.cx, cl.cy, 92);
+            aura.addColorStop(0, "rgba(134, 174, 214, 0.42)");
+            aura.addColorStop(1, "rgba(134, 174, 214, 0)");
+            c.fillStyle = aura;
+            c.beginPath();
+            c.arc(cl.cx, cl.cy, 92, 0, Math.PI * 2);
+            c.fill();
+          });
+          c.restore();
+        }
+
+        pebbles.forEach((p, i) => {
+          const px = lerp(p.sx, p.gx, groupT) + Math.sin(frame * 0.09 + i) * 3 * (1 - groupT * 0.6);
+          const py = lerp(p.sy, p.gy, groupT) + Math.cos(frame * 0.08 + i) * 3 * (1 - groupT * 0.6);
+
+          const colors = p.gold
+            ? {
+                highlight: "#FDF0CC",
+                base: PALETTE.accentGold,
+                midShadow: "#DFBC6E",
+                deepShadow: PALETTE.accentGoldShadow
+              }
+            : {
+                highlight: "#D4E8FA",
+                base: PALETTE.clayBase,
+                midShadow: PALETTE.clayMidShadow,
+                deepShadow: PALETTE.clayDeepShadow
+              };
+
+          drawClaySphere(c, px, py, p.r, colors, env, groupT * 2.5);
+        });
+
+        // Floating Subtopic 4 Labels
+        drawSubtopicLabel(
+          c,
+          "04 · GESTALT GROUPING",
+          "Group Related Elements",
+          groupT > 0.25 ? "Proximity reads as one shape" : "Scatter vs. unified clusters",
+          W * 0.5,
+          255,
+          "center",
+          env,
+          lerp(14, 0, easeOutCubic(segmentProgress(frame, 748, 776)))
+        );
+      }
+
+      // SUBTOPIC 5 (Frames 960–1175): Check Focal Point ("One clear anchor guides the eye")
+      function drawSubtopic5Props(c, frame) {
+        const env = windowEnvelope(frame, 960, 990, 1150, 1175);
+        if (env <= 0.001) return;
+
+        // Emphasis phase (Frames 1080–1175)
+        const emphT = easeInOutCubic(segmentProgress(frame, 1080, 1114));
+        const pulse = Math.sin(frame * 0.18) * 3.5 * emphT;
+
+        // Muted orbiting sky-blue satellite pebbles
+        const satellites = [
+          { angle: -2.4, dist: 168, r: 24 },
+          { angle: -0.7, dist: 176, r: 22 },
+          { angle: 0.65, dist: 162, r: 25 },
+          { angle: 2.35, dist: 172, r: 21 }
+        ];
+
+        const centerX = 515;
+        const centerY = 610;
+
+        satellites.forEach((s, idx) => {
+          const a = s.angle + Math.sin(frame * 0.05 + idx) * 0.08;
+          const sx = centerX + Math.cos(a) * s.dist;
+          const sy = centerY + Math.sin(a) * s.dist;
+          drawClaySphere(
+            c,
+            sx,
+            sy,
+            s.r,
+            {
+              highlight: "#DCECF9",
+              base: "#B9D5EE",
+              midShadow: "#9ABCE0",
+              deepShadow: "#82A6CC"
+            },
+            env * lerp(0.88, 0.45, emphT),
+            emphT * 6
+          );
+        });
+
+        // Soft warm golden glow halo around primary focal beacon
+        const haloR = 115 + pulse * 2;
+        const halo = c.createRadialGradient(centerX, centerY, 16, centerX, centerY, haloR);
+        halo.addColorStop(0, `rgba(244, 213, 141, ${(0.48 * env).toFixed(3)})`);
+        halo.addColorStop(1, "rgba(244, 213, 141, 0)");
+        c.fillStyle = halo;
+        c.beginPath();
+        c.arc(centerX, centerY, haloR, 0, Math.PI * 2);
+        c.fill();
+
+        // Central Warm Gold Clay Beacon (#F4D58D)
+        drawClaySphere(
+          c,
+          centerX,
+          centerY,
+          56 + pulse,
+          {
+            highlight: "#FFF4D4",
+            base: PALETTE.accentGold,
+            midShadow: "#E0BC6B",
+            deepShadow: PALETTE.accentGoldShadow
+          },
+          env,
+          0
+        );
+
+        // Floating Subtopic 5 Labels
+        drawSubtopicLabel(
+          c,
+          "05 · FOCAL ANCHOR",
+          "Check Focal Point",
+          emphT > 0.2 ? "One clear anchor guides the eye" : "Isolate the primary magnet",
+          48,
+          255,
+          "left",
+          env,
+          lerp(14, 0, easeOutCubic(segmentProgress(frame, 964, 992)))
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // Master Deterministic Frame Renderer (0 .. 1439)
+      // -----------------------------------------------------------------------
+      function renderFrame(frame) {
+        const f = clamp(Math.floor(frame), 0, TOTAL_FRAMES - 1);
+
+        // 1. Background Vertical Gradient (#EBF1F6 -> #DCE6F0)
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+        bgGrad.addColorStop(0, PALETTE.bgTop);
+        bgGrad.addColorStop(1, PALETTE.bgBottom);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle ambient studio floor horizon gradient (soft studio bounce)
+        const floorGrad = ctx.createLinearGradient(0, 820, 0, H);
+        floorGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+        floorGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.28)");
+        floorGrad.addColorStop(1, "rgba(134, 174, 214, 0.14)");
+        ctx.fillStyle = floorGrad;
+        ctx.fillRect(0, 820, W, H - 820);
+
+        // 2. Ultra-Thin Top Progress Bar (4px height along absolute top edge y=0)
+        const progress = f / (TOTAL_FRAMES - 1);
+        ctx.fillStyle = "rgba(134, 174, 214, 0.25)";
+        ctx.fillRect(0, 0, W, 4);
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.fillRect(0, 0, W * progress, 4);
+
+        // 3. Fixed Top Safe-Zone Editorial Header & Deterministic Clock
+        ctx.save();
+        ctx.textBaseline = "middle";
+
+        // Top-left fixed title: THE SQUINT TEST
+        ctx.fillStyle = PALETTE.mutedCaption;
+        ctx.font = `600 17px ${FONT_MONO}`;
+        if ("letterSpacing" in ctx) ctx.letterSpacing = "2.2px";
+        ctx.textAlign = "left";
+        ctx.fillText("THE SQUINT TEST", 48, 46);
+
+        // Top-right deterministic clock + dynamic blur indicator
+        const blurDemoT =
+          windowEnvelope(f, 216, 260, 295, 315) * 24 +
+          windowEnvelope(f, 432, 460, 505, 527) * 12 +
+          windowEnvelope(f, 648, 680, 720, 743) * 16 +
+          windowEnvelope(f, 864, 895, 938, 959) * 14 +
+          windowEnvelope(f, 1080, 1110, 1152, 1175) * 10;
+        const blurPxReadout = Math.round(blurDemoT);
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = PALETTE.inkSecondary;
+        ctx.font = `600 16px ${FONT_MONO}`;
+        if ("letterSpacing" in ctx) ctx.letterSpacing = "0.8px";
+        ctx.fillText(formatClock(f), W - 48, 46);
+
+        ctx.fillStyle = PALETTE.mutedCaption;
+        ctx.font = `500 14px ${FONT_MONO}`;
+        ctx.fillText(`BLUR · ${blurPxReadout} PX`, W - 48, 72);
+        ctx.restore();
+
+        // 4. Opening Headline (00:00–00:04, Frames 0–95)
+        const introTitleEnv = windowEnvelope(f, 0, 22, 82, 104);
+        const introOffsetY = lerp(18, 0, easeOutCubic(segmentProgress(f, 0, 24)));
+        drawFloatingHeadline(
+          ctx,
+          "This design school trick",
+          "teaches",
+          132,
+          introTitleEnv,
+          introOffsetY
+        );
+
+        // 5. Conclusion Headline (00:49–01:00, Frames 1176–1439)
+        const outroEnv = clamp(segmentProgress(f, 1200, 1245), 0, 1);
+        const outroTakeawayEnv = clamp(segmentProgress(f, 1296, 1332), 0, 1);
+        if (outroEnv > 0.001) {
+          drawFloatingHeadline(
+            ctx,
+            "See Like a Designer",
+            null,
+            150,
+            outroEnv,
+            lerp(16, 0, outroEnv)
+          );
+        }
+        if (outroTakeawayEnv > 0.001) {
+          drawSubtopicLabel(
+            ctx,
+            "TAKEAWAY",
+            "Blur the details.",
+            "Trust the structure.",
+            W * 0.5,
+            245,
+            "center",
+            outroTakeawayEnv,
+            lerp(14, 0, outroTakeawayEnv)
+          );
+        }
+
+        // 6. Render Active Subtopic Props
+        drawSubtopic1Props(ctx, f);
+        drawSubtopic2Props(ctx, f);
+        drawSubtopic3Props(ctx, f);
+        drawSubtopic4Props(ctx, f);
+        drawSubtopic5Props(ctx, f);
+
+        // 7. Compute Deterministic Mascot Choreography State
+        let mascotX = 360;
+        let mascotY = 675;
+        let mascotScale = 1.0;
+        let squashX = 1.0;
+        let squashY = 1.0;
+        let tiltRad = 0;
+        let eyeLookX = 0;
+        let eyeLookY = 0;
+        let squintAmount = 0;
+        let blinkAmount = 0;
+        let armWaveLeft = 0;
+        let armWaveRight = 0;
+        let mascotAlpha = 1;
+
+        // Gentle continuous buoyant breathing bob throughout all 1440 frames
+        const breathPhase = (f / FPS) * Math.PI * 1.35;
+        const breathBob = Math.sin(breathPhase) * 6;
+        const breathSquash = Math.sin(breathPhase) * 0.014;
+
+        // Periodic natural blinks at deterministic frame intervals
+        const blinkFrames = [64, 220, 385, 590, 810, 1020, 1230, 1388];
+        for (let i = 0; i < blinkFrames.length; i++) {
+          const bf = blinkFrames[i];
+          if (f >= bf && f <= bf + 7) {
+            const bt = (f - bf) / 7;
+            blinkAmount = Math.sin(bt * Math.PI);
+          }
+        }
+
+        // Scene-by-scene position, tilt, gaze, and squint interpolation
+        if (f < 96) {
+          // 00:00–00:04: Mascot gently bobs in
+          const enterT = easeOutBack(segmentProgress(f, 0, 32));
+          mascotAlpha = clamp(segmentProgress(f, 0, 18), 0, 1);
+          mascotY = lerp(745, 675, enterT) + breathBob;
+          mascotScale = lerp(0.86, 1.04, enterT);
+          squashX = 1 + breathSquash;
+          squashY = 1 - breathSquash;
+        } else if (f < 312) {
+          // 00:04–00:13: Subtopic 1 (Mascot shifts right, looks left at wireframe, squints)
+          const tIn = easeInOutCubic(segmentProgress(f, 96, 132));
+          const tOut = easeInOutCubic(segmentProgress(f, 286, 312));
+          const active = tIn * (1 - tOut);
+          const squintT = windowEnvelope(f, 214, 238, 286, 310);
+
+          mascotX = lerp(360, 505, active);
+          mascotY = 675 + breathBob;
+          mascotScale = lerp(1.04, 0.92, active);
+          tiltRad = lerp(0, -0.09, active);
+          eyeLookX = lerp(0, -13, active);
+          eyeLookY = lerp(0, -2, active);
+          squintAmount = squintT;
+          armWaveLeft = Math.sin(f * 0.14) * 0.08 * active;
+          squashX = 1 + breathSquash + squintT * 0.025;
+          squashY = 1 - breathSquash - squintT * 0.025;
+        } else if (f < 528) {
+          // 00:13–00:22: Subtopic 2 (Mascot on right, squashes/stretches on takeaway)
+          const tIn = easeInOutCubic(segmentProgress(f, 312, 342));
+          const tOut = easeInOutCubic(segmentProgress(f, 502, 528));
+          const active = tIn * (1 - tOut);
+          const squintT = windowEnvelope(f, 432, 454, 500, 524);
+          const emphBounce = squintT * Math.sin((f - 432) * 0.28) * 0.055;
+
+          mascotX = lerp(360, 505, active);
+          mascotY = 675 + breathBob - Math.abs(emphBounce) * 140;
+          mascotScale = lerp(1.04, 0.92, active);
+          tiltRad = lerp(0, -0.07, active);
+          eyeLookX = lerp(0, -12, active);
+          squintAmount = squintT;
+          squashX = 1 + breathSquash - emphBounce;
+          squashY = 1 - breathSquash + emphBounce;
+          armWaveRight = Math.sin(f * 0.18) * 0.12 * squintT;
+        } else if (f < 744) {
+          // 00:22–00:31: Subtopic 3 (Mascot centered between opposing contrast spheres)
+          const tIn = easeInOutCubic(segmentProgress(f, 528, 558));
+          const tOut = easeInOutCubic(segmentProgress(f, 718, 744));
+          const active = tIn * (1 - tOut);
+          const squintT = windowEnvelope(f, 648, 670, 716, 740);
+          const gazeOsc = Math.sin((f - 540) * 0.07);
+
+          mascotX = 360;
+          mascotY = lerp(675, 695, active) + breathBob;
+          mascotScale = lerp(1.04, 0.86, active);
+          tiltRad = gazeOsc * 0.055 * active;
+          eyeLookX = gazeOsc * 11 * active;
+          squintAmount = squintT;
+          squashX = 1 + breathSquash;
+          squashY = 1 - breathSquash;
+        } else if (f < 960) {
+          // 00:31–00:40: Subtopic 4 (Mascot centered between clusters, leans forward)
+          const tIn = easeInOutCubic(segmentProgress(f, 744, 774));
+          const tOut = easeInOutCubic(segmentProgress(f, 934, 960));
+          const active = tIn * (1 - tOut);
+          const leanT = windowEnvelope(f, 864, 888, 932, 956);
+
+          mascotX = 360;
+          mascotY = lerp(675, 695, active) + breathBob - leanT * 10;
+          mascotScale = lerp(1.04, 0.86, active) + leanT * 0.05;
+          tiltRad = Math.sin(f * 0.08) * 0.04 * active;
+          squintAmount = leanT;
+          squashX = 1 + breathSquash + leanT * 0.02;
+          squashY = 1 - breathSquash - leanT * 0.02;
+        } else if (f < 1176) {
+          // 00:40–00:49: Subtopic 5 (Mascot drifts left, looks right at gold focal beacon)
+          const tIn = easeInOutCubic(segmentProgress(f, 960, 990));
+          const tOut = easeInOutCubic(segmentProgress(f, 1150, 1176));
+          const active = tIn * (1 - tOut);
+          const squintT = windowEnvelope(f, 1080, 1102, 1148, 1172);
+
+          mascotX = lerp(360, 215, active);
+          mascotY = 675 + breathBob;
+          mascotScale = lerp(1.04, 0.92, active);
+          tiltRad = lerp(0, 0.085, active);
+          eyeLookX = lerp(0, 13, active);
+          squintAmount = squintT;
+          armWaveRight = Math.sin(f * 0.15) * 0.09 * active;
+          squashX = 1 + breathSquash;
+          squashY = 1 - breathSquash;
+        } else {
+          // 00:49–01:00: Conclusion (Mascot centers cleanly at 360, 680 with calm hold)
+          const centerT = easeInOutCubic(segmentProgress(f, 1176, 1224));
+          const finalNod = windowEnvelope(f, 1310, 1335, 1365, 1395);
+
+          mascotX = 360;
+          mascotY = lerp(675, 680, centerT) + breathBob + finalNod * 6;
+          mascotScale = lerp(0.96, 1.05, centerT);
+          tiltRad = Math.sin(f * 0.06) * 0.025 * (1 - segmentProgress(f, 1380, 1439));
+          eyeLookX = 0;
+          eyeLookY = finalNod * 3;
+          squintAmount = finalNod * 0.35;
+          squashX = 1 + breathSquash;
+          squashY = 1 - breathSquash;
+        }
+
+        drawClayMascot(ctx, {
+          x: mascotX,
+          y: mascotY,
+          scale: mascotScale,
+          squashX,
+          squashY,
+          tiltRad,
+          eyeLookX,
+          eyeLookY,
+          squintAmount,
+          blinkAmount,
+          armWaveLeft,
+          armWaveRight,
+          alpha: mascotAlpha
+        });
+
+        // 8. Bottom Safe-Zone Editorial Caption (Matching Reference Aesthetic, Zero Social Chrome)
+        ctx.save();
+        ctx.textBaseline = "middle";
+
+        // Warm gold indicator dot
+        ctx.fillStyle = PALETTE.accentGold;
+        ctx.beginPath();
+        ctx.arc(54, 1196, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Left editorial tag: FIG. 01 · YOUR AI
+        ctx.fillStyle = PALETTE.mutedCaption;
+        ctx.font = `600 16px ${FONT_MONO}`;
+        if ("letterSpacing" in ctx) ctx.letterSpacing = "2.0px";
+        ctx.textAlign = "left";
+        ctx.fillText("FIG. 01 · YOUR AI", 70, 1196);
+
+        // Right editorial tag: SEES LIKE A DESIGNER
+        ctx.textAlign = "right";
+        ctx.fillText("SEES LIKE A DESIGNER", W - 48, 1196);
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Deterministic 24 FPS Playback Loop (Exact 60s -> Lands Precisely at 01:00)
+      // -----------------------------------------------------------------------
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedSec = (nowMs - startTimeMs) / 1000;
+        const currentFrame = Math.min(TOTAL_FRAMES - 1, Math.floor(elapsedSec * FPS));
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        if (currentFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Render Frame 0 immediately on load, then start deterministic 24 FPS playback
+      renderFrame(0);
+      lastRenderedFrame = 0;
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

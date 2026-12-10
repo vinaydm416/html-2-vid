@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stillness in Motion — 60s Canvas Preview</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Import Inter font for crisp minimal typography */
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
+
+    /* Reset page geometry for a clean, distraction-free vertical stage */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #07090e;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    /* Center the 9:16 vertical stage within the viewport without scrollbars */
+    #stage-container {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #0e131f 0%, #05070b 100%);
+      overflow: hidden;
+    }
+
+    /* Logical resolution remains strictly 720x1280 while CSS scales it to fit 9:16 */
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 720 / 1280;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <!-- Minimalist full-viewport wrapper containing only the 720x1280 vertical canvas -->
+  <div id="stage-container">
+    <canvas id="videoCanvas" width="720" height="1280"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* =========================================================================
+       * CONSTANTS & TIMELINE CONFIGURATION
+       * Exact 720x1280 vertical logical resolution, 24 FPS, 60.0s = 1,440 frames.
+       * ========================================================================= */
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_DURATION_MS = 1000 / FPS; // ~41.6667 ms per frame
+      const TOTAL_DURATION_SEC = 60.0;
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION_SEC; // 1,440 frames
+      const SCENE_DURATION_SEC = 15.0;
+      const CROSSFADE_SEC = 1.6;
+
+      const VIDEO_TITLE = "STILLNESS IN MOTION";
+
+      const canvas = document.getElementById("videoCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // Enforce exact logical internal canvas dimensions
+      canvas.width = LOGICAL_WIDTH;
+      canvas.height = LOGICAL_HEIGHT;
+
+      // Responsive scaling helper so 720x1280 always fits cleanly inside 9:16 or viewport
+      function updateCanvasScale() {
+        try {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const targetRatio = LOGICAL_WIDTH / LOGICAL_HEIGHT; // 0.5625
+          const viewportRatio = vw / vh;
+
+          if (viewportRatio > targetRatio) {
+            // Viewport is wider than 9:16: constrain by height
+            canvas.style.height = vh + "px";
+            canvas.style.width = (vh * targetRatio) + "px";
+          } else {
+            // Viewport is narrower or taller than 9:16: constrain by width
+            canvas.style.width = vw + "px";
+            canvas.style.height = (vw / targetRatio) + "px";
+          }
+        } catch (err) {
+          // Fallback safely if resize query encounters an unexpected state
+          canvas.style.width = "100%";
+          canvas.style.height = "100%";
+        }
+      }
+
+      window.addEventListener("resize", updateCanvasScale);
+      updateCanvasScale();
+
+      /* =========================================================================
+       * DETERMINISTIC SEEDED PRNG & NOISE HELPERS
+       * Keeps particle distributions, mountains, stars, and waves smooth & repeatable.
+       * ========================================================================= */
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      /* =========================================================================
+       * SUBTITLE SCRIPT (2–3 LINES PER CUE, UPPER SECTION, KARAOKE TIMING)
+       * Synchronized across the 60.0-second timeline.
+       * ========================================================================= */
+      const SUBTITLE_CUES = [
+        {
+          start: 1.2,
+          end: 7.4,
+          lines: [
+            "Soft rain traces quiet glass",
+            "above a misty pine valley"
+          ]
+        },
+        {
+          start: 7.8,
+          end: 14.2,
+          lines: [
+            "Distant ridges breathe in silver fog",
+            "while branches sway without haste"
+          ]
+        },
+        {
+          start: 15.8,
+          end: 22.2,
+          lines: [
+            "Amber lamplight warms the corner",
+            "as golden dust drifts slowly"
+          ]
+        },
+        {
+          start: 22.6,
+          end: 29.2,
+          lines: [
+            "Shadow and quiet glow together",
+            "in an unhurried evening hush"
+          ]
+        },
+        {
+          start: 30.8,
+          end: 37.2,
+          lines: [
+            "Twilight folds across calm water",
+            "in slow horizon gradients"
+          ]
+        },
+        {
+          start: 37.6,
+          end: 44.2,
+          lines: [
+            "Gentle tides brush silver sand",
+            "beneath a fading rose sky"
+          ]
+        },
+        {
+          start: 45.8,
+          end: 52.5,
+          lines: [
+            "Deep night gathers quiet stars",
+            "and thin clouds drift across dark blue"
+          ]
+        },
+        {
+          start: 52.9,
+          end: 59.2,
+          lines: [
+            "A faint light crosses high above",
+            "before the final stillness settles"
+          ]
+        }
+      ];
+
+      // Precompute flat word entries for smooth progressive karaoke word highlighting
+      const preparedCues = SUBTITLE_CUES.map((cue) => {
+        const lineWords = cue.lines.map((line) => line.split(/\s+/));
+        const totalWords = lineWords.reduce((sum, arr) => sum + arr.length, 0);
+        let runningIndex = 0;
+        const structuredLines = lineWords.map((words) => {
+          const items = words.map((word) => {
+            const item = {
+              text: word,
+              wordIndex: runningIndex,
+              totalWords: totalWords
+            };
+            runningIndex += 1;
+            return item;
+          });
+          return items;
+        });
+        return {
+          start: cue.start,
+          end: cue.end,
+          totalWords: totalWords,
+          lines: structuredLines
+        };
+      });
+
+      /* =========================================================================
+       * GENTLE SYNTHESIZED WEBAUDIO SOUNDSCAPE (NO EXTERNAL AUDIO FILES, NO UI)
+       * Clicking or tapping the canvas toggles a calm harmonic drone + filtered noise.
+       * ========================================================================= */
+      const ambientAudio = {
+        ctx: null,
+        masterGain: null,
+        enabled: false,
+        initialized: false,
+
+        init() {
+          if (this.initialized) return;
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+
+          this.ctx = new AudioCtx();
+          this.masterGain = this.ctx.createGain();
+          this.masterGain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+          this.masterGain.connect(this.ctx.destination);
+
+          // Soft warm harmonic pad (D2, A2, F#3, A3)
+          const freqs = [73.42, 110.0, 146.83, 220.0];
+          freqs.forEach((f, idx) => {
+            const osc = this.ctx.createOscillator();
+            const oscGain = this.ctx.createGain();
+            const filter = this.ctx.createBiquadFilter();
+
+            osc.type = idx % 2 === 0 ? "sine" : "triangle";
+            osc.frequency.setValueAtTime(f, this.ctx.currentTime);
+
+            filter.type = "lowpass";
+            filter.frequency.setValueAtTime(340 + idx * 90, this.ctx.currentTime);
+
+            oscGain.gain.setValueAtTime(0.032 / (idx * 0.35 + 1), this.ctx.currentTime);
+
+            osc.connect(filter);
+            filter.connect(oscGain);
+            oscGain.connect(this.masterGain);
+            osc.start();
+          });
+
+          // Gentle filtered pink-ish noise buffer for soft rain/breeze texture
+          const bufferSize = this.ctx.sampleRate * 3;
+          const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+          const output = noiseBuffer.getChannelData(0);
+          let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+          for (let i = 0; i < bufferSize; i++) {
+            const white = Math.random() * 2 - 1;
+            b0 = 0.99886 * b0 + white * 0.0555179;
+            b1 = 0.99332 * b1 + white * 0.0750759;
+            b2 = 0.96900 * b2 + white * 0.1538520;
+            b3 = 0.86650 * b3 + white * 0.3104856;
+            b4 = 0.55000 * b4 + white * 0.5329522;
+            b5 = -0.7616 * b5 - white * 0.0168980;
+            output[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.025;
+            b6 = white * 0.115926;
+          }
+
+          const noiseSource = this.ctx.createBufferSource();
+          noiseSource.buffer = noiseBuffer;
+          noiseSource.loop = true;
+
+          const noiseFilter = this.ctx.createBiquadFilter();
+          noiseFilter.type = "bandpass";
+          noiseFilter.frequency.setValueAtTime(620, this.ctx.currentTime);
+          noiseFilter.Q.setValueAtTime(0.65, this.ctx.currentTime);
+
+          const noiseGain = this.ctx.createGain();
+          noiseGain.gain.setValueAtTime(0.08, this.ctx.currentTime);
+
+          noiseSource.connect(noiseFilter);
+          noiseFilter.connect(noiseGain);
+          noiseGain.connect(this.masterGain);
+          noiseSource.start();
+
+          this.initialized = true;
+        },
+
+        toggle() {
+          try {
+            this.init();
+            if (!this.ctx || !this.masterGain) return;
+            if (this.ctx.state === "suspended") {
+              this.ctx.resume();
+            }
+            this.enabled = !this.enabled;
+            const now = this.ctx.currentTime;
+            this.masterGain.gain.cancelScheduledValues(now);
+            this.masterGain.gain.setTargetAtTime(
+              this.enabled ? 0.55 : 0.0001,
+              now,
+              0.35
+            );
+          } catch (err) {
+            // Ignore audio restrictions safely
+          }
+        },
+
+        updateForTime(t) {
+          if (!this.initialized || !this.enabled || !this.ctx || !this.masterGain) return;
+          // Fade gently near the very end of the 60s preview
+          const endFade = t > 57.5 ? clamp((60.0 - t) / 2.5, 0.001, 1) : 1;
+          const now = this.ctx.currentTime;
+          this.masterGain.gain.setTargetAtTime(0.55 * endFade, now, 0.1);
+        }
+      };
+
+      // Toggle soundscape cleanly on canvas click/tap without any UI buttons
+      canvas.addEventListener("click", () => {
+        ambientAudio.toggle();
+      });
+
+      /* =========================================================================
+       * SCENE DATA INITIALIZATION (DETERMINISTIC SCENERY ELEMENTS)
+       * ========================================================================= */
+      const rng1 = mulberry32(104729);
+      const rainDrops = Array.from({ length: 120 }, () => ({
+        x: rng1() * LOGICAL_WIDTH,
+        y: rng1() * LOGICAL_HEIGHT,
+        len: 14 + rng1() * 22,
+        speed: 460 + rng1() * 280,
+        alpha: 0.12 + rng1() * 0.22,
+        drift: -28 - rng1() * 18
+      }));
+
+      // Glass rivulets that trickle slowly down the windowpane
+      const glassRivulets = Array.from({ length: 22 }, () => ({
+        x: 60 + rng1() * (LOGICAL_WIDTH - 120),
+        y: 180 + rng1() * 720,
+        length: 28 + rng1() * 58,
+        speed: 14 + rng1() * 18,
+        wobblePhase: rng1() * Math.PI * 2,
+        radius: 1.4 + rng1() * 1.4
+      }));
+
+      // Pine tree silhouettes for the misty valley
+      const pineTrees = Array.from({ length: 48 }, (_, i) => {
+        const t = i / 47;
+        return {
+          x: -60 + t * (LOGICAL_WIDTH + 120),
+          baseY: 790 + Math.sin(t * Math.PI * 2.2) * 34 + (rng1() - 0.5) * 28,
+          height: 85 + rng1() * 95,
+          width: 34 + rng1() * 34,
+          swaySeed: rng1() * Math.PI * 2,
+          layer: i % 2
+        };
+      });
+
+      // Scene 2: Cozy Room floating dust motes
+      const rng2 = mulberry32(229187);
+      const dustMotes = Array.from({ length: 55 }, () => ({
+        x: 80 + rng2() * (LOGICAL_WIDTH - 160),
+        y: 260 + rng2() * 780,
+        r: 1.5 + rng2() * 3.4,
+        alpha: 0.15 + rng2() * 0.45,
+        speedX: (rng2() - 0.5) * 9,
+        speedY: -5 - rng2() * 9,
+        phase: rng2() * Math.PI * 2
+      }));
+
+      // Scene 3: Twilight Ocean shimmer glints & wave layers
+      const rng3 = mulberry32(394811);
+      const oceanGlints = Array.from({ length: 46 }, () => ({
+        xRatio: (rng3() - 0.5) * 2,
+        yOffset: rng3() * 260,
+        width: 12 + rng3() * 44,
+        height: 2 + rng3() * 2.5,
+        phase: rng3() * Math.PI * 2,
+        speed: 1.2 + rng3() * 2.0
+      }));
+
+      // Scene 4: Starlit Night Sky stars, clouds & shooting light streaks
+      const rng4 = mulberry32(512903);
+      const stars = Array.from({ length: 145 }, () => ({
+        x: rng4() * LOGICAL_WIDTH,
+        y: 120 + rng4() * 760,
+        r: 0.8 + rng4() * 2.1,
+        baseAlpha: 0.25 + rng4() * 0.7,
+        twinkleSpeed: 1.1 + rng4() * 2.8,
+        phase: rng4() * Math.PI * 2
+      }));
+
+      const nightClouds = Array.from({ length: 7 }, (_, idx) => ({
+        x: (idx / 7) * LOGICAL_WIDTH,
+        y: 340 + (idx % 3) * 145 + rng4() * 35,
+        w: 260 + rng4() * 190,
+        h: 48 + rng4() * 36,
+        speed: 7 + rng4() * 8,
+        alpha: 0.08 + rng4() * 0.08
+      }));
+
+      // Scheduled soft shooting light streaks during Scene 4 (45s - 60s)
+      const shootingStreaks = [
+        { start: 47.2, duration: 1.15, x0: 150, y0: 360, dx: 260, dy: 135 },
+        { start: 51.8, duration: 1.25, x0: 540, y0: 310, dx: -240, dy: 150 },
+        { start: 56.1, duration: 1.1, x0: 210, y0: 450, dx: 230, dy: 110 }
+      ];
+
+      /* =========================================================================
+       * SCENE 1: RAINY WINDOW OVERLOOKING A MISTY PINE & MOUNTAIN VALLEY (0–15s)
+       * ========================================================================= */
+      function renderRainyValleyScene(t) {
+        // Gentle slow parallax drift
+        const camX = Math.sin(t * 0.22) * 18;
+        const camY = Math.cos(t * 0.16) * 10;
+
+        ctx.save();
+        ctx.translate(camX, camY);
+
+        // Sky gradient: cool slate-blue morning/overcast rain
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, 820);
+        skyGrad.addColorStop(0, "#182230");
+        skyGrad.addColorStop(0.55, "#2b3c4e");
+        skyGrad.addColorStop(1, "#4a6072");
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(-60, -60, LOGICAL_WIDTH + 120, 920);
+
+        // Soft diffused cloud bank across upper valley
+        for (let i = 0; i < 4; i++) {
+          const driftX = ((t * (10 + i * 3) + i * 210) % (LOGICAL_WIDTH + 360)) - 180;
+          const cloudGrad = ctx.createRadialGradient(
+            driftX, 340 + i * 65, 20,
+            driftX, 340 + i * 65, 210
+          );
+          cloudGrad.addColorStop(0, "rgba(182, 202, 218, 0.14)");
+          cloudGrad.addColorStop(1, "rgba(182, 202, 218, 0)");
+          ctx.fillStyle = cloudGrad;
+          ctx.fillRect(driftX - 220, 140 + i * 65, 440, 260);
+        }
+
+        // Far mountain ridge
+        ctx.beginPath();
+        ctx.moveTo(-80, 760);
+        for (let x = -80; x <= LOGICAL_WIDTH + 80; x += 24) {
+          const nx = x * 0.0045;
+          const h =
+            540 +
+            Math.sin(nx * 2.1 + 0.5) * 75 +
+            Math.cos(nx * 4.7) * 32;
+          ctx.lineTo(x, h);
+        }
+        ctx.lineTo(LOGICAL_WIDTH + 80, 950);
+        ctx.lineTo(-80, 950);
+        ctx.closePath();
+        ctx.fillStyle = "#2c3d4f";
+        ctx.fill();
+
+        // Mid mountain ridge with misty veil
+        ctx.beginPath();
+        ctx.moveTo(-80, 820);
+        for (let x = -80; x <= LOGICAL_WIDTH + 80; x += 24) {
+          const nx = x * 0.006;
+          const h =
+            630 +
+            Math.cos(nx * 2.4 + 1.2) * 65 +
+            Math.sin(nx * 5.2) * 24;
+          ctx.lineTo(x, h);
+        }
+        ctx.lineTo(LOGICAL_WIDTH + 80, 1020);
+        ctx.lineTo(-80, 1020);
+        ctx.closePath();
+        ctx.fillStyle = "#202e3c";
+        ctx.fill();
+
+        // Valley mist band
+        const mistGrad = ctx.createLinearGradient(0, 640, 0, 840);
+        mistGrad.addColorStop(0, "rgba(166, 188, 204, 0)");
+        mistGrad.addColorStop(0.5, "rgba(166, 188, 204, 0.22)");
+        mistGrad.addColorStop(1, "rgba(166, 188, 204, 0)");
+        ctx.fillStyle = mistGrad;
+        ctx.fillRect(-60, 640, LOGICAL_WIDTH + 120, 210);
+
+        // Swaying pine trees along the valley floor
+        pineTrees.forEach((tree) => {
+          const sway = Math.sin(t * 1.35 + tree.swaySeed) * (tree.layer === 0 ? 5 : 9);
+          const color = tree.layer === 0 ? "#17222d" : "#101922";
+
+          ctx.save();
+          ctx.translate(tree.x, tree.baseY);
+
+          // Trunk
+          ctx.fillStyle = color;
+          ctx.fillRect(-2.5, -18, 5, 22);
+
+          // Three tiered evergreen boughs
+          for (let tier = 0; tier < 3; tier++) {
+            const tierBaseY = -12 - tier * (tree.height * 0.26);
+            const tierTopY = tierBaseY - tree.height * 0.44;
+            const halfW = tree.width * (0.52 - tier * 0.12);
+            const tipSway = sway * (0.4 + tier * 0.3);
+
+            ctx.beginPath();
+            ctx.moveTo(tipSway, tierTopY);
+            ctx.lineTo(-halfW, tierBaseY);
+            ctx.lineTo(halfW, tierBaseY);
+            ctx.closePath();
+            ctx.fillStyle = color;
+            ctx.fill();
+          }
+          ctx.restore();
+        });
+
+        // Foreground dark lower valley / window sill shadow
+        const sillGrad = ctx.createLinearGradient(0, 860, 0, LOGICAL_HEIGHT + 60);
+        sillGrad.addColorStop(0, "rgba(11, 16, 23, 0)");
+        sillGrad.addColorStop(0.65, "rgba(11, 16, 23, 0.88)");
+        sillGrad.addColorStop(1, "#090d13");
+        ctx.fillStyle = sillGrad;
+        ctx.fillRect(-60, 860, LOGICAL_WIDTH + 120, 480);
+
+        // Falling rain streaks outside/across the pane
+        ctx.lineCap = "round";
+        rainDrops.forEach((drop) => {
+          const yPos = ((drop.y + t * drop.speed) % (LOGICAL_HEIGHT + 120)) - 60;
+          const xPos = drop.x + ((t * drop.drift) % 80);
+          ctx.strokeStyle = `rgba(210, 226, 240, ${drop.alpha})`;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(xPos, yPos);
+          ctx.lineTo(xPos + drop.drift * 0.04, yPos + drop.len);
+          ctx.stroke();
+        });
+
+        // Slow-trickling water rivulets along the glass
+        glassRivulets.forEach((riv) => {
+          const ry = 220 + ((riv.y + t * riv.speed) % 720);
+          const rx = riv.x + Math.sin(t * 1.4 + riv.wobblePhase) * 4;
+          const rGrad = ctx.createLinearGradient(rx, ry - riv.length, rx, ry);
+          rGrad.addColorStop(0, "rgba(215, 234, 250, 0)");
+          rGrad.addColorStop(1, "rgba(215, 234, 250, 0.36)");
+          ctx.strokeStyle = rGrad;
+          ctx.lineWidth = riv.radius;
+          ctx.beginPath();
+          ctx.moveTo(rx, ry - riv.length);
+          ctx.lineTo(rx, ry);
+          ctx.stroke();
+
+          // Droplet bead at leading tip
+          ctx.fillStyle = "rgba(230, 244, 255, 0.55)";
+          ctx.beginPath();
+          ctx.arc(rx, ry, riv.radius * 1.05, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Subtle minimal window mullion frame lines (thin, quiet architectural framing)
+        ctx.strokeStyle = "rgba(12, 18, 26, 0.52)";
+        ctx.lineWidth = 6;
+        ctx.strokeRect(28, 220, LOGICAL_WIDTH - 56, 860);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(LOGICAL_WIDTH * 0.5, 220);
+        ctx.lineTo(LOGICAL_WIDTH * 0.5, 1080);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /* =========================================================================
+       * SCENE 2: WARM COZY ROOM CORNER WITH SOFT GLOWING LAMP & DUST MOTES (15–30s)
+       * ========================================================================= */
+      function renderCozyRoomScene(t) {
+        const localT = t - 15.0;
+        const camX = Math.cos(localT * 0.2) * 14;
+        const camY = Math.sin(localT * 0.15) * 10;
+
+        ctx.save();
+        ctx.translate(camX, camY);
+
+        // Warm dusk wall gradient
+        const wallGrad = ctx.createLinearGradient(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        wallGrad.addColorStop(0, "#1a1412");
+        wallGrad.addColorStop(0.5, "#2b1f1a");
+        wallGrad.addColorStop(1, "#16100e");
+        ctx.fillStyle = wallGrad;
+        ctx.fillRect(-60, -60, LOGICAL_WIDTH + 120, LOGICAL_HEIGHT + 120);
+
+        // Subtle corner crease & wainscoting molding
+        ctx.strokeStyle = "rgba(255, 214, 165, 0.06)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(490, 0);
+        ctx.lineTo(490, 960);
+        ctx.stroke();
+
+        // Warm breathing lamp glow
+        const lampPulse = 1 + Math.sin(localT * 1.4) * 0.035;
+        const lampX = 360;
+        const lampY = 560;
+
+        const ambientGlow = ctx.createRadialGradient(
+          lampX, lampY, 12,
+          lampX, lampY + 40, 460 * lampPulse
+        );
+        ambientGlow.addColorStop(0, "rgba(255, 212, 145, 0.55)");
+        ambientGlow.addColorStop(0.32, "rgba(245, 166, 86, 0.22)");
+        ambientGlow.addColorStop(0.7, "rgba(194, 108, 44, 0.07)");
+        ambientGlow.addColorStop(1, "rgba(194, 108, 44, 0)");
+        ctx.fillStyle = ambientGlow;
+        ctx.fillRect(-60, 120, LOGICAL_WIDTH + 120, 1020);
+
+        // Downward warm light cone beneath lampshade
+        const coneGrad = ctx.createLinearGradient(lampX, lampY + 35, lampX, 920);
+        coneGrad.addColorStop(0, "rgba(255, 222, 166, 0.26)");
+        coneGrad.addColorStop(1, "rgba(255, 222, 166, 0)");
+        ctx.beginPath();
+        ctx.moveTo(lampX - 68, lampY + 32);
+        ctx.lineTo(lampX + 68, lampY + 32);
+        ctx.lineTo(lampX + 240, 920);
+        ctx.lineTo(lampX - 240, 920);
+        ctx.closePath();
+        ctx.fillStyle = coneGrad;
+        ctx.fill();
+
+        // Minimalist side table
+        ctx.fillStyle = "#231915";
+        ctx.fillRect(195, 895, 330, 18);
+        // Table legs
+        ctx.fillRect(225, 913, 12, 220);
+        ctx.fillRect(483, 913, 12, 220);
+
+        // Ceramic lamp base
+        ctx.fillStyle = "#3c2c26";
+        ctx.beginPath();
+        ctx.ellipse(lampX, 888, 54, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#4d3830";
+        ctx.beginPath();
+        ctx.moveTo(lampX - 22, 885);
+        ctx.quadraticCurveTo(lampX - 12, 740, lampX - 8, 635);
+        ctx.lineTo(lampX + 8, 635);
+        ctx.quadraticCurveTo(lampX + 12, 740, lampX + 22, 885);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lampshade (trapezoid with warm inner rim)
+        const shadeGrad = ctx.createLinearGradient(0, 535, 0, 642);
+        shadeGrad.addColorStop(0, "#7c583c");
+        shadeGrad.addColorStop(0.85, "#b88252");
+        shadeGrad.addColorStop(1, "#ffd28e");
+        ctx.fillStyle = shadeGrad;
+        ctx.beginPath();
+        ctx.moveTo(lampX - 56, 535);
+        ctx.lineTo(lampX + 56, 535);
+        ctx.lineTo(lampX + 96, 642);
+        ctx.lineTo(lampX - 96, 642);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle minimalist ceramic vessel beside lamp
+        ctx.fillStyle = "#332622";
+        ctx.beginPath();
+        ctx.ellipse(455, 890, 22, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(436, 888);
+        ctx.quadraticCurveTo(430, 855, 444, 836);
+        ctx.lineTo(466, 836);
+        ctx.quadraticCurveTo(480, 855, 474, 888);
+        ctx.closePath();
+        ctx.fill();
+
+        // Floor shadow / wooden plank hints
+        ctx.fillStyle = "#120d0b";
+        ctx.fillRect(-60, 1110, LOGICAL_WIDTH + 120, 230);
+
+        // Drifting golden dust motes
+        dustMotes.forEach((mote) => {
+          const mx = mote.x + Math.sin(localT * 0.65 + mote.phase) * 26 + localT * mote.speedX * 0.25;
+          const my = 300 + ((mote.y + localT * mote.speedY) % 680);
+          const twinkle = 0.6 + 0.4 * Math.sin(localT * 1.9 + mote.phase);
+
+          ctx.fillStyle = `rgba(255, 224, 168, ${mote.alpha * twinkle})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, mote.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        ctx.restore();
+      }
+
+      /* =========================================================================
+       * SCENE 3: CALM TWILIGHT OCEAN WAVES & HORIZON GLOW (30–45s)
+       * ========================================================================= */
+      function renderTwilightOceanScene(t) {
+        const localT = t - 30.0;
+        const camX = Math.sin(localT * 0.18) * 16;
+        const camY = Math.cos(localT * 0.14) * 9;
+        const horizonY = 710;
+
+        ctx.save();
+        ctx.translate(camX, camY);
+
+        // Twilight sky gradient (indigo -> plum -> soft rose/amber at horizon)
+        const skyGrad = ctx.createLinearGradient(0, 120, 0, horizonY + 10);
+        skyGrad.addColorStop(0, "#0f172a");
+        skyGrad.addColorStop(0.45, "#28264c");
+        skyGrad.addColorStop(0.78, "#6b4768");
+        skyGrad.addColorStop(1, "#c87d68");
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(-60, -60, LOGICAL_WIDTH + 120, horizonY + 80);
+
+        // Soft horizon sun/twilight bloom
+        const sunGlow = ctx.createRadialGradient(
+          LOGICAL_WIDTH * 0.5, horizonY - 8, 8,
+          LOGICAL_WIDTH * 0.5, horizonY - 8, 290
+        );
+        sunGlow.addColorStop(0, "rgba(255, 214, 170, 0.65)");
+        sunGlow.addColorStop(0.4, "rgba(232, 140, 118, 0.24)");
+        sunGlow.addColorStop(1, "rgba(232, 140, 118, 0)");
+        ctx.fillStyle = sunGlow;
+        ctx.fillRect(-60, horizonY - 300, LOGICAL_WIDTH + 120, 340);
+
+        // Ocean surface base gradient
+        const seaGrad = ctx.createLinearGradient(0, horizonY, 0, LOGICAL_HEIGHT + 60);
+        seaGrad.addColorStop(0, "#3d395c");
+        seaGrad.addColorStop(0.35, "#1d2742");
+        seaGrad.addColorStop(1, "#090f1d");
+        ctx.fillStyle = seaGrad;
+        ctx.fillRect(-60, horizonY, LOGICAL_WIDTH + 120, LOGICAL_HEIGHT - horizonY + 120);
+
+        // Shimmering horizon reflections
+        oceanGlints.forEach((g) => {
+          const gy = horizonY + 14 + g.yOffset;
+          const gx =
+            LOGICAL_WIDTH * 0.5 +
+            g.xRatio * (140 + g.yOffset * 0.85) +
+            Math.sin(localT * g.speed + g.phase) * 18;
+          const alpha = 0.08 + 0.14 * (0.5 + 0.5 * Math.sin(localT * g.speed * 1.4 + g.phase));
+          ctx.fillStyle = `rgba(255, 206, 168, ${alpha})`;
+          ctx.fillRect(gx - g.width * 0.5, gy, g.width, g.height);
+        });
+
+        // Layered calm ocean swells rolling gently toward foreground
+        for (let layer = 0; layer < 5; layer++) {
+          const progress = layer / 4;
+          const baseWaveY = horizonY + 45 + Math.pow(progress, 1.35) * 460;
+          const amp = 4 + progress * 14;
+          const freq = 0.008 + progress * 0.004;
+          const speed = 1.1 + layer * 0.25;
+
+          ctx.beginPath();
+          ctx.moveTo(-80, LOGICAL_HEIGHT + 80);
+          for (let x = -80; x <= LOGICAL_WIDTH + 80; x += 20) {
+            const y =
+              baseWaveY +
+              Math.sin(x * freq - localT * speed + layer * 1.7) * amp +
+              Math.cos(x * freq * 1.8 + localT * 0.7) * (amp * 0.35);
+            ctx.lineTo(x, y);
+          }
+          ctx.lineTo(LOGICAL_WIDTH + 80, LOGICAL_HEIGHT + 80);
+          ctx.closePath();
+
+          const r = Math.round(lerp(46, 12, progress));
+          const g = Math.round(lerp(54, 18, progress));
+          const b = Math.round(lerp(88, 34, progress));
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${0.42 + progress * 0.45})`;
+          ctx.fill();
+
+          // Soft crest highlight along wave top
+          ctx.beginPath();
+          for (let x = -80; x <= LOGICAL_WIDTH + 80; x += 20) {
+            const y =
+              baseWaveY +
+              Math.sin(x * freq - localT * speed + layer * 1.7) * amp +
+              Math.cos(x * freq * 1.8 + localT * 0.7) * (amp * 0.35);
+            if (x === -80) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = `rgba(235, 185, 165, ${0.14 * (1 - progress * 0.6)})`;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      /* =========================================================================
+       * SCENE 4: SERENE STARLIT NIGHT SKY WITH CLOUDS & SHOOTING STREAKS (45–60s)
+       * ========================================================================= */
+      function renderNightSkyScene(t) {
+        const localT = t - 45.0;
+        const camX = Math.cos(localT * 0.16) * 14;
+        const camY = Math.sin(localT * 0.12) * 10;
+
+        ctx.save();
+        ctx.translate(camX, camY);
+
+        // Deep serene night sky gradient
+        const nightGrad = ctx.createLinearGradient(0, 100, 0, LOGICAL_HEIGHT + 60);
+        nightGrad.addColorStop(0, "#050811");
+        nightGrad.addColorStop(0.55, "#0c1426");
+        nightGrad.addColorStop(1, "#132038");
+        ctx.fillStyle = nightGrad;
+        ctx.fillRect(-60, -60, LOGICAL_WIDTH + 120, LOGICAL_HEIGHT + 120);
+
+        // Subtle zenith aurora/nebula veil
+        const veilGrad = ctx.createRadialGradient(
+          LOGICAL_WIDTH * 0.52, 460, 30,
+          LOGICAL_WIDTH * 0.52, 460, 440
+        );
+        veilGrad.addColorStop(0, "rgba(56, 92, 148, 0.14)");
+        veilGrad.addColorStop(0.6, "rgba(32, 54, 96, 0.06)");
+        veilGrad.addColorStop(1, "rgba(32, 54, 96, 0)");
+        ctx.fillStyle = veilGrad;
+        ctx.fillRect(-60, 120, LOGICAL_WIDTH + 120, 760);
+
+        // Twinkling stars
+        stars.forEach((star) => {
+          const twinkle = 0.55 + 0.45 * Math.sin(localT * star.twinkleSpeed + star.phase);
+          ctx.fillStyle = `rgba(226, 238, 255, ${star.baseAlpha * twinkle})`;
+          ctx.beginPath();
+          ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Soft shooting light streaks
+        shootingStreaks.forEach((streak) => {
+          if (t >= streak.start && t <= streak.start + streak.duration) {
+            const p = (t - streak.start) / streak.duration;
+            const headX = streak.x0 + streak.dx * p;
+            const headY = streak.y0 + streak.dy * p;
+            const tailX = headX - streak.dx * 0.24;
+            const tailY = headY - streak.dy * 0.24;
+            const alpha = Math.sin(p * Math.PI) * 0.72;
+
+            const streakGrad = ctx.createLinearGradient(tailX, tailY, headX, headY);
+            streakGrad.addColorStop(0, "rgba(210, 232, 255, 0)");
+            streakGrad.addColorStop(1, `rgba(235, 246, 255, ${alpha})`);
+
+            ctx.strokeStyle = streakGrad;
+            ctx.lineWidth = 2;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(tailX, tailY);
+            ctx.lineTo(headX, headY);
+            ctx.stroke();
+          }
+        });
+
+        // Drifting night clouds
+        nightClouds.forEach((c) => {
+          const cx = ((c.x + localT * c.speed) % (LOGICAL_WIDTH + 440)) - 220;
+          const cy = c.y + Math.sin(localT * 0.4 + c.x) * 8;
+          const cGrad = ctx.createRadialGradient(cx, cy, 15, cx, cy, c.w * 0.55);
+          cGrad.addColorStop(0, `rgba(130, 158, 198, ${c.alpha})`);
+          cGrad.addColorStop(1, "rgba(130, 158, 198, 0)");
+          ctx.fillStyle = cGrad;
+          ctx.fillRect(cx - c.w * 0.6, cy - c.h * 1.4, c.w * 1.2, c.h * 2.8);
+        });
+
+        // Minimal distant dark ridge silhouette at bottom
+        ctx.beginPath();
+        ctx.moveTo(-80, 1040);
+        for (let x = -80; x <= LOGICAL_WIDTH + 80; x += 28) {
+          const y = 980 + Math.sin(x * 0.005 + 0.8) * 32 + Math.cos(x * 0.011) * 14;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(LOGICAL_WIDTH + 80, LOGICAL_HEIGHT + 80);
+        ctx.lineTo(-80, LOGICAL_HEIGHT + 80);
+        ctx.closePath();
+        ctx.fillStyle = "#060912";
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /* =========================================================================
+       * SCENE BLENDER WITH SMOOTH CROSSFADES ACROSS 60 SECONDS
+       * Scene 1: 0–15s | Scene 2: 15–30s | Scene 3: 30–45s | Scene 4: 45–60s
+       * ========================================================================= */
+      const sceneRenderers = [
+        renderRainyValleyScene,
+        renderCozyRoomScene,
+        renderTwilightOceanScene,
+        renderNightSkyScene
+      ];
+
+      function renderScenesAtTime(t) {
+        // Base clear fill
+        ctx.fillStyle = "#07090e";
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        for (let i = 0; i < sceneRenderers.length; i++) {
+          const start = i * SCENE_DURATION_SEC;
+          const end = start + SCENE_DURATION_SEC;
+
+          // Fade in over CROSSFADE_SEC (except scene 0 at t=0)
+          let fadeIn = 1;
+          if (i > 0) {
+            fadeIn = smoothstep(start - CROSSFADE_SEC * 0.5, start + CROSSFADE_SEC * 0.5, t);
+          }
+
+          // Fade out over CROSSFADE_SEC at end of scene (except last scene at 60s)
+          let fadeOut = 1;
+          if (i < sceneRenderers.length - 1) {
+            fadeOut = 1 - smoothstep(end - CROSSFADE_SEC * 0.5, end + CROSSFADE_SEC * 0.5, t);
+          }
+
+          const alpha = clamp(fadeIn * fadeOut, 0, 1);
+          if (alpha > 0.001) {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            sceneRenderers[i](t);
+            ctx.restore();
+          }
+        }
+      }
+
+      /* =========================================================================
+       * TOP PROGRESS BAR, TIME READOUT, TITLE & KARAOKE SUBTITLES
+       * Strictly positioned in top/upper section with clean safe margins,
+       * zero overlap, zero buttons/cards/extra UI overlays.
+       * ========================================================================= */
+      function formatTimeMMSS(seconds) {
+        const clampedSec = Math.max(0, Math.min(60, Math.floor(seconds + 1e-6)));
+        const mins = Math.floor(clampedSec / 60);
+        const secs = clampedSec % 60;
+        const mm = String(mins).padStart(2, "0");
+        const ss = String(secs).padStart(2, "0");
+        return `${mm}:${ss}`;
+      }
+
+      function renderTopHudAndSubtitles(t) {
+        const safeMarginX = 44;
+        const progress = clamp(t / TOTAL_DURATION_SEC, 0, 1);
+
+        // 1. Thin, unobtrusive top progress bar across the very top edge
+        const barTopY = 28;
+        const barHeight = 3;
+        const barWidth = LOGICAL_WIDTH - safeMarginX * 2;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.beginPath();
+        ctx.roundRect(safeMarginX, barTopY, barWidth, barHeight, 2);
+        ctx.fill();
+
+        if (progress > 0) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+          ctx.beginPath();
+          ctx.roundRect(safeMarginX, barTopY, barWidth * progress, barHeight, 2);
+          ctx.fill();
+        }
+
+        // 2. Elapsed / Total Time Readout ("00:00 / 01:00" up to "01:00 / 01:00")
+        const timeText = `${formatTimeMMSS(t)} / 01:00`;
+        ctx.font = "500 18px Inter, sans-serif";
+        ctx.textBaseline = "top";
+        ctx.textAlign = "right";
+        ctx.fillStyle = "rgba(248, 250, 252, 0.78)";
+        ctx.fillText(timeText, LOGICAL_WIDTH - safeMarginX, 42);
+
+        // 3. Minimal Video Title at top left (aligned cleanly with time readout)
+        ctx.textAlign = "left";
+        ctx.font = "500 18px Inter, sans-serif";
+        ctx.fillStyle = "rgba(248, 250, 252, 0.85)";
+        ctx.fillText(VIDEO_TITLE, safeMarginX, 42);
+
+        // Subtle divider line below header metadata
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(safeMarginX, 74);
+        ctx.lineTo(LOGICAL_WIDTH - safeMarginX, 74);
+        ctx.stroke();
+
+        // 4. Karaoke-style Kinetic Subtitles in the upper section (below header, above mid-frame)
+        // Active cue lookup
+        const activeCue = preparedCues.find((cue) => t >= cue.start && t <= cue.end);
+        if (activeCue) {
+          const cueDuration = Math.max(0.1, activeCue.end - activeCue.start);
+          const cueProgress = clamp((t - activeCue.start) / cueDuration, 0, 1);
+
+          // Fade in/out softly at cue boundaries
+          const cueAlphaIn = smoothstep(activeCue.start, activeCue.start + 0.35, t);
+          const cueAlphaOut = 1 - smoothstep(activeCue.end - 0.35, activeCue.end, t);
+          const cueAlpha = clamp(cueAlphaIn * cueAlphaOut, 0, 1);
+
+          // Progressive word highlight position across total words in the cue
+          const activeWordFloat = cueProgress * activeCue.totalWords;
+          const highlightedCount = Math.floor(activeWordFloat);
+          const currentWordFrac = activeWordFloat - highlightedCount;
+
+          const subStartY = 108;
+          const lineHeight = 40;
+          const wordGap = 11;
+          const maxTextWidth = LOGICAL_WIDTH - safeMarginX * 2;
+
+          ctx.save();
+          ctx.globalAlpha = cueAlpha;
+          ctx.font = "500 28px Inter, sans-serif";
+          ctx.textBaseline = "top";
+          ctx.textAlign = "left";
+
+          activeCue.lines.forEach((wordsInLine, lineIdx) => {
+            const y = subStartY + lineIdx * lineHeight;
+
+            // Measure total line width so we can center cleanly within safe margins
+            const wordWidths = wordsInLine.map((w) => ctx.measureText(w.text).width);
+            const totalLineWidth =
+              wordWidths.reduce((sum, w) => sum + w, 0) +
+              Math.max(0, wordsInLine.length - 1) * wordGap;
+
+            let cursorX = (LOGICAL_WIDTH - totalLineWidth) * 0.5;
+            if (cursorX < safeMarginX) cursorX = safeMarginX;
+
+            wordsInLine.forEach((wordObj, idx) => {
+              const wWidth = wordWidths[idx];
+              if (cursorX + wWidth > LOGICAL_WIDTH - safeMarginX) {
+                return; // Prevent any overflow past safe right margin
+              }
+
+              // Soft backdrop pill/glow behind active or spoken words for crisp legibility
+              if (wordObj.wordIndex < highlightedCount) {
+                // Already highlighted word: bright crisp white
+                ctx.fillStyle = "rgba(255, 255, 255, 0.98)";
+              } else if (wordObj.wordIndex === highlightedCount) {
+                // Currently progressing karaoke word: blend from muted slate-white to bright highlight
+                const blend = clamp(currentWordFrac * 1.4, 0, 1);
+                const r = Math.round(lerp(168, 255, blend));
+                const g = Math.round(lerp(182, 244, blend));
+                const b = Math.round(lerp(202, 206, blend));
+                ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+              } else {
+                // Upcoming word in cue
+                ctx.fillStyle = "rgba(203, 213, 225, 0.46)";
+              }
+
+              // Subtle dark text shadow for high contrast over bright twilight or misty areas
+              ctx.shadowColor = "rgba(4, 7, 13, 0.75)";
+              ctx.shadowBlur = 10;
+              ctx.shadowOffsetY = 2;
+
+              ctx.fillText(wordObj.text, cursorX, y, maxTextWidth);
+
+              ctx.shadowColor = "transparent";
+              ctx.shadowBlur = 0;
+              ctx.shadowOffsetY = 0;
+
+              cursorX += wWidth + wordGap;
+            });
+          });
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /* =========================================================================
+       * STRICT 24 FPS / 60.0s (1,440 FRAME) PLAYBACK LOOP
+       * Renders exact discrete 24 FPS frames up to frame 1,440 (60.000s).
+       * ========================================================================= */
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function renderFrame(frameIndex) {
+        const boundedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const currentTimeSec = boundedFrame / FPS;
+
+        try {
+          renderScenesAtTime(currentTimeSec);
+          renderTopHudAndSubtitles(currentTimeSec);
+          ambientAudio.updateForTime(currentTimeSec);
+        } catch (err) {
+          // Safe fallback recovery if a canvas operation fails
+          ctx.fillStyle = "#07090e";
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        }
+      }
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedMs = Math.max(0, nowMs - startTimeMs);
+        const rawFrame = Math.floor(elapsedMs / FRAME_DURATION_MS);
+        const frameIndex = Math.min(TOTAL_FRAMES, rawFrame);
+
+        if (frameIndex !== lastRenderedFrame) {
+          renderFrame(frameIndex);
+          lastRenderedFrame = frameIndex;
+        }
+
+        // Stop cleanly at frame 1,440 (exact 60.0 seconds, displaying "01:00 / 01:00")
+        if (frameIndex < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        } else {
+          renderFrame(TOTAL_FRAMES);
+        }
+      }
+
+      // Render initial frame 0 ("00:00 / 01:00") immediately on load
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

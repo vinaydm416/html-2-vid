@@ -1,0 +1,1483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>THE ART OF DOING NOTHING — 60s Animated Story</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FDF9E6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      background-color: #FDF9E6;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="storyCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & DETERMINISTIC 24 FPS TIMELINE (720 x 1280, 1440 FRAMES)
+      // =========================================================================
+      const canvas = document.getElementById('storyCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60.0;
+      const TOTAL_FRAMES = 1440;
+      const FRAME_MS = 1000 / FPS;
+
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetAspect = WIDTH / HEIGHT;
+        const viewAspect = vw / vh;
+
+        let cssW, cssH;
+        if (viewAspect > targetAspect) {
+          cssH = vh;
+          cssW = vh * targetAspect;
+        } else {
+          cssW = vw;
+          cssH = vw / targetAspect;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(WIDTH * dpr);
+        canvas.height = Math.round(HEIGHT * dpr);
+        canvas.style.width = `${Math.floor(cssW)}px`;
+        canvas.style.height = `${Math.floor(cssH)}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      let currentFrame = 0;
+      let isPlaying = true;
+      let lastTimestamp = null;
+      let accumulator = 0;
+
+      function togglePlayback(e) {
+        if (e) e.preventDefault();
+        if (currentFrame >= TOTAL_FRAMES) {
+          currentFrame = 0;
+          isPlaying = true;
+          accumulator = 0;
+          lastTimestamp = performance.now();
+        } else {
+          isPlaying = !isPlaying;
+          if (isPlaying) {
+            lastTimestamp = performance.now();
+          }
+        }
+      }
+
+      canvas.addEventListener('click', togglePlayback);
+      canvas.addEventListener('touchstart', togglePlayback, { passive: false });
+
+      // =========================================================================
+      // 2. WARM CREAM PAPER & EDITORIAL INK PALETTE
+      // =========================================================================
+      const C = {
+        bg: '#FDF9E6',
+        track: '#E7E0C9',
+        ink: '#0C0C0C',
+        inkSoft: 'rgba(12, 12, 12, 0.52)',
+        inkFaint: 'rgba(12, 12, 12, 0.14)',
+        sofaMain: '#E94A4E',
+        sofaShade: '#C83237',
+        sofaHighlight: '#F46A6E',
+        sofaLeg: '#4A1B1D',
+        floorShadow: '#7A7368',
+        shirt: '#FFFFFF',
+        shirtFold: '#D7D2C4',
+        jeans: '#4C76A6',
+        jeansDark: '#365880',
+        skin: '#E29D72',
+        skinShade: '#C88055',
+        hair: '#2C2623',
+        gold: '#F2B84B',
+        goldSoft: 'rgba(242, 184, 75, 0.24)'
+      };
+
+      const FONTS = {
+        chrome: '600 13px "Helvetica Neue", Helvetica, Inter, Arial, sans-serif',
+        mono: '600 13px "SFMono-Regular", Consolas, Menlo, monospace'
+      };
+
+      // =========================================================================
+      // 3. SAFE MATH & EASING HELPERS
+      // =========================================================================
+      function clamp(v, min, max) {
+        if (!Number.isFinite(v)) return min;
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function clamp01(v) {
+        return clamp(v, 0, 1);
+      }
+
+      function safeR(r) {
+        if (!Number.isFinite(r)) return 0.001;
+        return Math.max(0.001, r);
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(e0, e1, x) {
+        if (e1 === e0) return x >= e1 ? 1 : 0;
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeOutBack(x) {
+        const t = clamp01(x);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function easeOutElastic(x) {
+        const t = clamp01(x);
+        if (t === 0 || t === 1) return t;
+        const c4 = (2 * Math.PI) / 3;
+        return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+      }
+
+      function easeOutCubic(x) {
+        const t = clamp01(x);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      // =========================================================================
+      // 4. EDITORIAL STACKED TYPOGRAPHY ENGINE (1-BY-1 HIERARCHY)
+      // =========================================================================
+
+      /**
+       * Renders a single editorial typography block with 1-by-1 spring entrance,
+       * subtle breathing micro-motion, and clean exit transition.
+       */
+      function drawEditorialWord(spec, lt, exitAlpha = 1) {
+        const {
+          text,
+          x,
+          y,
+          font,
+          color = C.ink,
+          align = 'center',
+          enterAt = 0,
+          dur = 0.65,
+          dropFrom = -55,
+          scaleFrom = 1.24,
+          rotFrom = 0,
+          breathAmp = 2.2,
+          breathPhase = 0,
+          style = 'standard',
+          globalT = 0
+        } = spec;
+
+        if (lt < enterAt || exitAlpha <= 0.004) return;
+
+        const p = clamp01((lt - enterAt) / Math.max(0.05, dur));
+        const spring = easeOutBack(p);
+        const alpha = clamp01(p * 3.2) * exitAlpha;
+
+        const curY = lerp(y + dropFrom, y, spring) + Math.sin(globalT * 2.1 + breathPhase) * breathAmp * p;
+        const curScale = lerp(scaleFrom, 1.0, easeOutCubic(p));
+        const curRot = lerp(rotFrom, 0, easeOutCubic(p));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, curY);
+        ctx.rotate(curRot);
+        ctx.scale(curScale, curScale);
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'alphabetic';
+
+        if (style === 'poster_art') {
+          // Iconic interlocking "arT" from the reference poster:
+          // lowercase "ar" tightly tracked into a massive slab-geometric uppercase "T"
+          ctx.font = '500 144px "Helvetica Neue", Helvetica, Arial, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText('ar', -168, 0);
+
+          // Bold Geometric Slab T interlocked tightly next to 'r'
+          ctx.fillStyle = color;
+          // Crossbar of T
+          ctx.fillRect(-52, -104, 154, 28);
+          // Thick Stem of T
+          ctx.fillRect(6, -104, 38, 104);
+        } else if (style === 'poster_of') {
+          // High-contrast editorial serif "of" interlocking beside the T
+          ctx.font = '400 108px Georgia, "Times New Roman", serif';
+          ctx.textAlign = 'left';
+          ctx.fillText('o', 0, -6);
+
+          ctx.font = 'italic 700 176px Georgia, "Times New Roman", serif';
+          ctx.fillText('f', 54, 12);
+        } else if (style === 'accent_underline') {
+          ctx.font = font;
+          ctx.fillText(text, 0, 0);
+          const w = ctx.measureText(text).width;
+          const barW = w * easeOutCubic(clamp01((lt - enterAt - 0.15) / 0.45));
+          ctx.fillStyle = C.sofaMain;
+          const startX = align === 'center' ? -barW / 2 : align === 'right' ? -barW : 0;
+          ctx.fillRect(startX, 14, barW, 8);
+        } else {
+          ctx.font = font;
+          // Slight tight editorial letter spacing simulation via standard fillText
+          ctx.fillText(text, 0, 0);
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. FLAT-VECTOR CORAL SOFA & HERO CHARACTER ILLUSTRATIONS
+      // =========================================================================
+
+      /**
+       * Draws the signature coral-crimson two-seater sofa with angled wooden legs,
+       * subtle cushion creases, and floor shadow.
+       */
+      function drawCoralSofa(cx, baseY, tilt = 0, squashX = 1, squashY = 1) {
+        ctx.save();
+        ctx.translate(cx, baseY);
+        ctx.rotate(tilt);
+        ctx.scale(squashX, squashY);
+
+        // Floor shadow ellipse
+        ctx.fillStyle = C.floorShadow;
+        ctx.globalAlpha = 0.42;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 232, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // 4 Angled Dark Wood Legs
+        ctx.fillStyle = C.sofaLeg;
+        // Far left leg
+        ctx.beginPath();
+        ctx.moveTo(-162, -26);
+        ctx.lineTo(-144, -26);
+        ctx.lineTo(-150, -1);
+        ctx.lineTo(-168, -1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Inner left leg
+        ctx.beginPath();
+        ctx.moveTo(-124, -26);
+        ctx.lineTo(-110, -26);
+        ctx.lineTo(-105, -2);
+        ctx.lineTo(-119, -2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Inner right leg
+        ctx.beginPath();
+        ctx.moveTo(110, -26);
+        ctx.lineTo(124, -26);
+        ctx.lineTo(119, -2);
+        ctx.lineTo(105, -2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Far right leg
+        ctx.beginPath();
+        ctx.moveTo(144, -26);
+        ctx.lineTo(162, -26);
+        ctx.lineTo(168, -1);
+        ctx.lineTo(150, -1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sofa Backrest
+        ctx.fillStyle = C.sofaMain;
+        ctx.beginPath();
+        ctx.roundRect(-168, -186, 336, 118, [26, 26, 8, 8]);
+        ctx.fill();
+
+        // Subtle backrest shadow crease
+        ctx.strokeStyle = C.sofaShade;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -172);
+        ctx.lineTo(0, -96);
+        ctx.stroke();
+
+        // Left & Right Rolled/Sloped Armrests
+        ctx.fillStyle = C.sofaShade;
+        // Left armrest
+        ctx.beginPath();
+        ctx.roundRect(-208, -150, 56, 126, [24, 14, 14, 22]);
+        ctx.fill();
+
+        // Right armrest
+        ctx.beginPath();
+        ctx.roundRect(152, -150, 56, 126, [14, 24, 22, 14]);
+        ctx.fill();
+
+        // Seat Cushion Deck
+        ctx.fillStyle = C.sofaMain;
+        ctx.beginPath();
+        ctx.roundRect(-164, -92, 328, 44, 10);
+        ctx.fill();
+
+        // Center seat cushion divider line
+        ctx.strokeStyle = C.sofaShade;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -90);
+        ctx.lineTo(0, -48);
+        ctx.stroke();
+
+        // Lower Apron / Base Frame
+        ctx.fillStyle = C.sofaShade;
+        ctx.beginPath();
+        ctx.roundRect(-176, -50, 352, 26, [4, 4, 14, 14]);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws the lounging character on the sofa with pose modes matching each chapter:
+       * 'classic'  - iconic poster pose (leg draped over left armrest, arm dangling to floor, hand over eyes)
+       * 'flick'    - lazy one-finger flick upward while still slumped
+       * 'stretch'  - elongated feline stretch across the cushions
+       * 'dream'    - serene stillness with soft head tilt
+       * 'breathe'  - deep chest rise and slow rhythmic sway
+       */
+      function drawLoungingHero(cx, baseY, opts = {}) {
+        const {
+          t = 0,
+          pose = 'classic',
+          flopProgress = 1,
+          flickAmt = 0,
+          stretchAmt = 0,
+          tilt = 0
+        } = opts;
+
+        const breath = Math.sin(t * 2.2) * 3.5;
+        const dropOffset = (1 - easeOutBack(clamp01(flopProgress))) * -140;
+
+        ctx.save();
+        ctx.translate(cx, baseY + dropOffset);
+        ctx.rotate(tilt);
+
+        if (pose === 'stretch') {
+          // Chapter 3: Long lazy cat-like stretch across the sofa!
+          const s = stretchAmt;
+          // Stretched right leg kicking high toward left
+          ctx.fillStyle = C.jeansDark;
+          ctx.beginPath();
+          ctx.moveTo(-48, -94);
+          ctx.lineTo(-148 - s * 22, -162 - s * 18);
+          ctx.lineTo(-136 - s * 22, -178 - s * 18);
+          ctx.lineTo(-36, -112);
+          ctx.closePath();
+          ctx.fill();
+
+          // Bare foot at end of high leg
+          ctx.fillStyle = C.skin;
+          ctx.beginPath();
+          ctx.ellipse(-154 - s * 22, -174 - s * 18, 17, 8, -0.35, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Stretched lower leg resting over left armrest
+          ctx.fillStyle = C.jeans;
+          ctx.beginPath();
+          ctx.moveTo(-42, -92);
+          ctx.lineTo(-195 - s * 14, -138);
+          ctx.lineTo(-191 - s * 14, -156);
+          ctx.lineTo(-34, -110);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = C.skin;
+          ctx.beginPath();
+          ctx.ellipse(-206 - s * 14, -148, 18, 8, -0.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          // White sweater torso arched in yawn/stretch
+          ctx.fillStyle = C.shirt;
+          ctx.strokeStyle = C.shirtFold;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(-46, -112);
+          ctx.quadraticCurveTo(22, -148 - s * 12, 86, -118);
+          ctx.quadraticCurveTo(72, -84, -36, -86);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Both arms reaching blissfully overhead toward right armrest
+          ctx.fillStyle = C.shirt;
+          ctx.beginPath();
+          ctx.moveTo(76, -124);
+          ctx.lineTo(156 + s * 16, -168 - s * 10);
+          ctx.lineTo(164 + s * 16, -152 - s * 10);
+          ctx.lineTo(84, -106);
+          ctx.closePath();
+          ctx.fill();
+
+          // Hands
+          ctx.fillStyle = C.skin;
+          ctx.beginPath();
+          ctx.arc(166 + s * 16, -162 - s * 10, 10, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Head tilted back in a happy yawn
+          ctx.fillStyle = C.skin;
+          ctx.beginPath();
+          ctx.arc(98, -112, 16, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = C.hair;
+          ctx.beginPath();
+          ctx.arc(102, -108, 14, -0.4, Math.PI * 1.15);
+          ctx.fill();
+
+          ctx.restore();
+          return;
+        }
+
+        // =====================================================================
+        // CLASSIC ICONIC POSTER POSE (and subtle variations: flick / dream / breathe)
+        // =====================================================================
+
+        // 1. Back / Bent Left Leg (knee bent upward in slate blue jeans)
+        ctx.fillStyle = C.jeansDark;
+        ctx.beginPath();
+        ctx.moveTo(-58, -96);
+        ctx.lineTo(-102, -168 - breath * 0.4);
+        ctx.lineTo(-84, -172 - breath * 0.4);
+        ctx.lineTo(-42, -106);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lower shin of bent leg
+        ctx.beginPath();
+        ctx.moveTo(-102, -168 - breath * 0.4);
+        ctx.lineTo(-124, -122);
+        ctx.lineTo(-108, -118);
+        ctx.lineTo(-84, -166 - breath * 0.4);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Extended Top Leg draped horizontally over the left armrest
+        ctx.fillStyle = C.jeans;
+        ctx.beginPath();
+        ctx.moveTo(-46, -92);
+        ctx.lineTo(-208, -138);
+        ctx.lineTo(-204, -155);
+        ctx.lineTo(-40, -112);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle denim seam line
+        ctx.strokeStyle = C.jeansDark;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-55, -102);
+        ctx.lineTo(-198, -145);
+        ctx.stroke();
+
+        // Bare Foot extending cleanly past the left armrest
+        ctx.fillStyle = C.skin;
+        ctx.beginPath();
+        ctx.moveTo(-206, -140);
+        ctx.quadraticCurveTo(-234, -142, -242, -152);
+        ctx.quadraticCurveTo(-244, -161, -228, -159);
+        ctx.lineTo(-204, -153);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. White Long-Sleeve Sweater Torso slumped across cushions
+        ctx.fillStyle = C.shirt;
+        ctx.strokeStyle = C.shirtFold;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-54, -114);
+        ctx.quadraticCurveTo(15, -144 - breath, 82, -126 - breath * 0.5);
+        ctx.quadraticCurveTo(96, -104, 72, -84);
+        ctx.quadraticCurveTo(8, -76, -50, -90);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Soft crease fold on white shirt
+        ctx.beginPath();
+        ctx.moveTo(-16, -118);
+        ctx.quadraticCurveTo(8, -102, 24, -84);
+        ctx.stroke();
+
+        // 4. Dangling Front Arm hanging down toward the floor (or flicking in Ch.2!)
+        if (pose === 'flick' && flickAmt > 0.02) {
+          // Lazily raises forearm to flick away chaos with one finger
+          const raise = Math.sin(flickAmt * Math.PI);
+          ctx.fillStyle = C.shirt;
+          ctx.strokeStyle = C.shirtFold;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(24, -112);
+          ctx.lineTo(12 - raise * 26, -72 - raise * 78);
+          ctx.lineTo(28 - raise * 26, -72 - raise * 78);
+          ctx.lineTo(42, -108);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Hand + single flicking finger
+          ctx.fillStyle = C.skin;
+          ctx.beginPath();
+          ctx.arc(20 - raise * 26, -74 - raise * 84, 10, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Tiny spark ring at fingertip on flick peak
+          if (raise > 0.7) {
+            ctx.strokeStyle = C.sofaMain;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(20 - raise * 26, -92 - raise * 84, safeR((raise - 0.7) * 65), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        } else {
+          // Classic dangling arm reaching almost to the floor
+          const sway = Math.sin(t * 1.9) * 3;
+          ctx.fillStyle = C.shirt;
+          ctx.strokeStyle = C.shirtFold;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(24, -116);
+          ctx.quadraticCurveTo(2, -74, -22 + sway, -24);
+          ctx.lineTo(-6 + sway, -20);
+          ctx.quadraticCurveTo(18, -68, 42, -108);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Relaxed dangling hand near floor
+          ctx.fillStyle = C.skin;
+          ctx.beginPath();
+          ctx.ellipse(-16 + sway, -14, 9, 12, 0.25, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 5. Head resting against right cushion
+        ctx.fillStyle = C.skin;
+        ctx.beginPath();
+        ctx.arc(88, -112, 16.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Hair under/behind arm
+        ctx.fillStyle = C.hair;
+        ctx.beginPath();
+        ctx.arc(92, -106, 14, -0.2, Math.PI * 1.1);
+        ctx.fill();
+
+        // 6. Upper White Sleeve & Hand Draped Over Eyes ("doing nothing!" pose)
+        ctx.fillStyle = C.shirt;
+        ctx.strokeStyle = C.shirtFold;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(64, -130 - breath * 0.4);
+        ctx.quadraticCurveTo(96, -156 - breath * 0.4, 114, -134);
+        ctx.lineTo(116, -114);
+        ctx.lineTo(96, -114);
+        ctx.quadraticCurveTo(88, -132, 66, -116);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Hand resting gently over face/eyes
+        ctx.fillStyle = C.skin;
+        ctx.beginPath();
+        ctx.ellipse(106, -110, 9.5, 12, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. CHAPTER 1 (00:00 - 00:10): "the / arT / of / doing / nothing!"
+      // =========================================================================
+      function renderChapter1(t, alpha) {
+        if (alpha <= 0.004) return;
+        const lt = clamp(t, 0, 10);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Sofa & Hero enter cleanly in the lower stage (baseY = 1045)
+        const sofaEnter = easeOutBack(clamp01(lt / 0.85));
+        const sofaScaleY = lerp(0.86, 1.0, sofaEnter);
+        const sofaScaleX = lerp(1.12, 1.0, sofaEnter);
+        drawCoralSofa(360, 1045, 0, sofaScaleX, sofaScaleY);
+
+        drawLoungingHero(360, 1045, {
+          t,
+          pose: 'classic',
+          flopProgress: clamp01((lt - 0.35) / 0.95)
+        });
+
+        // 1-by-1 Hierarchical Stacked Poster Typography right above the sofa!
+        const words = [
+          {
+            text: 'the',
+            x: 318,
+            y: 446,
+            font: '400 138px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 1.15,
+            dur: 0.65,
+            dropFrom: -70,
+            breathPhase: 0.0
+          },
+          {
+            text: 'arT',
+            style: 'poster_art',
+            x: 348,
+            y: 562,
+            enterAt: 2.35,
+            dur: 0.7,
+            dropFrom: -60,
+            breathPhase: 0.8
+          },
+          {
+            text: 'of',
+            style: 'poster_of',
+            x: 472,
+            y: 556,
+            enterAt: 3.55,
+            dur: 0.7,
+            dropFrom: -65,
+            rotFrom: 0.08,
+            breathPhase: 1.6
+          },
+          {
+            text: 'doing',
+            x: 342,
+            y: 676,
+            font: '400 124px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 4.85,
+            dur: 0.68,
+            dropFrom: -55,
+            breathPhase: 2.4
+          },
+          {
+            text: 'nothing!',
+            x: 344,
+            y: 794,
+            font: '500 126px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 6.25,
+            dur: 0.78,
+            dropFrom: -50,
+            scaleFrom: 1.32,
+            breathPhase: 3.2
+          }
+        ];
+
+        words.forEach((w) => {
+          w.globalT = t;
+          drawEditorialWord(w, lt, alpha);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. CHAPTER 2 (00:10 - 00:20): "world / screams / HURRY / UP / NOW!"
+      // =========================================================================
+      function renderChapter2(t, alpha) {
+        if (alpha <= 0.004) return;
+        const lt = clamp(t - 10.0, 0, 10);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // At lt = 7.4s, hero lazily flicks one finger and shatters all chaos into calm dust!
+        const flickStart = 7.2;
+        const flickDur = 1.4;
+        const flickAmt = clamp01((lt - flickStart) / flickDur);
+        const shattered = lt >= 7.85;
+        const shatterProg = clamp01((lt - 7.85) / 1.8);
+
+        drawCoralSofa(360, 1045);
+        drawLoungingHero(360, 1045, {
+          t,
+          pose: 'flick',
+          flickAmt
+        });
+
+        // Swarming Chaos Icons (ringing alarm bell, flying to-do paper, frantic clock, ping dots)
+        const chaosItems = [
+          { type: 'clock', bx: 125, by: 360, speed: 5.5, r: 28 },
+          { type: 'paper', bx: 595, by: 410, speed: 4.2, r: 26 },
+          { type: 'bell', bx: 118, by: 675, speed: 7.0, r: 25 },
+          { type: 'ping', bx: 602, by: 695, speed: 6.2, r: 22 },
+          { type: 'paper', bx: 145, by: 525, speed: 4.8, r: 22 },
+          { type: 'ping', bx: 585, by: 545, speed: 5.8, r: 20 }
+        ];
+
+        chaosItems.forEach((item, idx) => {
+          const appear = smoothstep(0.4 + idx * 0.35, 1.0 + idx * 0.35, lt);
+          if (appear <= 0.01) return;
+
+          ctx.save();
+          if (!shattered) {
+            const jitterX = Math.sin(lt * item.speed * 3 + idx) * 9;
+            const jitterY = Math.cos(lt * item.speed * 2.6 + idx) * 8;
+            ctx.globalAlpha = appear * alpha;
+            ctx.translate(item.bx + jitterX, item.by + jitterY);
+            ctx.rotate(Math.sin(lt * item.speed * 2 + idx) * 0.18);
+
+            if (item.type === 'clock') {
+              ctx.strokeStyle = C.ink;
+              ctx.lineWidth = 3.5;
+              ctx.beginPath();
+              ctx.arc(0, 0, safeR(item.r), 0, Math.PI * 2);
+              ctx.stroke();
+              // Spinning clock hands
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.lineTo(Math.cos(lt * 16) * 18, Math.sin(lt * 16) * 18);
+              ctx.moveTo(0, 0);
+              ctx.lineTo(Math.cos(lt * 4) * 12, Math.sin(lt * 4) * 12);
+              ctx.stroke();
+            } else if (item.type === 'paper') {
+              ctx.fillStyle = C.shirt;
+              ctx.strokeStyle = C.ink;
+              ctx.lineWidth = 2.5;
+              ctx.fillRect(-18, -22, 36, 44);
+              ctx.strokeRect(-18, -22, 36, 44);
+              ctx.beginPath();
+              ctx.moveTo(-10, -10);
+              ctx.lineTo(10, -10);
+              ctx.moveTo(-10, 0);
+              ctx.lineTo(10, 0);
+              ctx.moveTo(-10, 10);
+              ctx.lineTo(4, 10);
+              ctx.stroke();
+            } else if (item.type === 'bell') {
+              ctx.fillStyle = C.sofaMain;
+              ctx.beginPath();
+              ctx.arc(0, -4, 16, Math.PI, 0);
+              ctx.lineTo(20, 12);
+              ctx.lineTo(-20, 12);
+              ctx.closePath();
+              ctx.fill();
+              ctx.beginPath();
+              ctx.arc(0, 16, 5, 0, Math.PI * 2);
+              ctx.fill();
+            } else {
+              // Notification badge dot
+              ctx.fillStyle = C.sofaMain;
+              ctx.beginPath();
+              ctx.arc(0, 0, 15, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = C.shirt;
+              ctx.font = '800 18px sans-serif';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText('!', 0, 1);
+            }
+          } else {
+            // Burst into peaceful cream/gold dust particles!
+            const dustAlpha = (1 - shatterProg) * alpha;
+            ctx.globalAlpha = dustAlpha;
+            for (let d = 0; d < 6; d++) {
+              const ang = (d / 6) * Math.PI * 2 + idx;
+              const dist = shatterProg * 68;
+              ctx.fillStyle = d % 2 === 0 ? C.sofaMain : C.ink;
+              ctx.beginPath();
+              ctx.arc(
+                item.bx + Math.cos(ang) * dist,
+                item.by + Math.sin(ang) * dist + shatterProg * 22,
+                safeR(4 * (1 - shatterProg)),
+                0,
+                Math.PI * 2
+              );
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        });
+
+        // Stacked Hierarchical Typography: "world / screams / HURRY / UP / NOW!"
+        const wordFade = shattered ? 1 - smoothstep(0.3, 1.0, shatterProg) : 1;
+        const words = [
+          {
+            text: 'world',
+            x: 360,
+            y: 350,
+            font: '400 104px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 0.3,
+            dur: 0.55,
+            dropFrom: -45,
+            breathPhase: 0
+          },
+          {
+            text: 'screams',
+            x: 360,
+            y: 446,
+            font: 'italic 400 94px Georgia, "Times New Roman", serif',
+            enterAt: 1.4,
+            dur: 0.55,
+            dropFrom: -45,
+            breathPhase: 0.7
+          },
+          {
+            text: 'HURRY',
+            x: 360,
+            y: 576,
+            font: '900 132px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 2.6,
+            dur: 0.5,
+            scaleFrom: 1.38,
+            dropFrom: -35,
+            breathPhase: 1.4
+          },
+          {
+            text: 'UP',
+            x: 245,
+            y: 706,
+            font: '900 136px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            color: C.sofaMain,
+            enterAt: 3.8,
+            dur: 0.5,
+            scaleFrom: 1.35,
+            dropFrom: -35,
+            breathPhase: 2.1
+          },
+          {
+            text: 'NOW!',
+            x: 458,
+            y: 706,
+            font: '900 124px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 4.8,
+            dur: 0.5,
+            scaleFrom: 1.35,
+            dropFrom: -35,
+            breathPhase: 2.8
+          }
+        ];
+
+        words.forEach((w) => {
+          w.globalT = t;
+          drawEditorialWord(w, lt, alpha * wordFade);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. CHAPTER 3 (00:20 - 00:30): "zero / plans / zero / rush / pure / pause"
+      // =========================================================================
+      function renderChapter3(t, alpha) {
+        if (alpha <= 0.004) return;
+        const lt = clamp(t - 20.0, 0, 10);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Warm diagonal golden sunbeam illuminating the sofa
+        const beamAlpha = smoothstep(0.5, 2.5, lt) * 0.22;
+        ctx.fillStyle = C.gold;
+        ctx.globalAlpha = beamAlpha * alpha;
+        ctx.beginPath();
+        ctx.moveTo(430, 120);
+        ctx.lineTo(660, 120);
+        ctx.lineTo(540, 1045);
+        ctx.lineTo(140, 1045);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = alpha;
+
+        // Floating golden dust motes drifting lazily in sunbeam
+        for (let m = 0; m < 14; m++) {
+          const mx = 190 + ((m * 47 + Math.sin(t * 0.7 + m) * 28) % 380);
+          const my = 280 + ((m * 63 + t * 14) % 660);
+          ctx.fillStyle = m % 3 === 0 ? C.gold : C.inkSoft;
+          ctx.globalAlpha = (0.25 + 0.2 * Math.sin(t * 2 + m)) * alpha;
+          ctx.beginPath();
+          ctx.arc(mx, my, safeR(2.5 + (m % 3)), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = alpha;
+
+        // Hero does a long, happy cat-stretch across the coral sofa!
+        const stretchAmt = Math.sin(smoothstep(0.6, 5.5, lt) * Math.PI);
+        drawCoralSofa(360, 1045, 0, 1 + stretchAmt * 0.02, 1 - stretchAmt * 0.015);
+        drawLoungingHero(360, 1045, {
+          t,
+          pose: 'stretch',
+          stretchAmt
+        });
+
+        // Stacked 1-by-1 Typography: "zero / plans / zero / rush / pure / pause"
+        const words = [
+          {
+            text: 'zero',
+            x: 245,
+            y: 350,
+            font: '400 108px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 0.4,
+            dur: 0.65,
+            breathPhase: 0
+          },
+          {
+            text: 'plans',
+            x: 455,
+            y: 350,
+            font: 'italic 400 104px Georgia, "Times New Roman", serif',
+            enterAt: 1.5,
+            dur: 0.65,
+            breathPhase: 0.6
+          },
+          {
+            text: 'zero',
+            x: 248,
+            y: 468,
+            font: '400 108px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 2.7,
+            dur: 0.65,
+            breathPhase: 1.2
+          },
+          {
+            text: 'rush',
+            x: 446,
+            y: 468,
+            font: '700 108px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            color: C.sofaMain,
+            enterAt: 3.8,
+            dur: 0.65,
+            breathPhase: 1.8
+          },
+          {
+            text: 'pure',
+            x: 354,
+            y: 592,
+            font: '400 116px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 5.0,
+            dur: 0.7,
+            breathPhase: 2.4
+          },
+          {
+            text: 'pause',
+            style: 'accent_underline',
+            x: 360,
+            y: 722,
+            font: '800 132px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 6.2,
+            dur: 0.75,
+            breathPhase: 3.0
+          }
+        ];
+
+        words.forEach((w) => {
+          w.globalT = t;
+          drawEditorialWord(w, lt, alpha);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. CHAPTER 4 (00:30 - 00:40): "ideas / bloom / when / mind / rests"
+      // =========================================================================
+      function renderChapter4(t, alpha) {
+        if (alpha <= 0.004) return;
+        const lt = clamp(t - 30.0, 0, 10);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawCoralSofa(360, 1045);
+        drawLoungingHero(360, 1045, {
+          t,
+          pose: 'classic'
+        });
+
+        // Minimalist Black-Ink Botanical Sprout blooming gently near left armrest
+        const sproutGrow = easeOutCubic(clamp01((lt - 1.4) / 2.6));
+        if (sproutGrow > 0.01) {
+          ctx.save();
+          ctx.translate(132, 895);
+          ctx.strokeStyle = C.ink;
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = 'round';
+          const stemH = 95 * sproutGrow;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(-12 * sproutGrow, -stemH * 0.5, 4 * sproutGrow, -stemH);
+          ctx.stroke();
+
+          // Two delicate editorial ink leaves
+          if (sproutGrow > 0.45) {
+            const leafS = clamp01((sproutGrow - 0.45) / 0.55);
+            ctx.fillStyle = C.ink;
+            ctx.beginPath();
+            ctx.ellipse(-14 * leafS, -stemH * 0.65, 16 * leafS, 7 * leafS, -0.45, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = C.sofaMain;
+            ctx.beginPath();
+            ctx.ellipse(18 * leafS, -stemH * 0.88, 17 * leafS, 8 * leafS, 0.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // Gliding Minimalist Paper Airplane arcing gracefully above the typography
+        const planeProg = clamp01((lt - 3.5) / 5.5);
+        if (planeProg > 0.01) {
+          const px = lerp(110, 610, planeProg);
+          const py = 275 - Math.sin(planeProg * Math.PI) * 55;
+          const pAngle = -Math.cos(planeProg * Math.PI) * 0.28;
+
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(pAngle);
+          ctx.fillStyle = C.shirt;
+          ctx.strokeStyle = C.ink;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(26, 0);
+          ctx.lineTo(-22, -14);
+          ctx.lineTo(-14, 0);
+          ctx.lineTo(-22, 14);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Minimalist Spark Lightbulb floating gently near hero's resting head (x=545, y=825)
+        const bulbPop = easeOutBack(clamp01((lt - 5.8) / 0.9));
+        if (bulbPop > 0.01) {
+          const bob = Math.sin(t * 2.8) * 6;
+          ctx.save();
+          ctx.translate(545, 825 + bob);
+          ctx.scale(bulbPop, bulbPop);
+
+          // Soft golden halo
+          ctx.fillStyle = C.goldSoft;
+          ctx.beginPath();
+          ctx.arc(0, -6, 36, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Bulb outline
+          ctx.fillStyle = C.shirt;
+          ctx.strokeStyle = C.ink;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, -8, 18, Math.PI * 0.78, Math.PI * 2.22);
+          ctx.lineTo(8, 16);
+          ctx.lineTo(-8, 16);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Screw base
+          ctx.fillStyle = C.ink;
+          ctx.fillRect(-7, 18, 14, 6);
+          ctx.restore();
+        }
+
+        // Stacked 1-by-1 Typography: "ideas / bloom / when / mind / rests"
+        const words = [
+          {
+            text: 'ideas',
+            x: 356,
+            y: 365,
+            font: '500 124px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 0.4,
+            dur: 0.65,
+            breathPhase: 0
+          },
+          {
+            text: 'bloom',
+            x: 360,
+            y: 484,
+            font: 'italic 700 126px Georgia, "Times New Roman", serif',
+            color: C.sofaMain,
+            enterAt: 1.7,
+            dur: 0.7,
+            breathPhase: 0.8
+          },
+          {
+            text: 'when',
+            x: 356,
+            y: 594,
+            font: '400 108px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 3.1,
+            dur: 0.65,
+            breathPhase: 1.6
+          },
+          {
+            text: 'mind',
+            x: 248,
+            y: 716,
+            font: '700 116px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 4.5,
+            dur: 0.65,
+            breathPhase: 2.4
+          },
+          {
+            text: 'rests',
+            x: 472,
+            y: 716,
+            font: '400 116px Georgia, "Times New Roman", serif',
+            enterAt: 5.8,
+            dur: 0.7,
+            breathPhase: 3.2
+          }
+        ];
+
+        words.forEach((w) => {
+          w.globalT = t;
+          drawEditorialWord(w, lt, alpha);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 10. CHAPTER 5 (00:40 - 00:50): "slow / down / breathe / deep / let / go"
+      // =========================================================================
+      function renderChapter5(t, alpha) {
+        if (alpha <= 0.004) return;
+        const lt = clamp(t - 40.0, 0, 10);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Gentle boat-like rocking motion in slow rhythmic breath cycle
+        const swayAngle = Math.sin(lt * 1.45) * 0.018;
+        const breathExpand = Math.sin(lt * 1.45) * 0.015;
+
+        drawCoralSofa(360, 1045, swayAngle, 1 + breathExpand, 1 - breathExpand * 0.7);
+        drawLoungingHero(360, 1045, {
+          t,
+          pose: 'classic',
+          tilt: swayAngle
+        });
+
+        // Subtle expanding concentric breath rings behind the typography
+        const ringCycle = ((lt * 0.35) % 1 + 1) % 1;
+        ctx.save();
+        ctx.strokeStyle = C.inkFaint;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = (1 - ringCycle) * 0.45 * alpha;
+        ctx.beginPath();
+        ctx.arc(360, 540, safeR(90 + ringCycle * 220), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Stacked 1-by-1 Typography: "slow / down / breathe / deep / let / go"
+        const words = [
+          {
+            text: 'slow',
+            x: 255,
+            y: 356,
+            font: '400 112px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 0.35,
+            dur: 0.75,
+            dropFrom: -40,
+            breathPhase: 0
+          },
+          {
+            text: 'down',
+            x: 465,
+            y: 356,
+            font: 'italic 400 108px Georgia, "Times New Roman", serif',
+            enterAt: 1.55,
+            dur: 0.75,
+            dropFrom: -40,
+            breathPhase: 0.6
+          },
+          {
+            text: 'breathe',
+            x: 360,
+            y: 486,
+            font: '700 132px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 2.85,
+            dur: 0.8,
+            dropFrom: -45,
+            breathPhase: 1.2
+          },
+          {
+            text: 'deep',
+            x: 360,
+            y: 604,
+            font: '400 116px Georgia, "Times New Roman", serif',
+            color: C.sofaMain,
+            enterAt: 4.25,
+            dur: 0.75,
+            dropFrom: -40,
+            breathPhase: 1.8
+          },
+          {
+            text: 'let',
+            x: 278,
+            y: 726,
+            font: '400 122px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 5.55,
+            dur: 0.75,
+            dropFrom: -40,
+            breathPhase: 2.4
+          },
+          {
+            text: 'go',
+            x: 438,
+            y: 726,
+            font: '800 128px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 6.65,
+            dur: 0.8,
+            dropFrom: -40,
+            breathPhase: 3.0
+          }
+        ];
+
+        words.forEach((w) => {
+          w.globalT = t;
+          drawEditorialWord(w, lt, alpha);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 11. CHAPTER 6 (00:50 - 01:00): "master / the / arT / of / doing / nothing!"
+      // =========================================================================
+      function renderChapter6(t, alpha) {
+        if (alpha <= 0.004) return;
+        const lt = clamp(t - 50.0, 0, 10);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Resolves cleanly back into the iconic poster composition!
+        drawCoralSofa(360, 1045);
+        drawLoungingHero(360, 1045, {
+          t,
+          pose: 'classic'
+        });
+
+        // Stacked 1-by-1 Editorial Poster Finale:
+        // "master" (above) + interlocking "the / arT / of / doing / nothing!"
+        const words = [
+          {
+            text: 'master',
+            x: 344,
+            y: 332,
+            font: 'italic 400 84px Georgia, "Times New Roman", serif',
+            color: C.sofaMain,
+            enterAt: 0.35,
+            dur: 0.65,
+            dropFrom: -40,
+            breathPhase: 0
+          },
+          {
+            text: 'the',
+            x: 318,
+            y: 446,
+            font: '400 138px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 1.45,
+            dur: 0.65,
+            dropFrom: -50,
+            breathPhase: 0.6
+          },
+          {
+            text: 'arT',
+            style: 'poster_art',
+            x: 348,
+            y: 562,
+            enterAt: 2.55,
+            dur: 0.7,
+            dropFrom: -50,
+            breathPhase: 1.2
+          },
+          {
+            text: 'of',
+            style: 'poster_of',
+            x: 472,
+            y: 556,
+            enterAt: 3.65,
+            dur: 0.7,
+            dropFrom: -50,
+            breathPhase: 1.8
+          },
+          {
+            text: 'doing',
+            x: 342,
+            y: 676,
+            font: '400 124px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 4.85,
+            dur: 0.68,
+            dropFrom: -45,
+            breathPhase: 2.4
+          },
+          {
+            text: 'nothing!',
+            x: 344,
+            y: 794,
+            font: '500 126px "Helvetica Neue", Helvetica, Arial, sans-serif',
+            enterAt: 6.05,
+            dur: 0.8,
+            dropFrom: -45,
+            scaleFrom: 1.3,
+            breathPhase: 3.0
+          }
+        ];
+
+        words.forEach((w) => {
+          w.globalT = t;
+          drawEditorialWord(w, lt, alpha);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 12. MINIMAL TOP CHROME (PROGRESS BAR, TIMER, SMALL TOPIC LABEL)
+      // =========================================================================
+      function formatTime(sec) {
+        const clamped = clamp(Math.floor(sec), 0, 60);
+        const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const secs = String(clamped % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      function renderTopChrome(t) {
+        const progress = clamp01(t / DURATION);
+
+        ctx.save();
+
+        // 1. Minimal Progress Bar at Top (y = 0, height = 5px)
+        ctx.fillStyle = C.track;
+        ctx.fillRect(0, 0, WIDTH, 5);
+
+        if (progress > 0) {
+          ctx.fillStyle = C.sofaMain;
+          ctx.fillRect(0, 0, WIDTH * progress, 5);
+        }
+
+        // 2. Subtle Editorial Topic Label on Top-Left (within safe margin x=48, y=28)
+        ctx.font = FONTS.chrome;
+        ctx.fillStyle = C.inkSoft;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('THE ART OF DOING NOTHING', 48, 28);
+
+        // 3. Subtle Elapsed Timer on Top-Right (x=672, y=28)
+        ctx.font = FONTS.mono;
+        ctx.fillStyle = C.inkSoft;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${formatTime(t)} / 01:00`, WIDTH - 48, 28);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 13. DETERMINISTIC 24 FPS COMPOSITOR & LOOP
+      // =========================================================================
+      function renderFrame(frameIdx) {
+        const clampedFrame = clamp(frameIdx, 0, TOTAL_FRAMES);
+        const t = Math.min(DURATION, clampedFrame / FPS);
+
+        // Warm Cream Paper Background
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Smooth 0.65s crossfades across the 6 continuous 10-second chapters
+        const a1 = 1 - smoothstep(9.35, 10.0, t);
+        const a2 = smoothstep(9.35, 10.0, t) * (1 - smoothstep(19.35, 20.0, t));
+        const a3 = smoothstep(19.35, 20.0, t) * (1 - smoothstep(29.35, 30.0, t));
+        const a4 = smoothstep(29.35, 30.0, t) * (1 - smoothstep(39.35, 40.0, t));
+        const a5 = smoothstep(39.35, 40.0, t) * (1 - smoothstep(49.35, 50.0, t));
+        const a6 = smoothstep(49.35, 50.0, t);
+
+        renderChapter1(t, a1);
+        renderChapter2(t, a2);
+        renderChapter3(t, a3);
+        renderChapter4(t, a4);
+        renderChapter5(t, a5);
+        renderChapter6(t, a6);
+        renderTopChrome(t);
+      }
+
+      function animationLoop(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+        }
+
+        const deltaMs = Math.max(0, timestamp - lastTimestamp);
+        lastTimestamp = timestamp;
+
+        if (isPlaying) {
+          accumulator += Math.min(deltaMs, 250);
+          while (accumulator >= FRAME_MS) {
+            accumulator -= FRAME_MS;
+            if (currentFrame < TOTAL_FRAMES) {
+              currentFrame++;
+            } else {
+              currentFrame = TOTAL_FRAMES;
+              isPlaying = false;
+              accumulator = 0;
+              break;
+            }
+          }
+        }
+
+        renderFrame(currentFrame);
+        requestAnimationFrame(animationLoop);
+      }
+
+      let started = false;
+      function startEngine() {
+        if (started) return;
+        started = true;
+        renderFrame(0);
+        requestAnimationFrame(animationLoop);
+      }
+
+      if (document.readyState === 'complete' || document.readyState === 'interactive') {
+        startEngine();
+      }
+      window.addEventListener('load', startEngine);
+    })();
+  </script>
+</body>
+</html>
