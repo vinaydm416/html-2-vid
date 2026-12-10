@@ -1,0 +1,1352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>NVIDIA CPU vs GPU — 60s Animated Explainer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #05070A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #0B0E14;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: 100vh;
+    }
+    @media (max-aspect-ratio: 9/16) {
+      canvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="explainerCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * NVIDIA CPU vs GPU — 60-Second 24 FPS Vertical Explainer (720x1280)
+     * Pure 2D vector motion graphics engine with strict non-overlapping zones,
+     * deterministic frame stepping, and word-by-word karaoke typography.
+     */
+    (function () {
+      const canvas = document.getElementById('explainerCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Logical 9:16 720p dimensions
+      const W = 720;
+      const H = 1280;
+      const SAFE_L = 48;
+      const SAFE_R = W - 48; // 672
+      const SAFE_W = SAFE_R - SAFE_L; // 624
+
+      // Strict Vertical Layout Zones
+      // Zone A: Top Progress Bar (y: 24..30)
+      // Zone B: Topic Title & Timer (y: 44..86)
+      // Zone C: Upper Karaoke Subtitles (y: 120..268)
+      // Zone D: Main 2D Animation Stage (y: 320..1220, clipped safely above y=305)
+      const STAGE_TOP = 310;
+      const STAGE_CENTER_Y = 765;
+
+      // Color Palette
+      const C = {
+        bg: '#0B0E14',
+        surface: '#111622',
+        surfaceLight: '#182032',
+        border: '#1E293B',
+        nvidia: '#76B900',
+        nvidiaGlow: 'rgba(118, 185, 0, 0.22)',
+        cpu: '#38BDF8',
+        cpuGlow: 'rgba(56, 189, 248, 0.22)',
+        amber: '#F59E0B',
+        amberGlow: 'rgba(245, 158, 11, 0.22)',
+        white: '#F8FAFC',
+        slateLight: '#94A3B8',
+        slateMuted: '#64748B',
+        slateDark: '#334155'
+      };
+
+      // Timeline Configuration: Exact 60.0s @ 24 FPS = 1440 frames
+      const FPS = 24;
+      const DURATION = 60.0;
+      const TOTAL_FRAMES = FPS * DURATION; // 1440
+      const FRAME_MS = 1000 / FPS;
+
+      // 6 Seamless 10-Second Acts with Word-by-Word Karaoke Timings
+      const ACTS = [
+        {
+          id: 1,
+          start: 0.0,
+          end: 10.0,
+          highlightColor: C.nvidia,
+          text: 'Inside every modern AI supercomputer, two distinct silicon engines work side by side: the CPU and the GPU.',
+          accentWords: ['AI', 'supercomputer,', 'silicon', 'CPU', 'GPU.']
+        },
+        {
+          id: 2,
+          start: 10.0,
+          end: 20.0,
+          highlightColor: C.cpu,
+          text: 'A CPU acts like a master strategist, solving complex logic and branching decisions one step at a time.',
+          accentWords: ['CPU', 'strategist,', 'complex', 'logic', 'one', 'step']
+        },
+        {
+          id: 3,
+          start: 20.0,
+          end: 30.0,
+          highlightColor: C.nvidia,
+          text: 'An NVIDIA GPU acts like a massive army, executing thousands of simple math operations simultaneously.',
+          accentWords: ['NVIDIA', 'GPU', 'massive', 'army,', 'thousands', 'simultaneously.']
+        },
+        {
+          id: 4,
+          start: 30.0,
+          end: 40.0,
+          highlightColor: C.amber,
+          text: 'CPUs optimize for ultra-low latency on single tasks, while GPUs maximize total bandwidth for giant workloads.',
+          accentWords: ['ultra-low', 'latency', 'total', 'bandwidth', 'giant']
+        },
+        {
+          id: 5,
+          start: 40.0,
+          end: 50.0,
+          highlightColor: C.nvidia,
+          text: 'NVIDIA fuses both worlds using Grace CPUs and Blackwell GPUs linked by ultra-fast NVLink highways.',
+          accentWords: ['Grace', 'CPUs', 'Blackwell', 'GPUs', 'NVLink']
+        },
+        {
+          id: 6,
+          start: 50.0,
+          end: 60.0,
+          highlightColor: C.nvidia,
+          text: 'The CPU orchestrates the system, the GPU accelerates AI, and together they power modern computing.',
+          accentWords: ['orchestrates', 'accelerates', 'AI,', 'together', 'modern']
+        }
+      ];
+
+      // Precompute Karaoke Word Timestamps & Wrapped Lines (2-3 lines max, strictly inside x: 60..660)
+      function prepareSubtitles() {
+        ctx.font = '700 32px Inter, system-ui, sans-serif';
+        const maxLineW = 590;
+
+        ACTS.forEach((act) => {
+          const rawWords = act.text.split(' ');
+          const actDur = act.end - act.start - 0.55; // Slight breathing room before act cut
+          const totalChars = rawWords.reduce((acc, w) => acc + w.length + 2, 0);
+
+          let cursor = act.start + 0.15;
+          const wordObjs = rawWords.map((word) => {
+            const weight = word.length + 2;
+            const dur = (weight / totalChars) * actDur;
+            const obj = {
+              word,
+              start: cursor,
+              end: cursor + dur,
+              isKey: act.accentWords.includes(word)
+            };
+            cursor += dur;
+            return obj;
+          });
+
+          // Greedy balanced line wrapping into max 3 lines
+          const lines = [];
+          let currentLine = [];
+          let currentW = 0;
+          const spaceW = ctx.measureText(' ').width;
+
+          wordObjs.forEach((wObj) => {
+            const wWidth = ctx.measureText(wObj.word).width;
+            if (currentLine.length > 0 && currentW + spaceW + wWidth > maxLineW) {
+              lines.push(currentLine);
+              currentLine = [wObj];
+              currentW = wWidth;
+            } else {
+              if (currentLine.length > 0) currentW += spaceW;
+              currentLine.push(wObj);
+              currentW += wWidth;
+            }
+          });
+          if (currentLine.length > 0) lines.push(currentLine);
+
+          act.lines = lines;
+        });
+      }
+
+      // Easing & Interpolation Utilities
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+      const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+      const easeOutBack = (t) => {
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+      const spring = (t) => {
+        if (t <= 0) return 0;
+        if (t >= 1) return 1;
+        return 1 - Math.cos(t * Math.PI * 3.5) * Math.exp(-t * 5.2);
+      };
+
+      // Vector Drawing Helpers
+      function roundRect(x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      function drawChipPins(cx, cy, w, h, count, color, alpha = 0.5) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        const pinLen = 12;
+        for (let i = 0; i < count; i++) {
+          const frac = (i + 1) / (count + 1);
+          // Top & Bottom pins
+          const px = cx - w / 2 + w * frac;
+          ctx.beginPath();
+          ctx.moveTo(px, cy - h / 2);
+          ctx.lineTo(px, cy - h / 2 - pinLen);
+          ctx.moveTo(px, cy + h / 2);
+          ctx.lineTo(px, cy + h / 2 + pinLen);
+          ctx.stroke();
+
+          // Left & Right pins
+          const py = cy - h / 2 + h * frac;
+          ctx.beginPath();
+          ctx.moveTo(cx - w / 2, py);
+          ctx.lineTo(cx - w / 2 - pinLen, py);
+          ctx.moveTo(cx + w / 2, py);
+          ctx.lineTo(cx + w / 2 + pinLen, py);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawBadge(text, cx, cy, color, bgAlpha = 0.14) {
+        ctx.save();
+        ctx.font = '700 16px "JetBrains Mono", monospace';
+        const tw = ctx.measureText(text).width;
+        const pw = tw + 28;
+        const ph = 32;
+        roundRect(cx - pw / 2, cy - ph / 2, pw, ph, 16);
+        ctx.fillStyle = color;
+        ctx.globalAlpha = bgAlpha;
+        ctx.fill();
+        ctx.globalAlpha = 0.6;
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, cx, cy + 1);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // TOP HUD & KINETIC KARAOKE SUBTITLES (Zones A, B, C)
+      // =========================================================================
+      function drawHUD(t) {
+        const progress = clamp(t / DURATION, 0, 1);
+
+        // Zone A: Top Progress Bar (y: 24..29)
+        const barY = 24;
+        const barH = 5;
+        roundRect(SAFE_L, barY, SAFE_W, barH, 2.5);
+        ctx.fillStyle = C.border;
+        ctx.fill();
+
+        if (progress > 0) {
+          const grad = ctx.createLinearGradient(SAFE_L, 0, SAFE_R, 0);
+          grad.addColorStop(0, C.cpu);
+          grad.addColorStop(0.55, C.nvidia);
+          grad.addColorStop(1, '#A3E635');
+          roundRect(SAFE_L, barY, Math.max(barH, SAFE_W * progress), barH, 2.5);
+          ctx.fillStyle = grad;
+          ctx.fill();
+        }
+
+        // Zone B: Topic Title & Elapsed Timer (y: 58)
+        ctx.save();
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        ctx.font = '800 22px Inter, system-ui, sans-serif';
+
+        const titlePart1 = 'NVIDIA CPU VS ';
+        const titlePart2 = 'GPU';
+        ctx.fillStyle = C.white;
+        ctx.fillText(titlePart1, SAFE_L, 62);
+        const w1 = ctx.measureText(titlePart1).width;
+        ctx.fillStyle = C.nvidia;
+        ctx.fillText(titlePart2, SAFE_L + w1, 62);
+
+        // Subtle live indicator dot next to timer
+        const secInt = Math.min(60, Math.floor(t + 0.0001));
+        const mm = String(Math.floor(secInt / 60)).padStart(2, '0');
+        const ss = String(secInt % 60).padStart(2, '0');
+        const timeStr = `${mm}:${ss} / 01:00`;
+
+        ctx.textAlign = 'right';
+        ctx.font = '700 18px "JetBrains Mono", monospace';
+        ctx.fillStyle = C.slateLight;
+        ctx.fillText(timeStr, SAFE_R, 62);
+
+        // Subtle divider line at y: 92
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_L, 92);
+        ctx.lineTo(SAFE_R, 92);
+        ctx.stroke();
+        ctx.restore();
+
+        // Zone C: Upper Karaoke Subtitles (y: 125..270)
+        const currentAct = ACTS.find((a) => t >= a.start && t < a.end) || ACTS[ACTS.length - 1];
+        const actLocalT = t - currentAct.start;
+        const actRemT = currentAct.end - t;
+
+        // Smooth fade-in and fade-out at act boundaries
+        const enterAlpha = easeOutCubic(clamp(actLocalT / 0.25));
+        const exitAlpha = currentAct.id === 6 ? 1 : easeOutCubic(clamp(actRemT / 0.22));
+        const subAlpha = Math.min(enterAlpha, exitAlpha);
+        const slideY = (1 - enterAlpha) * 8;
+
+        ctx.save();
+        ctx.globalAlpha = subAlpha;
+        ctx.font = '700 32px Inter, system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+
+        const spaceW = ctx.measureText(' ').width;
+        const lineHeight = 44;
+        const totalBlockH = currentAct.lines.length * lineHeight;
+        const startY = 195 - totalBlockH / 2 + lineHeight / 2 + slideY;
+
+        currentAct.lines.forEach((line, lineIdx) => {
+          // Measure line total width to center horizontally
+          let lineW = 0;
+          const widths = line.map((wObj, idx) => {
+            const w = ctx.measureText(wObj.word).width;
+            lineW += w + (idx > 0 ? spaceW : 0);
+            return w;
+          });
+
+          let drawX = W / 2 - lineW / 2;
+          const drawY = startY + lineIdx * lineHeight;
+
+          line.forEach((wObj, idx) => {
+            const w = widths[idx];
+            const isSpoken = t >= wObj.end;
+            const isActive = t >= wObj.start && t < wObj.end;
+
+            let color = C.slateMuted;
+            let scale = 1.0;
+            let popY = 0;
+
+            if (isActive) {
+              const p = invLerp(wObj.start, wObj.end, t);
+              const pop = Math.sin(p * Math.PI);
+              scale = 1.0 + 0.065 * pop;
+              popY = -2.5 * pop;
+              color = wObj.word.includes('CPU')
+                ? C.cpu
+                : wObj.word.includes('GPU') || wObj.word.includes('NVIDIA')
+                ? C.nvidia
+                : currentAct.highlightColor;
+            } else if (isSpoken) {
+              color = wObj.isKey ? C.white : '#E2E8F0';
+            }
+
+            ctx.save();
+            const wordCx = drawX + w / 2;
+            ctx.translate(wordCx, drawY + popY);
+            ctx.scale(scale, scale);
+
+            // Subtle highlight pill under active word
+            if (isActive) {
+              ctx.fillStyle = color;
+              ctx.globalAlpha = 0.14;
+              roundRect(-w / 2 - 6, -20, w + 12, 40, 8);
+              ctx.fill();
+              ctx.globalAlpha = subAlpha;
+            }
+
+            ctx.fillStyle = color;
+            ctx.fillText(wObj.word, -w / 2, 0);
+            ctx.restore();
+
+            drawX += w + spaceW;
+          });
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 1 (00:00 – 00:10): THE CORE QUESTION & SILICON ARCHITECTURE
+      // =========================================================================
+      function drawAct1(t) {
+        const lt = t - 0.0; // 0..10
+        const splitP = easeInOutCubic(invLerp(1.6, 3.6, lt));
+        const exitP = easeInOutCubic(invLerp(9.2, 10.0, lt));
+        const alpha = (1 - exitP) * easeOutCubic(invLerp(0, 0.5, lt));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Stage Header Label
+        drawBadge('SILICON ARCHITECTURE COMPARISON', W / 2, 365, C.slateLight, 0.1);
+
+        // Before split: unified glowing supercomputer wafer; After split: CPU (top/left) vs GPU (bottom/right)
+        // Arranged vertically/diagonally inside 720x1280 for generous breathing room
+        const cpuY = lerp(690, 560, splitP);
+        const gpuY = lerp(690, 935, splitP);
+        const chipW = 540;
+        const chipH = 260;
+        const chipX = W / 2 - chipW / 2;
+
+        // Data bus linking CPU & GPU after split
+        if (splitP > 0.15) {
+          const busAlpha = invLerp(0.15, 0.7, splitP);
+          ctx.save();
+          ctx.globalAlpha = busAlpha * 0.7;
+          ctx.strokeStyle = C.border;
+          ctx.lineWidth = 4;
+          for (let i = -2; i <= 2; i++) {
+            const bx = W / 2 + i * 36;
+            ctx.beginPath();
+            ctx.moveTo(bx, cpuY + chipH / 2 + 12);
+            ctx.lineTo(bx, gpuY - chipH / 2 - 12);
+            ctx.stroke();
+
+            // Traveling pulse dot
+            const pulseT = ((lt * 1.4 + i * 0.2) % 1 + 1) % 1;
+            const py = lerp(cpuY + chipH / 2 + 12, gpuY - chipH / 2 - 12, pulseT);
+            ctx.fillStyle = i % 2 === 0 ? C.cpu : C.nvidia;
+            ctx.beginPath();
+            ctx.arc(bx, py, 4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // --- TOP DIE: CPU (Few Large Complex Cores + Massive Cache) ---
+        ctx.save();
+        drawChipPins(W / 2, cpuY, chipW, chipH, 8, C.cpu, 0.45);
+        roundRect(chipX, cpuY - chipH / 2, chipW, chipH, 22);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = C.cpu;
+        ctx.stroke();
+
+        // CPU Header Tag
+        ctx.fillStyle = C.cpu;
+        ctx.font = '800 20px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('CPU DIE', chipX + 24, cpuY - chipH / 2 + 34);
+        ctx.font = '600 15px Inter, sans-serif';
+        ctx.fillStyle = C.slateLight;
+        ctx.textAlign = 'right';
+        ctx.fillText('FEW LARGE CORES + HUGE CACHE', chipX + chipW - 24, cpuY - chipH / 2 + 34);
+
+        // 4 Large Complex Cores on Left + Large L3 Cache Block on Right
+        const coreBoxW = 132;
+        const coreBoxH = 74;
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 2; c++) {
+            const idx = r * 2 + c;
+            const cx = chipX + 24 + c * (coreBoxW + 14);
+            const cy = cpuY - chipH / 2 + 56 + r * (coreBoxH + 14);
+            const pulse = 0.5 + 0.5 * Math.sin(lt * 5 - idx * 1.1);
+
+            roundRect(cx, cy, coreBoxW, coreBoxH, 12);
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+            ctx.fill();
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 + 0.45 * pulse})`;
+            ctx.stroke();
+
+            // Internal ALU + Control Unit mini diagram
+            ctx.fillStyle = C.cpu;
+            ctx.font = '700 14px "JetBrains Mono", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(`CORE 0${idx + 1}`, cx + coreBoxW / 2, cy + 28);
+            ctx.fillStyle = C.slateLight;
+            ctx.font = '500 11px "JetBrains Mono", monospace';
+            ctx.fillText('CONTROL + ALU', cx + coreBoxW / 2, cy + 50);
+          }
+        }
+
+        // Large L3 Cache Block
+        const cacheX = chipX + 24 + 2 * (coreBoxW + 14) + 6;
+        const cacheY = cpuY - chipH / 2 + 56;
+        const cacheW = chipX + chipW - 24 - cacheX;
+        const cacheH = coreBoxH * 2 + 14;
+        roundRect(cacheX, cacheY, cacheW, cacheH, 12);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.10)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.fillStyle = C.amber;
+        ctx.font = '700 15px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('L3 CACHE', cacheX + cacheW / 2, cacheY + cacheH / 2 - 8);
+        ctx.fillStyle = C.slateLight;
+        ctx.font = '500 12px Inter, sans-serif';
+        ctx.fillText('Fast Memory', cacheX + cacheW / 2, cacheY + cacheH / 2 + 14);
+        ctx.restore();
+
+        // --- BOTTOM DIE: GPU (Thousands of Tiny Parallel Cores) ---
+        ctx.save();
+        ctx.globalAlpha = alpha * invLerp(0.4, 2.2, lt);
+        drawChipPins(W / 2, gpuY, chipW, chipH, 12, C.nvidia, 0.45);
+        roundRect(chipX, gpuY - chipH / 2, chipW, chipH, 22);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = C.nvidia;
+        ctx.stroke();
+
+        ctx.fillStyle = C.nvidia;
+        ctx.font = '800 20px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('NVIDIA GPU DIE', chipX + 24, gpuY - chipH / 2 + 34);
+        ctx.font = '600 15px Inter, sans-serif';
+        ctx.fillStyle = C.slateLight;
+        ctx.textAlign = 'right';
+        ctx.fillText('THOUSANDS OF PARALLEL CORES', chipX + chipW - 24, gpuY - chipH / 2 + 34);
+
+        // Dense shimmering matrix of tiny green CUDA/Tensor cores (8 rows x 20 cols = 160 visual micro-cores)
+        const cols = 20;
+        const rows = 8;
+        const gridL = chipX + 24;
+        const gridT = gpuY - chipH / 2 + 54;
+        const gridW = chipW - 48;
+        const gridH = chipH - 76;
+        const cellW = gridW / cols;
+        const cellH = gridH / rows;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const wave = Math.sin(lt * 6 - (c * 0.35 + r * 0.45));
+            const active = wave > 0.1;
+            const pad = 2.2;
+            roundRect(gridL + c * cellW + pad, gridT + r * cellH + pad, cellW - pad * 2, cellH - pad * 2, 3);
+            ctx.fillStyle = active ? C.nvidia : 'rgba(118, 185, 0, 0.22)';
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+
+        // Bottom caption pill
+        drawBadge('2 ENGINES • 1 SUPERCOMPUTER', W / 2, 1145, C.white, 0.08);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 2 (00:10 – 00:20): SEQUENTIAL BRAIN VS PARALLEL ARMY (CPU FOCUS)
+      // =========================================================================
+      function drawAct2(t) {
+        const lt = t - 10.0; // 0..10
+        const enterP = easeOutCubic(invLerp(0, 0.7, lt));
+        const exitP = easeInOutCubic(invLerp(9.2, 10.0, lt));
+        const alpha = enterP * (1 - exitP);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawBadge('CPU: SEQUENTIAL MASTER STRATEGIST', W / 2, 365, C.cpu, 0.14);
+
+        // Central CPU Strategist Core with rotating logic rings
+        const coreCx = W / 2;
+        const coreCy = 610;
+
+        // Outer dashed logic rings rotating in opposing directions
+        ctx.save();
+        ctx.translate(coreCx, coreCy);
+        ctx.rotate(lt * 0.7);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([16, 12]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 155, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.rotate(-lt * 1.5);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.6)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([28, 14]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 122, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Core Octagon Housing
+        roundRect(coreCx - 86, coreCy - 86, 172, 172, 36);
+        ctx.fillStyle = C.surfaceLight;
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = C.cpu;
+        ctx.stroke();
+
+        ctx.fillStyle = C.cpu;
+        ctx.font = '800 24px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('CPU', coreCx, coreCy - 14);
+        ctx.fillStyle = C.white;
+        ctx.font = '600 14px Inter, sans-serif';
+        ctx.fillText('LOGIC ENGINE', coreCx, coreCy + 16);
+
+        // Single-File Sequential Pipeline (Left -> Core -> Branching Decision Tree Right)
+        const pipeY = 610;
+        // Incoming track
+        ctx.strokeStyle = C.border;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(64, pipeY);
+        ctx.lineTo(coreCx - 94, pipeY);
+        ctx.stroke();
+
+        // Branching decision paths below (y: 840..1080) showing complex IF / ELSE logic
+        const treeTopY = 820;
+        const treeMidY = 945;
+        const treeBotY = 1070;
+
+        // Decision Tree Connector Lines
+        ctx.strokeStyle = C.slateDark;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        // Root to Left/Right
+        ctx.moveTo(W / 2, treeTopY);
+        ctx.lineTo(W / 2 - 150, treeMidY);
+        ctx.moveTo(W / 2, treeTopY);
+        ctx.lineTo(W / 2 + 150, treeMidY);
+        // Sub-branches
+        ctx.moveTo(W / 2 - 150, treeMidY);
+        ctx.lineTo(W / 2 - 225, treeBotY);
+        ctx.moveTo(W / 2 - 150, treeMidY);
+        ctx.lineTo(W / 2 - 75, treeBotY);
+        ctx.moveTo(W / 2 + 150, treeMidY);
+        ctx.lineTo(W / 2 + 75, treeBotY);
+        ctx.moveTo(W / 2 + 150, treeMidY);
+        ctx.lineTo(W / 2 + 225, treeBotY);
+        ctx.stroke();
+
+        // Active decision pulse traversing the tree sequentially
+        const cycle = (lt * 0.85) % 1;
+        const branchLeft = Math.floor(lt * 0.85) % 2 === 0;
+        const subLeft = Math.floor(lt * 1.7) % 2 === 0;
+
+        const targetMidX = branchLeft ? W / 2 - 150 : W / 2 + 150;
+        const targetBotX = targetMidX + (subLeft ? -75 : 75);
+
+        ctx.strokeStyle = C.cpu;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(W / 2, treeTopY);
+        if (cycle < 0.5) {
+          const p = cycle * 2;
+          ctx.lineTo(lerp(W / 2, targetMidX, p), lerp(treeTopY, treeMidY, p));
+        } else {
+          const p = (cycle - 0.5) * 2;
+          ctx.lineTo(targetMidX, treeMidY);
+          ctx.lineTo(lerp(targetMidX, targetBotX, p), lerp(treeMidY, treeBotY, p));
+        }
+        ctx.stroke();
+
+        // Decision Nodes
+        const nodes = [
+          { x: W / 2, y: treeTopY, label: 'IF', active: true },
+          { x: W / 2 - 150, y: treeMidY, label: 'ELSE', active: branchLeft },
+          { x: W / 2 + 150, y: treeMidY, label: 'THEN', active: !branchLeft },
+          { x: W / 2 - 225, y: treeBotY, label: '01', active: branchLeft && subLeft && cycle > 0.6 },
+          { x: W / 2 - 75, y: treeBotY, label: '02', active: branchLeft && !subLeft && cycle > 0.6 },
+          { x: W / 2 + 75, y: treeBotY, label: '03', active: !branchLeft && subLeft && cycle > 0.6 },
+          { x: W / 2 + 225, y: treeBotY, label: '04', active: !branchLeft && !subLeft && cycle > 0.6 }
+        ];
+
+        nodes.forEach((n) => {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, 26, 0, Math.PI * 2);
+          ctx.fillStyle = n.active ? C.cpu : C.surface;
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = n.active ? C.white : C.slateDark;
+          ctx.stroke();
+
+          ctx.fillStyle = n.active ? C.bg : C.slateLight;
+          ctx.font = '700 13px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(n.label, n.x, n.y + 1);
+        });
+
+        // Complex geometric puzzle tokens entering CPU one by one
+        for (let i = 0; i < 4; i++) {
+          const tokenP = ((lt * 0.9 + i * 0.25) % 1);
+          const tx = lerp(76, coreCx - 96, tokenP);
+          const shapes = ['TRI', 'HEX', 'SQR', 'DIA'];
+          const col = i % 2 === 0 ? C.cpu : C.amber;
+
+          ctx.save();
+          ctx.translate(tx, pipeY);
+          ctx.rotate(lt * 2 + i);
+          roundRect(-14, -14, 28, 28, 6);
+          ctx.fillStyle = col;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Solved high-speed output packet exiting right
+        const outP = (lt * 0.9) % 1;
+        const ox = lerp(coreCx + 96, W - 76, outP);
+        ctx.fillStyle = C.nvidia;
+        ctx.beginPath();
+        ctx.arc(ox, pipeY, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        drawBadge('1 COMPLEX TASK AT A TIME • HIGH CLOCK SPEED', W / 2, 1155, C.cpu, 0.12);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 3 (00:20 – 00:30): MASSIVE PARALLEL THROUGHPUT (GPU FOCUS)
+      // =========================================================================
+      function drawAct3(t) {
+        const lt = t - 20.0; // 0..10
+        const enterP = easeOutCubic(invLerp(0, 0.7, lt));
+        const exitP = easeInOutCubic(invLerp(9.2, 10.0, lt));
+        const alpha = enterP * (1 - exitP);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawBadge('GPU: MASSIVE PARALLEL ARMY', W / 2, 365, C.nvidia, 0.15);
+
+        // Massive 16x16 Parallel Tensor Matrix Grid (256 glowing ALU nodes)
+        const cols = 16;
+        const rows = 14;
+        const gridW = 576;
+        const gridH = 504;
+        const gridX = (W - gridW) / 2;
+        const gridY = 425;
+        const cellW = gridW / cols;
+        const cellH = gridH / rows;
+
+        // Sweeping laser scanline processing entire rows simultaneously
+        const sweepCycle = (lt * 0.55) % 1;
+        const sweepY = gridY + sweepCycle * gridH;
+
+        // Background frame for GPU Tensor Array
+        roundRect(gridX - 14, gridY - 14, gridW + 28, gridH + 28, 20);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(118, 185, 0, 0.45)';
+        ctx.stroke();
+
+        for (let r = 0; r < rows; r++) {
+          const rowCy = gridY + r * cellH + cellH / 2;
+          const distToSweep = Math.abs(rowCy - sweepY);
+          const isTriggered = distToSweep < 44;
+          const isProcessed = rowCy < sweepY;
+
+          for (let c = 0; c < cols; c++) {
+            const cellCx = gridX + c * cellW + cellW / 2;
+            const boxSize = isTriggered ? 26 : 21;
+
+            roundRect(cellCx - boxSize / 2, rowCy - boxSize / 2, boxSize, boxSize, 5);
+            if (isTriggered) {
+              ctx.fillStyle = C.white;
+            } else if (isProcessed) {
+              ctx.fillStyle = C.nvidia;
+            } else {
+              ctx.fillStyle = 'rgba(118, 185, 0, 0.16)';
+            }
+            ctx.fill();
+          }
+        }
+
+        // Glowing horizontal parallel execution beam
+        const beamGrad = ctx.createLinearGradient(0, sweepY - 28, 0, sweepY + 28);
+        beamGrad.addColorStop(0, 'rgba(118, 185, 0, 0)');
+        beamGrad.addColorStop(0.5, 'rgba(118, 185, 0, 0.45)');
+        beamGrad.addColorStop(1, 'rgba(118, 185, 0, 0)');
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(gridX - 10, sweepY - 28, gridW + 20, 56);
+
+        // Live Parallel Operations Counter
+        const opsCount = Math.floor(lt * 16384);
+        roundRect(W / 2 - 220, 975, 440, 105, 18);
+        ctx.fillStyle = C.surfaceLight;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = C.nvidia;
+        ctx.stroke();
+
+        ctx.fillStyle = C.nvidia;
+        ctx.font = '800 36px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${opsCount.toLocaleString()} OPS`, W / 2, 1015);
+
+        ctx.fillStyle = C.slateLight;
+        ctx.font = '600 15px Inter, sans-serif';
+        ctx.fillText('SIMULTANEOUS MATRIX MULTIPLICATIONS', W / 2, 1052);
+
+        drawBadge('16,000+ CUDA & TENSOR CORES IN UNISON', W / 2, 1155, C.nvidia, 0.14);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 4 (00:30 – 00:40): LATENCY VS BANDWIDTH (SPORTS CAR VS CARGO TRAIN)
+      // =========================================================================
+      function drawAct4(t) {
+        const lt = t - 30.0; // 0..10
+        const enterP = easeOutCubic(invLerp(0, 0.7, lt));
+        const exitP = easeInOutCubic(invLerp(9.2, 10.0, lt));
+        const alpha = enterP * (1 - exitP);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawBadge('LATENCY VS BANDWIDTH METAPHOR', W / 2, 365, C.amber, 0.14);
+
+        const laneL = 68;
+        const laneR = W - 68;
+        const laneW = laneR - laneL;
+
+        // --- TOP CARD: CPU = ULTRA-LOW LATENCY (Supersonic Aerodynamic Dart) ---
+        const topCardY = 415;
+        const cardH = 315;
+        roundRect(SAFE_L, topCardY, SAFE_W, cardH, 24);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+        ctx.stroke();
+
+        ctx.fillStyle = C.cpu;
+        ctx.font = '800 22px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('CPU • LOW LATENCY', SAFE_L + 28, topCardY + 42);
+
+        ctx.fillStyle = C.slateLight;
+        ctx.font = '500 16px Inter, sans-serif';
+        ctx.fillText('Instant round-trip response for single tasks', SAFE_L + 28, topCardY + 70);
+
+        // Highway track
+        const track1Y = topCardY + 175;
+        ctx.strokeStyle = C.border;
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(laneL + 24, track1Y);
+        ctx.lineTo(laneR - 24, track1Y);
+        ctx.stroke();
+
+        // Start & Destination Nodes
+        [laneL + 24, laneR - 24].forEach((nx, i) => {
+          ctx.beginPath();
+          ctx.arc(nx, track1Y, 16, 0, Math.PI * 2);
+          ctx.fillStyle = i === 0 ? C.cpu : C.white;
+          ctx.fill();
+        });
+
+        // Fast Ping-Pong Supersonic Capsule zipping rapidly
+        const pingPong = Math.abs(((lt * 1.45) % 2) - 1);
+        const smoothZip = easeInOutCubic(pingPong);
+        const dir = ((lt * 1.45) % 2) < 1 ? 1 : -1;
+        const dartX = lerp(laneL + 44, laneR - 44, smoothZip);
+
+        // Speed trail
+        const trailGrad = ctx.createLinearGradient(dartX - dir * 110, 0, dartX, 0);
+        trailGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
+        trailGrad.addColorStop(1, 'rgba(56, 189, 248, 0.55)');
+        ctx.strokeStyle = trailGrad;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(dartX - dir * 100, track1Y);
+        ctx.lineTo(dartX, track1Y);
+        ctx.stroke();
+
+        // Aerodynamic Dart Body
+        ctx.save();
+        ctx.translate(dartX, track1Y);
+        ctx.scale(dir, 1);
+        ctx.fillStyle = C.cpu;
+        ctx.beginPath();
+        ctx.moveTo(28, 0);
+        ctx.lineTo(-18, -15);
+        ctx.lineTo(-10, 0);
+        ctx.lineTo(-18, 15);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Metric readout
+        ctx.fillStyle = C.cpu;
+        ctx.font = '700 18px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('RESPONSE TIME: < 1 NANOSECOND', W / 2, topCardY + 265);
+
+        // --- BOTTOM CARD: GPU = MAXIMUM BANDWIDTH (Multi-Lane Heavy Cargo Convoy) ---
+        const botCardY = 775;
+        roundRect(SAFE_L, botCardY, SAFE_W, cardH, 24);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(118, 185, 0, 0.45)';
+        ctx.stroke();
+
+        ctx.fillStyle = C.nvidia;
+        ctx.font = '800 22px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('GPU • HIGH BANDWIDTH', SAFE_L + 28, botCardY + 42);
+
+        ctx.fillStyle = C.slateLight;
+        ctx.font = '500 16px Inter, sans-serif';
+        ctx.fillText('Massive parallel freight carrying gigabytes at once', SAFE_L + 28, botCardY + 70);
+
+        // 4 Parallel Cargo Lanes
+        for (let lane = 0; lane < 4; lane++) {
+          const ly = botCardY + 122 + lane * 34;
+          ctx.strokeStyle = C.border;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(laneL + 16, ly);
+          ctx.lineTo(laneR - 16, ly);
+          ctx.stroke();
+
+          // Continuous train of heavy data containers moving together
+          const convoySpeed = 140;
+          const spacing = 115;
+          for (let k = -1; k < 6; k++) {
+            const rawX = ((lt * convoySpeed + k * spacing) % (laneW + spacing)) - spacing / 2;
+            const bx = laneL + rawX;
+            if (bx > laneL + 12 && bx < laneR - 92) {
+              roundRect(bx, ly - 10, 82, 20, 5);
+              ctx.fillStyle = lane % 2 === 0 ? C.nvidia : '#84CC16';
+              ctx.fill();
+            }
+          }
+        }
+
+        ctx.fillStyle = C.nvidia;
+        ctx.font = '700 18px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('THROUGHPUT: TERABYTES PER SECOND', W / 2, botCardY + 278);
+
+        drawBadge('SPEED PER TASK VS TOTAL VOLUME', W / 2, 1155, C.amber, 0.14);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 5 (00:40 – 00:50): NVIDIA GRACE HOPPER / BLACKWELL & NVLINK SYNERGY
+      // =========================================================================
+      function drawAct5(t) {
+        const lt = t - 40.0; // 0..10
+        const enterP = easeOutCubic(invLerp(0, 0.7, lt));
+        const fuseP = easeInOutCubic(invLerp(0.8, 2.8, lt));
+        const exitP = easeInOutCubic(invLerp(9.2, 10.0, lt));
+        const alpha = enterP * (1 - exitP);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawBadge('NVIDIA GRACE BLACKWELL SUPERCHIP', W / 2, 365, C.nvidia, 0.15);
+
+        // Unified Superchip Substrate Housing
+        const subW = 580;
+        const subH = 660;
+        const subX = W / 2 - subW / 2;
+        const subY = 420;
+
+        roundRect(subX, subY, subW, subH, 30);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = fuseP > 0.7 ? C.nvidia : C.border;
+        ctx.stroke();
+
+        // Top Module: NVIDIA Grace CPU (72 Arm Neoverse Cores)
+        const graceY = lerp(455, 465, fuseP);
+        const modW = 516;
+        const modH = 215;
+        const modX = W / 2 - modW / 2;
+
+        roundRect(modX, graceY, modW, modH, 20);
+        ctx.fillStyle = C.surfaceLight;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = C.cpu;
+        ctx.stroke();
+
+        ctx.fillStyle = C.cpu;
+        ctx.font = '800 22px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('NVIDIA GRACE CPU', modX + 24, graceY + 38);
+        ctx.fillStyle = C.slateLight;
+        ctx.font = '600 15px Inter, sans-serif';
+        ctx.fillText('72 Arm Cores • OS, Data Prep & LPDDR5X', modX + 24, graceY + 66);
+
+        // Mini Grace Core Grid
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 12; c++) {
+            const gx = modX + 24 + c * 39;
+            const gy = graceY + 90 + r * 34;
+            roundRect(gx, gy, 32, 24, 5);
+            ctx.fillStyle = (r + c + Math.floor(lt * 6)) % 4 === 0 ? C.cpu : 'rgba(56, 189, 248, 0.25)';
+            ctx.fill();
+          }
+        }
+
+        // Center Bridge: NVLink-C2C High-Speed Interconnect Highway
+        const bridgeTop = graceY + modH + 14;
+        const bridgeBot = 825 - 14;
+        const bridgeH = bridgeBot - bridgeTop;
+
+        roundRect(modX + 36, bridgeTop, modW - 72, bridgeH, 14);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = C.amber;
+        ctx.stroke();
+
+        // Bidirectional NVLink energy streams
+        const lanes = 7;
+        for (let i = 0; i < lanes; i++) {
+          const lx = modX + 74 + i * ((modW - 148) / (lanes - 1));
+          const downDir = i % 2 === 0;
+          const flow = ((lt * 2.2 + i * 0.17) % 1);
+          const py = downDir ? lerp(bridgeTop + 10, bridgeBot - 10, flow) : lerp(bridgeBot - 10, bridgeTop + 10, flow);
+
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(lx, bridgeTop + 8);
+          ctx.lineTo(lx, bridgeBot - 8);
+          ctx.stroke();
+
+          ctx.fillStyle = downDir ? C.cpu : C.nvidia;
+          ctx.beginPath();
+          ctx.arc(lx, py, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // NVLink Pill Badge centered over bridge
+        roundRect(W / 2 - 140, (bridgeTop + bridgeBot) / 2 - 18, 280, 36, 18);
+        ctx.fillStyle = C.bg;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = C.amber;
+        ctx.stroke();
+        ctx.fillStyle = C.amber;
+        ctx.font = '800 15px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('NVLink-C2C • 900 GB/s', W / 2, (bridgeTop + bridgeBot) / 2 + 1);
+
+        // Bottom Module: NVIDIA Blackwell Tensor Core GPU
+        const gpuTop = 825;
+        roundRect(modX, gpuTop, modW, modH, 20);
+        ctx.fillStyle = C.surfaceLight;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = C.nvidia;
+        ctx.stroke();
+
+        ctx.fillStyle = C.nvidia;
+        ctx.font = '800 22px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('NVIDIA BLACKWELL GPU', modX + 24, gpuTop + 38);
+        ctx.fillStyle = C.slateLight;
+        ctx.font = '600 15px Inter, sans-serif';
+        ctx.fillText('5th-Gen Tensor Cores • AI Training & Inference', modX + 24, gpuTop + 66);
+
+        // Tensor Core Compute Blocks
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 16; c++) {
+            const tx = modX + 24 + c * 29.5;
+            const ty = gpuTop + 90 + r * 34;
+            const pulse = Math.sin(lt * 8 - c * 0.4 - r * 0.6) > 0;
+            roundRect(tx, ty, 24, 24, 4);
+            ctx.fillStyle = pulse ? C.nvidia : 'rgba(118, 185, 0, 0.25)';
+            ctx.fill();
+          }
+        }
+
+        drawBadge('COHERENT UNIFIED MEMORY • ZERO BOTTLENECK', W / 2, 1155, C.nvidia, 0.14);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 6 (00:50 – 01:00): SUMMARY & AI ERA TAKEAWAY
+      // =========================================================================
+      function drawAct6(t) {
+        const lt = t - 50.0; // 0..10
+        const enterP = easeOutCubic(invLerp(0, 0.8, lt));
+        const settleP = easeOutCubic(invLerp(7.5, 9.5, lt));
+
+        ctx.save();
+        ctx.globalAlpha = enterP;
+
+        drawBadge('THE MODERN AI COMPUTING ENGINE', W / 2, 365, C.nvidia, 0.15);
+
+        // Triangular Synergy Architecture:
+        // Left Node: CPU (Orchestrator) | Right Node: GPU (Accelerator) | Bottom Apex: AI Intelligence Star
+        const cpuPos = { x: 185, y: 545 };
+        const gpuPos = { x: 535, y: 545 };
+        const aiPos = { x: 360, y: 855 };
+
+        // Connecting Energy Beams forming an equilateral triangle
+        ctx.save();
+        ctx.lineWidth = 4;
+        // CPU <-> GPU link
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.5)';
+        ctx.beginPath();
+        ctx.moveTo(cpuPos.x, cpuPos.y);
+        ctx.lineTo(gpuPos.x, gpuPos.y);
+        ctx.stroke();
+
+        // CPU -> AI link
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+        ctx.beginPath();
+        ctx.moveTo(cpuPos.x, cpuPos.y);
+        ctx.lineTo(aiPos.x, aiPos.y);
+        ctx.stroke();
+
+        // GPU -> AI link
+        ctx.strokeStyle = 'rgba(118, 185, 0, 0.55)';
+        ctx.beginPath();
+        ctx.moveTo(gpuPos.x, gpuPos.y);
+        ctx.lineTo(aiPos.x, aiPos.y);
+        ctx.stroke();
+
+        // Animated Energy Particles flowing into the AI Core
+        const p1 = (lt * 1.1) % 1;
+        const p2 = ((lt * 1.1) + 0.5) % 1;
+        [p1, p2].forEach((p) => {
+          // Cyan pulse from CPU
+          ctx.fillStyle = C.cpu;
+          ctx.beginPath();
+          ctx.arc(lerp(cpuPos.x, aiPos.x, p), lerp(cpuPos.y, aiPos.y, p), 6, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Emerald pulse from GPU
+          ctx.fillStyle = C.nvidia;
+          ctx.beginPath();
+          ctx.arc(lerp(gpuPos.x, aiPos.x, p), lerp(gpuPos.y, aiPos.y, p), 6, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+
+        // Left Node Card: CPU
+        roundRect(cpuPos.x - 115, cpuPos.y - 75, 230, 150, 22);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = C.cpu;
+        ctx.stroke();
+        ctx.fillStyle = C.cpu;
+        ctx.font = '800 26px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('CPU', cpuPos.x, cpuPos.y - 24);
+        ctx.fillStyle = C.white;
+        ctx.font = '700 16px Inter, sans-serif';
+        ctx.fillText('THE BRAIN', cpuPos.x, cpuPos.y + 8);
+        ctx.fillStyle = C.slateLight;
+        ctx.font = '500 13px Inter, sans-serif';
+        ctx.fillText('Control & Logic', cpuPos.x, cpuPos.y + 32);
+
+        // Right Node Card: GPU
+        roundRect(gpuPos.x - 115, gpuPos.y - 75, 230, 150, 22);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = C.nvidia;
+        ctx.stroke();
+        ctx.fillStyle = C.nvidia;
+        ctx.font = '800 26px "JetBrains Mono", monospace';
+        ctx.fillText('GPU', gpuPos.x, gpuPos.y - 24);
+        ctx.fillStyle = C.white;
+        ctx.font = '700 16px Inter, sans-serif';
+        ctx.fillText('THE ENGINE', gpuPos.x, gpuPos.y + 8);
+        ctx.fillStyle = C.slateLight;
+        ctx.font = '500 13px Inter, sans-serif';
+        ctx.fillText('Parallel AI Scale', gpuPos.x, gpuPos.y + 32);
+
+        // Bottom Apex: Glowing AI Neural Core
+        const pulseScale = 1 + 0.04 * Math.sin(lt * 4) * (1 - settleP * 0.5);
+        ctx.save();
+        ctx.translate(aiPos.x, aiPos.y);
+        ctx.scale(pulseScale, pulseScale);
+
+        // Outer halo
+        ctx.beginPath();
+        ctx.arc(0, 0, 118, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(118, 185, 0, 0.12)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(118, 185, 0, 0.45)';
+        ctx.stroke();
+
+        // Inner AI Core Circle
+        ctx.beginPath();
+        ctx.arc(0, 0, 86, 0, Math.PI * 2);
+        ctx.fillStyle = C.surfaceLight;
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = C.nvidia;
+        ctx.stroke();
+
+        // 4-point neural star emblem
+        ctx.fillStyle = C.nvidia;
+        ctx.beginPath();
+        const rOut = 32;
+        const rIn = 10;
+        for (let i = 0; i < 8; i++) {
+          const rad = i % 2 === 0 ? rOut : rIn;
+          const ang = (i * Math.PI) / 4 - Math.PI / 2;
+          const sx = Math.cos(ang) * rad;
+          const sy = Math.sin(ang) * rad - 12;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = C.white;
+        ctx.font = '800 18px "JetBrains Mono", monospace';
+        ctx.fillText('AI ERA', 0, 38);
+        ctx.restore();
+
+        // Final Summary Takeaway Bar
+        roundRect(SAFE_L + 24, 1030, SAFE_W - 48, 84, 18);
+        ctx.fillStyle = C.surface;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = C.border;
+        ctx.stroke();
+
+        ctx.font = '700 18px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = C.cpu;
+        ctx.fillText('CPU Orchestrates', W / 2 - 135, 1062);
+        ctx.fillStyle = C.slateLight;
+        ctx.fillText('+', W / 2, 1062);
+        ctx.fillStyle = C.nvidia;
+        ctx.fillText('GPU Accelerates', W / 2 + 135, 1062);
+
+        ctx.fillStyle = C.white;
+        ctx.font = '600 15px "JetBrains Mono", monospace';
+        ctx.fillText('TOGETHER THEY POWER MODERN COMPUTING', W / 2, 1092);
+
+        drawBadge('NVIDIA ARCHITECTURE EXPLAINED', W / 2, 1165, C.nvidia, 0.14);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN DETERMINISTIC 24 FPS RENDER LOOP
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const t = clampedFrame / FPS; // Exact elapsed seconds [0.00 .. 60.00]
+
+        // 1. Solid Deep Obsidian Background
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // 2. Render Main 2D Animation Stage (Clipped strictly below y = 305)
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, STAGE_TOP, W, H - STAGE_TOP);
+        ctx.clip();
+
+        if (t < 10.0) {
+          drawAct1(t);
+        } else if (t < 20.0) {
+          drawAct2(t);
+        } else if (t < 30.0) {
+          drawAct3(t);
+        } else if (t < 40.0) {
+          drawAct4(t);
+        } else if (t < 50.0) {
+          drawAct5(t);
+        } else {
+          drawAct6(t);
+        }
+        ctx.restore();
+
+        // 3. Render Fixed Top HUD & Synchronized Karaoke Subtitles (Zones A, B, C)
+        drawHUD(t);
+      }
+
+      // Initialize subtitle layout & start 24 FPS playback
+      prepareSubtitles();
+
+      let currentFrame = 0;
+      let lastTick = performance.now();
+
+      function tick(now) {
+        requestAnimationFrame(tick);
+        const elapsed = now - lastTick;
+        if (elapsed >= FRAME_MS - 0.5) {
+          lastTick = now - (elapsed % FRAME_MS);
+          renderFrame(currentFrame);
+          if (currentFrame < TOTAL_FRAMES) {
+            currentFrame++;
+          } else {
+            // Smoothly loop after holding cleanly at 01:00 for 1.5s (36 frames)
+            if (currentFrame < TOTAL_FRAMES + 36) {
+              currentFrame++;
+            } else {
+              currentFrame = 0;
+            }
+          }
+        }
+      }
+
+      // Draw frame 0 immediately and launch deterministic loop
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

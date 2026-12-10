@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JPEG Format — 60s Motion Graphics Explainer</title>
+  <style>
+    /* Reset and neutral outer backdrop so the 720x1280 9:16 stage centers cleanly */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    /* Responsive scale wrapper preserving exact 720x1280 logical coordinate space without clipping */
+    .stage-wrapper {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #FFFFFF;
+    }
+
+    canvas#jpegCanvas {
+      width: auto;
+      height: auto;
+      max-width: min(720px, 100vw, calc(100vh * 9 / 16));
+      max-height: min(1280px, 100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 720 / 1280;
+      background-color: #FFFFFF;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-wrapper">
+    <!-- Exact logical resolution 720x1280 (9:16 vertical) -->
+    <canvas id="jpegCanvas" width="720" height="1280"></canvas>
+  </div>
+
+  <script>
+    /**
+     * JPEG FORMAT — 60-SECOND (1,440 FRAMES @ 24 FPS) MOTION GRAPHICS EXPLAINER
+     * Self-contained, deterministic frame-driven 2D canvas animation.
+     * Zero external dependencies, silent playback, smooth loop at frame 1440 -> 0.
+     */
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // 1. TIMING & PALETTE CONSTANTS
+      // =========================================================================
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1,440 frames
+      const FRAME_DURATION_MS = 1000 / FPS;     // ~41.6667 ms per frame
+
+      const PALETTE = {
+        bg: "#FFFFFF",
+        ink: "#1F2421",
+        inkMuted: "#5B645F",
+        inkLight: "#8E9691",
+        coral: "#E07846",
+        coralSoft: "rgba(224, 120, 70, 0.14)",
+        coralMid: "rgba(224, 120, 70, 0.34)",
+        rust: "#9E4A24",
+        rustSoft: "rgba(158, 74, 36, 0.14)",
+        slate: "#3B6E8C",
+        slateSoft: "rgba(59, 110, 140, 0.13)",
+        electric: "#4A8FE7",
+        electricSoft: "rgba(74, 143, 231, 0.14)",
+        gridLine: "rgba(31, 36, 33, 0.11)",
+        subtleRule: "rgba(31, 36, 33, 0.10)",
+        surfaceTint: "#F7F6F3"
+      };
+
+      const FONT_SANS = '"Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      const FONT_MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+      // =========================================================================
+      // 2. EASING & INTERPOLATION UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        if (edge1 === edge0) return x >= edge1 ? 1 : 0;
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function mapRange(value, inMin, inMax, outMin = 0, outMax = 1, easeFn = smoothstep) {
+        if (inMax === inMin) return outMax;
+        const rawT = clamp((value - inMin) / (inMax - inMin), 0, 1);
+        const easedT = easeFn ? easeFn(rawT) : rawT;
+        return lerp(outMin, outMax, easedT);
+      }
+
+      function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeInOutSine(t) {
+        return -(Math.cos(Math.PI * t) - 1) / 2;
+      }
+
+      // Deterministic pseudo-random helper for stable micro-particles and block weights
+      function seededRandom(seed) {
+        const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      function formatTimecode(frame) {
+        const clampedFrame = clamp(Math.round(frame), 0, TOTAL_FRAMES);
+        const totalSeconds = clampedFrame >= TOTAL_FRAMES ? 60 : Math.floor(clampedFrame / FPS);
+        const mins = Math.floor(totalSeconds / 60);
+        const secs = totalSeconds % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+
+      // =========================================================================
+      // 3. REUSABLE ARTWORK & VECTOR PRIMITIVES
+      // =========================================================================
+
+      /**
+       * Safe roundRect path helper compatible across all browsers.
+       */
+      function traceRoundRect(ctx, x, y, w, h, r) {
+        const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      /**
+       * Draws a rich, vibrant landscape / sunset photo scene inside a rectangular clip.
+       * Parameters allow varying JPEG quality (blockiness, color banding, edge blur).
+       */
+      function drawLandscapeScene(ctx, x, y, w, h, opts = {}) {
+        const {
+          quality = 1.0,          // 1.0 = crisp raw/high-Q, 0.12 = heavy compression artifacts
+          mode = "color",           // "color" | "luma" | "cb" | "cr" | "transparent"
+          sunShift = 0,             // subtle animation offset
+          showGrid = false,
+          gridDivs = 8,
+          gridAlpha = 0.25,
+          gridColor = "#FFFFFF"
+        } = opts;
+
+        const blockiness = clamp(1 - quality, 0, 1);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+
+        if (mode === "transparent") {
+          const tile = Math.max(12, Math.round(w / 14));
+          for (let row = 0; row * tile < h + tile; row++) {
+            for (let col = 0; col * tile < w + tile; col++) {
+              ctx.fillStyle = (row + col) % 2 === 0 ? "#F4F5F6" : "#D9DDE2";
+              ctx.fillRect(x + col * tile, y + row * tile, tile, tile);
+            }
+          }
+          const cx = x + w * 0.5;
+          const cy = y + h * 0.5;
+          const rad = Math.min(w, h) * 0.25;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = PALETTE.rust;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - rad * 0.65);
+          ctx.lineTo(cx + rad * 0.65, cy);
+          ctx.lineTo(cx, cy + rad * 0.65);
+          ctx.lineTo(cx - rad * 0.65, cy);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = "#FFFFFF";
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad * 0.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+          return;
+        }
+
+        const skyGrad = ctx.createLinearGradient(x, y, x, y + h * 0.72);
+        if (mode === "luma") {
+          skyGrad.addColorStop(0, "#474C49");
+          skyGrad.addColorStop(0.55, "#B5B1AC");
+          skyGrad.addColorStop(1, "#F4EFE8");
+        } else if (mode === "cb") {
+          skyGrad.addColorStop(0, "#295F82");
+          skyGrad.addColorStop(0.6, "#5A97C2");
+          skyGrad.addColorStop(1, "#B8D6EB");
+        } else if (mode === "cr") {
+          skyGrad.addColorStop(0, "#9E4A24");
+          skyGrad.addColorStop(0.55, "#E07846");
+          skyGrad.addColorStop(1, "#F7C2A3");
+        } else {
+          skyGrad.addColorStop(0, "#284B66");
+          skyGrad.addColorStop(0.48, "#E07846");
+          skyGrad.addColorStop(0.82, "#F5B46C");
+          skyGrad.addColorStop(1, "#FCE5AE");
+        }
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(x, y, w, h);
+
+        if (blockiness > 0.35) {
+          const bands = Math.max(4, Math.round(lerp(18, 5, (blockiness - 0.35) / 0.65)));
+          const bandH = (h * 0.68) / bands;
+          for (let b = 0; b < bands; b++) {
+            ctx.fillStyle = b % 2 === 0 ? "rgba(255,255,255,0.06)" : "rgba(31,36,33,0.05)";
+            ctx.fillRect(x, y + b * bandH, w, bandH);
+          }
+        }
+
+        const sunX = x + w * 0.62 + sunShift;
+        const sunY = y + h * 0.45;
+        const sunR = Math.min(w, h) * 0.13;
+
+        const sunGlow = ctx.createRadialGradient(sunX, sunY, sunR * 0.2, sunX, sunY, sunR * 2.4);
+        if (mode === "luma") {
+          sunGlow.addColorStop(0, "rgba(255,255,255,0.95)");
+          sunGlow.addColorStop(1, "rgba(255,255,255,0)");
+        } else if (mode === "cb") {
+          sunGlow.addColorStop(0, "rgba(174,214,241,0.75)");
+          sunGlow.addColorStop(1, "rgba(174,214,241,0)");
+        } else {
+          sunGlow.addColorStop(0, "rgba(255,235,175,0.92)");
+          sunGlow.addColorStop(0.5, "rgba(224,120,70,0.35)");
+          sunGlow.addColorStop(1, "rgba(224,120,70,0)");
+        }
+        ctx.fillStyle = sunGlow;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = mode === "cb" ? "#D6EAF8" : "#FFF7DF";
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+        ctx.fill();
+
+        const ridgeY = y + h * 0.56;
+        ctx.fillStyle =
+          mode === "luma" ? "#686E6B" :
+          mode === "cb" ? "#376885" :
+          mode === "cr" ? "#9E4A24" : "#534652";
+        ctx.beginPath();
+        ctx.moveTo(x, y + h);
+        ctx.lineTo(x, ridgeY + h * 0.05);
+        ctx.lineTo(x + w * 0.18, ridgeY - h * 0.08);
+        ctx.lineTo(x + w * 0.36, ridgeY + h * 0.03);
+        ctx.lineTo(x + w * 0.58, ridgeY - h * 0.11);
+        ctx.lineTo(x + w * 0.80, ridgeY - h * 0.02);
+        ctx.lineTo(x + w, ridgeY + h * 0.04);
+        ctx.lineTo(x + w, y + h);
+        ctx.closePath();
+        ctx.fill();
+
+        const fgY = y + h * 0.67;
+        ctx.fillStyle =
+          mode === "luma" ? "#2A2E2C" :
+          mode === "cb" ? "#204258" :
+          mode === "cr" ? "#6D2E14" : "#1F2421";
+        ctx.beginPath();
+        ctx.moveTo(x, y + h);
+        ctx.lineTo(x, fgY);
+        ctx.quadraticCurveTo(x + w * 0.28, fgY - h * 0.06, x + w * 0.55, fgY + h * 0.01);
+        ctx.quadraticCurveTo(x + w * 0.80, fgY + h * 0.06, x + w, fgY - h * 0.03);
+        ctx.lineTo(x + w, y + h);
+        ctx.closePath();
+        ctx.fill();
+
+        const detailAlpha = clamp(1 - blockiness * 0.92, 0.08, 1);
+        ctx.strokeStyle = mode === "luma" ? `rgba(240,240,240,${detailAlpha * 0.45})` : `rgba(255,214,153,${detailAlpha * 0.45})`;
+        ctx.lineWidth = Math.max(1.2, w * 0.003);
+        ctx.beginPath();
+        for (let i = 0; i <= 24; i++) {
+          const px = x + (w * i) / 24;
+          const py = fgY + h * 0.09 + Math.sin(i * 0.9) * (h * 0.012);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        if (blockiness > 0.12) {
+          const macroCols = 8;
+          const macroRows = 8;
+          const cw = w / macroCols;
+          const ch = h / macroRows;
+          for (let r = 0; r < macroRows; r++) {
+            for (let c = 0; c < macroCols; c++) {
+              const rnd = seededRandom(r * 19 + c * 37);
+              const delta = (rnd - 0.5) * blockiness * 0.36;
+              ctx.fillStyle = delta > 0
+                ? `rgba(255, 255, 255, ${delta})`
+                : `rgba(31, 36, 33, ${-delta})`;
+              ctx.fillRect(x + c * cw, y + r * ch, cw, ch);
+
+              if (blockiness > 0.4) {
+                ctx.strokeStyle = `rgba(31, 36, 33, ${(blockiness - 0.4) * 0.58})`;
+                ctx.lineWidth = 1;
+                ctx.strokeRect(x + c * cw + 0.5, y + r * ch + 0.5, cw - 1, ch - 1);
+              }
+            }
+          }
+        }
+
+        if (showGrid && gridAlpha > 0.01) {
+          ctx.save();
+          ctx.strokeStyle = gridColor;
+          ctx.globalAlpha = gridAlpha;
+          ctx.lineWidth = 1;
+          for (let i = 1; i < gridDivs; i++) {
+            const gx = x + (w * i) / gridDivs;
+            const gy = y + (h * i) / gridDivs;
+            ctx.beginPath();
+            ctx.moveTo(gx, y);
+            ctx.lineTo(gx, y + h);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(x, gy);
+            ctx.lineTo(x + w, gy);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a crisp border around a photo or diagram panel.
+       */
+      function drawFrameBorder(ctx, x, y, w, h, strokeColor = PALETTE.ink, lineWidth = 2, radius = 6) {
+        ctx.save();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = lineWidth;
+        traceRoundRect(ctx, x, y, w, h, radius);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Draws a technical connector arrow with optional animated flow pulse.
+       */
+      function drawConnector(ctx, x1, y1, x2, y2, color = PALETTE.coral, pulseT = null, width = 2.2) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const headLen = 9;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+
+        if (pulseT !== null && pulseT >= 0 && pulseT <= 1) {
+          const px = lerp(x1, x2, pulseT);
+          const py = lerp(y1, y2, pulseT);
+          ctx.fillStyle = PALETTE.rust;
+          ctx.beginPath();
+          ctx.arc(px, py, width * 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. TOP PROGRESS, TITLE & UPPER-MIDDLE CAPTIONS (SAFE ZONES)
+      // =========================================================================
+
+      /**
+       * Renders top progress bar near y = 26px, live clock (00:00 / 01:00) on right,
+       * and topic title ("JPEG IMAGE FORMAT") within 0..120px top safe zone.
+       */
+      function drawTopHeader(ctx, frame) {
+        const progress = clamp(frame / TOTAL_FRAMES, 0, 1);
+        const leftX = 48;
+        const rightX = WIDTH - 48;
+        const barY = 26;
+        const barW = rightX - leftX;
+
+        ctx.save();
+
+        // Thin progress bar near top (y = 26px)
+        ctx.strokeStyle = "rgba(31, 36, 33, 0.12)";
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(leftX, barY);
+        ctx.lineTo(rightX, barY);
+        ctx.stroke();
+
+        if (progress > 0) {
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(leftX, barY);
+          ctx.lineTo(leftX + barW * progress, barY);
+          ctx.stroke();
+        }
+
+        // Topic title & elapsed clock inside top safe zone (y = 66px)
+        const headerY = 66;
+        ctx.font = `800 22px ${FONT_SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("JPEG IMAGE FORMAT", leftX, headerY);
+
+        ctx.font = `600 16px ${FONT_MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "right";
+        ctx.fillText(`${formatTimecode(frame)} / 01:00`, rightX, headerY);
+
+        // Subtle baseline rule at y = 96px
+        ctx.strokeStyle = PALETTE.subtleRule;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(leftX, 96);
+        ctx.lineTo(rightX, 96);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders 2 short lines of plain-English caption in the upper-middle safe area
+       * (y ~ 155–225px) so the central stage (y = 340..980px) stays clean and unobstructed.
+       */
+      function drawUpperCaption(ctx, lines, alpha = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `600 24px ${FONT_SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const centerX = WIDTH / 2;
+        const startY = 164;
+        const lineStep = 34;
+        const count = Math.min(lines.length, 3);
+        for (let i = 0; i < count; i++) {
+          ctx.fillText(lines[i], centerX, startY + i * lineStep);
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. SCENE CHOREOGRAPHY (6 SCENES = 1,440 FRAMES @ 24 FPS)
+      // =========================================================================
+
+      /**
+       * SCENE 1: 00–05s (Frames 0–120)
+       * Raw pixel grid transforming into a compact JPEG photo file.
+       */
+      function renderScene1(ctx, f) {
+        const enterT = mapRange(f, 0, 20, 0, 1, easeOutCubic);
+        const compressT = mapRange(f, 24, 96, 0, 1, easeInOutCubic);
+        const exitAlpha = mapRange(f, 108, 120, 1, 0, easeInOutSine);
+
+        ctx.save();
+        ctx.globalAlpha = Math.min(enterT, exitAlpha);
+
+        drawUpperCaption(
+          ctx,
+          [
+            "JPEG shrinks photo files",
+            "for fast sharing and storage."
+          ],
+          enterT
+        );
+
+        // Central stage: y = 340..980
+        const stageCenterY = 640;
+        const photoW = lerp(470, 350, compressT);
+        const photoH = lerp(350, 262, compressT);
+        const photoX = WIDTH / 2 - photoW / 2;
+        const photoY = stageCenterY - photoH / 2 - 48;
+
+        drawLandscapeScene(ctx, photoX, photoY, photoW, photoH, {
+          quality: lerp(1.0, 0.86, compressT),
+          mode: "color",
+          sunShift: Math.sin(f * 0.05) * 6,
+          showGrid: true,
+          gridDivs: Math.round(lerp(16, 8, compressT)),
+          gridAlpha: lerp(0.35, 0.14, compressT),
+          gridColor: "#FFFFFF"
+        });
+        drawFrameBorder(ctx, photoX, photoY, photoW, photoH, compressT > 0.5 ? PALETTE.coral : PALETTE.ink, 2.5, 8);
+
+        // Compact JPEG file badge underneath (y ~ 810)
+        const fileW = lerp(420, 250, compressT);
+        const fileH = 74;
+        const fileX = WIDTH / 2 - fileW / 2;
+        const fileY = 810;
+
+        ctx.fillStyle = compressT > 0.45 ? PALETTE.coralSoft : PALETTE.surfaceTint;
+        traceRoundRect(ctx, fileX, fileY, fileW, fileH, 10);
+        ctx.fill();
+        drawFrameBorder(ctx, fileX, fileY, fileW, fileH, compressT > 0.45 ? PALETTE.coral : PALETTE.ink, 2, 10);
+
+        const sizeKB = Math.round(lerp(2400, 190, compressT));
+        ctx.font = `700 18px ${FONT_MONO}`;
+        ctx.fillStyle = compressT > 0.45 ? PALETTE.rust : PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const labelText = compressT > 0.5 ? `PHOTO.JPG · ${sizeKB} KB` : `RAW PIXELS · 2.4 MB`;
+        ctx.fillText(labelText, WIDTH / 2, fileY + fileH / 2);
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 2: 05–15s (Frames 120–360)
+       * 8x8 pixel blocks and YCbCr brightness vs color separation.
+       */
+      function renderScene2(ctx, f) {
+        const enterAlpha = mapRange(f, 120, 136, 0, 1, easeOutCubic);
+        const exitAlpha = mapRange(f, 344, 360, 1, 0, easeInOutSine);
+        const alpha = Math.min(enterAlpha, exitAlpha);
+
+        const splitT = mapRange(f, 140, 220, 0, 1, easeInOutCubic);
+        const blockPulseT = mapRange(f, 225, 330, 0, 1, easeInOutCubic);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawUpperCaption(
+          ctx,
+          [
+            "Split into 8×8 blocks.",
+            "Brightness matters more than color."
+          ],
+          enterAlpha
+        );
+
+        // Top row of central stage (y = 345): Y (Brightness) vs Cb/Cr (Color)
+        const cardW = 288;
+        const cardH = 186;
+        const gap = 24;
+        const leftX = WIDTH / 2 - cardW - gap / 2;
+        const rightX = WIDTH / 2 + gap / 2;
+        const topY = 345;
+
+        drawLandscapeScene(ctx, leftX, topY, cardW, cardH, {
+          quality: 0.95,
+          mode: "luma",
+          sunShift: Math.sin(f * 0.04) * 4,
+          showGrid: true,
+          gridDivs: 8,
+          gridAlpha: 0.22,
+          gridColor: "#FFFFFF"
+        });
+        drawFrameBorder(ctx, leftX, topY, cardW, cardH, PALETTE.ink, 2.5, 8);
+
+        ctx.font = `700 15px ${FONT_MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.fillText("Y · BRIGHTNESS (FULL DETAIL)", leftX + cardW / 2, topY + cardH + 24);
+
+        // Color panel shifts slightly toward softer subsampled look
+        drawLandscapeScene(ctx, rightX, topY, cardW, cardH, {
+          quality: lerp(0.95, 0.55, splitT),
+          mode: "cr",
+          sunShift: Math.sin(f * 0.04) * 4,
+          showGrid: true,
+          gridDivs: 4,
+          gridAlpha: lerp(0.15, 0.38, splitT),
+          gridColor: "#FFFFFF"
+        });
+        drawFrameBorder(ctx, rightX, topY, cardW, cardH, PALETTE.coral, 2.5, 8);
+
+        ctx.font = `700 15px ${FONT_MONO}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.fillText("Cb / Cr · COLOR (HALF RES)", rightX + cardW / 2, topY + cardH + 24);
+
+        // Bottom of central stage (y = 610..960): 8x8 block matrix
+        const gridSize = 312;
+        const gx = WIDTH / 2 - gridSize / 2;
+        const gy = 612;
+        const cell = gridSize / 8;
+        const cellGap = lerp(0, 3, blockPulseT);
+        const inner = cell - cellGap;
+
+        const activeR = Math.floor(((f * 0.08) % 8));
+        const activeC = Math.floor(((f * 0.14) % 8));
+
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const bx = gx + c * cell + cellGap / 2;
+            const by = gy + r * cell + cellGap / 2;
+            const isActive = r === activeR && c === activeC;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(bx, by, inner, inner);
+            ctx.clip();
+            drawLandscapeScene(ctx, gx, gy, gridSize, gridSize, {
+              quality: 0.94,
+              mode: "color",
+              sunShift: Math.sin(f * 0.04) * 4
+            });
+            ctx.restore();
+
+            ctx.strokeStyle = isActive ? PALETTE.coral : "rgba(31, 36, 33, 0.42)";
+            ctx.lineWidth = isActive ? 3 : 1;
+            ctx.strokeRect(bx, by, inner, inner);
+          }
+        }
+
+        ctx.font = `700 15px ${FONT_MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.fillText("8×8 PIXEL BLOCKS (64 PIXELS EACH)", WIDTH / 2, gy + gridSize + 24);
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 3: 15–30s (Frames 360–720)
+       * DCT waves and quantization trimming tiny high-frequency details
+       * while keeping main shapes clear.
+       */
+      function renderScene3(ctx, f) {
+        const enterAlpha = mapRange(f, 360, 376, 0, 1, easeOutCubic);
+        const exitAlpha = mapRange(f, 704, 720, 1, 0, easeInOutSine);
+        const alpha = Math.min(enterAlpha, exitAlpha);
+
+        const trimT = mapRange(f, 410, 620, 0, 1, easeInOutCubic);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawUpperCaption(
+          ctx,
+          [
+            "Fine details get trimmed.",
+            "Main shapes stay clear."
+          ],
+          enterAlpha
+        );
+
+        // Wave visualization stack (y = 350..740)
+        const boxX = 64;
+        const boxW = WIDTH - 128;
+        const waveRows = [
+          { label: "MAIN SHAPE WAVE", freq: 1.5, amp: 34, color: PALETTE.coral, keep: true },
+          { label: "MEDIUM CONTOUR", freq: 3.5, amp: 26, color: PALETTE.ink, keep: true },
+          { label: "FINE RIPPLE #1", freq: 7.0, amp: 18, color: PALETTE.slate, keep: false },
+          { label: "TINY NOISE #2", freq: 12.0, amp: 12, color: PALETTE.rust, keep: false }
+        ];
+
+        const rowH = 88;
+        const rowGap = 12;
+        const startY = 348;
+
+        waveRows.forEach((row, idx) => {
+          const ry = startY + idx * (rowH + rowGap);
+          const trimmed = !row.keep && trimT > 0.25;
+          const rowAlpha = trimmed ? lerp(1, 0.22, smoothstep(0.25, 0.85, trimT)) : 1;
+
+          ctx.save();
+          ctx.globalAlpha = rowAlpha;
+
+          ctx.fillStyle = PALETTE.surfaceTint;
+          traceRoundRect(ctx, boxX, ry, boxW, rowH, 8);
+          ctx.fill();
+          drawFrameBorder(ctx, boxX, ry, boxW, rowH, trimmed ? PALETTE.gridLine : PALETTE.ink, 1.5, 8);
+
+          const waveStartX = boxX + 20;
+          const waveSpan = boxW - 190;
+          const midY = ry + rowH / 2;
+
+          ctx.strokeStyle = row.color;
+          ctx.lineWidth = row.keep ? 3 : 2;
+          ctx.beginPath();
+          const samples = 110;
+          for (let s = 0; s <= samples; s++) {
+            const u = s / samples;
+            const px = waveStartX + u * waveSpan;
+            const phase = f * 0.09 * (idx * 0.35 + 0.6);
+            const py = midY + Math.sin(u * Math.PI * 2 * row.freq - phase) * row.amp;
+            if (s === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+
+          ctx.font = `700 13px ${FONT_MONO}`;
+          ctx.fillStyle = trimmed ? PALETTE.rust : PALETTE.ink;
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(trimmed ? "TRIMMED (0)" : row.label, boxX + boxW - 18, midY);
+
+          ctx.restore();
+        });
+
+        // Resulting shape clarity preview at bottom of central stage (y = 815..965)
+        drawConnector(ctx, WIDTH / 2, 774, WIDTH / 2, 812, PALETTE.coral, (f * 0.04) % 1, 2.2);
+
+        const prevW = 360;
+        const prevH = 148;
+        const prevX = WIDTH / 2 - prevW / 2;
+        const prevY = 818;
+
+        drawLandscapeScene(ctx, prevX, prevY, prevW, prevH, {
+          quality: lerp(1.0, 0.78, trimT),
+          mode: "color",
+          sunShift: Math.sin(f * 0.04) * 4
+        });
+        drawFrameBorder(ctx, prevX, prevY, prevW, prevH, PALETTE.coral, 2.5, 8);
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 4: 30–45s (Frames 720–1080)
+       * Real-world example: shifting from crisp high quality to higher compression
+       * with subtle blockiness and smaller file size readout.
+       */
+      function renderScene4(ctx, f) {
+        const enterAlpha = mapRange(f, 720, 736, 0, 1, easeOutCubic);
+        const exitAlpha = mapRange(f, 1064, 1080, 1, 0, easeInOutSine);
+        const alpha = Math.min(enterAlpha, exitAlpha);
+
+        // Oscillate smoothly between high quality (Q90) and high compression (Q15)
+        const squeezeT = 0.5 - 0.5 * Math.cos(mapRange(f, 736, 1064, 0, Math.PI * 2, null));
+        const quality = lerp(0.95, 0.14, squeezeT);
+        const fileSizeKB = Math.round(lerp(640, 48, squeezeT));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawUpperCaption(
+          ctx,
+          [
+            "Smaller file size vs.",
+            "subtle blockiness at high squeeze."
+          ],
+          enterAlpha
+        );
+
+        // Central landscape & sunset showcase (y = 350..820)
+        const photoW = 560;
+        const photoH = 420;
+        const photoX = WIDTH / 2 - photoW / 2;
+        const photoY = 352;
+
+        drawLandscapeScene(ctx, photoX, photoY, photoW, photoH, {
+          quality: quality,
+          mode: "color",
+          sunShift: Math.sin(f * 0.04) * 5,
+          showGrid: squeezeT > 0.35,
+          gridDivs: 8,
+          gridAlpha: squeezeT * 0.42,
+          gridColor: "#1F2421"
+        });
+        drawFrameBorder(ctx, photoX, photoY, photoW, photoH, squeezeT > 0.65 ? PALETTE.coral : PALETTE.ink, 2.5, 8);
+
+        // Live compression & file size status strip (y = 805..940)
+        const badgeW = 560;
+        const badgeH = 92;
+        const badgeX = WIDTH / 2 - badgeW / 2;
+        const badgeY = 808;
+
+        ctx.fillStyle = PALETTE.surfaceTint;
+        traceRoundRect(ctx, badgeX, badgeY, badgeW, badgeH, 10);
+        ctx.fill();
+        drawFrameBorder(ctx, badgeX, badgeY, badgeW, badgeH, PALETTE.ink, 1.8, 10);
+
+        const qLabel = Math.round(lerp(90, 15, squeezeT));
+        ctx.font = `700 20px ${FONT_MONO}`;
+        ctx.fillStyle = squeezeT > 0.6 ? PALETTE.rust : PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`QUALITY Q${qLabel}   ·   FILE SIZE: ${fileSizeKB} KB`, WIDTH / 2, badgeY + 34);
+
+        ctx.font = `600 15px ${FONT_SANS}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText(
+          squeezeT > 0.6 ? "High compression: fast download, visible 8×8 blocks" : "High quality: crisp sunset gradient, larger file size",
+          WIDTH / 2,
+          badgeY + 66
+        );
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 5: 45–55s (Frames 1080–1320)
+       * Lossy compression is permanent; re-saving a JPEG repeatedly compounds loss.
+       */
+      function renderScene5(ctx, f) {
+        const enterAlpha = mapRange(f, 1080, 1096, 0, 1, easeOutCubic);
+        const exitAlpha = mapRange(f, 1304, 1320, 1, 0, easeInOutSine);
+        const alpha = Math.min(enterAlpha, exitAlpha);
+
+        const saves = Math.min(20, Math.floor(mapRange(f, 1100, 1295, 1, 21, easeInOutCubic)));
+        const compoundQ = lerp(0.95, 0.12, clamp((saves - 1) / 19, 0, 1));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawUpperCaption(
+          ctx,
+          [
+            "Lossy means some data is gone.",
+            "Re-saving adds more loss."
+          ],
+          enterAlpha
+        );
+
+        // Central panel showing cumulative re-saves (y = 355..945)
+        const boxW = 540;
+        const boxH = 420;
+        const boxX = WIDTH / 2 - boxW / 2;
+        const boxY = 356;
+
+        drawLandscapeScene(ctx, boxX, boxY, boxW, boxH, {
+          quality: compoundQ,
+          mode: "color",
+          sunShift: Math.sin(f * 0.04) * 4,
+          showGrid: saves >= 5,
+          gridDivs: 8,
+          gridAlpha: clamp((saves - 4) / 16, 0, 0.45),
+          gridColor: "#1F2421"
+        });
+        drawFrameBorder(ctx, boxX, boxY, boxW, boxH, saves >= 10 ? PALETTE.rust : PALETTE.ink, 2.5, 8);
+
+        // Re-save counter readout below image (y = 812)
+        ctx.font = `800 24px ${FONT_MONO}`;
+        ctx.fillStyle = saves >= 10 ? PALETTE.rust : PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`JPEG RE-SAVES: ${saves}×`, WIDTH / 2, 818);
+
+        // Progress bar of cumulative degradation
+        const barW = 460;
+        const barH = 18;
+        const barX = WIDTH / 2 - barW / 2;
+        const barY = 856;
+        const lossRatio = clamp((saves - 1) / 19, 0, 1);
+
+        ctx.fillStyle = "rgba(31, 36, 33, 0.09)";
+        traceRoundRect(ctx, barX, barY, barW, barH, 9);
+        ctx.fill();
+
+        ctx.fillStyle = lossRatio > 0.5 ? PALETTE.rust : PALETTE.coral;
+        traceRoundRect(ctx, barX, barY, Math.max(18, barW * lossRatio), barH, 9);
+        ctx.fill();
+
+        ctx.font = `600 15px ${FONT_SANS}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText("Lost pixels cannot be recovered by saving again", WIDTH / 2, 906);
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 6: 55–60s (Frames 1320–1440)
+       * Balanced photo + file size badge showing why JPEG fits photos,
+       * not sharp logos or transparency.
+       */
+      function renderScene6(ctx, f) {
+        const enterAlpha = mapRange(f, 1320, 1336, 0, 1, easeOutCubic);
+        const settleT = mapRange(f, 1336, 1435, 0, 1, easeInOutCubic);
+
+        ctx.save();
+        ctx.globalAlpha = enterAlpha;
+
+        drawUpperCaption(
+          ctx,
+          [
+            "Great for everyday photos.",
+            "Keep logos and cut-outs sharp."
+          ],
+          enterAlpha
+        );
+
+        // Balanced photo showcase (y = 352..740)
+        const photoW = 540;
+        const photoH = 360;
+        const photoX = WIDTH / 2 - photoW / 2;
+        const photoY = 352;
+
+        drawLandscapeScene(ctx, photoX, photoY, photoW, photoH, {
+          quality: 0.88,
+          mode: "color",
+          sunShift: Math.sin(f * 0.05) * 4
+        });
+        drawFrameBorder(ctx, photoX, photoY, photoW, photoH, PALETTE.coral, 2.5, 8);
+
+        // File size pill badge (y = 742)
+        const pillW = 340;
+        const pillH = 54;
+        const pillX = WIDTH / 2 - pillW / 2;
+        const pillY = 742;
+        ctx.fillStyle = PALETTE.coralSoft;
+        traceRoundRect(ctx, pillX, pillY, pillW, pillH, 27);
+        ctx.fill();
+        drawFrameBorder(ctx, pillX, pillY, pillW, pillH, PALETTE.coral, 2, 27);
+
+        ctx.font = `700 17px ${FONT_MONO}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("BALANCED JPEG · ~210 KB", WIDTH / 2, pillY + pillH / 2);
+
+        // Contrast comparison strip at bottom of central stage (y = 825..955)
+        const cW = 258;
+        const cH = 116;
+        const cGap = 24;
+        const cLeftX = WIDTH / 2 - cW - cGap / 2;
+        const cRightX = WIDTH / 2 + cGap / 2;
+        const cY = 826;
+
+        // Sharp logo sample (use PNG/SVG/lossless instead of JPEG)
+        ctx.fillStyle = PALETTE.surfaceTint;
+        traceRoundRect(ctx, cLeftX, cY, cW, cH, 8);
+        ctx.fill();
+        drawFrameBorder(ctx, cLeftX, cY, cW, cH, PALETTE.ink, 1.5, 8);
+
+        ctx.font = `800 22px ${FONT_MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("LOGO / TEXT", cLeftX + cW / 2, cY + 46);
+        ctx.font = `600 13px ${FONT_SANS}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText("Crisp edges need lossless", cLeftX + cW / 2, cY + 80);
+
+        // Transparency cut-out sample
+        drawLandscapeScene(ctx, cRightX, cY, cW, cH, { mode: "transparent" });
+        drawFrameBorder(ctx, cRightX, cY, cW, cH, PALETTE.rust, 1.5, 8);
+
+        ctx.font = `700 13px ${FONT_MONO}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.fillText("NO ALPHA IN JPEG", cRightX + cW / 2, cY + cH - 14 + lerp(0, 0, settleT));
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. MAIN RENDER & 24 FPS / 1,440 FRAME LOOP
+      // =========================================================================
+      const canvas = document.getElementById("jpegCanvas");
+      const ctx = canvas ? canvas.getContext("2d") : null;
+
+      let currentFrame = 0;
+      let lastTimestamp = null;
+      let accumulatorMs = 0;
+
+      /**
+       * Renders a single deterministic frame (0 .. 1440) onto the 720x1280 canvas
+       * inside a safe try/catch so rendering never halts.
+       */
+      function renderFrame(frameIndex) {
+        if (!ctx) return;
+        try {
+          const f = clamp(frameIndex, 0, TOTAL_FRAMES);
+
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = PALETTE.bg;
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+          if (f < 120) {
+            renderScene1(ctx, f);
+          } else if (f < 360) {
+            renderScene2(ctx, f);
+          } else if (f < 720) {
+            renderScene3(ctx, f);
+          } else if (f < 1080) {
+            renderScene4(ctx, f);
+          } else if (f < 1320) {
+            renderScene5(ctx, f);
+          } else {
+            renderScene6(ctx, f);
+          }
+
+          drawTopHeader(ctx, f);
+          ctx.restore();
+        } catch (err) {
+          try {
+            ctx.restore();
+            ctx.fillStyle = PALETTE.bg;
+            ctx.fillRect(0, 0, WIDTH, HEIGHT);
+            ctx.font = `600 18px ${FONT_SANS}`;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.textAlign = "center";
+            ctx.fillText("JPEG IMAGE FORMAT", WIDTH / 2, HEIGHT / 2);
+          } catch (_) {
+            // Ignore secondary fallback errors
+          }
+        }
+      }
+
+      /**
+       * Animation loop stepping deterministically at 24 FPS (1000 / 24 ms per frame),
+       * looping cleanly from frame 1440 back to frame 0.
+       */
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+        } else {
+          const deltaMs = Math.min(Math.max(0, timestamp - lastTimestamp), 250);
+          lastTimestamp = timestamp;
+          accumulatorMs += deltaMs;
+
+          let stepped = false;
+          while (accumulatorMs >= FRAME_DURATION_MS) {
+            accumulatorMs -= FRAME_DURATION_MS;
+            currentFrame += 1;
+            if (currentFrame > TOTAL_FRAMES) {
+              currentFrame = 0;
+            }
+            stepped = true;
+          }
+
+          if (stepped) {
+            renderFrame(currentFrame);
+          }
+        }
+
+        window.requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately and start requestAnimationFrame loop
+      renderFrame(0);
+      window.requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

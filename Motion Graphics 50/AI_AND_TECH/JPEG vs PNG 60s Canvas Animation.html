@@ -1,0 +1,1145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JPEG vs PNG — 60s Animated Video Preview</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Clean solid dark backdrop (#0B0F19) with zero scrollbars or extra UI */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0B0F19;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* 9:16 vertical aspect frame scaled cleanly to fit any viewport without clipping or extra borders */
+    .stage-wrapper {
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #0B0F19;
+    }
+
+    canvas#videoCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background-color: #0B0F19;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-wrapper">
+    <canvas id="videoCanvas" width="720" height="1280"></canvas>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // CORE VIDEO TIMELINE CONSTANTS (720x1280 @ 24 FPS = 1,440 Frames / 60.0s)
+      // =========================================================================
+      const CANVAS_WIDTH = 720;
+      const CANVAS_HEIGHT = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds * 24 fps
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      // Safe margin layout zones inside 720x1280
+      const SAFE_X = 44;
+      const SAFE_WIDTH = CANVAS_WIDTH - SAFE_X * 2; // 632px
+      const PROGRESS_Y = 26;
+      const TITLE_Y = 74;
+      const SUBTITLE_TOP_Y = 126;
+      const VISUAL_STAGE_TOP = 310;
+      const VISUAL_STAGE_BOTTOM = 1190;
+      const VISUAL_STAGE_CENTER_Y = (VISUAL_STAGE_TOP + VISUAL_STAGE_BOTTOM) / 2;
+
+      const canvas = document.getElementById('videoCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // =========================================================================
+      // EASING & INTERPOLATION UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeInOutCubic(t) {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function easeInOutSine(t) {
+        const x = clamp(t, 0, 1);
+        return -(Math.cos(Math.PI * x) - 1) / 2;
+      }
+
+      function easeOutCubic(t) {
+        const x = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function hexToRgb(hex) {
+        const clean = hex.replace('#', '');
+        const num = parseInt(clean, 16);
+        return {
+          r: (num >> 16) & 255,
+          g: (num >> 8) & 255,
+          b: num & 255
+        };
+      }
+
+      function lerpColor(hexA, hexB, t) {
+        const a = hexToRgb(hexA);
+        const b = hexToRgb(hexB);
+        const r = Math.round(lerp(a.r, b.r, t));
+        const g = Math.round(lerp(a.g, b.g, t));
+        const bl = Math.round(lerp(a.b, b.b, t));
+        return `rgb(${r}, ${g}, ${bl})`;
+      }
+
+      function rgba(hex, alpha) {
+        const { r, g, b } = hexToRgb(hex);
+        return `rgba(${r}, ${g}, ${b}, ${clamp(alpha, 0, 1)})`;
+      }
+
+      function formatTimecode(seconds) {
+        const s = Math.max(0, Math.min(60, Math.floor(seconds)));
+        const mins = Math.floor(s / 60);
+        const secs = s % 60;
+        const mm = String(mins).padStart(2, '0');
+        const ss = String(secs).padStart(2, '0');
+        return `${mm}:${ss}`;
+      }
+
+      // =========================================================================
+      // SYNCHRONIZED KARAOKE SUBTITLE CUES (2-3 LINES MAX, UPPER ZONE)
+      // =========================================================================
+      const SUBTITLE_CUES = [
+        {
+          start: 0.0,
+          end: 6.0,
+          lines: [
+            ['JPEG', 'and', 'PNG', 'solve', 'different', 'visual', 'needs'],
+            ['smooth', 'photos', 'vs', 'sharp', 'graphics']
+          ]
+        },
+        {
+          start: 6.0,
+          end: 12.0,
+          lines: [
+            ['Rich', 'sunsets', 'fit', 'JPEG', 'naturally'],
+            ['Crisp', 'badges', 'and', 'icons', 'favor', 'PNG']
+          ]
+        },
+        {
+          start: 12.0,
+          end: 18.0,
+          lines: [
+            ['JPEG', 'uses', 'lossy', '8x8', 'block', 'compression'],
+            ['Trading', 'tiny', 'details', 'for', 'smaller', 'files']
+          ]
+        },
+        {
+          start: 18.0,
+          end: 24.0,
+          lines: [
+            ['Gradients', 'stay', 'smooth', 'while', 'size', 'drops'],
+            ['Watch', 'blocks', 'appear', 'under', 'heavy', 'squeeze']
+          ]
+        },
+        {
+          start: 24.0,
+          end: 30.0,
+          lines: [
+            ['PNG', 'keeps', 'every', 'pixel', '100%', 'lossless'],
+            ['True', 'alpha', 'transparency', 'means', 'no', 'box']
+          ]
+        },
+        {
+          start: 30.0,
+          end: 36.0,
+          lines: [
+            ['Stickers', 'and', 'logos', 'float', 'cleanly'],
+            ['Edges', 'stay', 'razor', 'sharp', 'over', 'any', 'scene']
+          ]
+        },
+        {
+          start: 36.0,
+          end: 42.0,
+          lines: [
+            ['Travel', 'photos', 'and', 'sky', 'tones', 'love', 'JPEG'],
+            ['UI', 'marks,', 'overlays,', 'cutouts', 'love', 'PNG']
+          ]
+        },
+        {
+          start: 42.0,
+          end: 48.0,
+          lines: [
+            ['Pick', 'the', 'format', 'that', 'matches', 'the', 'art'],
+            ['Camera', 'frames', 'vs', 'precision', 'design']
+          ]
+        },
+        {
+          start: 48.0,
+          end: 54.0,
+          lines: [
+            ['Photos', 'equals', 'JPEG', 'for', 'compact', 'color'],
+            ['Transparency', 'and', 'sharp', 'edges', 'equals', 'PNG']
+          ]
+        },
+        {
+          start: 54.0,
+          end: 60.0,
+          lines: [
+            ['Right', 'format,', 'cleaner', 'look,', 'faster', 'load'],
+            ['JPEG', 'for', 'photos,', 'PNG', 'for', 'clarity']
+          ]
+        }
+      ];
+
+      // =========================================================================
+      // PROCEDURAL VISUAL ARTWORK RENDERERS
+      // =========================================================================
+
+      /**
+       * Renders a multi-layered sunset landscape scene with sun, parallax clouds,
+       * distant ridge, and foreground rolling hills inside a rounded clip region.
+       */
+      function drawSunsetLandscape(ctx, x, y, w, h, timeSec, options = {}) {
+        const {
+          zoom = 1.0,
+          panX = 0,
+          panY = 0,
+          blockStrength = 0, // 0 = crisp/smooth, >0 = simulated 8x8 JPEG macroblock smoothing
+          warmthBoost = 0
+        } = options;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 28);
+        ctx.clip();
+
+        // Sky gradient
+        const skyGrad = ctx.createLinearGradient(x, y, x, y + h);
+        skyGrad.addColorStop(0.0, lerpColor('#1E1B4B', '#2E1065', warmthBoost));
+        skyGrad.addColorStop(0.36, lerpColor('#BE185D', '#DB2777', warmthBoost));
+        skyGrad.addColorStop(0.68, lerpColor('#F97316', '#EA580C', warmthBoost));
+        skyGrad.addColorStop(1.0, lerpColor('#FDE047', '#FACC15', warmthBoost));
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(x, y, w, h);
+
+        // Apply internal camera pan/zoom
+        const cx = x + w * 0.5 + panX;
+        const cy = y + h * 0.5 + panY;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-cx, -cy);
+
+        // Glowing sun with soft halo
+        const sunX = x + w * 0.54 + Math.sin(timeSec * 0.4) * (w * 0.04);
+        const sunY = y + h * 0.52 + Math.cos(timeSec * 0.3) * (h * 0.015);
+        const sunRadius = Math.min(w, h) * 0.14;
+
+        const haloGrad = ctx.createRadialGradient(
+          sunX, sunY, sunRadius * 0.3,
+          sunX, sunY, sunRadius * 2.6
+        );
+        haloGrad.addColorStop(0, 'rgba(254, 249, 195, 0.85)');
+        haloGrad.addColorStop(0.45, 'rgba(251, 146, 60, 0.35)');
+        haloGrad.addColorStop(1, 'rgba(251, 146, 60, 0)');
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunRadius * 2.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FEF9C3';
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Parallax clouds drifting gently
+        const cloudDrift = (timeSec * 14) % (w + 220);
+        const drawCloud = (baseX, baseY, scale, alpha) => {
+          ctx.save();
+          ctx.translate(baseX, baseY);
+          ctx.scale(scale, scale);
+          ctx.fillStyle = `rgba(255, 237, 213, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, 26, 0, Math.PI * 2);
+          ctx.arc(24, -8, 32, 0, Math.PI * 2);
+          ctx.arc(54, -2, 25, 0, Math.PI * 2);
+          ctx.arc(24, 10, 28, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        };
+
+        drawCloud(x - 100 + cloudDrift * 0.65, y + h * 0.24, 1.05, 0.42);
+        drawCloud(x + w * 0.45 - (cloudDrift * 0.35) % (w * 0.7), y + h * 0.33, 0.8, 0.32);
+
+        // Far mountain ridge
+        ctx.fillStyle = '#312E81';
+        ctx.beginPath();
+        ctx.moveTo(x - 40, y + h);
+        ctx.lineTo(x - 40, y + h * 0.62);
+        ctx.lineTo(x + w * 0.22, y + h * 0.46);
+        ctx.lineTo(x + w * 0.48, y + h * 0.58);
+        ctx.lineTo(x + w * 0.76, y + h * 0.43);
+        ctx.lineTo(x + w + 40, y + h * 0.56);
+        ctx.lineTo(x + w + 40, y + h);
+        ctx.closePath();
+        ctx.fill();
+
+        // Mid rolling hill
+        ctx.fillStyle = '#1E1B4B';
+        ctx.beginPath();
+        ctx.moveTo(x - 40, y + h);
+        ctx.quadraticCurveTo(x + w * 0.28, y + h * 0.58, x + w * 0.62, y + h * 0.68);
+        ctx.quadraticCurveTo(x + w * 0.85, y + h * 0.74, x + w + 40, y + h * 0.62);
+        ctx.lineTo(x + w + 40, y + h);
+        ctx.closePath();
+        ctx.fill();
+
+        // Foreground rich hill
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.moveTo(x - 40, y + h);
+        ctx.quadraticCurveTo(x + w * 0.35, y + h * 0.74, x + w + 40, y + h * 0.8);
+        ctx.lineTo(x + w + 40, y + h);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+
+        // Simulated 8x8 JPEG macroblock compression overlay when blockStrength > 0
+        if (blockStrength > 0.01) {
+          const cellSize = Math.max(8, Math.round(10 + blockStrength * 14));
+          ctx.save();
+          for (let by = y; by < y + h; by += cellSize) {
+            for (let bx = x; bx < x + w; bx += cellSize) {
+              // Deterministic pseudo-random block quantization tint
+              const hash = Math.sin(bx * 12.9898 + by * 78.233) * 43758.5453;
+              const frac = hash - Math.floor(hash);
+              const shift = (frac - 0.5) * 2;
+              if (shift > 0) {
+                ctx.fillStyle = `rgba(255, 220, 150, ${blockStrength * 0.14 * shift})`;
+              } else {
+                ctx.fillStyle = `rgba(30, 27, 75, ${blockStrength * 0.16 * (-shift)})`;
+              }
+              ctx.fillRect(bx, by, cellSize, cellSize);
+
+              // Subtle 8x8 DCT grid boundary lines under heavy compression
+              if (blockStrength > 0.45) {
+                ctx.strokeStyle = `rgba(255, 255, 255, ${(blockStrength - 0.45) * 0.16})`;
+                ctx.lineWidth = 1;
+                ctx.strokeRect(bx + 0.5, by + 0.5, cellSize - 1, cellSize - 1);
+              }
+            }
+          }
+          ctx.restore();
+        }
+
+        // Subtle crisp border around photo card
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(x + 1, y + 1, w - 2, h - 2, 27);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a crisp geometric badge & vector-style emblem scene (representing
+       * sharp graphic art / PNG clarity).
+       */
+      function drawGraphicBadgeScene(ctx, cx, cy, size, timeSec, options = {}) {
+        const {
+          showCheckerboard = false,
+          alphaReveal = 1.0,
+          rotation = 0,
+          accentColor = '#38BDF8',
+          secondaryColor = '#818CF8'
+        } = options;
+
+        const half = size * 0.5;
+        const left = cx - half;
+        const top = cy - half;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(left, top, size, size, 28);
+        ctx.clip();
+
+        if (showCheckerboard) {
+          // Classic transparency checkerboard grid
+          const tile = Math.max(12, Math.round(size / 18));
+          for (let row = 0; row * tile < size; row++) {
+            for (let col = 0; col * tile < size; col++) {
+              const isLight = (row + col) % 2 === 0;
+              ctx.fillStyle = isLight ? '#E2E8F0' : '#94A3B8';
+              ctx.fillRect(left + col * tile, top + row * tile, tile, tile);
+            }
+          }
+        } else {
+          // Clean dark slate graphic card background
+          const bgGrad = ctx.createLinearGradient(left, top, left + size, top + size);
+          bgGrad.addColorStop(0, '#111827');
+          bgGrad.addColorStop(1, '#1E293B');
+          ctx.fillStyle = bgGrad;
+          ctx.fillRect(left, top, size, size);
+
+          // Subtle precision grid lines
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+          ctx.lineWidth = 1;
+          const step = size / 8;
+          for (let i = 1; i < 8; i++) {
+            ctx.beginPath();
+            ctx.moveTo(left + i * step, top);
+            ctx.lineTo(left + i * step, top + size);
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(left, top + i * step);
+            ctx.lineTo(left + size, top + i * step);
+            ctx.stroke();
+          }
+        }
+
+        // Floating crisp emblem with rotation & alpha reveal
+        ctx.save();
+        ctx.translate(cx, cy + Math.sin(timeSec * 2.2) * 8);
+        ctx.rotate(rotation);
+        ctx.globalAlpha = clamp(alphaReveal, 0.15, 1.0);
+
+        const r = size * 0.27;
+
+        // Outer crisp octagon badge
+        ctx.fillStyle = '#0F172A';
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = Math.max(4, size * 0.022);
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const angle = (i * Math.PI) / 4 + Math.PI / 8;
+          const px = Math.cos(angle) * r;
+          const py = Math.sin(angle) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner diamond & crisp star/spark motif
+        ctx.fillStyle = secondaryColor;
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.56);
+        ctx.lineTo(r * 0.56, 0);
+        ctx.lineTo(0, r * 0.56);
+        ctx.lineTo(-r * 0.56, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp center spark core
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        const coreR = r * 0.24;
+        for (let i = 0; i < 8; i++) {
+          const rad = i % 2 === 0 ? coreR : coreR * 0.42;
+          const a = (i * Math.PI) / 4;
+          const sx = Math.cos(a) * rad;
+          const sy = Math.sin(a) * rad;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+
+        // Frame border
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(left + 1, top + 1, size - 2, size - 2, 27);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // TOP HUD: PROGRESS BAR, TIMECODE, TITLE & KARAOKE SUBTITLES
+      // =========================================================================
+      function drawTopChrome(ctx, frameIndex, timeSec) {
+        const progress = clamp(frameIndex / (TOTAL_FRAMES - 1), 0, 1);
+
+        // 1. Minimal progress bar at very top
+        const barX = SAFE_X;
+        const barW = SAFE_WIDTH;
+        const barH = 4;
+
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.beginPath();
+        ctx.roundRect(barX, PROGRESS_Y, barW, barH, 2);
+        ctx.fill();
+
+        if (progress > 0) {
+          ctx.fillStyle = '#38BDF8';
+          ctx.beginPath();
+          ctx.roundRect(barX, PROGRESS_Y, barW * progress, barH, 2);
+          ctx.fill();
+        }
+
+        // 2. Clean elapsed / total time readout ("00:00 / 01:00")
+        ctx.save();
+        ctx.font = '600 18px Inter, -apple-system, sans-serif';
+        ctx.fillStyle = '#94A3B8';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${formatTimecode(timeSec)} / 01:00`, SAFE_X + SAFE_WIDTH, PROGRESS_Y + 22);
+
+        // 3. Minimal modern title below progress indicator: "JPEG vs PNG"
+        ctx.font = '700 32px Inter, -apple-system, sans-serif';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('JPEG vs PNG', SAFE_X, TITLE_Y);
+        ctx.restore();
+
+        // 4. Upper subtitle zone (2-3 lines max) with synchronized word highlighting
+        let activeCue = SUBTITLE_CUES[SUBTITLE_CUES.length - 1];
+        for (let i = 0; i < SUBTITLE_CUES.length; i++) {
+          if (timeSec >= SUBTITLE_CUES[i].start && timeSec < SUBTITLE_CUES[i].end) {
+            activeCue = SUBTITLE_CUES[i];
+            break;
+          }
+        }
+
+        const cueDuration = Math.max(0.001, activeCue.end - activeCue.start);
+        const cueProgress = clamp((timeSec - activeCue.start) / cueDuration, 0, 1);
+
+        // Count total words across lines in cue
+        const allWords = activeCue.lines.flat();
+        const totalWords = Math.max(1, allWords.length);
+        const activeWordIdx = Math.min(totalWords - 1, Math.floor(cueProgress * totalWords));
+
+        let wordCounter = 0;
+        const lineHeight = 40;
+
+        ctx.save();
+        ctx.font = '600 26px Inter, -apple-system, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        for (let lIdx = 0; lIdx < activeCue.lines.length; lIdx++) {
+          const words = activeCue.lines[lIdx];
+          const yPos = SUBTITLE_TOP_Y + lIdx * lineHeight;
+          let cursorX = SAFE_X;
+          const spaceWidth = ctx.measureText(' ').width;
+
+          for (let wIdx = 0; wIdx < words.length; wIdx++) {
+            const word = words[wIdx];
+            const isCurrent = wordCounter === activeWordIdx;
+            const isPastOrCurrent = wordCounter <= activeWordIdx;
+
+            if (isCurrent) {
+              ctx.fillStyle = '#38BDF8';
+            } else if (isPastOrCurrent) {
+              ctx.fillStyle = '#F8FAFC';
+            } else {
+              ctx.fillStyle = 'rgba(226, 232, 240, 0.52)';
+            }
+
+            ctx.fillText(word, cursorX, yPos);
+            cursorX += ctx.measureText(word).width + spaceWidth;
+            wordCounter++;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE RENDERERS (TOTAL 60.0s / 1,440 FRAMES @ 24 FPS)
+      // =========================================================================
+
+      /**
+       * Scene 1 (00:00 - 00:12 | Frames 0 - 288):
+       * Intro & Real Photo vs Crisp Graphic
+       */
+      function renderScene1(ctx, localT, timeSec) {
+        const e = easeInOutCubic(localT);
+        const drift = Math.sin(localT * Math.PI * 2) * 14;
+
+        // Top Card: Rich Sunset Landscape (Photo)
+        const photoW = SAFE_WIDTH;
+        const photoH = 380;
+        const photoX = SAFE_X + Math.sin(localT * Math.PI) * 8;
+        const photoY = 332 + drift * 0.4;
+
+        drawSunsetLandscape(ctx, photoX, photoY, photoW, photoH, timeSec, {
+          zoom: 1.0 + e * 0.08,
+          panX: (e - 0.5) * 32,
+          panY: Math.sin(localT * Math.PI) * -10,
+          blockStrength: 0,
+          warmthBoost: e * 0.4
+        });
+
+        // Minimal format pill tag inside photo bottom-left
+        ctx.save();
+        ctx.fillStyle = 'rgba(11, 15, 25, 0.72)';
+        ctx.beginPath();
+        ctx.roundRect(photoX + 18, photoY + photoH - 52, 164, 34, 10);
+        ctx.fill();
+        ctx.font = '700 16px Inter, sans-serif';
+        ctx.fillStyle = '#FDBA74';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('PHOTO • JPEG', photoX + 32, photoY + photoH - 35);
+        ctx.restore();
+
+        // Bottom Card: Crisp Geometric Graphic Badge
+        const badgeSize = 370;
+        const badgeX = SAFE_X + SAFE_WIDTH * 0.5 - drift * 0.5;
+        const badgeY = 935 - e * 14;
+
+        drawGraphicBadgeScene(ctx, badgeX, badgeY, badgeSize, timeSec, {
+          showCheckerboard: false,
+          alphaReveal: 1,
+          rotation: (e - 0.5) * 0.24,
+          accentColor: '#38BDF8',
+          secondaryColor: '#818CF8'
+        });
+
+        ctx.save();
+        const tagLeft = badgeX - badgeSize * 0.5 + 18;
+        const tagTop = badgeY + badgeSize * 0.5 - 52;
+        ctx.fillStyle = 'rgba(11, 15, 25, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(tagLeft, tagTop, 178, 34, 10);
+        ctx.fill();
+        ctx.font = '700 16px Inter, sans-serif';
+        ctx.fillStyle = '#7DD3FC';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('GRAPHIC • PNG', tagLeft + 14, tagTop + 17);
+        ctx.restore();
+      }
+
+      /**
+       * Scene 2 (00:12 - 00:24 | Frames 288 - 576):
+       * Live JPEG Lossy Compression Demo with sweep & size comparison bars
+       */
+      function renderScene2(ctx, localT, timeSec) {
+        const e = easeInOutCubic(localT);
+        // Compression sweep oscillates smoothly so viewer sees detail vs compressed zone
+        const sweepT = 0.5 - 0.5 * Math.cos(localT * Math.PI * 2);
+        const compressionFactor = clamp(0.15 + sweepT * 0.85, 0.15, 1.0);
+
+        const cardW = SAFE_WIDTH;
+        const cardH = 470;
+        const cardX = SAFE_X;
+        const cardY = 335 + Math.sin(localT * Math.PI) * -10;
+
+        // Draw full-detail sunset base
+        drawSunsetLandscape(ctx, cardX, cardY, cardW, cardH, timeSec, {
+          zoom: 1.06 + e * 0.08,
+          panX: (0.5 - e) * 24,
+          panY: 0,
+          blockStrength: 0,
+          warmthBoost: 0.4
+        });
+
+        // Split sweep line dividing Original Detail (left) vs Lossy Compressed (right)
+        const splitX = cardX + cardW * (0.2 + sweepT * 0.6);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(splitX, cardY, cardX + cardW - splitX, cardH);
+        ctx.clip();
+        drawSunsetLandscape(ctx, cardX, cardY, cardW, cardH, timeSec, {
+          zoom: 1.06 + e * 0.08,
+          panX: (0.5 - e) * 24,
+          panY: 0,
+          blockStrength: compressionFactor,
+          warmthBoost: 0.4
+        });
+        ctx.restore();
+
+        // Vertical sweep divider line
+        ctx.save();
+        ctx.strokeStyle = '#F8FAFC';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(splitX, cardY + 12);
+        ctx.lineTo(splitX, cardY + cardH - 12);
+        ctx.stroke();
+
+        // Circular handle on sweep bar
+        const handleY = cardY + cardH * 0.5;
+        ctx.fillStyle = '#0F172A';
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(splitX, handleY, 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Lower live file-size comparison meter (Uncompressed vs JPEG)
+        const meterY = 855;
+        const meterH = 270;
+        ctx.save();
+        ctx.fillStyle = '#111827';
+        ctx.beginPath();
+        ctx.roundRect(SAFE_X, meterY, SAFE_WIDTH, meterH, 24);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        const qualityPct = Math.round(lerp(92, 28, compressionFactor));
+        const jpegSizeKb = Math.round(lerp(420, 68, compressionFactor));
+
+        ctx.font = '700 20px Inter, sans-serif';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('LOSSY COMPRESSION TRADE-OFF', SAFE_X + 26, meterY + 24);
+
+        ctx.font = '600 17px Inter, sans-serif';
+        ctx.fillStyle = '#FDBA74';
+        ctx.textAlign = 'right';
+        ctx.fillText(`QUALITY ${qualityPct}% • ~${jpegSizeKb} KB`, SAFE_X + SAFE_WIDTH - 26, meterY + 26);
+
+        // Bar 1: Raw / High Detail size
+        const barX = SAFE_X + 26;
+        const maxBarW = SAFE_WIDTH - 52;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#CBD5E1';
+        ctx.font = '600 16px Inter, sans-serif';
+        ctx.fillText('RAW DETAIL (100%)', barX, meterY + 74);
+
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.beginPath();
+        ctx.roundRect(barX, meterY + 100, maxBarW, 24, 12);
+        ctx.fill();
+
+        ctx.fillStyle = '#64748B';
+        ctx.beginPath();
+        ctx.roundRect(barX, meterY + 100, maxBarW, 24, 12);
+        ctx.fill();
+
+        // Bar 2: Animated JPEG compressed size shrinking as compression increases
+        ctx.fillStyle = '#FDBA74';
+        ctx.fillText('JPEG FILE SIZE', barX, meterY + 152);
+
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+        ctx.beginPath();
+        ctx.roundRect(barX, meterY + 178, maxBarW, 24, 12);
+        ctx.fill();
+
+        const jpegBarRatio = lerp(0.86, 0.18, compressionFactor);
+        ctx.fillStyle = '#F97316';
+        ctx.beginPath();
+        ctx.roundRect(barX, meterY + 178, maxBarW * jpegBarRatio, 24, 12);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Scene 3 (00:24 - 00:36 | Frames 576 - 864):
+       * Live PNG Lossless & Transparency Demo over checkerboard
+       */
+      function renderScene3(ctx, localT, timeSec) {
+        const e = easeInOutCubic(localT);
+        // Smoothly cycle alpha transparency reveal & backdrop contrast
+        const alphaWave = 0.5 - 0.5 * Math.cos(localT * Math.PI * 2);
+        const alphaReveal = lerp(0.35, 1.0, alphaWave);
+
+        const stageSize = 560;
+        const stageX = SAFE_X + (SAFE_WIDTH - stageSize) * 0.5;
+        const stageY = 345 + Math.sin(localT * Math.PI) * -8;
+
+        // Draw PNG emblem over checkerboard transparency grid
+        drawGraphicBadgeScene(
+          ctx,
+          stageX + stageSize * 0.5,
+          stageY + stageSize * 0.5,
+          stageSize,
+          timeSec,
+          {
+            showCheckerboard: true,
+            alphaReveal: alphaReveal,
+            rotation: Math.sin(localT * Math.PI * 2) * 0.18,
+            accentColor: '#38BDF8',
+            secondaryColor: '#6366F1'
+          }
+        );
+
+        // Info strip below transparency box showing Alpha & Lossless status
+        const infoY = stageY + stageSize + 36;
+        const infoH = 195;
+
+        ctx.save();
+        ctx.fillStyle = '#111827';
+        ctx.beginPath();
+        ctx.roundRect(SAFE_X, infoY, SAFE_WIDTH, infoH, 24);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        const alphaPct = Math.round(alphaReveal * 100);
+        ctx.font = '700 20px Inter, sans-serif';
+        ctx.fillStyle = '#7DD3FC';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('LOSSLESS PIXELS + ALPHA CHANNEL', SAFE_X + 26, infoY + 24);
+
+        ctx.font = '600 18px Inter, sans-serif';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.textAlign = 'right';
+        ctx.fillText(`ALPHA ${alphaPct}%`, SAFE_X + SAFE_WIDTH - 26, infoY + 25);
+
+        // Visual alpha channel slider bar
+        const trackX = SAFE_X + 26;
+        const trackW = SAFE_WIDTH - 52;
+        const trackY = infoY + 76;
+
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+        ctx.beginPath();
+        ctx.roundRect(trackX, trackY, trackW, 20, 10);
+        ctx.fill();
+
+        ctx.fillStyle = '#38BDF8';
+        ctx.beginPath();
+        ctx.roundRect(trackX, trackY, trackW * alphaReveal, 20, 10);
+        ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.font = '600 16px Inter, sans-serif';
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillText('NO WHITE BOX • CLEAN EDGE BLENDING', trackX, infoY + 124);
+        ctx.restore();
+      }
+
+      /**
+       * Scene 4 (00:36 - 00:48 | Frames 864 - 1152):
+       * Real Examples Side-by-Side Flow (Travel Photo & Gradients vs UI Icons & Cutouts)
+       */
+      function renderScene4(ctx, localT, timeSec) {
+        const e = easeInOutSine(localT);
+        const pullScale = 1.0 - Math.sin(localT * Math.PI) * 0.04;
+
+        ctx.save();
+        ctx.translate(CANVAS_WIDTH * 0.5, VISUAL_STAGE_CENTER_Y);
+        ctx.scale(pullScale, pullScale);
+        ctx.translate(-CANVAS_WIDTH * 0.5, -VISUAL_STAGE_CENTER_Y);
+
+        // Top row: Two real-world JPEG photo examples (Sunset + Warm Gradient Horizon)
+        const halfW = (SAFE_WIDTH - 20) * 0.5;
+        const rowTopY = 340;
+        const rowH = 380;
+
+        drawSunsetLandscape(ctx, SAFE_X, rowTopY + (e - 0.5) * 10, halfW, rowH, timeSec, {
+          zoom: 1.04 + Math.sin(localT * Math.PI * 2) * 0.04,
+          panX: Math.cos(localT * Math.PI * 2) * 12,
+          blockStrength: 0.08,
+          warmthBoost: 0.2
+        });
+
+        drawSunsetLandscape(ctx, SAFE_X + halfW + 20, rowTopY - (e - 0.5) * 10, halfW, rowH, timeSec + 3.5, {
+          zoom: 1.08 - Math.sin(localT * Math.PI * 2) * 0.04,
+          panX: Math.sin(localT * Math.PI * 2) * -12,
+          blockStrength: 0.1,
+          warmthBoost: 0.85
+        });
+
+        // Labels for top JPEG examples
+        ctx.save();
+        ctx.font = '700 15px Inter, sans-serif';
+        ctx.fillStyle = '#FDBA74';
+        ctx.textAlign = 'left';
+        ctx.fillText('TRAVEL PHOTO • JPEG', SAFE_X + 12, rowTopY + rowH + 22);
+        ctx.fillText('COLOR GRADIENT • JPEG', SAFE_X + halfW + 32, rowTopY + rowH + 22);
+        ctx.restore();
+
+        // Bottom row: Two real-world PNG examples (Badge Icon + Transparent Cutout Overlay)
+        const botY = 795;
+        const botH = 350;
+
+        drawGraphicBadgeScene(
+          ctx,
+          SAFE_X + halfW * 0.5,
+          botY + botH * 0.5,
+          Math.min(halfW, botH),
+          timeSec,
+          {
+            showCheckerboard: true,
+            alphaReveal: 1.0,
+            rotation: Math.sin(localT * Math.PI * 2) * 0.2,
+            accentColor: '#38BDF8',
+            secondaryColor: '#818CF8'
+          }
+        );
+
+        // Right bottom card: Crisp Overlay Emblem over subtle sunset backdrop
+        const rightCardX = SAFE_X + halfW + 20;
+        drawSunsetLandscape(ctx, rightCardX, botY, halfW, botH, timeSec + 1.5, {
+          zoom: 1.05,
+          blockStrength: 0,
+          warmthBoost: 0.3
+        });
+
+        // Floating crisp PNG sticker emblem inside right card
+        const stickerX = rightCardX + halfW * 0.5;
+        const stickerY = botY + botH * 0.46 + Math.sin(timeSec * 2.5) * 8;
+        ctx.save();
+        ctx.translate(stickerX, stickerY);
+        ctx.rotate(Math.cos(timeSec * 1.8) * 0.14);
+        ctx.fillStyle = '#0F172A';
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 56, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '800 22px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('UI', 0, -2);
+        ctx.restore();
+
+        ctx.save();
+        ctx.font = '700 15px Inter, sans-serif';
+        ctx.fillStyle = '#7DD3FC';
+        ctx.textAlign = 'left';
+        ctx.fillText('CUTOUT STICKER • PNG', SAFE_X + 12, botY + botH + 22);
+        ctx.fillText('OVERLAY ICON • PNG', rightCardX + 12, botY + botH + 22);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      /**
+       * Scene 5 (00:48 - 01:00 | Frames 1152 - 1440):
+       * Quick Rule & Seamless Loop back into Frame 0
+       */
+      function renderScene5(ctx, localT, timeSec) {
+        // Smooth exit factor near end of 60s so frame 1440 blends seamlessly into frame 0
+        const loopFade = localT > 0.85 ? 1 - easeInOutCubic((localT - 0.85) / 0.15) : 1;
+        const floatOffset = Math.sin(localT * Math.PI * 2) * 10;
+
+        // Rule Card 1: PHOTOS = JPEG
+        const card1X = SAFE_X;
+        const card1Y = 345 + floatOffset * 0.6;
+        const cardW = SAFE_WIDTH;
+        const cardH = 370;
+
+        ctx.save();
+        ctx.globalAlpha = lerp(0.75, 1.0, loopFade);
+        ctx.fillStyle = '#111827';
+        ctx.beginPath();
+        ctx.roundRect(card1X, card1Y, cardW, cardH, 28);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(251, 146, 60, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Thumbnail preview on left of Card 1
+        drawSunsetLandscape(ctx, card1X + 24, card1Y + 24, 195, cardH - 48, timeSec, {
+          zoom: 1.05 + localT * 0.06,
+          blockStrength: 0.05
+        });
+
+        ctx.font = '800 30px Inter, sans-serif';
+        ctx.fillStyle = '#FDBA74';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('PHOTOS = JPEG', card1X + 242, card1Y + 125);
+
+        ctx.font = '500 21px Inter, sans-serif';
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillText('Rich colors & scenes', card1X + 242, card1Y + 185);
+        ctx.fillText('Compact file sizes', card1X + 242, card1Y + 225);
+        ctx.restore();
+
+        // Rule Card 2: TRANSPARENCY & SHARP EDGES = PNG
+        const card2X = SAFE_X;
+        const card2Y = 765 - floatOffset * 0.6;
+        const card2H = 385;
+
+        ctx.save();
+        ctx.globalAlpha = lerp(0.75, 1.0, loopFade);
+        ctx.fillStyle = '#111827';
+        ctx.beginPath();
+        ctx.roundRect(card2X, card2Y, cardW, card2H, 28);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Transparency badge preview on left of Card 2
+        drawGraphicBadgeScene(
+          ctx,
+          card2X + 24 + 98,
+          card2Y + card2H * 0.5,
+          196,
+          timeSec,
+          {
+            showCheckerboard: true,
+            alphaReveal: 1.0,
+            rotation: Math.sin(localT * Math.PI * 2) * 0.15,
+            accentColor: '#38BDF8',
+            secondaryColor: '#818CF8'
+          }
+        );
+
+        ctx.font = '800 28px Inter, sans-serif';
+        ctx.fillStyle = '#7DD3FC';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('TRANSPARENCY &', card2X + 242, card2Y + 115);
+        ctx.fillText('SHARP EDGES = PNG', card2X + 242, card2Y + 152);
+
+        ctx.font = '500 21px Inter, sans-serif';
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillText('Logos, icons & cutouts', card2X + 242, card2Y + 215);
+        ctx.fillText('Lossless pixel clarity', card2X + 242, card2Y + 255);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDERER (0 .. 1,439 FRAMES @ 24 FPS = 60.0s)
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const timeSec = clampedFrame / FPS;
+
+        // Clear background with plain solid #0B0F19
+        ctx.fillStyle = '#0B0F19';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+        // Determine active scene and normalized local progress [0..1]
+        // Each of the 5 scenes spans 12 seconds = 288 frames
+        const framesPerScene = 288;
+        const sceneIdx = Math.min(4, Math.floor(clampedFrame / framesPerScene));
+        const sceneStartFrame = sceneIdx * framesPerScene;
+        const localT = clamp((clampedFrame - sceneStartFrame) / framesPerScene, 0, 1);
+
+        // Smooth cross-dissolve / glide blend across scene boundaries (last 24 frames = 1.0s)
+        const transitionFrames = 24;
+        const framesIntoScene = clampedFrame - sceneStartFrame;
+        const nextSceneIdx = (sceneIdx + 1) % 5;
+        const nextLocalT = clamp((clampedFrame - ((sceneIdx + 1) % 5) * framesPerScene) / framesPerScene, 0, 1);
+
+        const drawSceneByIndex = (idx, t, sec) => {
+          switch (idx) {
+            case 0:
+              renderScene1(ctx, t, sec);
+              break;
+            case 1:
+              renderScene2(ctx, t, sec);
+              break;
+            case 2:
+              renderScene3(ctx, t, sec);
+              break;
+            case 3:
+              renderScene4(ctx, t, sec);
+              break;
+            case 4:
+            default:
+              renderScene5(ctx, t, sec);
+              break;
+          }
+        };
+
+        if (framesIntoScene >= framesPerScene - transitionFrames) {
+          const blendT = easeInOutCubic(
+            (framesIntoScene - (framesPerScene - transitionFrames)) / transitionFrames
+          );
+
+          // Draw outgoing scene with subtle upward/sideward glide & fade
+          ctx.save();
+          ctx.globalAlpha = 1 - blendT;
+          ctx.translate(-blendT * 36, 0);
+          drawSceneByIndex(sceneIdx, localT, timeSec);
+          ctx.restore();
+
+          // Draw incoming scene gliding smoothly into place
+          ctx.save();
+          ctx.globalAlpha = blendT;
+          ctx.translate((1 - blendT) * 36, 0);
+          drawSceneByIndex(nextSceneIdx, nextLocalT, timeSec);
+          ctx.restore();
+        } else {
+          drawSceneByIndex(sceneIdx, localT, timeSec);
+        }
+
+        // Render top HUD chrome (progress bar, timecode, title, karaoke subtitles)
+        drawTopChrome(ctx, clampedFrame, timeSec);
+      }
+
+      // =========================================================================
+      // 24 FPS AUTO-PLAY LOOP
+      // =========================================================================
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function tick(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+
+        const elapsedMs = timestamp - startTimestamp;
+        const totalDurationMs = TOTAL_FRAMES * FRAME_DURATION_MS; // 60,000 ms
+        const loopElapsedMs = ((elapsedMs % totalDurationMs) + totalDurationMs) % totalDurationMs;
+        const currentFrame = Math.floor(loopElapsedMs / FRAME_DURATION_MS) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately and start 24 FPS playback
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

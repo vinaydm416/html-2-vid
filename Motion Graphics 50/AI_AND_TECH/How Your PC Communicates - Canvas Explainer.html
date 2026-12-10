@@ -1,0 +1,1457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>How Your PC Communicates</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0A0C10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    /**
+     * HOW YOUR PC COMMUNICATES
+     * Pure, self-contained HTML5 Canvas 2D Motion Graphics Explainer
+     * - 9:16 Vertical Logical Stage (720 x 1280) with High-DPI responsive fit
+     * - Deterministic 24fps timeline engine (41.667ms step) with smooth cubic ease-in-out camera
+     * - Zero external dependencies, zero HTML buttons or clutter UI
+     * - Interactive tap/click to advance, ArrowLeft/ArrowRight to step, Space to pause/resume
+     */
+    (function () {
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+
+      // Logical 9:16 portrait stage dimensions
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const TARGET_FPS = 24;
+      const FRAME_INTERVAL = 1000 / TARGET_FPS;
+
+      // Typography stacks (clean system sans & monospace fallbacks)
+      const FONT_SANS = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      const FONT_MONO = "'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace";
+
+      // Palette tokens
+      const C = {
+        bg: '#0A0C10',
+        grid: 'rgba(148, 163, 184, 0.035)',
+        boardBg: '#0E1117',
+        boardStroke: '#1E2430',
+        cardBg: '#131720',
+        cardActiveBg: '#151D2B',
+        cardStroke: '#252D3D',
+        cardActiveStroke: '#60A5FA',
+        textWhite: '#F8FAFC',
+        textSky: '#60A5FA',
+        textMuted: '#8B96A9',
+        textDim: '#4B5567',
+        busLine: '#273042',
+        amber: '#F59E0B',     // Power / Boot / ROM
+        sky: '#60A5FA',       // Instructions / Control
+        emerald: '#34D399',   // Data Payloads
+        violet: '#A78BFA',    // GPU Render Frames
+        pillBg: '#131720',
+        pillBorder: '#263042'
+      };
+
+      // Motherboard logical boundary inside the 720x1280 stage
+      const BOARD = {
+        x: 42,
+        y: 205,
+        w: 636,
+        h: 955
+      };
+
+      /**
+       * Hardware Nodes in Logical Stage Coordinates (720x1280)
+       * Arranged cleanly inside BOARD (x: 42..678, y: 205..1160):
+       *   Top-Left:  ROM / BIOS          Top-Right: CPU
+       *   Mid-Left:  SSD                 Mid-Right: Cache (L1/L2/L3)
+       *   Bot-Left:  RAM                 Bot-Right: GPU
+       */
+      const NODES = {
+        rom: {
+          id: 'rom',
+          title: 'ROM / BIOS',
+          subtitle: 'Non-Volatile Firmware',
+          x: 74,
+          y: 255,
+          w: 215,
+          h: 128,
+          expW: 560,
+          expH: 390,
+          accent: C.amber
+        },
+        cpu: {
+          id: 'cpu',
+          title: 'CPU',
+          subtitle: 'Control & ALU Cores',
+          x: 418,
+          y: 255,
+          w: 228,
+          h: 136,
+          expW: 580,
+          expH: 430,
+          accent: C.sky
+        },
+        ssd: {
+          id: 'ssd',
+          title: 'SSD',
+          subtitle: 'NVMe Flash Storage',
+          x: 74,
+          y: 525,
+          w: 215,
+          h: 132,
+          expW: 560,
+          expH: 390,
+          accent: C.emerald
+        },
+        cache: {
+          id: 'cache',
+          title: 'Cache',
+          subtitle: 'L1 • L2 • L3 SRAM',
+          x: 418,
+          y: 525,
+          w: 228,
+          h: 132,
+          expW: 560,
+          expH: 380,
+          accent: C.sky
+        },
+        ram: {
+          id: 'ram',
+          title: 'RAM',
+          subtitle: 'DDR5 System Memory',
+          x: 74,
+          y: 805,
+          w: 215,
+          h: 142,
+          expW: 570,
+          expH: 415,
+          accent: C.emerald
+        },
+        gpu: {
+          id: 'gpu',
+          title: 'GPU',
+          subtitle: 'Parallel Shader Cores',
+          x: 418,
+          y: 805,
+          w: 228,
+          h: 142,
+          expW: 580,
+          expH: 430,
+          accent: C.violet
+        }
+      };
+
+      /**
+       * Labeled System Buses connecting hardware nodes
+       * Orthogonal & direct paths with directional animated packets
+       */
+      const BUSES = [
+        {
+          id: 'spi',
+          label: 'SPI Bus',
+          points: [
+            { x: 289, y: 319 },
+            { x: 418, y: 319 }
+          ],
+          labelPos: { x: 353, y: 303 },
+          color: C.amber,
+          speed: 0.55,
+          activeScenes: [0, 1, 7]
+        },
+        {
+          id: 'pcie_nvme',
+          label: 'PCIe NVMe',
+          points: [
+            { x: 181, y: 657 },
+            { x: 181, y: 805 }
+          ],
+          labelPos: { x: 181, y: 731 },
+          color: C.emerald,
+          speed: 0.75,
+          activeScenes: [0, 2, 7]
+        },
+        {
+          id: 'ddr',
+          label: 'DDR Memory Bus',
+          points: [
+            { x: 289, y: 865 },
+            { x: 354, y: 865 },
+            { x: 354, y: 591 },
+            { x: 418, y: 591 }
+          ],
+          labelPos: { x: 354, y: 718 },
+          color: C.emerald,
+          speed: 0.85,
+          activeScenes: [0, 3, 7]
+        },
+        {
+          id: 'mesh',
+          label: 'Ring / Mesh Interconnect',
+          points: [
+            { x: 532, y: 525 },
+            { x: 532, y: 391 }
+          ],
+          labelPos: { x: 532, y: 458 },
+          color: C.sky,
+          speed: 1.1,
+          activeScenes: [0, 3, 4, 7]
+        },
+        {
+          id: 'pcie_x16',
+          label: 'PCIe x16',
+          points: [
+            { x: 646, y: 345 },
+            { x: 664, y: 345 },
+            { x: 664, y: 876 },
+            { x: 646, y: 876 }
+          ],
+          labelPos: { x: 615, y: 731 },
+          color: C.violet,
+          speed: 0.8,
+          activeScenes: [0, 5, 6, 7]
+        }
+      ];
+
+      /**
+       * 8 Deterministic Story Scenes (~6.5s each)
+       */
+      const SCENES = [
+        {
+          id: 'overview',
+          duration: 6.2,
+          focusNode: null,
+          cam: { x: 360, y: 640, zoom: 1.0 },
+          captionPrefix: '',
+          captionText: '6 parts connected by high-speed data buses',
+          dotIndex: 0
+        },
+        {
+          id: 'rom_boot',
+          duration: 6.5,
+          focusNode: 'rom',
+          cam: { x: 255, y: 345, zoom: 1.15 },
+          captionPrefix: 'ROM:',
+          captionText: 'permanent firmware wakes the CPU on boot',
+          dotIndex: 1
+        },
+        {
+          id: 'ssd_to_ram',
+          duration: 6.8,
+          focusNode: 'ssd',
+          cam: { x: 255, y: 645, zoom: 1.12 },
+          captionPrefix: 'SSD → RAM:',
+          captionText: 'slow storage loads active app into fast memory',
+          dotIndex: 2
+        },
+        {
+          id: 'ram_bus',
+          duration: 6.8,
+          focusNode: 'ram',
+          cam: { x: 255, y: 865, zoom: 1.12 },
+          captionPrefix: 'RAM:',
+          captionText: 'Address + Control signals unlock 64-bit data bursts',
+          dotIndex: 3
+        },
+        {
+          id: 'cpu_cycle',
+          duration: 7.0,
+          focusNode: 'cpu',
+          cam: { x: 475, y: 350, zoom: 1.14 },
+          captionPrefix: 'CPU:',
+          captionText: 'Fetch → Decode → Execute billions of times/sec',
+          dotIndex: 4
+        },
+        {
+          id: 'cpu_to_gpu',
+          duration: 6.6,
+          focusNode: null,
+          focusBus: 'pcie_x16',
+          cam: { x: 525, y: 610, zoom: 1.26 },
+          captionPrefix: 'CPU → GPU:',
+          captionText: 'sends draw calls & scene geometry via PCIe x16',
+          dotIndex: 5
+        },
+        {
+          id: 'gpu_parallel',
+          duration: 6.8,
+          focusNode: 'gpu',
+          cam: { x: 475, y: 865, zoom: 1.14 },
+          captionPrefix: 'GPU:',
+          captionText: 'thousands of cores render every pixel in parallel',
+          dotIndex: 6
+        },
+        {
+          id: 'full_loop',
+          duration: 6.8,
+          focusNode: null,
+          cam: { x: 360, y: 640, zoom: 1.0 },
+          captionPrefix: '',
+          captionText: 'Every click triggers this exact chain in milliseconds',
+          dotIndex: 7
+        }
+      ];
+
+      // Deterministic Engine State
+      let sceneIdx = 0;
+      let sceneTime = 0;
+      let totalTime = 0;
+      let paused = false;
+      let lastPerf = 0;
+      let accumulator = 0;
+
+      // Camera interpolation state
+      const cam = {
+        x: SCENES[0].cam.x,
+        y: SCENES[0].cam.y,
+        zoom: SCENES[0].cam.zoom,
+        startX: SCENES[0].cam.x,
+        startY: SCENES[0].cam.y,
+        startZoom: SCENES[0].cam.zoom,
+        targetX: SCENES[0].cam.x,
+        targetY: SCENES[0].cam.y,
+        targetZoom: SCENES[0].cam.zoom,
+        progress: 1
+      };
+
+      // Smooth morph values [0..1] for each hardware block
+      const nodeMorph = {
+        rom: 0,
+        cpu: 0,
+        ssd: 0,
+        cache: 0,
+        ram: 0,
+        gpu: 0
+      };
+
+      // Caption crossfade state
+      let captionAlpha = 1;
+      let activeCaption = {
+        prefix: SCENES[0].captionPrefix,
+        text: SCENES[0].captionText
+      };
+
+      // Viewport DPR & scaling
+      let viewW = 0;
+      let viewH = 0;
+      let dpr = 1;
+
+      function resizeCanvas() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+        canvas.width = Math.floor(viewW * dpr);
+        canvas.height = Math.floor(viewH * dpr);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // Math helpers
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function easeInOutCubic(t) {
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function switchScene(nextIdx) {
+        sceneIdx = (nextIdx + SCENES.length) % SCENES.length;
+        sceneTime = 0;
+        const sc = SCENES[sceneIdx];
+        cam.startX = cam.x;
+        cam.startY = cam.y;
+        cam.startZoom = cam.zoom;
+        cam.targetX = sc.cam.x;
+        cam.targetY = sc.cam.y;
+        cam.targetZoom = sc.cam.zoom;
+        cam.progress = 0;
+      }
+
+      // Clean interaction: click/tap advances scene, arrows step, spacebar pauses
+      canvas.addEventListener('click', () => {
+        switchScene(sceneIdx + 1);
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'ArrowRight') {
+          switchScene(sceneIdx + 1);
+        } else if (e.code === 'ArrowLeft') {
+          switchScene(sceneIdx - 1);
+        } else if (e.code === 'Space') {
+          e.preventDefault();
+          paused = !paused;
+        }
+      });
+
+      // Rounded rectangle path helper
+      function roundRect(c, x, y, w, h, r) {
+        const rad = Math.min(r, w * 0.5, h * 0.5);
+        c.beginPath();
+        c.moveTo(x + rad, y);
+        c.lineTo(x + w - rad, y);
+        c.quadraticCurveTo(x + w, y, x + w, y + rad);
+        c.lineTo(x + w, y + h - rad);
+        c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        c.lineTo(x + rad, y + h);
+        c.quadraticCurveTo(x, y + h, x, y + h - rad);
+        c.lineTo(x, y + rad);
+        c.quadraticCurveTo(x, y, x + rad, y);
+        c.closePath();
+      }
+
+      // Compute point along a polyline at normalized distance u in [0..1]
+      function samplePolyline(points, u) {
+        if (points.length === 2) {
+          return {
+            x: lerp(points[0].x, points[1].x, u),
+            y: lerp(points[0].y, points[1].y, u)
+          };
+        }
+        let totalLen = 0;
+        const segLens = [];
+        for (let i = 0; i < points.length - 1; i++) {
+          const dx = points[i + 1].x - points[i].x;
+          const dy = points[i + 1].y - points[i].y;
+          const len = Math.hypot(dx, dy);
+          segLens.push(len);
+          totalLen += len;
+        }
+        let targetDist = u * totalLen;
+        for (let i = 0; i < segLens.length; i++) {
+          if (targetDist <= segLens[i] || i === segLens.length - 1) {
+            const localU = segLens[i] > 0 ? targetDist / segLens[i] : 0;
+            return {
+              x: lerp(points[i].x, points[i + 1].x, localU),
+              y: lerp(points[i].y, points[i + 1].y, localU)
+            };
+          }
+          targetDist -= segLens[i];
+        }
+        return points[points.length - 1];
+      }
+
+      // Draw subtle architectural grid background inside logical stage
+      function drawStageGrid() {
+        ctx.strokeStyle = C.grid;
+        ctx.lineWidth = 1;
+        const step = 36;
+        for (let x = 0; x <= LOGICAL_W; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, LOGICAL_H);
+          ctx.stroke();
+        }
+        for (let y = 0; y <= LOGICAL_H; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(LOGICAL_W, y);
+          ctx.stroke();
+        }
+      }
+
+      // Draw Motherboard Base Frame & Corner Traces
+      function drawMotherboard(t) {
+        ctx.save();
+        ctx.fillStyle = C.boardBg;
+        ctx.strokeStyle = C.boardStroke;
+        ctx.lineWidth = 2;
+        roundRect(ctx, BOARD.x, BOARD.y, BOARD.w, BOARD.h, 24);
+        ctx.fill();
+        ctx.stroke();
+
+        // Decorative PCB corner mounting holes & faint gold trace accents
+        const corners = [
+          [BOARD.x + 18, BOARD.y + 18],
+          [BOARD.x + BOARD.w - 18, BOARD.y + 18],
+          [BOARD.x + 18, BOARD.y + BOARD.h - 18],
+          [BOARD.x + BOARD.w - 18, BOARD.y + BOARD.h - 18]
+        ];
+        corners.forEach(([cx, cy]) => {
+          ctx.strokeStyle = '#263042';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+
+        // Subtle PCB label
+        ctx.fillStyle = C.textDim;
+        ctx.font = `600 13px ${FONT_MONO}`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('ATX-SYSTEM-BUS // REV 4.0', BOARD.x + BOARD.w - 22, BOARD.y + BOARD.h - 16);
+
+        // Draw all system buses
+        BUSES.forEach((bus) => drawSystemBus(bus, t));
+
+        ctx.restore();
+      }
+
+      // Draw each labeled high-speed bus with animated directional packets
+      function drawSystemBus(bus, t) {
+        const isHighlighted =
+          bus.activeScenes.includes(sceneIdx) || SCENES[sceneIdx].focusBus === bus.id;
+        const isPrimaryFocus = SCENES[sceneIdx].focusBus === bus.id;
+
+        ctx.save();
+
+        // Main bus trace
+        ctx.strokeStyle = isPrimaryFocus
+          ? bus.color
+          : isHighlighted
+          ? 'rgba(96, 165, 250, 0.35)'
+          : C.busLine;
+        ctx.lineWidth = isPrimaryFocus ? 3.5 : 2.2;
+        ctx.setLineDash([7, 7]);
+        ctx.lineDashOffset = -t * 28;
+        ctx.beginPath();
+        bus.points.forEach((pt, i) => {
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Animated glowing packets moving along bus
+        const packetCount = isPrimaryFocus ? 4 : isHighlighted ? 2 : 1;
+        for (let i = 0; i < packetCount; i++) {
+          const u = (t * bus.speed + i / packetCount) % 1;
+          const pos = samplePolyline(bus.points, u);
+
+          ctx.save();
+          ctx.fillStyle = bus.color;
+          ctx.shadowColor = bus.color;
+          ctx.shadowBlur = isPrimaryFocus ? 14 : 9;
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, isPrimaryFocus ? 5.2 : 3.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Bus Label Badge
+        ctx.font = `600 12px ${FONT_MONO}`;
+        const tw = ctx.measureText(bus.label).width;
+        const bw = tw + 14;
+        const bh = 22;
+        const bx = bus.labelPos.x - bw * 0.5;
+        const by = bus.labelPos.y - bh * 0.5;
+
+        ctx.fillStyle = '#0B0E14';
+        ctx.strokeStyle = isPrimaryFocus ? bus.color : '#222A3A';
+        ctx.lineWidth = 1.2;
+        roundRect(ctx, bx, by, bw, bh, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isPrimaryFocus ? C.textWhite : C.textMuted;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(bus.label, bus.labelPos.x, bus.labelPos.y + 0.5);
+
+        ctx.restore();
+      }
+
+      /**
+       * Scene-Specific Deep Animations Inside Expanded Hardware Cards
+       */
+      function drawExpandedContent(id, x, y, w, h, alpha, t) {
+        if (alpha <= 0.02) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        roundRect(ctx, x + 2, y + 2, w - 4, h - 4, 20);
+        ctx.clip();
+
+        if (id === 'rom') drawROMDetails(x, y, w, h, t);
+        else if (id === 'ssd') drawSSDDetails(x, y, w, h, t);
+        else if (id === 'ram') drawRAMDetails(x, y, w, h, t);
+        else if (id === 'cpu') drawCPUDetails(x, y, w, h, t);
+        else if (id === 'gpu') drawGPUDetails(x, y, w, h, t);
+
+        ctx.restore();
+      }
+
+      // Scene 2: ROM / BIOS (Cold Boot & Firmware: POST -> Bootloader -> SPI Wakeup)
+      function drawROMDetails(x, y, w, h, t) {
+        const pad = 26;
+        const startY = y + 74;
+
+        // Status badge top right
+        ctx.fillStyle = C.amber;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'right';
+        ctx.fillText('READ-ONLY • 0xFFFF0000', x + w - pad, y + 40);
+
+        // Firmware Stage Blocks: [1. POWER GOOD] -> [2. POST CHECK] -> [3. BOOTLOADER]
+        const stages = [
+          { code: '0x00', title: 'POWER GOOD', desc: 'Voltage rails stabilized (+12V / +3.3V)' },
+          { code: '0x14', title: 'POST DIAGNOSTIC', desc: 'Verifying CPU registers & DDR5 slots' },
+          { code: '0x80', title: 'BOOTLOADER HANDOFF', desc: 'Jumping to OS Kernel via SPI Bus' }
+        ];
+
+        const activeStep = Math.floor((t * 0.55) % stages.length);
+        const rowH = 66;
+        const rowGap = 14;
+
+        stages.forEach((st, idx) => {
+          const ry = startY + idx * (rowH + rowGap);
+          const isCurrent = idx === activeStep;
+          const isDone = idx < activeStep;
+
+          ctx.fillStyle = isCurrent ? 'rgba(245, 158, 11, 0.14)' : '#10141D';
+          ctx.strokeStyle = isCurrent ? C.amber : isDone ? 'rgba(52, 211, 153, 0.45)' : '#252E3F';
+          ctx.lineWidth = isCurrent ? 2 : 1.3;
+          roundRect(ctx, x + pad, ry, w - pad * 2, rowH, 12);
+          ctx.fill();
+          ctx.stroke();
+
+          // Hex address pill
+          ctx.fillStyle = isCurrent ? C.amber : '#1E2534';
+          roundRect(ctx, x + pad + 14, ry + 15, 58, 36, 8);
+          ctx.fill();
+
+          ctx.fillStyle = isCurrent ? '#0A0C10' : C.textMuted;
+          ctx.font = `700 13px ${FONT_MONO}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(st.code, x + pad + 43, ry + 33);
+
+          // Stage text
+          ctx.textAlign = 'left';
+          ctx.fillStyle = isCurrent ? C.textWhite : C.textMuted;
+          ctx.font = `700 15px ${FONT_SANS}`;
+          ctx.fillText(st.title, x + pad + 86, ry + 24);
+
+          ctx.fillStyle = C.textMuted;
+          ctx.font = `500 12.5px ${FONT_SANS}`;
+          ctx.fillText(st.desc, x + pad + 86, ry + 45);
+        });
+
+        // Outgoing SPI Wakeup Signal Bar at bottom
+        const barY = y + h - 46;
+        ctx.fillStyle = '#10141D';
+        ctx.strokeStyle = '#252E3F';
+        roundRect(ctx, x + pad, barY, w - pad * 2, 28, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        const pulseX = lerp(x + pad + 12, x + w - pad - 12, (t * 1.1) % 1);
+        ctx.fillStyle = C.amber;
+        ctx.shadowColor = C.amber;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(pulseX, barY + 14, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        ctx.fillStyle = C.amber;
+        ctx.font = `700 11.5px ${FONT_MONO}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('SPI TX → CPU RESET VECTOR RELEASED', x + w * 0.5, barY + 14);
+      }
+
+      // Scene 3: SSD to RAM (Unpacking Flash Pages -> PCIe NVMe Stream -> RAM Rows)
+      function drawSSDDetails(x, y, w, h, t) {
+        const pad = 26;
+        const topY = y + 76;
+
+        ctx.fillStyle = C.emerald;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'right';
+        ctx.fillText('NVMe GEN4 • 7,000 MB/s', x + w - pad, y + 40);
+
+        // Left: NAND Flash Block Grid (4x4)
+        const cellW = 44;
+        const cellH = 34;
+        const gap = 8;
+        const gridX = x + pad;
+
+        ctx.fillStyle = C.textMuted;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('NAND FLASH BLOCKS', gridX, topY - 10);
+
+        const activeBlock = Math.floor(t * 2.5) % 16;
+        for (let r = 0; r < 4; r++) {
+          for (let c = 0; c < 4; c++) {
+            const idx = r * 4 + c;
+            const cx = gridX + c * (cellW + gap);
+            const cy = topY + r * (cellH + gap);
+            const isReading = idx === activeBlock;
+            const isLoaded = idx < activeBlock;
+
+            ctx.fillStyle = isReading
+              ? C.emerald
+              : isLoaded
+              ? 'rgba(52, 211, 153, 0.22)'
+              : '#111621';
+            ctx.strokeStyle = isReading || isLoaded ? C.emerald : '#263042';
+            ctx.lineWidth = 1.4;
+            roundRect(ctx, cx, cy, cellW, cellH, 6);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = isReading ? '#0A0C10' : isLoaded ? C.emerald : C.textDim;
+            ctx.font = `700 11px ${FONT_MONO}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`P${idx.toString(16).toUpperCase()}`, cx + cellW * 0.5, cy + cellH * 0.5);
+          }
+        }
+
+        // Center: 4 PCIe Lanes streaming packets rightwards
+        const laneX1 = gridX + 4 * (cellW + gap) + 12;
+        const laneX2 = laneX1 + 78;
+        for (let l = 0; l < 4; l++) {
+          const ly = topY + 17 + l * (cellH + gap);
+          ctx.strokeStyle = '#273245';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(laneX1, ly);
+          ctx.lineTo(laneX2, ly);
+          ctx.stroke();
+
+          const p = (t * 1.9 + l * 0.23) % 1;
+          const px = lerp(laneX1, laneX2 - 14, p);
+          ctx.fillStyle = C.emerald;
+          roundRect(ctx, px, ly - 4, 14, 8, 4);
+          ctx.fill();
+        }
+
+        // Right: Target RAM Page Buffer Rows
+        const ramX = laneX2 + 16;
+        const ramW = x + w - pad - ramX;
+        ctx.fillStyle = C.textMuted;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('RAM BUFFER', ramX, topY - 10);
+
+        const rowNames = ['CODE .text', 'DATA .ro', 'TEXTURES', 'HEAP OBJ'];
+        for (let r = 0; r < 4; r++) {
+          const ry = topY + r * (cellH + gap);
+          const fillRatio = clamp(((t * 0.45 - r * 0.18) % 1) * 1.6, 0.15, 1);
+
+          ctx.fillStyle = '#111621';
+          ctx.strokeStyle = '#263042';
+          roundRect(ctx, ramX, ry, ramW, cellH, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(96, 165, 250, 0.28)';
+          roundRect(ctx, ramX + 3, ry + 3, (ramW - 6) * fillRatio, cellH - 6, 4);
+          ctx.fill();
+
+          ctx.fillStyle = C.textWhite;
+          ctx.font = `600 11.5px ${FONT_MONO}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(rowNames[r], ramX + 10, ry + cellH * 0.5);
+        }
+
+        // Bottom summary
+        ctx.fillStyle = C.textMuted;
+        ctx.font = `600 13px ${FONT_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('DMA controller streams 4KB pages directly into DDR5 RAM', x + w * 0.5, y + h - 24);
+      }
+
+      // Scene 4: RAM & Memory Bus (3-Bus Handshake: Address -> Control -> 64-bit Data Burst)
+      function drawRAMDetails(x, y, w, h, t) {
+        const pad = 26;
+        ctx.fillStyle = C.sky;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'right';
+        ctx.fillText('DDR5-6400 • 64-BIT BUS', x + w - pad, y + 40);
+
+        // 3-Bus Handshake Lanes
+        const lanes = [
+          {
+            name: '1. ADDRESS BUS',
+            tag: '0x7FFE_04A0',
+            color: C.sky,
+            dir: 1, // CPU -> RAM
+            phaseOffset: 0.0
+          },
+          {
+            name: '2. CONTROL BUS',
+            tag: 'RAS# CAS# READ',
+            color: C.amber,
+            dir: 1, // CPU -> RAM
+            phaseOffset: 0.22
+          },
+          {
+            name: '3. 64-BIT DATA BUS',
+            tag: '0x89A4F102_C8B1',
+            color: C.emerald,
+            dir: -1, // RAM -> Cache/CPU
+            phaseOffset: 0.52
+          }
+        ];
+
+        const startY = y + 78;
+        const laneH = 62;
+        const laneGap = 14;
+
+        lanes.forEach((ln, idx) => {
+          const ly = startY + idx * (laneH + laneGap);
+          const cycle = (t * 0.65 - ln.phaseOffset + 1) % 1;
+          const active = cycle < 0.48;
+
+          ctx.fillStyle = active ? 'rgba(30, 41, 59, 0.7)' : '#10141D';
+          ctx.strokeStyle = active ? ln.color : '#252E3F';
+          ctx.lineWidth = active ? 1.8 : 1.2;
+          roundRect(ctx, x + pad, ly, w - pad * 2, laneH, 11);
+          ctx.fill();
+          ctx.stroke();
+
+          // Left label
+          ctx.fillStyle = ln.color;
+          ctx.font = `700 12px ${FONT_MONO}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillText(ln.name, x + pad + 14, ly + 11);
+
+          // Signal track
+          const trackX1 = x + pad + 14;
+          const trackX2 = x + w - pad - 14;
+          const trackY = ly + 42;
+
+          ctx.strokeStyle = '#263042';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(trackX1, trackY);
+          ctx.lineTo(trackX2, trackY);
+          ctx.stroke();
+
+          // Moving packet pill
+          const p = clamp(cycle / 0.48, 0, 1);
+          const travelU = ln.dir === 1 ? p : 1 - p;
+          const pillW = 136;
+          const px = lerp(trackX1, trackX2 - pillW, travelU);
+
+          if (active) {
+            ctx.fillStyle = ln.color;
+            roundRect(ctx, px, trackY - 10, pillW, 20, 6);
+            ctx.fill();
+
+            ctx.fillStyle = '#0A0C10';
+            ctx.font = `700 11px ${FONT_MONO}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(ln.tag, px + pillW * 0.5, trackY + 0.5);
+          } else {
+            ctx.fillStyle = C.textDim;
+            ctx.font = `600 11px ${FONT_MONO}`;
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(ln.dir === 1 ? 'CPU → RAM' : 'RAM → CACHE', trackX2, trackY - 18);
+          }
+        });
+
+        // Bottom DRAM Bank Matrix Strip
+        const bankY = y + h - 66;
+        const bankCount = 8;
+        const bankGap = 8;
+        const bankW = (w - pad * 2 - (bankCount - 1) * bankGap) / bankCount;
+        const hitBank = Math.floor(t * 2) % bankCount;
+
+        for (let b = 0; b < bankCount; b++) {
+          const bx = x + pad + b * (bankW + bankGap);
+          const isHit = b === hitBank;
+          ctx.fillStyle = isHit ? C.emerald : '#141B26';
+          ctx.strokeStyle = isHit ? C.emerald : '#263042';
+          roundRect(ctx, bx, bankY, bankW, 34, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = isHit ? '#0A0C10' : C.textMuted;
+          ctx.font = `700 11px ${FONT_MONO}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`B${b}`, bx + bankW * 0.5, bankY + 17);
+        }
+      }
+
+      // Scene 5: CPU Instruction Cycle (L1 Cache -> Fetch -> Decode -> Execute ALU -> Registers)
+      function drawCPUDetails(x, y, w, h, t) {
+        const pad = 26;
+        ctx.fillStyle = C.sky;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'right';
+        ctx.fillText('5.4 GHz • OUT-OF-ORDER', x + w - pad, y + 40);
+
+        const instructions = [
+          { asm: 'ADD R1, R2', hex: '0x01D0', op: 'ADD', regs: 'R1 + R2', res: 'R1 = 0x4A' },
+          { asm: 'MUL R3, R1', hex: '0x0FA3', op: 'MUL', regs: 'R3 * R1', res: 'R3 = 0xDC' },
+          { asm: 'MOV [R4], R3', hex: '0x891C', op: 'STR', regs: 'MEM ← R3', res: 'STORED' }
+        ];
+
+        const inst = instructions[Math.floor(t * 0.65) % instructions.length];
+        const stagePhase = (t * 0.65) % 1; // 0..0.33 Fetch, 0.33..0.66 Decode, 0.66..1.0 Execute
+
+        // Top L1 Instruction Cache Feed Bar
+        const l1Y = y + 72;
+        ctx.fillStyle = '#101520';
+        ctx.strokeStyle = '#2B364B';
+        roundRect(ctx, x + pad, l1Y, w - pad * 2, 46, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = C.emerald;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('L1 I-CACHE FEED:', x + pad + 14, l1Y + 23);
+
+        ctx.fillStyle = C.textWhite;
+        ctx.font = `700 14px ${FONT_MONO}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(`${inst.asm}  [${inst.hex}]`, x + w - pad - 14, l1Y + 23);
+
+        // 3 Pipeline Stage Boxes: FETCH -> DECODE -> EXECUTE (ALU)
+        const stages = [
+          {
+            title: '1. FETCH',
+            sub: 'Instruction Ptr',
+            val: inst.hex,
+            active: stagePhase < 0.36,
+            color: C.sky
+          },
+          {
+            title: '2. DECODE',
+            sub: 'Control Unit',
+            val: `${inst.op} | ${inst.regs}`,
+            active: stagePhase >= 0.30 && stagePhase < 0.68,
+            color: C.amber
+          },
+          {
+            title: '3. EXECUTE',
+            sub: '64-Bit ALU',
+            val: inst.res,
+            active: stagePhase >= 0.62,
+            color: C.emerald
+          }
+        ];
+
+        const boxW = (w - pad * 2 - 28) / 3;
+        const boxH = 128;
+        const boxY = l1Y + 66;
+
+        stages.forEach((st, idx) => {
+          const bx = x + pad + idx * (boxW + 14);
+          ctx.fillStyle = st.active ? 'rgba(96, 165, 250, 0.13)' : '#10141D';
+          ctx.strokeStyle = st.active ? st.color : '#252E3F';
+          ctx.lineWidth = st.active ? 2.2 : 1.3;
+          roundRect(ctx, bx, boxY, boxW, boxH, 12);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = st.active ? st.color : C.textMuted;
+          ctx.font = `800 13px ${FONT_MONO}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText(st.title, bx + boxW * 0.5, boxY + 14);
+
+          ctx.fillStyle = C.textDim;
+          ctx.font = `600 11px ${FONT_SANS}`;
+          ctx.fillText(st.sub, bx + boxW * 0.5, boxY + 34);
+
+          // Inner value pill
+          ctx.fillStyle = st.active ? st.color : '#1A2130';
+          roundRect(ctx, bx + 12, boxY + 66, boxW - 24, 42, 8);
+          ctx.fill();
+
+          ctx.fillStyle = st.active ? '#0A0C10' : C.textWhite;
+          ctx.font = `700 13px ${FONT_MONO}`;
+          ctx.textBaseline = 'middle';
+          ctx.fillText(st.val, bx + boxW * 0.5, boxY + 87);
+        });
+
+        // Register File Strip at Bottom
+        const regY = boxY + boxH + 18;
+        const regs = ['R1: 0x4A', 'R2: 0x12', 'R3: 0xDC', 'R4: 0x80'];
+        const regW = (w - pad * 2 - 24) / 4;
+
+        regs.forEach((rg, idx) => {
+          const rx = x + pad + idx * (regW + 8);
+          const highlight = (idx === 0 && stagePhase >= 0.62);
+          ctx.fillStyle = highlight ? 'rgba(52, 211, 153, 0.2)' : '#10141D';
+          ctx.strokeStyle = highlight ? C.emerald : '#252E3F';
+          roundRect(ctx, rx, regY, regW, 42, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = highlight ? C.emerald : C.textMuted;
+          ctx.font = `700 12px ${FONT_MONO}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(rg, rx + regW * 0.5, regY + 21);
+        });
+      }
+
+      // Scene 7: GPU Parallel Execution (Shader Core Wavefront + Triangle Rasterizer + VRAM)
+      function drawGPUDetails(x, y, w, h, t) {
+        const pad = 26;
+        ctx.fillStyle = C.violet;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'right';
+        ctx.fillText('16,384 CUDA / SHADER CORES', x + w - pad, y + 40);
+
+        const topY = y + 76;
+
+        // Left: Parallel Shader Core Matrix (8x8 = 64 active warps)
+        const cols = 8;
+        const rows = 8;
+        const cell = 22;
+        const gap = 5;
+        const gridX = x + pad;
+
+        ctx.fillStyle = C.textMuted;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('PARALLEL SHADER WARPS', gridX, topY - 10);
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const wave = Math.sin(t * 7.5 - (r + c) * 0.55);
+            const active = wave > -0.25;
+            ctx.fillStyle = active
+              ? wave > 0.55
+                ? C.violet
+                : 'rgba(167, 139, 250, 0.45)'
+              : '#131824';
+            roundRect(ctx, gridX + c * (cell + gap), topY + r * (cell + gap), cell, cell, 4);
+            ctx.fill();
+          }
+        }
+
+        // Center: Parallel Geometry -> Pixel Stream
+        const midX1 = gridX + cols * (cell + gap) + 14;
+        const midX2 = midX1 + 64;
+        for (let i = 0; i < 5; i++) {
+          const ly = topY + 22 + i * 42;
+          ctx.strokeStyle = '#293246';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(midX1, ly);
+          ctx.lineTo(midX2, ly);
+          ctx.stroke();
+
+          const p = (t * 2.2 + i * 0.19) % 1;
+          ctx.fillStyle = C.violet;
+          ctx.beginPath();
+          ctx.arc(lerp(midX1, midX2, p), ly, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Right: VRAM Frame Buffer (Rendered Shaded Triangle + Scanline)
+        const fbX = midX2 + 16;
+        const fbW = x + w - pad - fbX;
+        const fbH = rows * (cell + gap) - gap;
+
+        ctx.fillStyle = C.textMuted;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('VRAM FRAME BUFFER', fbX, topY - 10);
+
+        ctx.fillStyle = '#0B0E15';
+        ctx.strokeStyle = C.violet;
+        ctx.lineWidth = 1.6;
+        roundRect(ctx, fbX, topY, fbW, fbH, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        // Clip inside framebuffer to draw shaded 3D-style triangle mesh & scanline
+        ctx.save();
+        roundRect(ctx, fbX + 2, topY + 2, fbW - 4, fbH - 4, 8);
+        ctx.clip();
+
+        const cx = fbX + fbW * 0.5;
+        const cy = topY + fbH * 0.52;
+        const rot = Math.sin(t * 1.4) * 0.25;
+
+        const p1 = { x: cx + Math.sin(rot) * 65, y: cy - 64 };
+        const p2 = { x: cx + 68, y: cy + 54 };
+        const p3 = { x: cx - 68, y: cy + 54 };
+
+        const grad = ctx.createLinearGradient(p1.x, p1.y, p2.x, p2.y);
+        grad.addColorStop(0, '#60A5FA');
+        grad.addColorStop(0.5, '#A78BFA');
+        grad.addColorStop(1, '#34D399');
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Wireframe overlay
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Raster scanline sweeping down
+        const scanY = topY + ((t * 0.85) % 1) * fbH;
+        ctx.fillStyle = 'rgba(167, 139, 250, 0.35)';
+        ctx.fillRect(fbX, scanY - 2, fbW, 4);
+
+        ctx.restore();
+
+        // Bottom caption
+        ctx.fillStyle = C.textMuted;
+        ctx.font = `600 13px ${FONT_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('Vertices → Rasterizer → Pixel Shaders → HDMI / DisplayPort Out', x + w * 0.5, y + h - 24);
+      }
+
+      // Draw Scene 6 Overlay: CPU -> GPU Draw Call Command Buffer along PCIe x16
+      function drawScene6DrawCallOverlay(t) {
+        if (sceneIdx !== 5) return;
+
+        // Floating HUD callout centered cleanly between CPU, Cache, and GPU
+        const bx = 335;
+        const by = 455;
+        const bw = 310;
+        const bh = 245;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(15, 20, 30, 0.94)';
+        ctx.strokeStyle = C.violet;
+        ctx.lineWidth = 2;
+        ctx.shadowColor = 'rgba(167, 139, 250, 0.25)';
+        ctx.shadowBlur = 22;
+        roundRect(ctx, bx, by, bw, bh, 16);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.stroke();
+
+        ctx.fillStyle = C.violet;
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('PCIe x16 RING BUFFER', bx + 18, by + 26);
+
+        const commands = [
+          { cmd: 'glBindVertexArray(VAO_01)', color: C.sky },
+          { cmd: 'glUniformMatrix4fv(MVP)', color: C.sky },
+          { cmd: 'glBindTexture(TEX_DIFFUSE)', color: C.emerald },
+          { cmd: 'glDrawElements(TRIANGLES)', color: C.violet }
+        ];
+
+        const activeCmd = Math.floor(t * 1.8) % commands.length;
+        commands.forEach((item, i) => {
+          const cy = by + 44 + i * 44;
+          const isCur = i === activeCmd;
+          ctx.fillStyle = isCur ? 'rgba(167, 139, 250, 0.18)' : '#111622';
+          ctx.strokeStyle = isCur ? item.color : '#242D3E';
+          roundRect(ctx, bx + 16, cy, bw - 32, 34, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = isCur ? C.textWhite : C.textMuted;
+          ctx.font = `600 12px ${FONT_MONO}`;
+          ctx.textBaseline = 'middle';
+          ctx.fillText(item.cmd, bx + 26, cy + 17);
+        });
+
+        ctx.restore();
+      }
+
+      // Draw a Hardware Node Card (morphs between compact overview and expanded detail view)
+      function drawNodeCard(node, morph, t) {
+        const cx = node.x + node.w * 0.5;
+        const cy = node.y + node.h * 0.5;
+
+        // Keep expanded card safely inside horizontal bounds (x: 56..664)
+        const w = lerp(node.w, node.expW, morph);
+        const h = lerp(node.h, node.expH, morph);
+        const targetCenterX = clamp(cx, 56 + w * 0.5, LOGICAL_W - 56 - w * 0.5);
+        const targetCenterY = clamp(cy, 225 + h * 0.5, 1135 - h * 0.5);
+
+        const curCx = lerp(cx, targetCenterX, morph);
+        const curCy = lerp(cy, targetCenterY, morph);
+        const x = curCx - w * 0.5;
+        const y = curCy - h * 0.5;
+        const r = lerp(16, 22, morph);
+
+        ctx.save();
+
+        // Active glow
+        if (morph > 0.04) {
+          ctx.shadowColor = 'rgba(96, 165, 250, 0.26)';
+          ctx.shadowBlur = 28 * morph;
+        }
+
+        // Card Fill
+        ctx.fillStyle = morph > 0.25 ? C.cardActiveBg : C.cardBg;
+        roundRect(ctx, x, y, w, h, r);
+        ctx.fill();
+
+        // Card Border
+        ctx.shadowBlur = 0;
+        ctx.lineWidth = lerp(1.6, 2.4, morph);
+        ctx.strokeStyle = morph > 0.2 ? C.cardActiveStroke : C.cardStroke;
+        ctx.stroke();
+
+        // Title & Subtitle Morph
+        const titleX = lerp(curCx, x + 26, morph);
+        const titleY = lerp(curCy - 10, y + 34, morph);
+        const titleSize = lerp(22, 24, morph);
+
+        ctx.font = `800 ${titleSize}px ${FONT_SANS}`;
+        ctx.fillStyle = morph > 0.25 ? C.textSky : C.textWhite;
+        ctx.textAlign = morph > 0.45 ? 'left' : 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(node.title, titleX, titleY);
+
+        // Subtitle fades out cleanly as expanded internals appear
+        if (morph < 0.65) {
+          ctx.globalAlpha = 1 - morph / 0.65;
+          ctx.font = `500 13px ${FONT_SANS}`;
+          ctx.fillStyle = C.textMuted;
+          ctx.textAlign = 'center';
+          ctx.fillText(node.subtitle, curCx, curCy + 16);
+          ctx.globalAlpha = 1;
+        }
+
+        // Render deep technical animation when expanded
+        if (morph > 0.15) {
+          const innerAlpha = clamp((morph - 0.25) / 0.75, 0, 1);
+          drawExpandedContent(node.id, x, y, w, h, innerAlpha, t);
+        }
+
+        ctx.restore();
+      }
+
+      // Fixed Screen-Space Top Header ("HOW YOUR PC" / "COMMUNICATES" + 8 Progress Dots)
+      function drawHeader() {
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        // Line 1: HOW YOUR PC
+        ctx.font = `900 40px ${FONT_SANS}`;
+        ctx.fillStyle = C.textWhite;
+        ctx.fillText('HOW YOUR PC', LOGICAL_W * 0.5, 68);
+
+        // Line 2: COMMUNICATES
+        ctx.fillStyle = C.textSky;
+        ctx.fillText('COMMUNICATES', LOGICAL_W * 0.5, 114);
+
+        // 8 Scene Progress Indicator Dots
+        const count = SCENES.length;
+        const spacing = 22;
+        const startX = LOGICAL_W * 0.5 - ((count - 1) * spacing) * 0.5;
+        const dotY = 162;
+
+        for (let i = 0; i < count; i++) {
+          const isCurrent = i === sceneIdx;
+          const isPast = i < sceneIdx;
+          ctx.fillStyle = isCurrent ? C.textSky : isPast ? 'rgba(96, 165, 250, 0.4)' : '#283142';
+          ctx.beginPath();
+          ctx.arc(startX + i * spacing, dotY, isCurrent ? 5.5 : 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // Fixed Screen-Space Bottom Dynamic Pill Caption Bar
+      function drawFooterCaption() {
+        const pillY = 1218;
+        const pillH = 52;
+
+        ctx.save();
+        ctx.globalAlpha = captionAlpha;
+        ctx.font = `700 17px ${FONT_SANS}`;
+
+        const prefix = activeCaption.prefix ? activeCaption.prefix + ' ' : '';
+        const text = activeCaption.text;
+        const prefixW = prefix ? ctx.measureText(prefix).width : 0;
+        const textW = ctx.measureText(text).width;
+        const padX = 26;
+        const pillW = Math.min(LOGICAL_W - 44, prefixW + textW + padX * 2);
+
+        // Pill Container
+        ctx.fillStyle = C.pillBg;
+        ctx.strokeStyle = C.pillBorder;
+        ctx.lineWidth = 1.5;
+        roundRect(ctx, LOGICAL_W * 0.5 - pillW * 0.5, pillY - pillH * 0.5, pillW, pillH, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        // Centered Caption Text
+        const startX = LOGICAL_W * 0.5 - (prefixW + textW) * 0.5;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+
+        if (prefix) {
+          ctx.fillStyle = C.textSky;
+          ctx.fillText(prefix, startX, pillY + 0.5);
+        }
+        ctx.fillStyle = C.textWhite;
+        ctx.fillText(text, startX + prefixW, pillY + 0.5);
+
+        ctx.restore();
+      }
+
+      // Deterministic 24fps Simulation Tick
+      function updateSimulation(dt) {
+        if (paused) return;
+
+        totalTime += dt;
+        sceneTime += dt;
+
+        const sc = SCENES[sceneIdx];
+        if (sceneTime >= sc.duration) {
+          switchScene(sceneIdx + 1);
+        }
+
+        // Smooth camera pan & zoom interpolation (1.15s cubic ease-in-out)
+        if (cam.progress < 1) {
+          cam.progress = Math.min(1, cam.progress + dt / 1.15);
+          const e = easeInOutCubic(cam.progress);
+          cam.x = lerp(cam.startX, cam.targetX, e);
+          cam.y = lerp(cam.startY, cam.targetY, e);
+          cam.zoom = lerp(cam.startZoom, cam.targetZoom, e);
+        }
+
+        // Smooth node morphing
+        const targetNode = SCENES[sceneIdx].focusNode;
+        Object.keys(NODES).forEach((k) => {
+          const goal = k === targetNode ? 1 : 0;
+          nodeMorph[k] += (goal - nodeMorph[k]) * Math.min(1, dt * 6.0);
+        });
+
+        // Smooth caption crossfade
+        const nextCap = SCENES[sceneIdx];
+        if (
+          activeCaption.prefix !== nextCap.captionPrefix ||
+          activeCaption.text !== nextCap.captionText
+        ) {
+          captionAlpha -= dt * 5.0;
+          if (captionAlpha <= 0) {
+            captionAlpha = 0;
+            activeCaption = {
+              prefix: nextCap.captionPrefix,
+              text: nextCap.captionText
+            };
+          }
+        } else if (captionAlpha < 1) {
+          captionAlpha = Math.min(1, captionAlpha + dt * 5.0);
+        }
+      }
+
+      // Render Frame onto High-DPI Canvas fitted to 9:16 Logical Stage
+      function renderFrame() {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        // Fit 720x1280 logical 9:16 stage cleanly inside any viewport
+        const scale = Math.min(viewW / LOGICAL_W, viewH / LOGICAL_H);
+        const offsetX = (viewW - LOGICAL_W * scale) * 0.5;
+        const offsetY = (viewH - LOGICAL_H * scale) * 0.5;
+
+        ctx.save();
+        ctx.translate(offsetX, offsetY);
+        ctx.scale(scale, scale);
+
+        // Clip to logical 9:16 stage
+        ctx.beginPath();
+        ctx.rect(0, 0, LOGICAL_W, LOGICAL_H);
+        ctx.clip();
+
+        // 1. Subtle architectural grid
+        drawStageGrid();
+
+        // 2. Virtual 2D Camera Transform for Motherboard & Components
+        ctx.save();
+        const stageCenterY = 675;
+        ctx.translate(LOGICAL_W * 0.5, stageCenterY);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-cam.x, -cam.y);
+
+        // 3. Motherboard & Labeled Data Buses
+        drawMotherboard(totalTime);
+
+        // 4. Hardware Nodes (draw background nodes first, active focused node on top)
+        const focusId = SCENES[sceneIdx].focusNode;
+        Object.keys(NODES)
+          .filter((k) => k !== focusId)
+          .forEach((k) => drawNodeCard(NODES[k], nodeMorph[k], totalTime));
+
+        if (focusId && NODES[focusId]) {
+          drawNodeCard(NODES[focusId], nodeMorph[focusId], totalTime);
+        }
+
+        // 5. Scene 6 PCIe x16 Draw Call Command Buffer Callout
+        drawScene6DrawCallOverlay(totalTime);
+
+        ctx.restore();
+
+        // 6. Fixed Top Header & Bottom Dynamic Pill Caption Bar
+        drawHeader();
+        drawFooterCaption();
+
+        ctx.restore();
+      }
+
+      // Main 24fps Deterministic Animation Loop
+      function loop(now) {
+        if (!lastPerf) lastPerf = now;
+        const elapsed = now - lastPerf;
+        lastPerf = now;
+        accumulator += Math.min(elapsed, 120);
+
+        while (accumulator >= FRAME_INTERVAL) {
+          updateSimulation(FRAME_INTERVAL / 1000);
+          accumulator -= FRAME_INTERVAL;
+        }
+
+        renderFrame();
+        requestAnimationFrame(loop);
+      }
+
+      // Start on window load
+      window.addEventListener('load', () => {
+        resizeCanvas();
+        renderFrame();
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>

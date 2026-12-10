@@ -1,0 +1,1420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SMD Components — 60s Vertical Motion Explainer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #060913;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #0B1120;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.75);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="explainerCanvas"></canvas>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('explainerCanvas');
+      const ctx = canvas.getContext('2d');
+
+      // Logical 720p vertical 9:16 resolution
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60.0s exact at 24fps
+      const FRAME_DURATION = 1000 / FPS;
+
+      // Color System
+      const C = {
+        bg: '#0B1120',
+        bgSubtle: '#11192E',
+        pcbGreen: '#10B981',
+        pcbDark: '#065F46',
+        pcbDeep: '#043927',
+        gold: '#F59E0B',
+        goldLight: '#FCD34D',
+        goldDark: '#B45309',
+        white: '#F8FAFC',
+        muted: '#94A3B8',
+        dim: '#475569',
+        cyan: '#38BDF8',
+        cyanGlow: 'rgba(56, 189, 248, 0.35)',
+        emeraldGlow: 'rgba(16, 185, 129, 0.35)',
+        solder: '#CBD5E1',
+        solderBright: '#F1F5F9',
+        solderDark: '#64748B',
+        ceramic: '#D97706',
+        ceramicTan: '#C28546',
+        chipBlack: '#1E293B',
+        chipDeep: '#0F172A',
+        heatOrange: '#F97316',
+        heatRed: '#EF4444'
+      };
+
+      // High-DPI responsive canvas setup
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // Easing utilities
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const norm = (f, start, end) => clamp((f - start) / (end - start), 0, 1);
+
+      function easeInOutCubic(t) {
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+      function easeOutExpo(t) {
+        return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+      }
+      function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+      }
+      function easeOutBack(t) {
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+      function smoothStep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // Rounded rect helper
+      function roundRect(x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      // Narration Script & Karaoke Timing (1440 frames = 60 seconds)
+      const CAPTIONS = [
+        {
+          start: 0,
+          end: 120,
+          text: "How did massive room-sized computers shrink right into your pocket? Meet SMD components."
+        },
+        {
+          start: 120,
+          end: 312,
+          text: "Unlike old Through-Hole parts with long wire leads, Surface-Mount Devices solder flat onto copper pads."
+        },
+        {
+          start: 312,
+          end: 400,
+          text: "Tiny SMD resistors control current with crisp numerical codes, like 103 for ten kilo-ohms."
+        },
+        {
+          start: 400,
+          end: 495,
+          text: "Ceramic MLCC capacitors store rapid energy bursts inside microscopic multi-layer blocks."
+        },
+        {
+          start: 495,
+          end: 600,
+          text: "Micro LEDs emit brilliant light, while multi-pin ICs and BGA chips pack billions of transistors."
+        },
+        {
+          start: 600,
+          end: 792,
+          text: "Standard packages shrink from 1206 down to 0201—smaller than a single grain of salt."
+        },
+        {
+          start: 792,
+          end: 945,
+          text: "In assembly, stencils print solder paste and vacuum nozzles place thousands of chips per minute."
+        },
+        {
+          start: 945,
+          end: 1104,
+          text: "Reflow ovens melt the paste, while surface tension pulls every component into exact alignment."
+        },
+        {
+          start: 1104,
+          end: 1320,
+          text: "Without drilled holes, boards mount chips on both sides with ultra-short high-speed paths."
+        },
+        {
+          start: 1320,
+          end: 1440,
+          text: "Invisible engineering at microscopic scale—SMD technology powers every modern smart device."
+        }
+      ];
+
+      // Pre-compute safe wrapped lines for every caption (max 3 lines, >= 52px side margins)
+      function prepareCaptions() {
+        const maxWidth = W - 104; // 52px margin left and right
+        ctx.font = '700 33px Inter, sans-serif';
+
+        CAPTIONS.forEach(cap => {
+          const words = cap.text.split(' ');
+          const lines = [];
+          let currentLine = [];
+
+          words.forEach((word, idx) => {
+            const testWords = [...currentLine, word];
+            const testStr = testWords.join(' ');
+            if (ctx.measureText(testStr).width > maxWidth && currentLine.length > 0) {
+              lines.push(currentLine);
+              currentLine = [word];
+            } else {
+              currentLine.push(word);
+            }
+          });
+          if (currentLine.length > 0) {
+            lines.push(currentLine);
+          }
+
+          // Ensure max 3 lines by slight font scale if needed
+          cap.lines = lines.slice(0, 3);
+          cap.totalWords = words.length;
+        });
+      }
+      prepareCaptions();
+
+      // Render Top Progress Bar + Timer + Fixed Topic Title
+      function drawHeaderChrome(frame) {
+        const progress = clamp(frame / TOTAL_FRAMES, 0, 1);
+
+        // Top progress bar track
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.12)';
+        ctx.fillRect(0, 0, W, 6);
+
+        // Active progress fill
+        const grad = ctx.createLinearGradient(0, 0, W * progress, 0);
+        grad.addColorStop(0, C.pcbGreen);
+        grad.addColorStop(1, C.cyan);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W * progress, 6);
+
+        // Subtle glow tip on progress bar
+        ctx.fillStyle = C.white;
+        ctx.fillRect(Math.max(0, W * progress - 4), 0, 4, 6);
+
+        // Top safe area row (y = 44): Topic Title left, Timestamp right
+        const topY = 46;
+        const marginX = 48;
+
+        // Topic Title ("SMD COMPONENTS")
+        ctx.save();
+        ctx.font = '800 22px Inter, sans-serif';
+        ctx.fillStyle = C.pcbGreen;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.letterSpacing = '2.5px';
+        ctx.fillText('SMD COMPONENTS', marginX, topY);
+        ctx.restore();
+
+        // Elapsed / Total Time (00:00 / 01:00)
+        const elapsedSec = Math.min(60, Math.floor(frame / FPS));
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+        const ss = String(elapsedSec % 60).padStart(2, '0');
+        const timeStr = `${mm}:${ss} / 01:00`;
+
+        ctx.save();
+        ctx.font = '500 20px "JetBrains Mono", monospace';
+        ctx.fillStyle = C.muted;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(timeStr, W - marginX, topY);
+        ctx.restore();
+
+        // Subtle divider hairline
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
+        ctx.fillRect(marginX, 74, W - marginX * 2, 1);
+      }
+
+      // Render Karaoke Kinetic Typography in Upper Safe Zone (y: 112 - 265)
+      function drawKineticSubtitles(frame) {
+        const cap = CAPTIONS.find(c => frame >= c.start && frame < c.end) || CAPTIONS[CAPTIONS.length - 1];
+        const localT = clamp((frame - cap.start) / (cap.end - cap.start), 0, 1);
+
+        // Entry & Exit smooth fade + subtle slide
+        const enter = easeOutCubic(clamp((frame - cap.start) / 8, 0, 1));
+        const exit = easeOutCubic(clamp((cap.end - frame) / 7, 0, 1));
+        const alpha = Math.min(enter, exit);
+        const yOffset = (1 - enter) * 12;
+
+        // Active word index progression
+        const activeWordIdx = Math.floor(localT * (cap.totalWords + 0.35));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = '700 32px Inter, sans-serif';
+        ctx.textBaseline = 'middle';
+
+        const lineHeight = 44;
+        const totalBlockHeight = cap.lines.length * lineHeight;
+        const startY = 166 - (totalBlockHeight - lineHeight) * 0.5 + yOffset;
+
+        let globalWordIndex = 0;
+
+        cap.lines.forEach((lineWords, lineIdx) => {
+          const y = startY + lineIdx * lineHeight;
+          const spaceWidth = ctx.measureText(' ').width;
+
+          // Measure total line width for exact horizontal centering
+          const wordWidths = lineWords.map(w => ctx.measureText(w).width);
+          const totalLineW = wordWidths.reduce((a, b) => a + b, 0) + spaceWidth * (lineWords.length - 1);
+
+          // Clamp inside 48px safe margins
+          let cursorX = Math.max(48, (W - totalLineW) / 2);
+
+          lineWords.forEach((word, wIdx) => {
+            const wWidth = wordWidths[wIdx];
+            const isSpoken = globalWordIndex <= activeWordIdx;
+            const isCurrent = globalWordIndex === activeWordIdx;
+
+            if (isCurrent) {
+              // Subtle kinetic highlight pill behind active spoken word
+              ctx.fillStyle = 'rgba(16, 185, 129, 0.22)';
+              roundRect(cursorX - 7, y - 19, wWidth + 14, 38, 8);
+              ctx.fill();
+            }
+
+            if (isCurrent) {
+              ctx.fillStyle = C.goldLight;
+            } else if (isSpoken) {
+              ctx.fillStyle = C.white;
+            } else {
+              ctx.fillStyle = 'rgba(148, 163, 184, 0.58)';
+            }
+
+            // Subtle scale pop on active word
+            if (isCurrent) {
+              ctx.save();
+              ctx.translate(cursorX + wWidth / 2, y);
+              ctx.scale(1.04, 1.04);
+              ctx.fillText(word, -wWidth / 2, 0);
+              ctx.restore();
+            } else {
+              ctx.fillText(word, cursorX, y);
+            }
+
+            cursorX += wWidth + spaceWidth;
+            globalWordIndex++;
+          });
+        });
+
+        ctx.restore();
+      }
+
+      // Subtle animated PCB grid background texture
+      function drawAmbientGrid(frame) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.045)';
+        ctx.lineWidth = 1;
+        const step = 48;
+        const offset = (frame * 0.35) % step;
+
+        for (let x = offset; x < W; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 280);
+          ctx.lineTo(x, H - 40);
+          ctx.stroke();
+        }
+        for (let y = 280 + offset; y < H - 40; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(40, y);
+          ctx.lineTo(W - 40, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Helper: Draw a clean SMD Chip Resistor
+      function drawSMDResistor(cx, cy, w, h, code = '103', angle = 0) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+
+        const capW = w * 0.2;
+        // Shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        roundRect(-w / 2 + 3, -h / 2 + 5, w, h, 4);
+        ctx.fill();
+
+        // Left & Right Silver Solder Terminations
+        ctx.fillStyle = C.solderBright;
+        roundRect(-w / 2, -h / 2, capW + 4, h, 4);
+        ctx.fill();
+        roundRect(w / 2 - capW - 4, -h / 2, capW + 4, h, 4);
+        ctx.fill();
+
+        // Inner metallic bevel
+        ctx.fillStyle = C.solderDark;
+        ctx.fillRect(-w / 2 + capW - 1, -h / 2, 3, h);
+        ctx.fillRect(w / 2 - capW - 2, -h / 2, 3, h);
+
+        // Dark resistive ceramic body
+        ctx.fillStyle = C.chipBlack;
+        ctx.fillRect(-w / 2 + capW, -h / 2, w - capW * 2, h);
+
+        // Top gloss highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(-w / 2 + capW, -h / 2, w - capW * 2, h * 0.28);
+
+        // EIA Resistance Code text
+        if (code && w >= 60) {
+          ctx.fillStyle = C.white;
+          ctx.font = `700 ${Math.round(h * 0.44)}px "JetBrains Mono", monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(code, 0, 1);
+        }
+
+        ctx.restore();
+      }
+
+      // Helper: Draw MLCC Ceramic Capacitor
+      function drawMLCC(cx, cy, w, h, angle = 0) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angle);
+
+        const capW = w * 0.22;
+        // Shadow
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+        roundRect(-w / 2 + 3, -h / 2 + 5, w, h, 4);
+        ctx.fill();
+
+        // Silver terminations
+        ctx.fillStyle = C.solderBright;
+        roundRect(-w / 2, -h / 2, capW + 3, h, 4);
+        ctx.fill();
+        roundRect(w / 2 - capW - 3, -h / 2, capW + 3, h, 4);
+        ctx.fill();
+
+        // Warm tan barium titanate ceramic body
+        ctx.fillStyle = C.ceramicTan;
+        ctx.fillRect(-w / 2 + capW, -h / 2, w - capW * 2, h);
+
+        // Subtle ceramic sheen
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.fillRect(-w / 2 + capW, -h / 2, w - capW * 2, h * 0.3);
+
+        ctx.restore();
+      }
+
+      // Helper: Draw SMD LED with glow
+      function drawSMDLED(cx, cy, w, h, glowIntensity = 1) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // Outer ambient light aura
+        if (glowIntensity > 0) {
+          const rad = Math.max(w, h) * 1.45;
+          const g = ctx.createRadialGradient(0, 0, 2, 0, 0, rad);
+          g.addColorStop(0, `rgba(56, 189, 248, ${0.55 * glowIntensity})`);
+          g.addColorStop(0.5, `rgba(16, 185, 129, ${0.22 * glowIntensity})`);
+          g.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // White package housing
+        ctx.fillStyle = '#E2E8F0';
+        roundRect(-w / 2, -h / 2, w, h, 5);
+        ctx.fill();
+
+        // Cathode green polarity mark on right
+        ctx.fillStyle = C.pcbGreen;
+        ctx.fillRect(w / 2 - w * 0.16, -h / 2 + 2, w * 0.1, h - 4);
+
+        // Glowing phosphor lens
+        ctx.fillStyle = glowIntensity > 0.2 ? '#7DD3FC' : '#FACC15';
+        roundRect(-w * 0.28, -h * 0.32, w * 0.5, h * 0.64, 4);
+        ctx.fill();
+
+        if (glowIntensity > 0.2) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(-w * 0.03, 0, Math.min(w, h) * 0.16, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // Helper: Draw QFP Integrated Circuit
+      function drawQFPChip(cx, cy, size, label = 'MCU') {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        const pinCount = 7;
+        const pinLen = size * 0.16;
+        const pinW = size * 0.055;
+        const span = size * 0.72;
+
+        // Gull-wing pins on all 4 sides
+        ctx.fillStyle = C.solderBright;
+        for (let i = 0; i < pinCount; i++) {
+          const offset = -span / 2 + (span / (pinCount - 1)) * i;
+          // Top & Bottom pins
+          ctx.fillRect(offset - pinW / 2, -size / 2 - pinLen, pinW, pinLen);
+          ctx.fillRect(offset - pinW / 2, size / 2, pinW, pinLen);
+          // Left & Right pins
+          ctx.fillRect(-size / 2 - pinLen, offset - pinW / 2, pinLen, pinW);
+          ctx.fillRect(size / 2, offset - pinW / 2, pinLen, pinW);
+        }
+
+        // Epoxy IC Package Body
+        ctx.fillStyle = C.chipBlack;
+        roundRect(-size / 2, -size / 2, size, size, 8);
+        ctx.fill();
+
+        // Inner bevel border
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 2;
+        roundRect(-size / 2 + 6, -size / 2 + 6, size - 12, size - 12, 5);
+        ctx.stroke();
+
+        // Pin 1 index dot
+        ctx.fillStyle = C.muted;
+        ctx.beginPath();
+        ctx.arc(-size / 2 + 16, -size / 2 + 16, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // IC Marking
+        ctx.fillStyle = C.white;
+        ctx.font = `700 ${Math.round(size * 0.17)}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, 0, 2);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 1: HOOK (Frames 0 - 120 | 0s - 5s)
+      // Bulky Through-Hole Resistor morphs/zooms down into sleek SMD PCB network
+      // =========================================================================
+      function drawScene1(frame) {
+        const t = norm(frame, 0, 120);
+        const transitionT = easeInOutCubic(norm(frame, 36, 78));
+        const boardReveal = easeOutExpo(norm(frame, 52, 95));
+
+        const centerY = 740;
+
+        // Phase A: Bulky Through-Hole Resistor shrinking & fading out
+        if (transitionT < 0.98) {
+          ctx.save();
+          const scale = lerp(1.0, 0.14, transitionT);
+          const alpha = 1 - smoothStep(0.55, 0.95, transitionT);
+          ctx.globalAlpha = alpha;
+          ctx.translate(W / 2, centerY);
+          ctx.scale(scale, scale);
+
+          // Long bent wire leads
+          ctx.strokeStyle = C.solder;
+          ctx.lineWidth = 10;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-260, 140);
+          ctx.lineTo(-260, 0);
+          ctx.lineTo(260, 0);
+          ctx.lineTo(260, 140);
+          ctx.stroke();
+
+          // Bulky beige axial resistor body
+          ctx.fillStyle = '#E7C896';
+          roundRect(-145, -52, 290, 104, 38);
+          ctx.fill();
+
+          // Color bands (Brown, Black, Red, Gold)
+          const bands = [
+            { x: -95, color: '#78350F' },
+            { x: -45, color: '#0F172A' },
+            { x: 5, color: '#DC2626' },
+            { x: 75, color: '#F59E0B' }
+          ];
+          bands.forEach(b => {
+            ctx.fillStyle = b.color;
+            ctx.fillRect(b.x, -52, 24, 104);
+          });
+
+          // Label below THT
+          ctx.fillStyle = C.muted;
+          ctx.font = '600 24px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('LEGACY THROUGH-HOLE (1970s)', 0, 210);
+          ctx.restore();
+        }
+
+        // Phase B: Sleek Emerald & Gold PCB zooming in with SMD chips landing
+        if (boardReveal > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = clamp(boardReveal * 1.4, 0, 1);
+          const boardScale = lerp(0.55, 1.0, boardReveal);
+          ctx.translate(W / 2, centerY);
+          ctx.scale(boardScale, boardScale);
+
+          // Emerald PCB Substrate
+          const bw = 540;
+          const bh = 440;
+          ctx.fillStyle = C.pcbDeep;
+          roundRect(-bw / 2, -bh / 2, bw, bh, 28);
+          ctx.fill();
+
+          ctx.strokeStyle = C.pcbGreen;
+          ctx.lineWidth = 3;
+          roundRect(-bw / 2, -bh / 2, bw, bh, 28);
+          ctx.stroke();
+
+          // Gold Copper Traces
+          ctx.strokeStyle = C.gold;
+          ctx.lineWidth = 4;
+          const traces = [
+            [[-180, -110], [-70, -110], [-30, -70]],
+            [[180, -110], [70, -110], [30, -70]],
+            [[-180, 110], [-70, 110], [-30, 70]],
+            [[180, 110], [70, 110], [30, 70]],
+            [[0, -165], [0, -80]],
+            [[0, 165], [0, 80]]
+          ];
+          traces.forEach(path => {
+            ctx.beginPath();
+            path.forEach(([px, py], i) => {
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.stroke();
+          });
+
+          // Central QFP IC landing
+          const chipDrop = easeOutBack(norm(frame, 68, 102));
+          ctx.save();
+          ctx.scale(lerp(1.4, 1.0, chipDrop), lerp(1.4, 1.0, chipDrop));
+          drawQFPChip(0, 0, 128, 'SMD-IC');
+          ctx.restore();
+
+          // Surrounding SMD Resistors & Capacitors snapping into place
+          const satDrop = easeOutBack(norm(frame, 76, 112));
+          if (satDrop > 0.01) {
+            ctx.save();
+            ctx.scale(satDrop, satDrop);
+            drawSMDResistor(-180, -110, 76, 36, '103');
+            drawSMDResistor(180, 110, 76, 36, '472');
+            drawMLCC(180, -110, 72, 36);
+            drawMLCC(-180, 110, 72, 36);
+            drawSMDLED(0, -165, 52, 36, Math.sin(frame * 0.25) * 0.4 + 0.6);
+            drawSMDLED(0, 165, 52, 36, Math.cos(frame * 0.25) * 0.4 + 0.6);
+            ctx.restore();
+          }
+
+          // Size reduction callout badge
+          ctx.fillStyle = C.pcbGreen;
+          ctx.font = '700 22px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('MODERN SURFACE-MOUNT (90% SMALLER)', 0, bh / 2 + 46);
+
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // SCENE 2: WHAT IS SMD? (Frames 120 - 312 | 5s - 13s)
+      // Cross-Section Macro Comparison: Through-Hole vs Surface-Mount
+      // =========================================================================
+      function drawScene2(frame) {
+        const enter = easeOutCubic(norm(frame, 120, 140));
+        const exit = 1 - easeInOutCubic(norm(frame, 294, 312));
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // TOP HALF: THROUGH-HOLE CROSS-SECTION (y = 500)
+        const topY = 510;
+        const boardW = 560;
+        const boardH = 54;
+
+        // Section Label
+        ctx.fillStyle = C.muted;
+        ctx.font = '700 22px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('01 // THROUGH-HOLE (THT)', 80, topY - 145);
+
+        // PCB Cross Section with drilled holes
+        ctx.fillStyle = C.pcbDark;
+        roundRect(W / 2 - boardW / 2, topY, boardW, boardH, 8);
+        ctx.fill();
+
+        // Drilled hole channels
+        const holeOffset = 140;
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(W / 2 - holeOffset - 12, topY - 2, 24, boardH + 4);
+        ctx.fillRect(W / 2 + holeOffset - 12, topY - 2, 24, boardH + 4);
+
+        // Copper plating inside drilled barrels
+        ctx.fillStyle = C.gold;
+        ctx.fillRect(W / 2 - holeOffset - 18, topY - 4, 6, boardH + 8);
+        ctx.fillRect(W / 2 - holeOffset + 12, topY - 4, 6, boardH + 8);
+        ctx.fillRect(W / 2 + holeOffset - 18, topY - 4, 6, boardH + 8);
+        ctx.fillRect(W / 2 + holeOffset + 12, topY - 4, 6, boardH + 8);
+
+        // THT Component inserting through holes
+        const thtInsert = easeOutCubic(norm(frame, 130, 175));
+        const compY = lerp(topY - 125, topY - 56, thtInsert);
+
+        // Wire leads piercing all the way through
+        ctx.strokeStyle = C.solderBright;
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(W / 2 - holeOffset, compY + 20);
+        ctx.lineTo(W / 2 - holeOffset, topY + boardH + 34);
+        ctx.moveTo(W / 2 + holeOffset, compY + 20);
+        ctx.lineTo(W / 2 + holeOffset, topY + boardH + 34);
+        ctx.stroke();
+
+        // THT Body
+        ctx.fillStyle = '#334155';
+        roundRect(W / 2 - 110, compY - 24, 220, 48, 12);
+        ctx.fill();
+        ctx.fillStyle = C.white;
+        ctx.font = '600 18px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('DRILLED HOLES & WIRE LEADS', W / 2, compY + 5);
+
+        // Solder cones on bottom side
+        const solderTHT = easeOutBack(norm(frame, 170, 200));
+        if (solderTHT > 0.01) {
+          [-holeOffset, holeOffset].forEach(hx => {
+            ctx.fillStyle = C.solder;
+            ctx.beginPath();
+            ctx.moveTo(W / 2 + hx - 22 * solderTHT, topY + boardH + 4);
+            ctx.lineTo(W / 2 + hx + 22 * solderTHT, topY + boardH + 4);
+            ctx.lineTo(W / 2 + hx, topY + boardH + 26 * solderTHT);
+            ctx.closePath();
+            ctx.fill();
+          });
+        }
+
+        // Divider Line
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(80, 695);
+        ctx.lineTo(W - 80, 695);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // BOTTOM HALF: SURFACE-MOUNT (SMD) CROSS-SECTION (y = 950)
+        const botY = 950;
+        ctx.fillStyle = C.pcbGreen;
+        ctx.font = '700 22px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('02 // SURFACE-MOUNT (SMD)', 80, botY - 175);
+
+        // Solid intact PCB (NO drilled holes!)
+        ctx.fillStyle = C.pcbDark;
+        roundRect(W / 2 - boardW / 2, botY, boardW, boardH, 8);
+        ctx.fill();
+
+        // Gold Surface Copper Pads on top surface only
+        const padW = 86;
+        const padH = 10;
+        ctx.fillStyle = C.gold;
+        roundRect(W / 2 - 155, botY - padH, padW, padH, 3);
+        ctx.fill();
+        roundRect(W / 2 + 155 - padW, botY - padH, padW, padH, 3);
+        ctx.fill();
+
+        // SMD Component lowering cleanly onto surface pads
+        const smdDrop = easeOutCubic(norm(frame, 185, 230));
+        const smdY = lerp(botY - 125, botY - padH - 36, smdDrop);
+
+        drawSMDResistor(W / 2, smdY, 270, 72, '103');
+
+        // Concave Solder Fillets forming on outer ends
+        const filletT = easeOutBack(norm(frame, 228, 260));
+        if (filletT > 0.01) {
+          ctx.fillStyle = C.solderBright;
+          // Left fillet
+          ctx.beginPath();
+          ctx.moveTo(W / 2 - 135, botY - padH);
+          ctx.lineTo(W / 2 - 135 - 24 * filletT, botY - padH);
+          ctx.quadraticCurveTo(
+            W / 2 - 135 - 8 * filletT,
+            botY - padH - 26 * filletT,
+            W / 2 - 135,
+            botY - padH - 48 * filletT
+          );
+          ctx.closePath();
+          ctx.fill();
+
+          // Right fillet
+          ctx.beginPath();
+          ctx.moveTo(W / 2 + 135, botY - padH);
+          ctx.lineTo(W / 2 + 135 + 24 * filletT, botY - padH);
+          ctx.quadraticCurveTo(
+            W / 2 + 135 + 8 * filletT,
+            botY - padH - 26 * filletT,
+            W / 2 + 135,
+            botY - padH - 48 * filletT
+          );
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Callout highlighting intact underside
+        const noteAlpha = easeOutCubic(norm(frame, 245, 275));
+        ctx.globalAlpha = alpha * noteAlpha;
+        ctx.fillStyle = C.cyan;
+        ctx.font = '600 21px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('ZERO DRILLED HOLES — BOTTOM LAYER STAYS FREE', W / 2, botY + boardH + 46);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 3: KEY SMD COMPONENT TYPES (Frames 312 - 600 | 13s - 25s)
+      // 4 Iconic SMD Families showcased cleanly in a 2x2 architectural grid
+      // =========================================================================
+      function drawScene3(frame) {
+        const enter = easeOutCubic(norm(frame, 312, 332));
+        const exit = 1 - easeInOutCubic(norm(frame, 582, 600));
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // 4 quadrant centers inside safe central canvas (y: 330 to 1160)
+        const cards = [
+          {
+            cx: 205,
+            cy: 515,
+            title: 'SMD RESISTOR',
+            sub: 'Code "103" = 10 kΩ',
+            activeStart: 312,
+            activeEnd: 400,
+            draw: (pulse) => {
+              drawSMDResistor(0, -18, 176 * pulse, 84 * pulse, '103');
+            }
+          },
+          {
+            cx: 515,
+            cy: 515,
+            title: 'MLCC CAPACITOR',
+            sub: 'Multi-Layer Ceramic',
+            activeStart: 400,
+            activeEnd: 495,
+            draw: (pulse) => {
+              drawMLCC(0, -18, 168 * pulse, 88 * pulse);
+            }
+          },
+          {
+            cx: 205,
+            cy: 915,
+            title: 'SMD LED / DIODE',
+            sub: 'Cathode Band & Glow',
+            activeStart: 495,
+            activeEnd: 550,
+            draw: (pulse) => {
+              const glow = frame >= 495 ? 0.75 + Math.sin(frame * 0.25) * 0.25 : 0.2;
+              drawSMDLED(0, -18, 134 * pulse, 92 * pulse, glow);
+            }
+          },
+          {
+            cx: 515,
+            cy: 915,
+            title: 'QFP / BGA IC',
+            sub: 'High-Density Silicon',
+            activeStart: 540,
+            activeEnd: 600,
+            draw: (pulse) => {
+              drawQFPChip(0, -18, 126 * pulse, 'ARM');
+            }
+          }
+        ];
+
+        cards.forEach((item, idx) => {
+          const itemReveal = easeOutBack(norm(frame, 316 + idx * 14, 344 + idx * 14));
+          const isFocused = frame >= item.activeStart && frame <= item.activeEnd;
+          const focusBoost = isFocused ? 1.07 : 1.0;
+
+          ctx.save();
+          ctx.translate(item.cx, item.cy);
+          ctx.scale(itemReveal, itemReveal);
+
+          // Subtle spotlight halo when narrated
+          if (isFocused) {
+            const g = ctx.createRadialGradient(0, -18, 10, 0, -18, 150);
+            g.addColorStop(0, 'rgba(16, 185, 129, 0.22)');
+            g.addColorStop(1, 'rgba(16, 185, 129, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(0, -18, 150, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Draw component vector artwork
+          item.draw(focusBoost);
+
+          // Component Title
+          ctx.fillStyle = isFocused ? C.goldLight : C.white;
+          ctx.font = '800 22px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(item.title, 0, 96);
+
+          // Component Subtitle
+          ctx.fillStyle = isFocused ? C.cyan : C.muted;
+          ctx.font = '500 18px "JetBrains Mono", monospace';
+          ctx.fillText(item.sub, 0, 126);
+
+          ctx.restore();
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 4: PACKAGE SIZES SCALE (Frames 600 - 792 | 25s - 33s)
+      // Imperial/Metric Scale Ruler: 1206 -> 0805 -> 0603 -> 0402 -> 0201 vs Salt Grain
+      // =========================================================================
+      function drawScene4(frame) {
+        const enter = easeOutCubic(norm(frame, 600, 622));
+        const exit = 1 - easeInOutCubic(norm(frame, 774, 792));
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Macro reference: Single Grain of Salt crystal at top-center
+        const saltReveal = easeOutBack(norm(frame, 610, 645));
+        const saltY = 425;
+        ctx.save();
+        ctx.translate(W / 2, saltY);
+        ctx.scale(saltReveal, saltReveal);
+
+        // Translucent cubic salt crystal illustration
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.14)';
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.65)';
+        ctx.lineWidth = 2.5;
+        roundRect(-42, -42, 84, 84, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner crystalline facet lines
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-26, -26, 52, 52);
+
+        ctx.fillStyle = C.cyan;
+        ctx.font = '700 19px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('GRAIN OF SALT (~0.5 mm)', 0, 72);
+        ctx.restore();
+
+        // Precision Scale Ruler Baseline
+        const baselineY = 860;
+        const leftX = 95;
+        const rightX = W - 95;
+
+        ctx.strokeStyle = C.dim;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(leftX, baselineY);
+        ctx.lineTo(rightX, baselineY);
+        ctx.stroke();
+
+        // 5 Standard SMD Imperial Sizes
+        const packages = [
+          { code: '1206', mm: '3.2×1.6mm', w: 124, h: 62, x: 145 },
+          { code: '0805', mm: '2.0×1.2mm', w: 86, h: 46, x: 275 },
+          { code: '0603', mm: '1.6×0.8mm', w: 62, h: 32, x: 382 },
+          { code: '0402', mm: '1.0×0.5mm', w: 40, h: 21, x: 468 },
+          { code: '0201', mm: '0.6×0.3mm', w: 24, h: 13, x: 545 }
+        ];
+
+        packages.forEach((pkg, i) => {
+          const pop = easeOutBack(norm(frame, 635 + i * 20, 665 + i * 20));
+          if (pop <= 0.01) return;
+
+          ctx.save();
+          ctx.translate(pkg.x, baselineY - pkg.h / 2 - 14);
+          ctx.scale(pop, pop);
+
+          drawSMDResistor(0, 0, pkg.w, pkg.h, pkg.w >= 62 ? pkg.code : '');
+
+          // Tick mark on ruler
+          ctx.fillStyle = i === 4 ? C.goldLight : C.white;
+          ctx.font = '700 20px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(pkg.code, 0, pkg.h / 2 + 44);
+
+          ctx.fillStyle = C.muted;
+          ctx.font = '500 15px "JetBrains Mono", monospace';
+          ctx.fillText(pkg.mm, 0, pkg.h / 2 + 70);
+
+          ctx.restore();
+        });
+
+        // Highlight ring & callout pointer on microscopic 0201
+        const pointerT = easeOutCubic(norm(frame, 725, 755));
+        if (pointerT > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * pointerT;
+          const targetX = 545;
+          const targetY = baselineY - 20;
+
+          ctx.strokeStyle = C.goldLight;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(targetX, targetY, 34 + Math.sin(frame * 0.25) * 4, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = C.goldLight;
+          ctx.font = '700 21px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('0201: NEARLY INVISIBLE TO THE NAKED EYE', W / 2, 1035);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 5: SMT ASSEMBLY & REFLOW SOLDERING (Frames 792 - 1104 | 33s - 46s)
+      // 3-Stage Automated Pipeline:
+      // 1) Stencil Solder Paste Printing (792-885)
+      // 2) High-Speed Pick-and-Place Vacuum Nozzle (885-985)
+      // 3) Reflow Oven Heat Wave & Self-Alignment Surface Tension (985-1104)
+      // =========================================================================
+      function drawScene5(frame) {
+        const enter = easeOutCubic(norm(frame, 792, 812));
+        const exit = 1 - easeInOutCubic(norm(frame, 1086, 1104));
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const pcbY = 820;
+        const pcbW = 580;
+        const pcbH = 44;
+
+        // Stage indicator header
+        let stageLabel = 'STEP 1 // SOLDER PASTE STENCIL PRINTING';
+        if (frame >= 885 && frame < 985) stageLabel = 'STEP 2 // HIGH-SPEED PICK & PLACE';
+        if (frame >= 985) stageLabel = 'STEP 3 // REFLOW OVEN & SELF-ALIGNMENT';
+
+        ctx.fillStyle = C.cyan;
+        ctx.font = '700 21px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(stageLabel, W / 2, 370);
+
+        // PCB Base
+        ctx.fillStyle = C.pcbDark;
+        roundRect(W / 2 - pcbW / 2, pcbY, pcbW, pcbH, 8);
+        ctx.fill();
+
+        // Two pairs of Copper Pads on PCB surface
+        const padPairs = [
+          { cx: 245, span: 130 },
+          { cx: 475, span: 130 }
+        ];
+        const padW = 46;
+        const padH = 10;
+
+        padPairs.forEach(pair => {
+          ctx.fillStyle = C.gold;
+          roundRect(pair.cx - pair.span / 2 - padW / 2, pcbY - padH, padW, padH, 2);
+          ctx.fill();
+          roundRect(pair.cx + pair.span / 2 - padW / 2, pcbY - padH, padW, padH, 2);
+          ctx.fill();
+        });
+
+        // Solder Paste deposits (appear as squeegee sweeps across)
+        const squeegeeT = easeInOutCubic(norm(frame, 805, 868));
+        const squeegeeX = lerp(110, W - 110, squeegeeT);
+
+        // Reflow melt progress (995 - 1065)
+        const meltT = easeInOutCubic(norm(frame, 995, 1065));
+
+        padPairs.forEach(pair => {
+          [pair.cx - pair.span / 2, pair.cx + pair.span / 2].forEach(px => {
+            if (squeegeeX >= px) {
+              // Paste transitions from matte grey rectangle to shiny curved fillet
+              ctx.fillStyle = meltT > 0.5 ? C.solderBright : C.solderDark;
+              const pasteH = lerp(11, 8, meltT);
+              roundRect(px - padW * 0.42, pcbY - padH - pasteH, padW * 0.84, pasteH, meltT * 4);
+              ctx.fill();
+            }
+          });
+        });
+
+        // Squeegee blade animation in Stage 1
+        if (frame < 885) {
+          const bladeAlpha = 1 - smoothStep(868, 885, frame);
+          ctx.save();
+          ctx.globalAlpha = alpha * bladeAlpha;
+          // Metal stencil sheet
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.fillRect(W / 2 - pcbW / 2, pcbY - padH - 6, pcbW, 5);
+
+          // Angled squeegee blade
+          ctx.fillStyle = C.goldLight;
+          ctx.beginPath();
+          ctx.moveTo(squeegeeX, pcbY - padH - 6);
+          ctx.lineTo(squeegeeX - 24, pcbY - padH - 95);
+          ctx.lineTo(squeegeeX - 8, pcbY - padH - 95);
+          ctx.lineTo(squeegeeX + 12, pcbY - padH - 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Stage 2: Vacuum Nozzle placing components slightly off-center (to demonstrate self-alignment!)
+        const chip1Placed = norm(frame, 890, 932);
+        const chip2Placed = norm(frame, 936, 978);
+
+        // Self-alignment pull during reflow (meltT pulls slight misalignment to 0)
+        const alignError1 = lerp(11, 0, meltT);
+        const alignAngle1 = lerp(0.11, 0, meltT);
+        const alignError2 = lerp(-10, 0, meltT);
+        const alignAngle2 = lerp(-0.1, 0, meltT);
+
+        // Draw Chip 1
+        if (chip1Placed > 0) {
+          const c1Y = lerp(520, pcbY - padH - 34, easeOutCubic(chip1Placed));
+          drawSMDResistor(245 + alignError1, c1Y, 150, 56, '103', alignAngle1);
+        }
+
+        // Draw Chip 2
+        if (chip2Placed > 0) {
+          const c2Y = lerp(520, pcbY - padH - 34, easeOutCubic(chip2Placed));
+          drawMLCC(475 + alignError2, c2Y, 146, 56, alignAngle2);
+        }
+
+        // Vacuum Nozzle animation
+        if (frame >= 885 && frame < 990) {
+          let nozzleX = 245;
+          let nozzleY = 470;
+          if (frame < 932) {
+            const p = easeOutCubic(norm(frame, 890, 932));
+            nozzleX = 245 + alignError1;
+            nozzleY = lerp(492, pcbY - padH - 62, p);
+          } else if (frame < 940) {
+            const p = easeInOutCubic(norm(frame, 932, 940));
+            nozzleX = lerp(245, 475 + alignError2, p);
+            nozzleY = 492;
+          } else {
+            const p = easeOutCubic(norm(frame, 940, 978));
+            nozzleX = 475 + alignError2;
+            nozzleY = lerp(492, pcbY - padH - 62, p);
+          }
+
+          // Nozzle shaft
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(nozzleX - 14, 410, 28, nozzleY - 410 - 24);
+          ctx.fillStyle = C.cyan;
+          ctx.fillRect(nozzleX - 7, nozzleY - 24, 14, 24);
+        }
+
+        // Stage 3: Infrared Reflow Thermal Heat Wave
+        if (frame >= 985) {
+          const heatPulse = Math.sin(norm(frame, 985, 1075) * Math.PI);
+          if (heatPulse > 0.01) {
+            const heatGrad = ctx.createLinearGradient(0, 560, 0, pcbY);
+            heatGrad.addColorStop(0, 'rgba(249, 115, 22, 0)');
+            heatGrad.addColorStop(1, `rgba(249, 115, 22, ${0.32 * heatPulse})`);
+            ctx.fillStyle = heatGrad;
+            ctx.fillRect(W / 2 - pcbW / 2, 560, pcbW, pcbY - 560);
+
+            // Infrared emitter waves
+            ctx.strokeStyle = `rgba(251, 146, 60, ${0.75 * heatPulse})`;
+            ctx.lineWidth = 3;
+            for (let i = -2; i <= 2; i++) {
+              const wx = W / 2 + i * 105;
+              const wy = 630 + ((frame * 4) % 90);
+              ctx.beginPath();
+              ctx.moveTo(wx - 18, wy);
+              ctx.quadraticCurveTo(wx, wy + 12, wx + 18, wy);
+              ctx.stroke();
+            }
+          }
+
+          // Shiny molten solder fillets formed after melt
+          if (meltT > 0.2) {
+            ctx.fillStyle = C.solderBright;
+            padPairs.forEach(pair => {
+              const lx = pair.cx - 75;
+              const rx = pair.cx + 75;
+              // Left fillet
+              ctx.beginPath();
+              ctx.moveTo(lx, pcbY - padH);
+              ctx.lineTo(lx - 16 * meltT, pcbY - padH);
+              ctx.lineTo(lx, pcbY - padH - 36 * meltT);
+              ctx.closePath();
+              ctx.fill();
+              // Right fillet
+              ctx.beginPath();
+              ctx.moveTo(rx, pcbY - padH);
+              ctx.lineTo(rx + 16 * meltT, pcbY - padH);
+              ctx.lineTo(rx, pcbY - padH - 36 * meltT);
+              ctx.closePath();
+              ctx.fill();
+            });
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 6: WHY SMD WINS / DOUBLE-SIDED DENSITY (Frames 1104 - 1320 | 46s - 55s)
+      // Tilting/Rotating PCB showing Top & Bottom Double-Sided Mounting + High-Speed Signals
+      // =========================================================================
+      function drawScene6(frame) {
+        const enter = easeOutCubic(norm(frame, 1104, 1126));
+        const exit = 1 - easeInOutCubic(norm(frame, 1302, 1320));
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const cy = 720;
+        const boardW = 540;
+        // Smooth perspective tilt oscillation showing both top and bottom layers
+        const tiltAngle = Math.sin(norm(frame, 1115, 1310) * Math.PI * 1.35) * 0.28;
+
+        ctx.save();
+        ctx.translate(W / 2, cy);
+        ctx.rotate(tiltAngle);
+
+        // PCB Core Edge-On View
+        ctx.fillStyle = C.pcbDeep;
+        roundRect(-boardW / 2, -18, boardW, 36, 8);
+        ctx.fill();
+        ctx.strokeStyle = C.pcbGreen;
+        ctx.lineWidth = 2.5;
+        roundRect(-boardW / 2, -18, boardW, 36, 8);
+        ctx.stroke();
+
+        // Internal copper ground/signal planes
+        ctx.fillStyle = C.gold;
+        ctx.fillRect(-boardW / 2 + 12, -5, boardW - 24, 2);
+        ctx.fillRect(-boardW / 2 + 12, 5, boardW - 24, 2);
+
+        // TOP LAYER SMD COMPONENTS
+        const topPop = easeOutBack(norm(frame, 1120, 1160));
+        if (topPop > 0.01) {
+          drawQFPChip(-135, -52 * topPop, 68, 'CPU');
+          drawSMDResistor(15, -36 * topPop, 78, 34, '103');
+          drawMLCC(135, -36 * topPop, 74, 34);
+          drawSMDLED(220, -34 * topPop, 44, 30, 0.9);
+        }
+
+        // BOTTOM LAYER SMD COMPONENTS (Mounted upside-down on reverse side!)
+        const botPop = easeOutBack(norm(frame, 1155, 1195));
+        if (botPop > 0.01) {
+          drawQFPChip(125, 52 * botPop, 68, 'RAM');
+          drawMLCC(-25, 36 * botPop, 74, 34);
+          drawSMDResistor(-135, 36 * botPop, 78, 34, '472');
+          drawMLCC(-220, 34 * botPop, 54, 30);
+        }
+
+        // Ultra-fast signal pulses zipping across the short PCB traces
+        const pulsePhase = ((frame - 1160) * 14) % (boardW - 60);
+        if (frame >= 1160) {
+          ctx.fillStyle = C.cyan;
+          ctx.beginPath();
+          ctx.arc(-boardW / 2 + 30 + pulsePhase, -5, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(boardW / 2 - 30 - pulsePhase, 5, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+
+        // Layer Callout Labels
+        const labelAlpha = easeOutCubic(norm(frame, 1175, 1205));
+        ctx.globalAlpha = alpha * labelAlpha;
+
+        ctx.fillStyle = C.pcbGreen;
+        ctx.font = '700 21px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('▲ TOP LAYER: PROCESSOR & SENSORS', W / 2, 475);
+
+        ctx.fillStyle = C.goldLight;
+        ctx.fillText('▼ BOTTOM LAYER: MEMORY & DECOUPLING', W / 2, 975);
+
+        ctx.fillStyle = C.cyan;
+        ctx.font = '600 20px Inter, sans-serif';
+        ctx.fillText('2× COMPONENT DENSITY  •  GIGAHERTZ SIGNAL SPEED', W / 2, 1055);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 7: STRONG ENDING PAYOFF (Frames 1320 - 1440 | 55s - 60s)
+      // Pull-back reveal showing glowing SMD array forming a sleek smartphone core
+      // =========================================================================
+      function drawScene7(frame) {
+        const enter = easeOutCubic(norm(frame, 1320, 1348));
+        const zoomOut = lerp(1.32, 1.0, easeOutExpo(norm(frame, 1320, 1390)));
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+        ctx.translate(W / 2, 745);
+        ctx.scale(zoomOut, zoomOut);
+
+        // Sleek Smartphone Silhouette Frame
+        const phoneW = 340;
+        const phoneH = 620;
+
+        // Ambient emerald/cyan aura behind device
+        const aura = ctx.createRadialGradient(0, 0, 40, 0, 0, 360);
+        aura.addColorStop(0, 'rgba(16, 185, 129, 0.25)');
+        aura.addColorStop(0.6, 'rgba(56, 189, 248, 0.10)');
+        aura.addColorStop(1, 'rgba(11, 17, 32, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, 360, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Phone outer chassis
+        ctx.fillStyle = C.pcbDeep;
+        roundRect(-phoneW / 2, -phoneH / 2, phoneW, phoneH, 46);
+        ctx.fill();
+
+        ctx.strokeStyle = C.cyan;
+        ctx.lineWidth = 3.5;
+        roundRect(-phoneW / 2, -phoneH / 2, phoneW, phoneH, 46);
+        ctx.stroke();
+
+        // Top speaker notch
+        ctx.fillStyle = C.bg;
+        roundRect(-56, -phoneH / 2 + 16, 112, 18, 9);
+        ctx.fill();
+
+        // Dense internal grid of miniature SMD chips illuminating in sequence
+        const cols = 4;
+        const rows = 7;
+        const gridW = 250;
+        const gridH = 470;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const idx = r * cols + c;
+            const gx = -gridW / 2 + (gridW / (cols - 1)) * c;
+            const gy = -gridH / 2 + 18 + (gridH / (rows - 1)) * r;
+
+            // Skip central SoC core area
+            if ((r === 2 || r === 3) && (c === 1 || c === 2)) continue;
+
+            const wave = Math.sin(frame * 0.18 - idx * 0.35) * 0.5 + 0.5;
+            if ((r + c) % 3 === 0) {
+              drawSMDResistor(gx, gy, 44, 20, '');
+            } else if ((r + c) % 3 === 1) {
+              drawMLCC(gx, gy, 42, 20);
+            } else {
+              drawSMDLED(gx, gy, 28, 20, wave);
+            }
+          }
+        }
+
+        // Central SoC Processor Chip glowing at heart of device
+        drawQFPChip(0, -24, 118, 'SoC');
+
+        // Final bold takeaway badge at bottom of device
+        const badgeT = easeOutCubic(norm(frame, 1365, 1405));
+        ctx.save();
+        ctx.globalAlpha = enter * badgeT;
+        ctx.fillStyle = C.white;
+        ctx.font = '800 22px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('SMALLER  •  FASTER  •  SMARTER', 0, phoneH / 2 + 46);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN 24FPS DETERMINISTIC RENDER LOOP
+      // =========================================================================
+      let startTime = null;
+
+      function render(timestamp) {
+        if (startTime === null) startTime = timestamp;
+        const elapsed = timestamp - startTime;
+
+        // Exact 24fps frame lock looping seamlessly every 1440 frames (60.0s)
+        const currentFrame = Math.floor(elapsed / FRAME_DURATION) % TOTAL_FRAMES;
+
+        // Clear background
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Ambient subtle PCB engineering grid
+        drawAmbientGrid(currentFrame);
+
+        // Route active scene by frame timeline
+        if (currentFrame < 120) {
+          drawScene1(currentFrame);
+        } else if (currentFrame < 312) {
+          drawScene2(currentFrame);
+        } else if (currentFrame < 600) {
+          drawScene3(currentFrame);
+        } else if (currentFrame < 792) {
+          drawScene4(currentFrame);
+        } else if (currentFrame < 1104) {
+          drawScene5(currentFrame);
+        } else if (currentFrame < 1320) {
+          drawScene6(currentFrame);
+        } else {
+          drawScene7(currentFrame);
+        }
+
+        // Render Fixed Top Progress Bar, Timestamp, Topic Title & Upper Kinetic Subtitles
+        drawHeaderChrome(currentFrame);
+        drawKineticSubtitles(currentFrame);
+
+        requestAnimationFrame(render);
+      }
+
+      // Start immediately on load
+      requestAnimationFrame(render);
+    })();
+  </script>
+</body>
+</html>

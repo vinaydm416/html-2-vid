@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JSON — Visual Explainer</title>
+  <style>
+    /* Clean page framing around a centered 9:16 vertical portrait canvas */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #f4f5f7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .stage-frame {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #ffffff;
+      box-shadow: 0 24px 60px rgba(31, 36, 33, 0.12);
+    }
+    canvas#markdownCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background-color: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-frame">
+    <canvas id="markdownCanvas"></canvas>
+  </div>
+
+  <script>
+    /**
+     * JSON Visual Explainer — 60s Deterministic HTML5 Canvas 2D Animation
+     * - Logical dimensions: 720 x 1280 (9:16 vertical portrait)
+     * - Frame rate: 24 FPS | Total frames: 1440 | t = frame / 24
+     * - Palette: Pure white (#FFFFFF), terracotta coral (#E07846),
+     *            deep extrusion rust (#9E4A24), charcoal ink (#1F2421)
+     */
+    (function () {
+      "use strict";
+
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440
+
+      const PALETTE = {
+        white: "#FFFFFF",
+        softTint: "#FDF8F5",
+        hairline: "rgba(31, 36, 33, 0.11)",
+        hairlineStrong: "rgba(31, 36, 33, 0.22)",
+        ink: "#1F2421",
+        inkMuted: "#525C56",
+        inkFaint: "#859089",
+        coral: "#E07846",
+        coralSoft: "rgba(224, 120, 70, 0.14)",
+        coralGlow: "rgba(224, 120, 70, 0.28)",
+        rust: "#9E4A24",
+        rustSoft: "rgba(158, 74, 36, 0.14)",
+        slateAccent: "#3B4D5E",
+        slateSoft: "rgba(59, 77, 94, 0.10)",
+        codeBg: "#F5F2EE",
+        progressTrack: "rgba(31, 36, 33, 0.10)"
+      };
+
+      const SANS_FONT = '"Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      const MONO_FONT = '"JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+      const canvas = document.getElementById("markdownCanvas");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      // Scale backing store cleanly for HiDPI displays while preserving 720x1280 logical space
+      function updateCanvasScale() {
+        try {
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          canvas.width = Math.round(LOGICAL_W * dpr);
+          canvas.height = Math.round(LOGICAL_H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        } catch (_err) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+        }
+      }
+
+      updateCanvasScale();
+      window.addEventListener("resize", updateCanvasScale);
+
+      // -------------------- Math & Easing Helpers --------------------
+      function clamp01(v) {
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+      }
+
+      function lerp(a, b, u) {
+        return a + (b - a) * u;
+      }
+
+      function easeOutCubic(x) {
+        const t = clamp01(x);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(x) {
+        const t = clamp01(x);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeInOutQuint(x) {
+        const t = clamp01(x);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      }
+
+      function phase(frame, startF, endF, easeFn = easeInOutCubic) {
+        if (endF <= startF) return frame >= endF ? 1 : 0;
+        return easeFn((frame - startF) / (endF - startF));
+      }
+
+      function formatClock(secFloat) {
+        const safeSec = Math.max(0, Math.min(DURATION_SEC, secFloat));
+        const whole = Math.floor(safeSec);
+        const mins = Math.floor(whole / 60);
+        const secs = whole % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+
+      // -------------------- Shared Visual Primitives --------------------
+      function drawPureWhiteGround(driftX = 0, driftY = 0) {
+        ctx.save();
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Subtle architectural dot/grid texture well inside safe visual field
+        const step = 48;
+        const ox = ((driftX % step) + step) % step;
+        const oy = ((driftY % step) + step) % step;
+
+        ctx.fillStyle = "rgba(31, 36, 33, 0.055)";
+        for (let x = ox; x <= LOGICAL_W; x += step) {
+          for (let y = 132 + ((oy + 132) % step); y < 1070; y += step) {
+            ctx.beginPath();
+            ctx.arc(x, y, 1.35, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // Extruded 2.5D architectural block with deep rust depth shadow
+      function drawExtrudedBlock(x, y, w, h, radius, fill, stroke, extrudeX = 0, extrudeY = 6, alpha = 1) {
+        ctx.save();
+        ctx.globalAlpha = clamp01(alpha);
+
+        if (extrudeX !== 0 || extrudeY !== 0) {
+          ctx.fillStyle = PALETTE.rust;
+          ctx.beginPath();
+          ctx.roundRect(x + extrudeX, y + extrudeY, w, h, radius);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, radius);
+        ctx.fill();
+
+        if (stroke) {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Crisp directional connector arrow
+      function drawConnectorArrow(x1, y1, x2, y2, color, width = 2.5, head = 10) {
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Minimal top HUD: progress bar + live elapsed/total clock (00:00 / 01:00) + title
+      function drawTopBar(frame, t) {
+        const padX = 44;
+        const barY = 44;
+        const barH = 6;
+        const barW = LOGICAL_W - padX * 2;
+        const progress = clamp01(frame / TOTAL_FRAMES);
+
+        ctx.save();
+
+        // Track
+        ctx.fillStyle = PALETTE.progressTrack;
+        ctx.beginPath();
+        ctx.roundRect(padX, barY, barW, barH, 3);
+        ctx.fill();
+
+        // Active terracotta coral progress fill
+        ctx.fillStyle = PALETTE.coral;
+        ctx.beginPath();
+        ctx.roundRect(padX, barY, barW * progress, barH, 3);
+        ctx.fill();
+
+        // Title on left
+        ctx.font = `700 22px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("JSON", padX, barY + 16);
+
+        // Strictly formatted time readout: 00:00 / 01:00
+        ctx.font = `600 16px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(`${formatClock(t)} / 01:00`, LOGICAL_W - padX, barY + 19);
+
+        // Clean hairline separator
+        ctx.strokeStyle = PALETTE.hairline;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(padX, 104);
+        ctx.lineTo(LOGICAL_W - padX, 104);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Concise bottom caption (1-2 short lines inside safe bottom margins)
+      function drawCaption(lines, accent = PALETTE.coral, alpha = 1) {
+        if (!lines || lines.length === 0 || alpha <= 0.01) return;
+        const list = lines.slice(0, 2);
+        const startY = 1112;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(alpha);
+
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.roundRect(LOGICAL_W / 2 - 22, startY - 18, 44, 4, 2);
+        ctx.fill();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        list.forEach((line, idx) => {
+          ctx.font = idx === 0 ? `600 21px ${SANS_FONT}` : `400 18px ${SANS_FONT}`;
+          ctx.fillStyle = idx === 0 ? PALETTE.ink : PALETTE.inkMuted;
+          ctx.fillText(line, LOGICAL_W / 2, startY + 8 + idx * 30);
+        });
+
+        ctx.restore();
+      }
+
+      // -------------------- Scene 1: 00–05s (Frames 0–119) --------------------
+      // Introduce JSON visually as structured text pairing keys and values into a readable data tree
+      function renderScene1(frame, t) {
+        const localF = frame; // 0..119
+        const enter = phase(localF, 0, 18, easeOutCubic);
+        const treeU = phase(localF, 24, 92, easeInOutQuint);
+
+        drawPureWhiteGround(-t * 10, 0);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.fillText("01 · KEY-VALUE DATA TREE", LOGICAL_W / 2, 134);
+
+        // Root JSON object node at top-center
+        const rootX = LOGICAL_W / 2 - 120;
+        const rootY = 205;
+        const rootW = 240;
+        const rootH = 68;
+
+        drawExtrudedBlock(
+          rootX,
+          rootY,
+          rootW,
+          rootH,
+          14,
+          PALETTE.ink,
+          PALETTE.coral,
+          0,
+          6,
+          enter
+        );
+
+        ctx.font = `700 18px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("{  \"sensor\"  }", LOGICAL_W / 2, rootY + rootH / 2 + 1);
+
+        // Key-value branches unfolding into a structured data tree
+        const branches = [
+          { key: "\"id\"", val: "\"node-04\"", y: 385, accent: PALETTE.coral },
+          { key: "\"tempC\"", val: "24.5", y: 545, accent: PALETTE.rust },
+          { key: "\"online\"", val: "true", y: 705, accent: PALETTE.slateAccent },
+          { key: "\"tags\"", val: "[\"lab\", \"24fps\"]", y: 865, accent: PALETTE.coral }
+        ];
+
+        const trunkX = 132;
+        const trunkTop = rootY + rootH;
+        const trunkBot = lerp(trunkTop + 40, 899, treeU);
+
+        ctx.strokeStyle = PALETTE.hairlineStrong;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(trunkX, trunkTop);
+        ctx.lineTo(trunkX, trunkBot);
+        ctx.stroke();
+
+        branches.forEach((b, idx) => {
+          const bProg = clamp01(treeU * 3.8 - idx * 0.72);
+          const bob = Math.sin(t * 2.2 + idx * 0.9) * 3.5;
+          const by = b.y + bob;
+
+          if (bProg > 0.02) {
+            // Horizontal tree connector
+            ctx.save();
+            ctx.globalAlpha = enter * bProg;
+            ctx.strokeStyle = b.accent;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(trunkX, by + 34);
+            ctx.lineTo(lerp(trunkX, 176, bProg), by + 34);
+            ctx.stroke();
+
+            // Key block
+            const keyW = 148;
+            const keyH = 68;
+            const kx = 176;
+
+            drawExtrudedBlock(
+              kx,
+              by,
+              keyW,
+              keyH,
+              12,
+              PALETTE.softTint,
+              b.accent,
+              0,
+              4,
+              enter * bProg
+            );
+
+            ctx.font = `700 17px ${MONO_FONT}`;
+            ctx.fillStyle = b.accent;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(b.key, kx + keyW / 2, by + keyH / 2 + 1);
+
+            // Colon separator
+            ctx.font = `700 20px ${MONO_FONT}`;
+            ctx.fillStyle = PALETTE.inkMuted;
+            ctx.fillText(":", kx + keyW + 18, by + keyH / 2);
+
+            // Value block
+            const valX = kx + keyW + 36;
+            const valW = 212;
+
+            drawExtrudedBlock(
+              valX,
+              by,
+              valW,
+              keyH,
+              12,
+              PALETTE.white,
+              PALETTE.hairlineStrong,
+              0,
+              5,
+              enter * bProg
+            );
+
+            ctx.font = `600 17px ${MONO_FONT}`;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillText(b.val, valX + valW / 2, by + keyH / 2 + 1);
+
+            ctx.restore();
+          }
+        });
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "JSON pairs named keys with values",
+            "to form a clear, readable data tree."
+          ],
+          PALETTE.coral,
+          enter
+        );
+      }
+
+      // -------------------- Scene 2: 05–15s (Frames 120–359) --------------------
+      // Show the main concept of key-value pairs, strings, numbers, booleans, arrays, and nested objects locking into typed slots
+      function renderScene2(frame, t) {
+        const localF = frame - 120; // 0..239 (10s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+        const lockU = phase(localF, 16, 150, easeInOutQuint);
+
+        drawPureWhiteGround(0, t * 6);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.fillText("02 · TYPED JSON VALUE SLOTS", LOGICAL_W / 2, 134);
+
+        const types = [
+          { typeName: "STRING", sample: "\"frame\"", accent: PALETTE.coral },
+          { typeName: "NUMBER", sample: "1440", accent: PALETTE.rust },
+          { typeName: "BOOLEAN", sample: "true", accent: PALETTE.slateAccent },
+          { typeName: "ARRAY", sample: "[24, 60]", accent: PALETTE.coral },
+          { typeName: "OBJECT", sample: "{\"ok\":1}", accent: PALETTE.rust }
+        ];
+
+        const rowH = 136;
+        const gapY = 18;
+        const startY = 185;
+        const slotX = 376;
+        const slotW = 288;
+        const slotH = 92;
+
+        types.forEach((item, idx) => {
+          const ry = startY + idx * (rowH + gapY);
+          const itemProg = clamp01(lockU * 5.4 - idx * 0.92);
+          const snapU = easeOutCubic(itemProg);
+          const floatOffset = (1 - snapU) * 140 + Math.sin(t * 2.5 + idx) * (2.5 * snapU);
+
+          // Left typed slot receptacle
+          drawExtrudedBlock(
+            56,
+            ry + 14,
+            276,
+            slotH,
+            14,
+            PALETTE.softTint,
+            item.accent,
+            0,
+            4,
+            enter
+          );
+
+          ctx.font = `700 12px ${MONO_FONT}`;
+          ctx.fillStyle = item.accent;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(`SLOT · ${item.typeName}`, 76, ry + 28);
+
+          ctx.font = `500 14px ${SANS_FONT}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.fillText(snapU > 0.85 ? "Locked in type" : "Waiting for value", 76, ry + 66);
+
+          // Connector arrow from incoming token to slot
+          drawConnectorArrow(
+            slotX - 8,
+            ry + 60,
+            336,
+            ry + 60,
+            snapU > 0.85 ? item.accent : PALETTE.hairlineStrong,
+            2.2,
+            8
+          );
+
+          // Right-to-left value block locking cleanly into its typed slot
+          const vx = lerp(slotX + 36, slotX - 8, snapU) + (1 - snapU) * floatOffset * 0.25;
+          const vy = ry + 14;
+
+          drawExtrudedBlock(
+            vx,
+            vy,
+            slotW,
+            slotH,
+            14,
+            PALETTE.white,
+            snapU > 0.85 ? item.accent : PALETTE.ink,
+            0,
+            6,
+            enter * (0.35 + 0.65 * snapU)
+          );
+
+          ctx.font = `700 22px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(item.sample, vx + slotW / 2, vy + slotH / 2 + 1);
+        });
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Strings, numbers, booleans, arrays, and",
+            "nested objects lock into distinct slots."
+          ],
+          PALETTE.rust,
+          enter
+        );
+      }
+
+      // -------------------- Scene 3: 15–30s (Frames 360–719) --------------------
+      // Demonstrate how parsing works by turning raw text tokens into a structured in-memory object tree and serializing back to text
+      function renderScene3(frame, t) {
+        const localF = frame - 360; // 0..359 (15s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+        // Cycle forward (parse text -> tree) and back (serialize tree -> text)
+        const cycle = (Math.sin((localF / 359) * Math.PI * 2 - Math.PI / 2) + 1) * 0.5;
+        const morph = easeInOutQuint(cycle);
+
+        drawPureWhiteGround(-t * 12, 0);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.fillText("03 · PARSE ↔ SERIALIZE ROUND-TRIP", LOGICAL_W / 2, 134);
+
+        // Top zone: Raw JSON text buffer
+        const textBoxX = 68;
+        const textBoxY = 185;
+        const textBoxW = LOGICAL_W - 136;
+        const textBoxH = 195;
+
+        drawExtrudedBlock(
+          textBoxX,
+          textBoxY,
+          textBoxW,
+          textBoxH,
+          16,
+          PALETTE.softTint,
+          PALETTE.rust,
+          0,
+          5,
+          enter * (1 - 0.35 * morph)
+        );
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("RAW JSON TEXT", textBoxX + 24, textBoxY + 20);
+
+        const rawSnippet = [
+          "{",
+          "  \"device\": \"cam-01\",",
+          "  \"fps\": 24, \"active\": true",
+          "}"
+        ];
+        rawSnippet.forEach((ln, idx) => {
+          ctx.font = `600 17px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(ln, textBoxX + 24, textBoxY + 52 + idx * 32);
+        });
+
+        // Middle engine bar: JSON.parse() <-> JSON.stringify()
+        const midY = 445;
+        drawExtrudedBlock(
+          136,
+          midY,
+          LOGICAL_W - 272,
+          92,
+          16,
+          PALETTE.ink,
+          PALETTE.coral,
+          0,
+          6,
+          enter
+        );
+
+        const modeLabel = morph < 0.5 ? "JSON.parse()  →  OBJECT TREE" : "JSON.stringify()  →  TEXT";
+        ctx.font = `700 16px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(modeLabel, LOGICAL_W / 2, midY + 46);
+
+        // Streaming token packets moving between text and object tree
+        for (let p = 0; p < 5; p++) {
+          const u = ((t * 0.45 + p * 0.2) % 1 + 1) % 1;
+          const py = morph < 0.5
+            ? lerp(textBoxY + textBoxH + 8, midY - 8, u)
+            : lerp(610, midY + 98, u);
+          const px = 150 + p * 105;
+
+          ctx.fillStyle = morph < 0.5 ? PALETTE.coral : PALETTE.rust;
+          ctx.beginPath();
+          ctx.arc(px, py, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Bottom zone: Structured in-memory object tree
+        const treeBoxX = 68;
+        const treeBoxY = 605;
+        const treeBoxW = LOGICAL_W - 136;
+        const treeBoxH = 385;
+
+        drawExtrudedBlock(
+          treeBoxX,
+          treeBoxY,
+          treeBoxW,
+          treeBoxH,
+          16,
+          PALETTE.white,
+          PALETTE.coral,
+          0,
+          7,
+          enter * (0.65 + 0.35 * morph)
+        );
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("IN-MEMORY OBJECT TREE", treeBoxX + 24, treeBoxY + 20);
+
+        // Root node
+        const rootNodeX = LOGICAL_W / 2 - 90;
+        const rootNodeY = treeBoxY + 58;
+        drawExtrudedBlock(rootNodeX, rootNodeY, 180, 52, 10, PALETTE.ink, PALETTE.coral, 0, 4, enter);
+        ctx.font = `700 15px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Root {Object}", LOGICAL_W / 2, rootNodeY + 26);
+
+        // Child property nodes
+        const props = [
+          { k: "device", v: "\"cam-01\"", x: 108 },
+          { k: "fps", v: "24", x: 294 },
+          { k: "active", v: "true", x: 472 }
+        ];
+
+        props.forEach((pr, idx) => {
+          const cy = treeBoxY + 195 + (idx % 2) * 78;
+          drawConnectorArrow(
+            LOGICAL_W / 2,
+            rootNodeY + 52,
+            pr.x + 68,
+            cy,
+            PALETTE.coral,
+            2,
+            7
+          );
+
+          drawExtrudedBlock(pr.x, cy, 136, 66, 10, PALETTE.softTint, PALETTE.rust, 0, 4, enter);
+          ctx.font = `700 13px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.rust;
+          ctx.textAlign = "center";
+          ctx.fillText(pr.k, pr.x + 68, cy + 22);
+
+          ctx.font = `600 15px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(pr.v, pr.x + 68, cy + 46);
+        });
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Parsers build an object tree from text,",
+            "and serializers turn the tree back to text."
+          ],
+          PALETTE.coral,
+          enter
+        );
+      }
+
+      // -------------------- Scene 4: 30–45s (Frames 720–1079) --------------------
+      // Show a real-world application where a mobile client and server exchange compact JSON payloads over a network link
+      function renderScene4(frame, t) {
+        const localF = frame - 720; // 0..359 (15s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+
+        drawPureWhiteGround(t * 8, 0);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.fillText("04 · MOBILE CLIENT & SERVER PAYLOADS", LOGICAL_W / 2, 134);
+
+        // Left: Mobile Client device frame
+        const mobX = 62;
+        const mobY = 235;
+        const mobW = 192;
+        const mobH = 385;
+
+        drawExtrudedBlock(mobX, mobY, mobW, mobH, 24, PALETTE.white, PALETTE.ink, 0, 7, enter);
+        ctx.fillStyle = PALETTE.softTint;
+        ctx.beginPath();
+        ctx.roundRect(mobX + 14, mobY + 34, mobW - 28, mobH - 68, 12);
+        ctx.fill();
+
+        ctx.font = `700 14px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.fillText("MOBILE APP", mobX + mobW / 2, mobY + 56);
+
+        ctx.font = `600 14px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("GET /rides", mobX + mobW / 2, mobY + 115);
+        ctx.fillText("lat: 17.38", mobX + mobW / 2, mobY + 145);
+        ctx.fillText("lng: 78.48", mobX + mobW / 2, mobY + 175);
+
+        // Right: Cloud Server block
+        const srvX = LOGICAL_W - 62 - 192;
+        const srvY = 235;
+        const srvW = 192;
+        const srvH = 385;
+
+        drawExtrudedBlock(srvX, srvY, srvW, srvH, 20, PALETTE.ink, PALETTE.rust, 0, 7, enter);
+
+        ctx.font = `700 14px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.fillText("API SERVER", srvX + srvW / 2, srvY + 42);
+
+        for (let r = 0; r < 3; r++) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+          ctx.beginPath();
+          ctx.roundRect(srvX + 20, srvY + 82 + r * 72, srvW - 40, 52, 8);
+          ctx.fill();
+
+          ctx.fillStyle = PALETTE.coral;
+          ctx.beginPath();
+          ctx.arc(srvX + 38, srvY + 108 + r * 72, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `600 13px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.white;
+          ctx.textAlign = "left";
+          ctx.fillText(`200 OK · ${140 + r * 35}B`, srvX + 54, srvY + 102 + r * 72);
+        }
+
+        // Network link line between mobile client and server
+        const linkY = 428;
+        const linkStartX = mobX + mobW + 10;
+        const linkEndX = srvX - 10;
+
+        ctx.strokeStyle = PALETTE.hairlineStrong;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(linkStartX, linkY);
+        ctx.lineTo(linkEndX, linkY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Request packet (left -> right) & compact JSON response packet (right -> left)
+        const reqU = ((t * 0.55) % 1 + 1) % 1;
+        const reqX = lerp(linkStartX, linkEndX - 64, easeInOutCubic(reqU));
+        drawExtrudedBlock(reqX, linkY - 58, 68, 32, 8, PALETTE.softTint, PALETTE.rust, 0, 3, enter);
+        ctx.font = `700 12px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("REQ", reqX + 34, linkY - 41);
+
+        const resU = ((t * 0.55 + 0.5) % 1 + 1) % 1;
+        const resX = lerp(linkEndX - 84, linkStartX, easeInOutCubic(resU));
+        drawExtrudedBlock(resX, linkY + 24, 88, 32, 8, PALETTE.coral, PALETTE.ink, 0, 3, enter);
+        ctx.font = `700 12px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText("{\"eta\":4}", resX + 44, linkY + 41);
+
+        // Compact payload preview card below network link
+        const payX = 62;
+        const payY = 675;
+        const payW = LOGICAL_W - 124;
+        const payH = 265;
+
+        drawExtrudedBlock(payX, payY, payW, payH, 16, PALETTE.white, PALETTE.coral, 0, 6, enter);
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("COMPACT WIRE PAYLOAD · 142 BYTES", payX + 24, payY + 22);
+
+        const payloadLines = [
+          "{\"tripId\":\"tr_89\",\"etaMin\":4,",
+          " \"fare\":{\"currency\":\"INR\",\"amount\":185},",
+          " \"confirmed\":true}"
+        ];
+
+        payloadLines.forEach((pl, idx) => {
+          ctx.font = `600 17px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(pl, payX + 24, payY + 66 + idx * 44);
+        });
+
+        ctx.font = `500 15px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText("Small text footprint keeps mobile requests fast.", payX + 24, payY + payH - 42);
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Apps and servers exchange compact JSON",
+            "payloads over networks with minimal overhead."
+          ],
+          PALETTE.rust,
+          enter
+        );
+      }
+
+      // -------------------- Scene 5: 45–55s (Frames 1080–1319) --------------------
+      // Show the important scientific/engineering principle of lossless round-trip serialization, strict syntax rules (double quotes, no trailing commas), and language-neutral structure
+      function renderScene5(frame, t) {
+        const localF = frame - 1080; // 0..239 (10s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+        const ruleU = phase(localF, 20, 120, easeInOutCubic);
+
+        drawPureWhiteGround(0, -t * 7);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.fillText("05 · ROUND-TRIP & SYNTAX RULES", LOGICAL_W / 2, 134);
+
+        const cardX = 60;
+        const cardW = LOGICAL_W - 120;
+
+        // Principle 1: Strict Syntax Rules (Double quotes & no trailing commas)
+        const r1Y = 188;
+        const r1H = 235;
+        drawExtrudedBlock(cardX, r1Y, cardW, r1H, 16, PALETTE.white, PALETTE.ink, 0, 6, enter);
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("STRICT SYNTAX RULES", cardX + 24, r1Y + 22);
+
+        const pulse = 0.5 + 0.5 * Math.sin(t * 3.2);
+        drawExtrudedBlock(
+          cardX + 24,
+          r1Y + 58,
+          cardW - 48,
+          64,
+          10,
+          PALETTE.softTint,
+          PALETTE.coral,
+          0,
+          3,
+          enter
+        );
+        ctx.font = `700 17px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("VALID:   {\"key\": \"value\", \"n\": 1}", cardX + 40, r1Y + 80);
+
+        drawExtrudedBlock(
+          cardX + 24,
+          r1Y + 138,
+          cardW - 48,
+          68,
+          10,
+          PALETTE.white,
+          PALETTE.rust,
+          0,
+          3,
+          enter * (0.65 + 0.35 * pulse)
+        );
+        ctx.font = `600 16px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.fillText("INVALID: {'key':'val',}  (single quotes / comma)", cardX + 40, r1Y + 162);
+
+        // Principle 2: Lossless Round-Trip Serialization
+        const r2Y = 455;
+        const r2H = 215;
+        drawExtrudedBlock(cardX, r2Y, cardW, r2H, 16, PALETTE.white, PALETTE.rust, 0, 6, enter);
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.fillText("LOSSLESS ROUND-TRIP", cardX + 24, r2Y + 22);
+
+        ctx.font = `700 21px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("Object → Text → Object preserves values", cardX + 24, r2Y + 58);
+
+        const loopX = lerp(cardX + 40, cardX + cardW - 60, (t * 0.4) % 1);
+        ctx.strokeStyle = PALETTE.hairlineStrong;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cardX + 36, r2Y + 135);
+        ctx.lineTo(cardX + cardW - 36, r2Y + 135);
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.coral;
+        ctx.beginPath();
+        ctx.arc(loopX, r2Y + 135, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = `600 15px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText("Same keys, types, and nesting intact", cardX + 24, r2Y + 168);
+
+        // Principle 3: Language-Neutral Structure
+        const r3Y = 702;
+        const r3H = 225;
+        drawExtrudedBlock(cardX, r3Y, cardW, r3H, 16, PALETTE.white, PALETTE.ink, 0, 6, enter);
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("LANGUAGE-NEUTRAL FORMAT", cardX + 24, r3Y + 22);
+
+        const langs = ["Python", "TypeScript", "Go", "Rust", "Java"];
+        const lw = 102;
+        const lGap = 11;
+        langs.forEach((lg, idx) => {
+          const lx = cardX + 24 + idx * (lw + lGap);
+          const ly = r3Y + 66 + (1 - ruleU) * 18;
+          const active = Math.floor(t * 1.6) % langs.length === idx;
+
+          ctx.fillStyle = active ? PALETTE.coralSoft : PALETTE.softTint;
+          ctx.strokeStyle = active ? PALETTE.coral : PALETTE.hairlineStrong;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(lx, ly, lw, 56, 10);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.font = `700 14px ${MONO_FONT}`;
+          ctx.fillStyle = active ? PALETTE.rust : PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(lg, lx + lw / 2, ly + 28);
+        });
+
+        ctx.font = `500 16px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("Any language can read or write the same JSON.", cardX + 24, r3Y + 158);
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Strict double-quoted syntax enables lossless",
+            "round-trips across every programming language."
+          ],
+          PALETTE.coral,
+          enter
+        );
+      }
+
+      // -------------------- Scene 6: 55–60s (Frames 1320–1439) --------------------
+      // Finish with a clear visual takeaway uniting text, data types, and client-server exchange into one cohesive diagram
+      function renderScene6(frame, t) {
+        const localF = frame - 1320; // 0..119 (5s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+        const uniteU = phase(localF, 16, 84, easeInOutQuint);
+        const loopFade = 1 - phase(localF, 102, 120, easeInOutCubic);
+
+        const alpha = enter * loopFade;
+        drawPureWhiteGround(-t * 6, 0);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.fillText("06 · COMPLETE JSON ARCHITECTURE", LOGICAL_W / 2, 134);
+
+        const boardX = 64;
+        const boardW = LOGICAL_W - 128;
+        const boardY = 188;
+        const boardH = 835;
+
+        drawExtrudedBlock(
+          boardX,
+          boardY,
+          boardW,
+          boardH,
+          20,
+          PALETTE.white,
+          PALETTE.ink,
+          0,
+          8,
+          alpha
+        );
+
+        // Stage 1 inside unified diagram: Structured Text
+        const s1Y = boardY + 34;
+        drawExtrudedBlock(
+          boardX + 28,
+          s1Y,
+          boardW - 56,
+          185,
+          14,
+          PALETTE.softTint,
+          PALETTE.rust,
+          0,
+          4,
+          alpha
+        );
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("1 · READABLE TEXT", boardX + 48, s1Y + 18);
+
+        ctx.font = `600 17px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("{ \"service\": \"sync\", \"fps\": 24,", boardX + 48, s1Y + 54);
+        ctx.fillText("  \"ok\": true, \"items\": [1, 2, 3] }", boardX + 48, s1Y + 88);
+
+        ctx.font = `500 15px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText("Double quotes, key-value pairs, no trailing commas.", boardX + 48, s1Y + 136);
+
+        drawConnectorArrow(
+          LOGICAL_W / 2,
+          s1Y + 188,
+          LOGICAL_W / 2,
+          s1Y + 234,
+          PALETTE.coral,
+          2.5,
+          9
+        );
+
+        // Stage 2 inside unified diagram: Typed Data Tree
+        const s2Y = s1Y + 238;
+        drawExtrudedBlock(
+          boardX + 28,
+          s2Y,
+          boardW - 56,
+          215,
+          14,
+          PALETTE.white,
+          PALETTE.coral,
+          0,
+          5,
+          alpha
+        );
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("2 · TYPED DATA TREE", boardX + 48, s2Y + 18);
+
+        const chips = [
+          { label: "String", val: "\"sync\"" },
+          { label: "Number", val: "24" },
+          { label: "Boolean", val: "true" },
+          { label: "Array", val: "[1,2,3]" }
+        ];
+
+        const chipW = 116;
+        const chipGap = 12;
+        chips.forEach((ch, idx) => {
+          const cx = boardX + 48 + idx * (chipW + chipGap);
+          const cy = s2Y + 62 + (1 - uniteU) * 12;
+
+          ctx.fillStyle = PALETTE.softTint;
+          ctx.strokeStyle = idx % 2 === 0 ? PALETTE.coral : PALETTE.rust;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(cx, cy, chipW, 108, 10);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.font = `700 12px ${MONO_FONT}`;
+          ctx.fillStyle = idx % 2 === 0 ? PALETTE.coral : PALETTE.rust;
+          ctx.textAlign = "center";
+          ctx.fillText(ch.label, cx + chipW / 2, cy + 22);
+
+          ctx.font = `700 16px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(ch.val, cx + chipW / 2, cy + 62);
+        });
+
+        drawConnectorArrow(
+          LOGICAL_W / 2,
+          s2Y + 218,
+          LOGICAL_W / 2,
+          s2Y + 264,
+          PALETTE.rust,
+          2.5,
+          9
+        );
+
+        // Stage 3 inside unified diagram: Client <-> Server Exchange
+        const s3Y = s2Y + 268;
+        drawExtrudedBlock(
+          boardX + 28,
+          s3Y,
+          boardW - 56,
+          170,
+          14,
+          PALETTE.ink,
+          PALETTE.coral,
+          0,
+          6,
+          alpha
+        );
+
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.fillText("3 · CLIENT ↔ SERVER EXCHANGE", boardX + 48, s3Y + 20);
+
+        ctx.font = `700 20px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText("Client  ⇄  JSON Wire Format  ⇄  Server", boardX + 48, s3Y + 62);
+
+        // Animated packet pulse across the exchange line
+        const pktX = lerp(boardX + 64, boardX + boardW - 84, ((t * 0.6) % 1 + 1) % 1);
+        ctx.fillStyle = PALETTE.coral;
+        ctx.beginPath();
+        ctx.arc(pktX, s3Y + 124, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = `500 14px ${MONO_FONT}`;
+        ctx.fillStyle = "rgba(255,255,255,0.82)";
+        ctx.fillText("lossless · portable · compact", boardX + 48, s3Y + 115);
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Readable text, typed values, and fast network",
+            "exchange unite in a universal data format."
+          ],
+          PALETTE.coral,
+          alpha
+        );
+      }
+
+      // -------------------- Master Frame Dispatcher --------------------
+      function renderFrame(frameIndex) {
+        try {
+          const safeFrame = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+          const t = safeFrame / FPS;
+
+          ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+          // 6 timed scenes across 1440 frames (60s @ 24 FPS):
+          // 1. 00–05s (0..119)
+          // 2. 05–15s (120..359)
+          // 3. 15–30s (360..719)
+          // 4. 30–45s (720..1079)
+          // 5. 45–55s (1080..1319)
+          // 6. 55–60s (1320..1439)
+          if (safeFrame < 120) {
+            renderScene1(safeFrame, t);
+          } else if (safeFrame < 360) {
+            renderScene2(safeFrame, t);
+          } else if (safeFrame < 720) {
+            renderScene3(safeFrame, t);
+          } else if (safeFrame < 1080) {
+            renderScene4(safeFrame, t);
+          } else if (safeFrame < 1320) {
+            renderScene5(safeFrame, t);
+          } else {
+            renderScene6(safeFrame, t);
+          }
+
+          // Top progress bar & time readout always remain visible and clean
+          drawTopBar(safeFrame, t);
+        } catch (_renderErr) {
+          // Safe fallback frame so canvas never halts on a transient error
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = PALETTE.white;
+          ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+          drawTopBar(0, 0);
+        }
+      }
+
+      // Immediate deterministic render at t = 0 (frame 0)
+      renderFrame(0);
+
+      // Continuous deterministic 24 FPS playback loop
+      let originMs = null;
+
+      function stepLoop(nowMs) {
+        if (originMs === null) {
+          originMs = nowMs;
+        }
+        const elapsedSec = (nowMs - originMs) / 1000;
+        const currentFrame = Math.floor(elapsedSec * FPS) % TOTAL_FRAMES;
+        renderFrame(currentFrame);
+        window.requestAnimationFrame(stepLoop);
+      }
+
+      window.requestAnimationFrame(stepLoop);
+    })();
+  </script>
+</body>
+</html>

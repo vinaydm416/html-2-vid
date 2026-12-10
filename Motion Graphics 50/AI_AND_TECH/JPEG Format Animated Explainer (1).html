@@ -1,0 +1,1368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How JPEG Works — Ice Blue City 60s Explainer</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #E6F0F5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .stage-wrapper {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #E6F0F5;
+    }
+
+    canvas#jpegCanvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      width: auto;
+      height: auto;
+      max-width: min(100vw, calc(100vh * 9 / 16));
+      max-height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #F3FAFC;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-wrapper">
+    <canvas id="jpegCanvas" width="720" height="1280"></canvas>
+  </div>
+
+  <script>
+    /**
+     * HOW JPEG WORKS — 60-SECOND (1,440 FRAMES @ 24 FPS) ICE BLUE CITY EXPLAINER
+     * Self-contained, deterministic 2D canvas animation with devicePixelRatio scaling,
+     * zero external dependencies, silent playback, and seamless 1440-frame loop.
+     */
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // 1. LOGICAL DIMENSIONS, TIMING & ICE BLUE CITY PALETTE
+      // =========================================================================
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1,440 frames (0 .. 1439)
+      const FRAME_MS = 1000 / FPS;             // 41.6667 ms per frame
+
+      const C = {
+        bg: "#F3FAFC",
+        mist: "#C9DAE2",
+        mistSoft: "rgba(201, 218, 226, 0.45)",
+        slate: "#577B91",
+        slateSoft: "rgba(87, 123, 145, 0.22)",
+        navy: "#0A2C42",
+        navySoft: "rgba(10, 44, 66, 0.14)",
+        navyMuted: "rgba(10, 44, 66, 0.68)",
+        accentWarm: "#D97B54",
+        accentWarmSoft: "rgba(217, 123, 84, 0.24)",
+        accentIce: "#6BB5D8",
+        white: "#FFFFFF"
+      };
+
+      const FONT_SANS = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      const FONT_MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+      // =========================================================================
+      // 2. DETERMINISTIC MATH & EASING HELPERS
+      // =========================================================================
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - u, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      }
+
+      function easeInOutSine(t) {
+        const u = clamp(t, 0, 1);
+        return -(Math.cos(Math.PI * u) - 1) / 2;
+      }
+
+      function mapRange(val, inMin, inMax, outMin = 0, outMax = 1, easeFn = easeInOutCubic) {
+        if (inMax === inMin) return outMax;
+        const raw = clamp((val - inMin) / (inMax - inMin), 0, 1);
+        const eased = easeFn ? easeFn(raw) : raw;
+        return lerp(outMin, outMax, eased);
+      }
+
+      function seededRand(seed) {
+        const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      function formatClock(frame) {
+        const f = clamp(Math.floor(frame), 0, TOTAL_FRAMES);
+        const totalSec = f >= TOTAL_FRAMES ? 60 : Math.floor(f / FPS);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+
+      function tracePill(ctx, x, y, w, h, r) {
+        const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+
+      // =========================================================================
+      // 3. LAYERED ICE BLUE CITY SKYLINE & ATMOSPHERIC BACKDROP
+      // =========================================================================
+      const SKYLINE_FAR = [
+        { x: 0, w: 68, h: 170, spire: false },
+        { x: 64, w: 54, h: 225, spire: true },
+        { x: 114, w: 82, h: 155, spire: false },
+        { x: 192, w: 64, h: 255, spire: false },
+        { x: 252, w: 74, h: 195, spire: false },
+        { x: 322, w: 58, h: 280, spire: true },
+        { x: 376, w: 88, h: 185, spire: false },
+        { x: 460, w: 66, h: 245, spire: false },
+        { x: 522, w: 78, h: 210, spire: false },
+        { x: 596, w: 62, h: 265, spire: true },
+        { x: 654, w: 76, h: 175, spire: false }
+      ];
+
+      const SKYLINE_MID = [
+        { x: -10, w: 74, h: 130, win: true },
+        { x: 60, w: 62, h: 195, win: true },
+        { x: 118, w: 88, h: 145, win: false },
+        { x: 202, w: 68, h: 215, win: true },
+        { x: 266, w: 84, h: 160, win: true },
+        { x: 346, w: 64, h: 235, win: true },
+        { x: 406, w: 92, h: 150, win: false },
+        { x: 494, w: 72, h: 205, win: true },
+        { x: 562, w: 82, h: 170, win: true },
+        { x: 640, w: 90, h: 140, win: false }
+      ];
+
+      const SKYLINE_FORE = [
+        { x: -15, w: 82, h: 95 },
+        { x: 62, w: 64, h: 148 },
+        { x: 122, w: 94, h: 112 },
+        { x: 212, w: 72, h: 168 },
+        { x: 280, w: 88, h: 124 },
+        { x: 364, w: 76, h: 182 },
+        { x: 436, w: 96, h: 118 },
+        { x: 528, w: 70, h: 156 },
+        { x: 594, w: 66, h: 132 },
+        { x: 656, w: 80, h: 102 }
+      ];
+
+      /**
+       * Renders a clean, flat-vector Ice Blue City skyline inside any rectangular area.
+       */
+      function drawCityArtwork(ctx, x, y, w, h, opts = {}) {
+        const {
+          parallax = 0,
+          tintMode = "full", // "full" | "luma" | "cb" | "cr"
+          quality = 1.0,     // 1.0 = crisp, 0.1 = heavy 8x8 blockiness
+          showGrid = false,
+          gridDivs = 8,
+          gridAlpha = 0.25
+        } = opts;
+
+        const blockiness = clamp(1 - quality, 0, 1);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+
+        // Sky gradient
+        const skyGrad = ctx.createLinearGradient(x, y, x, y + h);
+        if (tintMode === "luma") {
+          skyGrad.addColorStop(0, "#EAF0F3");
+          skyGrad.addColorStop(1, "#C3CFD6");
+        } else if (tintMode === "cb") {
+          skyGrad.addColorStop(0, "#E3F3FA");
+          skyGrad.addColorStop(1, "#9CCBE3");
+        } else if (tintMode === "cr") {
+          skyGrad.addColorStop(0, "#F9EFEA");
+          skyGrad.addColorStop(1, "#E4B8A4");
+        } else {
+          skyGrad.addColorStop(0, "#F3FAFC");
+          skyGrad.addColorStop(0.62, "#DFECF2");
+          skyGrad.addColorStop(1, "#C9DAE2");
+        }
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(x, y, w, h);
+
+        // Subtle atmospheric bands
+        ctx.fillStyle = tintMode === "cr" ? "rgba(217, 123, 84, 0.10)" : "rgba(201, 218, 226, 0.36)";
+        ctx.beginPath();
+        ctx.ellipse(x + w * 0.28 + parallax * 0.15, y + h * 0.34, w * 0.42, h * 0.11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.ellipse(x + w * 0.74 - parallax * 0.12, y + h * 0.48, w * 0.38, h * 0.09, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sun / Moon geometric disc
+        const orbX = x + w * 0.72 + parallax * 0.08;
+        const orbY = y + h * 0.28;
+        const orbR = Math.min(w, h) * 0.095;
+        ctx.fillStyle =
+          tintMode === "luma" ? "#FFFFFF" :
+          tintMode === "cb" ? "#6BB5D8" :
+          tintMode === "cr" ? "#D97B54" : "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
+        ctx.fill();
+
+        const sx = w / LOGICAL_W;
+        const sy = h / 460;
+        const baseY = y + h;
+
+        // Far silhouette layer
+        ctx.fillStyle =
+          tintMode === "luma" ? "#B8C4CC" :
+          tintMode === "cb" ? "#89BED9" :
+          tintMode === "cr" ? "#DBA58F" : C.mist;
+        for (let i = 0; i < SKYLINE_FAR.length; i++) {
+          const b = SKYLINE_FAR[i];
+          const bx = x + ((b.x + parallax * 0.35 + LOGICAL_W) % LOGICAL_W) * sx - 20 * sx;
+          const bw = (b.w + 18) * sx;
+          const bh = b.h * sy;
+          ctx.fillRect(bx, baseY - bh, bw, bh);
+          if (b.spire) {
+            ctx.fillRect(bx + bw * 0.46, baseY - bh - 26 * sy, Math.max(2, 3 * sx), 26 * sy);
+          }
+        }
+
+        // Mid silhouette layer
+        ctx.fillStyle =
+          tintMode === "luma" ? "#6E7D87" :
+          tintMode === "cb" ? "#4B8DB2" :
+          tintMode === "cr" ? "#B86B4B" : C.slate;
+        for (let i = 0; i < SKYLINE_MID.length; i++) {
+          const b = SKYLINE_MID[i];
+          const bx = x + ((b.x + parallax * 0.65 + LOGICAL_W) % LOGICAL_W) * sx - 24 * sx;
+          const bw = (b.w + 20) * sx;
+          const bh = b.h * sy;
+          ctx.fillRect(bx, baseY - bh, bw, bh);
+
+          // Minimal geometric window slits
+          if (b.win && quality > 0.35) {
+            ctx.fillStyle = "rgba(243, 250, 252, 0.32)";
+            const cols = 3;
+            const rows = Math.max(2, Math.floor(bh / (26 * sy)));
+            const winW = (bw - 16 * sx) / (cols * 1.7);
+            const winH = 8 * sy;
+            for (let r = 0; r < rows; r++) {
+              for (let c = 0; c < cols; c++) {
+                ctx.fillRect(
+                  bx + 8 * sx + c * winW * 1.7,
+                  baseY - bh + 14 * sy + r * 20 * sy,
+                  winW,
+                  winH
+                );
+              }
+            }
+            ctx.fillStyle =
+              tintMode === "luma" ? "#6E7D87" :
+              tintMode === "cb" ? "#4B8DB2" :
+              tintMode === "cr" ? "#B86B4B" : C.slate;
+          }
+        }
+
+        // Foreground deep navy skyline layer
+        ctx.fillStyle =
+          tintMode === "luma" ? "#26333B" :
+          tintMode === "cb" ? "#1E4E6E" :
+          tintMode === "cr" ? "#6E351F" : C.navy;
+        for (let i = 0; i < SKYLINE_FORE.length; i++) {
+          const b = SKYLINE_FORE[i];
+          const bx = x + ((b.x + parallax * 1.0 + LOGICAL_W) % LOGICAL_W) * sx - 24 * sx;
+          const bw = (b.w + 22) * sx;
+          const bh = b.h * sy;
+          ctx.fillRect(bx, baseY - bh, bw, bh);
+        }
+
+        // Simulate 8x8 JPEG macroblock quantization artifacts when quality drops
+        if (blockiness > 0.08) {
+          const cols = 12;
+          const rows = Math.max(8, Math.round((h / w) * cols));
+          const cw = w / cols;
+          const ch = h / rows;
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const rnd = seededRand(r * 31 + c * 17);
+              const shift = (rnd - 0.5) * blockiness * 0.42;
+              ctx.fillStyle = shift >= 0
+                ? `rgba(243, 250, 252, ${shift})`
+                : `rgba(10, 44, 66, ${-shift})`;
+              ctx.fillRect(x + c * cw, y + r * ch, cw, ch);
+
+              if (blockiness > 0.35) {
+                ctx.strokeStyle = `rgba(10, 44, 66, ${(blockiness - 0.35) * 0.48})`;
+                ctx.lineWidth = 1;
+                ctx.strokeRect(x + c * cw + 0.5, y + r * ch + 0.5, cw - 1, ch - 1);
+              }
+            }
+          }
+        }
+
+        // Optional crisp 8x8 overlay grid
+        if (showGrid && gridAlpha > 0.01) {
+          ctx.save();
+          ctx.strokeStyle = `rgba(10, 44, 66, ${gridAlpha})`;
+          ctx.lineWidth = 1;
+          for (let i = 1; i < gridDivs; i++) {
+            const gx = x + (w * i) / gridDivs;
+            ctx.beginPath();
+            ctx.moveTo(gx, y);
+            ctx.lineTo(gx, y + h);
+            ctx.stroke();
+          }
+          const yDivs = Math.max(2, Math.round((h / w) * gridDivs));
+          for (let j = 1; j < yDivs; j++) {
+            const gy = y + (h * j) / yDivs;
+            ctx.beginPath();
+            ctx.moveTo(x, gy);
+            ctx.lineTo(x + w, gy);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws the full-bleed ambient Ice Blue City stage background & bottom silhouette horizon
+       * so every frame is anchored in the pale ice-blue city atmosphere.
+       */
+      function drawAmbientStageBackdrop(ctx, frame) {
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Subtle atmospheric mist bands in upper and middle sky
+        const drift = Math.sin((frame / TOTAL_FRAMES) * Math.PI * 4) * 18;
+        ctx.fillStyle = "rgba(201, 218, 226, 0.26)";
+        ctx.beginPath();
+        ctx.ellipse(210 + drift, 260, 290, 68, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.ellipse(520 - drift * 0.8, 520, 310, 74, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle grounded skyline horizon along the bottom edge (y = 1215..1280)
+        const baseY = LOGICAL_H;
+        const pFar = (frame * 0.16) % LOGICAL_W;
+        const pMid = (frame * 0.30) % LOGICAL_W;
+        const pFore = (frame * 0.48) % LOGICAL_W;
+
+        ctx.fillStyle = "rgba(201, 218, 226, 0.55)";
+        for (let i = 0; i < SKYLINE_FAR.length; i++) {
+          const b = SKYLINE_FAR[i];
+          const bx = ((b.x + pFar) % LOGICAL_W) - 30;
+          ctx.fillRect(bx, baseY - b.h * 0.26, b.w + 24, b.h * 0.26);
+        }
+
+        ctx.fillStyle = "rgba(87, 123, 145, 0.42)";
+        for (let i = 0; i < SKYLINE_MID.length; i++) {
+          const b = SKYLINE_MID[i];
+          const bx = ((b.x + pMid) % LOGICAL_W) - 30;
+          ctx.fillRect(bx, baseY - b.h * 0.22, b.w + 24, b.h * 0.22);
+        }
+
+        ctx.fillStyle = "rgba(10, 44, 66, 0.85)";
+        for (let i = 0; i < SKYLINE_FORE.length; i++) {
+          const b = SKYLINE_FORE[i];
+          const bx = ((b.x + pFore) % LOGICAL_W) - 30;
+          ctx.fillRect(bx, baseY - b.h * 0.18, b.w + 26, b.h * 0.18);
+        }
+      }
+
+      // =========================================================================
+      // 4. TOP HUD & BOTTOM SUBTITLE TYPOGRAPHY (BORDERLESS, SAFE MARGINS)
+      // =========================================================================
+      function drawTopHUD(ctx, frame) {
+        const margin = 56;
+        const trackY = 38;
+        const trackW = LOGICAL_W - margin * 2;
+        const progress = clamp(frame / TOTAL_FRAMES, 0, 1);
+
+        ctx.save();
+
+        // Minimal thin progress bar track (#C9DAE2)
+        ctx.strokeStyle = C.mist;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(margin, trackY);
+        ctx.lineTo(margin + trackW, trackY);
+        ctx.stroke();
+
+        // Active fill (#0A2C42)
+        if (progress > 0) {
+          ctx.strokeStyle = C.navy;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(margin, trackY);
+          ctx.lineTo(margin + trackW * progress, trackY);
+          ctx.stroke();
+        }
+
+        // Topic Title & Live Monospace Clock (y = 66)
+        const textY = 66;
+        ctx.font = `700 18px ${FONT_SANS}`;
+        ctx.fillStyle = C.navy;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("HOW JPEG WORKS", margin, textY);
+
+        ctx.font = `600 16px ${FONT_MONO}`;
+        ctx.fillStyle = C.slate;
+        ctx.textAlign = "right";
+        ctx.fillText(`${formatClock(frame)} / 01:00`, LOGICAL_W - margin, textY);
+
+        ctx.restore();
+      }
+
+      function drawSubtitles(ctx, line1, line2, alpha = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `600 23px ${FONT_SANS}`;
+        ctx.fillStyle = C.navy;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const cx = LOGICAL_W * 0.5;
+        ctx.fillText(line1, cx, 1134);
+        if (line2) {
+          ctx.fillStyle = C.slate;
+          ctx.fillText(line2, cx, 1170);
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. SIX CHOREOGRAPHED SCENES (FRAMES 0 .. 1439)
+      // =========================================================================
+
+      /**
+       * SCENE 1 (00:00–00:05 | Frames 0–119)
+       * High-resolution Ice Blue City skyline photo (24 MB RAW), magnifying lens
+       * revealing pixel grid, then compressing smoothly into a 1.8 MB JPEG badge (-92%).
+       */
+      function renderScene1(ctx, f) {
+        const enter = mapRange(f, 0, 16, 0, 1, easeOutCubic);
+        const lensSweep = mapRange(f, 12, 68, 0, 1, easeInOutSine);
+        const compressT = mapRange(f, 64, 106, 0, 1, easeInOutCubic);
+        const exit = mapRange(f, 108, 120, 1, 0, easeInOutSine);
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Floating skyline viewport in main stage (y = 220..680)
+        const baseW = lerp(588, 460, compressT);
+        const baseH = lerp(420, 328, compressT);
+        const vx = LOGICAL_W * 0.5 - baseW * 0.5;
+        const vy = lerp(240, 270, compressT);
+
+        drawCityArtwork(ctx, vx, vy, baseW, baseH, {
+          parallax: f * 0.7,
+          tintMode: "full",
+          quality: lerp(1.0, 0.92, compressT),
+          showGrid: compressT > 0.2,
+          gridDivs: 12,
+          gridAlpha: compressT * 0.16
+        });
+
+        // Crisp 1.5px vector outline (no drop shadows or heavy boxes)
+        ctx.strokeStyle = compressT > 0.5 ? C.slate : C.navy;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(vx, vy, baseW, baseH);
+
+        // Magnifying lens revealing dense pixel grid before compression completes
+        const lensAlpha = mapRange(f, 8, 22, 0, 1, easeOutCubic) * mapRange(f, 66, 84, 1, 0, easeInOutSine);
+        if (lensAlpha > 0.01) {
+          const lx = lerp(vx + 115, vx + baseW - 115, lensSweep);
+          const ly = vy + baseH * 0.46 + Math.sin(lensSweep * Math.PI * 2) * 34;
+          const lr = 88;
+
+          ctx.save();
+          ctx.globalAlpha = alpha * lensAlpha;
+          ctx.beginPath();
+          ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+          ctx.clip();
+
+          // Magnified 2.2x city detail + pixel grid
+          drawCityArtwork(ctx, vx - (lx - vx) * 1.1, vy - (ly - vy) * 1.1, baseW * 2.1, baseH * 2.1, {
+            parallax: f * 0.7,
+            tintMode: "full",
+            quality: 1.0,
+            showGrid: true,
+            gridDivs: 28,
+            gridAlpha: 0.34
+          });
+          ctx.restore();
+
+          // Lens ring & handle
+          ctx.save();
+          ctx.globalAlpha = alpha * lensAlpha;
+          ctx.strokeStyle = C.navy;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(lx + lr * 0.72, ly + lr * 0.72);
+          ctx.lineTo(lx + lr * 1.18, ly + lr * 1.18);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // File size comparison readout & -92% badge below artwork (y = 735..910)
+        const rawW = lerp(480, 190, compressT);
+        const barY = 740;
+        const barX = LOGICAL_W * 0.5 - 240;
+
+        // Track
+        ctx.fillStyle = C.mistSoft;
+        tracePill(ctx, barX, barY, 480, 14, 7);
+        ctx.fill();
+
+        // Active size bar
+        ctx.fillStyle = compressT > 0.5 ? C.slate : C.navy;
+        tracePill(ctx, barX, barY, rawW, 14, 7);
+        ctx.fill();
+
+        const currentMB = lerp(24.0, 1.8, compressT).toFixed(1);
+        ctx.font = `700 22px ${FONT_MONO}`;
+        ctx.fillStyle = C.navy;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const fileLabel = compressT < 0.5
+          ? `RAW SKYLINE  ·  ${currentMB} MB`
+          : `CITY_SKYLINE.JPG  ·  ${currentMB} MB`;
+        ctx.fillText(fileLabel, LOGICAL_W * 0.5, 796);
+
+        // -92% Size Drop Pill
+        if (compressT > 0.35) {
+          const badgeA = mapRange(compressT, 0.35, 0.85, 0, 1, easeOutCubic);
+          ctx.save();
+          ctx.globalAlpha = alpha * badgeA;
+          ctx.fillStyle = C.navy;
+          tracePill(ctx, LOGICAL_W * 0.5 - 120, 836, 240, 44, 22);
+          ctx.fill();
+
+          ctx.font = `700 17px ${FONT_MONO}`;
+          ctx.fillStyle = C.bg;
+          ctx.fillText("92% SMALLER FILE", LOGICAL_W * 0.5, 858);
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        drawSubtitles(
+          ctx,
+          "Big photos take too much space.",
+          "JPEG shrinks them without losing the view.",
+          alpha
+        );
+      }
+
+      /**
+       * SCENE 2 (00:05–00:15 | Frames 120–359)
+       * YCbCr Color Separation & 4:2:0 Chroma Subsampling.
+       */
+      function renderScene2(ctx, f) {
+        const enter = mapRange(f, 120, 138, 0, 1, easeOutCubic);
+        const splitT = mapRange(f, 142, 218, 0, 1, easeInOutCubic);
+        const subsampleT = mapRange(f, 225, 325, 0, 1, easeInOutCubic);
+        const exit = mapRange(f, 342, 360, 1, 0, easeInOutSine);
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Three floating flat-vector skyline layers separated vertically in depth
+        const layerW = 470;
+        const layerH = 172;
+        const lx = LOGICAL_W * 0.5 - layerW * 0.5;
+
+        const layers = [
+          {
+            title: "Y  ·  LUMA (SHARP BRIGHTNESS)",
+            mode: "luma",
+            baseY: lerp(390, 210, splitT),
+            q: 1.0,
+            gridDivs: 16,
+            gridAlpha: 0.14,
+            accent: C.navy
+          },
+          {
+            title: "Cb  ·  BLUE CHROMA (4:2:0 MERGED)",
+            mode: "cb",
+            baseY: lerp(390, 456, splitT),
+            q: lerp(1.0, 0.55, subsampleT),
+            gridDivs: Math.round(lerp(16, 8, subsampleT)),
+            gridAlpha: lerp(0.12, 0.34, subsampleT),
+            accent: C.slate
+          },
+          {
+            title: "Cr  ·  WARM CHROMA (4:2:0 MERGED)",
+            mode: "cr",
+            baseY: lerp(390, 702, splitT),
+            q: lerp(1.0, 0.55, subsampleT),
+            gridDivs: Math.round(lerp(16, 8, subsampleT)),
+            gridAlpha: lerp(0.12, 0.34, subsampleT),
+            accent: C.accentWarm
+          }
+        ];
+
+        for (let i = 0; i < layers.length; i++) {
+          const item = layers[i];
+          drawCityArtwork(ctx, lx, item.baseY, layerW, layerH, {
+            parallax: f * 0.55,
+            tintMode: item.mode,
+            quality: item.q,
+            showGrid: true,
+            gridDivs: item.gridDivs,
+            gridAlpha: item.gridAlpha
+          });
+
+          ctx.strokeStyle = item.accent;
+          ctx.lineWidth = i === 0 ? 2.2 : 1.8;
+          ctx.strokeRect(lx, item.baseY, layerW, layerH);
+
+          // Layer label positioned cleanly right below each layer
+          ctx.save();
+          ctx.globalAlpha = alpha * splitT;
+          ctx.font = `700 15px ${FONT_MONO}`;
+          ctx.fillStyle = item.accent;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(item.title, lx, item.baseY + layerH + 22);
+          ctx.restore();
+        }
+
+        // 2x2 Chroma Subsampling visual indicator at y = 945
+        if (subsampleT > 0.1) {
+          const subAlpha = mapRange(subsampleT, 0.1, 0.5, 0, 1, easeOutCubic);
+          ctx.save();
+          ctx.globalAlpha = alpha * subAlpha;
+
+          const cx = LOGICAL_W * 0.5;
+          const cy = 985;
+          ctx.font = `700 16px ${FONT_MONO}`;
+          ctx.fillStyle = C.navy;
+          ctx.textAlign = "center";
+          ctx.fillText("4:2:0 SUBSAMPLING  ·  4 COLOR PIXELS → 1 SAMPLE", cx, cy);
+
+          // Mini 2x2 -> 1x1 geometric diagram
+          const sq = 22;
+          const leftStart = cx - 105;
+          for (let r = 0; r < 2; r++) {
+            for (let c = 0; c < 2; c++) {
+              ctx.fillStyle = (r + c) % 2 === 0 ? C.accentIce : C.slate;
+              ctx.fillRect(leftStart + c * (sq + 3), cy + 20 + r * (sq + 3), sq, sq);
+            }
+          }
+
+          // Arrow
+          ctx.strokeStyle = C.navy;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(cx - 24, cy + 44);
+          ctx.lineTo(cx + 28, cy + 44);
+          ctx.lineTo(cx + 20, cy + 37);
+          ctx.moveTo(cx + 28, cy + 44);
+          ctx.lineTo(cx + 20, cy + 51);
+          ctx.stroke();
+
+          // Merged single 2x2 block
+          ctx.fillStyle = C.slate;
+          ctx.fillRect(cx + 56, cy + 20, sq * 2 + 3, sq * 2 + 3);
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        drawSubtitles(
+          ctx,
+          "Human eyes notice brightness more than color.",
+          "JPEG keeps sharp light and softens extra color.",
+          alpha
+        );
+      }
+
+      /**
+       * SCENE 3 (00:15–00:30 | Frames 360–719)
+       * Zoom into an 8x8 pixel block on a city tower edge, convert to DCT frequency waves,
+       * and quantize high-frequency tiny values down to 0.
+       */
+      function renderScene3(ctx, f) {
+        const enter = mapRange(f, 360, 378, 0, 1, easeOutCubic);
+        const dctT = mapRange(f, 410, 500, 0, 1, easeInOutCubic);
+        const quantT = mapRange(f, 520, 665, 0, 1, easeInOutCubic);
+        const exit = mapRange(f, 702, 720, 1, 0, easeInOutSine);
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top mini tower preview showing zoomed 8x8 block origin (y = 175..320)
+        const miniW = 240;
+        const miniH = 135;
+        const miniX = LOGICAL_W * 0.5 - miniW * 0.5;
+        const miniY = 172;
+        drawCityArtwork(ctx, miniX, miniY, miniW, miniH, {
+          parallax: 120,
+          tintMode: "full",
+          quality: 1.0,
+          showGrid: true,
+          gridDivs: 12,
+          gridAlpha: 0.24
+        });
+        ctx.strokeStyle = C.navy;
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(miniX, miniY, miniW, miniH);
+
+        // Highlighted 8x8 block on tower edge
+        const hlX = miniX + miniW * 0.46;
+        const hlY = miniY + miniH * 0.38;
+        ctx.strokeStyle = C.accentWarm;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(hlX, hlY, 20, 20);
+
+        // Connector lines expanding down into the large 8x8 matrix
+        const gridSize = 464;
+        const gx = LOGICAL_W * 0.5 - gridSize * 0.5;
+        const gy = 365;
+        const cell = gridSize / 8;
+
+        ctx.strokeStyle = "rgba(10, 44, 66, 0.25)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(hlX, hlY + 20);
+        ctx.lineTo(gx, gy);
+        ctx.moveTo(hlX + 20, hlY + 20);
+        ctx.lineTo(gx + gridSize, gy);
+        ctx.stroke();
+
+        // Render 8x8 DCT Wave / Quantization Matrix
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const cx = gx + c * cell;
+            const cy = gy + r * cell;
+            const diagDist = (r + c) / 14; // 0 (top-left DC) .. 1 (bottom-right high freq)
+
+            // Quantization sweep threshold
+            const isZeroed = quantT > 0 && diagDist > lerp(1.05, 0.34, quantT);
+
+            // Background tone representing pixel intensity -> DCT energy
+            const shade = isZeroed
+              ? 0.04
+              : lerp(0.85 - c * 0.08, (1 - diagDist) * 0.72, dctT);
+
+            ctx.fillStyle = isZeroed
+              ? C.bg
+              : `rgba(10, 44, 66, ${clamp(shade, 0.08, 0.88)})`;
+            ctx.fillRect(cx + 1, cy + 1, cell - 2, cell - 2);
+
+            ctx.strokeStyle = isZeroed ? C.mist : C.slate;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cx + 0.5, cy + 0.5, cell - 1, cell - 1);
+
+            if (dctT < 0.45) {
+              // Raw pixel brightness values (0..255)
+              const pixVal = c < 4 ? 218 - r * 4 : 42 + r * 5;
+              ctx.font = `600 14px ${FONT_MONO}`;
+              ctx.fillStyle = c < 4 ? C.navy : C.bg;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(String(pixVal), cx + cell * 0.5, cy + cell * 0.5);
+            } else if (isZeroed) {
+              // Zeroed out high-frequency coefficient
+              ctx.font = `700 16px ${FONT_MONO}`;
+              ctx.fillStyle = C.slate;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText("0", cx + cell * 0.5, cy + cell * 0.5);
+            } else {
+              // Cosine wave pattern representing DCT basis frequency (r, c)
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(cx + 4, cy + 4, cell - 8, cell - 8);
+              ctx.clip();
+
+              ctx.strokeStyle = shade > 0.45 ? C.bg : C.navy;
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              const steps = 18;
+              for (let s = 0; s <= steps; s++) {
+                const u = s / steps;
+                const wx = cx + 6 + u * (cell - 12);
+                const wave = Math.cos(u * Math.PI * (c + 0.5)) * Math.cos((r + 0.5) * 0.55);
+                const wy = cy + cell * 0.5 + wave * (cell * 0.28);
+                if (s === 0) ctx.moveTo(wx, wy);
+                else ctx.lineTo(wx, wy);
+              }
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+        }
+
+        // Axis labels below 8x8 block (y = 865..950)
+        ctx.font = `700 15px ${FONT_MONO}`;
+        ctx.fillStyle = C.navy;
+        ctx.textAlign = "left";
+        ctx.fillText("TOP-LEFT: MAIN SHAPE WAVES", gx, 864);
+
+        ctx.fillStyle = C.slate;
+        ctx.textAlign = "right";
+        ctx.fillText(
+          quantT > 0.3 ? "BOTTOM-RIGHT: ZEROED (0)" : "BOTTOM-RIGHT: TINY DETAILS",
+          gx + gridSize,
+          894
+        );
+
+        ctx.restore();
+
+        drawSubtitles(
+          ctx,
+          "Images split into tiny 8×8 pixel blocks.",
+          "Math turns pixels into waves and drops tiny details.",
+          alpha
+        );
+      }
+
+      /**
+       * SCENE 4 (00:30–00:45 | Frames 720–1079)
+       * Zig-Zag Scan across 8x8 grid grouping trailing zeros into tiny data packets,
+       * streaming across the city skyline to a smartphone (0.2s JPEG vs 4.5s RAW).
+       */
+      function renderScene4(ctx, f) {
+        const enter = mapRange(f, 720, 738, 0, 1, easeOutCubic);
+        const zigT = mapRange(f, 745, 880, 0, 1, easeInOutCubic);
+        const streamT = mapRange(f, 830, 1055, 0, 1, easeOutCubic);
+        const exit = mapRange(f, 1062, 1080, 1, 0, easeInOutSine);
+        const alpha = Math.min(enter, exit);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Standard JPEG 8x8 zig-zag order
+        const ZIGZAG = [
+          [0,0],[0,1],[1,0],[2,0],[1,1],[0,2],[0,3],[1,2],
+          [2,1],[3,0],[4,0],[3,1],[2,2],[1,3],[0,4],[0,5],
+          [1,4],[2,3],[3,2],[4,1],[5,0],[6,0],[5,1],[4,2],
+          [3,3],[2,4],[1,5],[0,6],[0,7],[1,6],[2,5],[3,4],
+          [4,3],[5,2],[6,1],[7,0],[7,1],[6,2],[5,3],[4,4],
+          [3,5],[2,6],[1,7],[2,7],[3,6],[4,5],[5,4],[6,3],
+          [7,2],[7,3],[6,4],[5,5],[4,6],[3,7],[4,7],[5,6],
+          [6,5],[7,4],[7,5],[6,6],[5,7],[6,7],[7,6],[7,7]
+        ];
+
+        // Compact 8x8 grid in upper stage (y = 175..463)
+        const gridSize = 288;
+        const gx = LOGICAL_W * 0.5 - gridSize * 0.5;
+        const gy = 178;
+        const cell = gridSize / 8;
+
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const cx = gx + c * cell;
+            const cy = gy + r * cell;
+            const isZero = r + c > 4;
+            ctx.fillStyle = isZero ? C.bg : C.mist;
+            ctx.fillRect(cx + 1, cy + 1, cell - 2, cell - 2);
+            ctx.strokeStyle = C.slate;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cx + 0.5, cy + 0.5, cell - 1, cell - 1);
+
+            ctx.font = `700 13px ${FONT_MONO}`;
+            ctx.fillStyle = isZero ? C.slate : C.navy;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(isZero ? "0" : String(Math.max(1, 18 - (r + c) * 3)), cx + cell * 0.5, cy + cell * 0.5);
+          }
+        }
+
+        // Animated Zig-Zag laser trace
+        const maxSteps = Math.max(2, Math.floor(zigT * ZIGZAG.length));
+        ctx.strokeStyle = C.accentWarm;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (let i = 0; i < maxSteps; i++) {
+          const [zr, zc] = ZIGZAG[i];
+          const px = gx + (zc + 0.5) * cell;
+          const py = gy + (zr + 0.5) * cell;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // Laser head dot
+        const [hr, hc] = ZIGZAG[maxSteps - 1];
+        ctx.fillStyle = C.navy;
+        ctx.beginPath();
+        ctx.arc(gx + (hc + 0.5) * cell, gy + (hr + 0.5) * cell, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Run-length encoded stream strip (y = 508)
+        ctx.font = `700 15px ${FONT_MONO}`;
+        ctx.fillStyle = C.navy;
+        ctx.textAlign = "center";
+        ctx.fillText("STREAM:  18, 15, 12, 9, 6, 3  +  [ 49 × ZEROS ]", LOGICAL_W * 0.5, 512);
+
+        // Cloud Server -> City Skyline -> Smartphone delivery (y = 580..990)
+        const serverX = 112;
+        const phoneX = LOGICAL_W - 112;
+        const linkY = 675;
+
+        // Cloud Server Tower icon (left)
+        ctx.fillStyle = C.navy;
+        ctx.fillRect(serverX - 30, linkY - 56, 60, 112);
+        ctx.fillStyle = C.accentIce;
+        ctx.fillRect(serverX - 18, linkY - 40, 36, 8);
+        ctx.fillRect(serverX - 18, linkY - 22, 36, 8);
+        ctx.fillRect(serverX - 18, linkY - 4, 36, 8);
+
+        ctx.font = `700 14px ${FONT_MONO}`;
+        ctx.fillStyle = C.navy;
+        ctx.fillText("SERVER", serverX, linkY + 78);
+
+        // Smartphone icon (right)
+        ctx.strokeStyle = C.navy;
+        ctx.lineWidth = 3;
+        tracePill(ctx, phoneX - 34, linkY - 62, 68, 124, 12);
+        ctx.stroke();
+
+        // Mini loaded skyline inside smartphone screen
+        const jpegLoadT = clamp(streamT * 2.2, 0, 1);
+        drawCityArtwork(ctx, phoneX - 26, linkY - 46, 52, 92 * jpegLoadT, {
+          parallax: f * 0.5,
+          tintMode: "full",
+          quality: 0.92
+        });
+
+        ctx.font = `700 14px ${FONT_MONO}`;
+        ctx.fillStyle = C.navy;
+        ctx.fillText("PHONE", phoneX, linkY + 78);
+
+        // Transmission track & streaming compact packets
+        ctx.strokeStyle = C.mist;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(serverX + 46, linkY);
+        ctx.lineTo(phoneX - 48, linkY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        for (let p = 0; p < 5; p++) {
+          const pt = ((streamT * 3 + p * 0.2) % 1);
+          const px = lerp(serverX + 52, phoneX - 54, pt);
+          ctx.fillStyle = p % 2 === 0 ? C.navy : C.accentWarm;
+          tracePill(ctx, px - 12, linkY - 7, 24, 14, 7);
+          ctx.fill();
+        }
+
+        // Load speed comparison bars (y = 835..955)
+        const barLeft = 100;
+        const barFullW = LOGICAL_W - 200;
+
+        // JPEG 0.2s bar (fast)
+        ctx.font = `700 15px ${FONT_MONO}`;
+        ctx.fillStyle = C.navy;
+        ctx.textAlign = "left";
+        ctx.fillText("JPEG (180 KB)  ·  0.2s LOADED", barLeft, 834);
+
+        ctx.fillStyle = C.mistSoft;
+        tracePill(ctx, barLeft, 848, barFullW, 14, 7);
+        ctx.fill();
+        ctx.fillStyle = C.navy;
+        tracePill(ctx, barLeft, 848, barFullW * jpegLoadT, 14, 7);
+        ctx.fill();
+
+        // RAW 4.5s bar (slow)
+        const rawLoadT = clamp(streamT * 0.26, 0, 1);
+        ctx.fillStyle = C.slate;
+        ctx.fillText("RAW (24 MB)   ·  4.5s WAITING...", barLeft, 902);
+
+        ctx.fillStyle = C.mistSoft;
+        tracePill(ctx, barLeft, 916, barFullW, 14, 7);
+        ctx.fill();
+        ctx.fillStyle = C.slate;
+        tracePill(ctx, barLeft, 916, barFullW * rawLoadT, 14, 7);
+        ctx.fill();
+
+        ctx.restore();
+
+        drawSubtitles(
+          ctx,
+          "Zig-zag scanning groups zeros into tiny data packets.",
+          "Websites and phones load photos in a split second.",
+          alpha
+        );
+      }
+
+      /**
+       * SCENE 5 (00:45–00:55 | Frames 1080–1319)
+       * Live animated quality slider sweeping across Ice Blue City towers:
+       * Quality 95% (2.1 MB) -> 50% (320 KB) -> 10% (45 KB, visible 8x8 blocking).
+       */
+      function renderScene5(ctx, f) {
+        const enter = mapRange(f, 1080, 1098, 0, 1, easeOutCubic);
+        const sweepT = mapRange(f, 1105, 1295, 0, 1, easeInOutCubic);
+        const exit = mapRange(f, 1302, 1320, 1, 0, easeInOutSine);
+        const alpha = Math.min(enter, exit);
+
+        // Quality sweeps smoothly from 95% down to 10%
+        const qualityPct = Math.round(lerp(95, 10, sweepT));
+        const qualityNorm = qualityPct / 100;
+        const sizeLabel = qualityPct > 70
+          ? `${lerp(2.1, 0.8, (95 - qualityPct) / 25).toFixed(1)} MB`
+          : `${Math.round(lerp(620, 45, (70 - qualityPct) / 60))} KB`;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Split-screen Ice Blue City tower comparison (y = 200..720)
+        const viewW = 588;
+        const viewH = 510;
+        const vx = LOGICAL_W * 0.5 - viewW * 0.5;
+        const vy = 200;
+
+        // Left side: Original High-Quality Reference
+        drawCityArtwork(ctx, vx, vy, viewW, viewH, {
+          parallax: 185,
+          tintMode: "full",
+          quality: 0.98
+        });
+
+        // Right side: Compressed JPEG output controlled by animated slider
+        const splitX = vx + lerp(viewW * 0.85, viewW * 0.18, sweepT);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(splitX, vy, vx + viewW - splitX, viewH);
+        ctx.clip();
+
+        drawCityArtwork(ctx, vx, vy, viewW, viewH, {
+          parallax: 185,
+          tintMode: "full",
+          quality: qualityNorm,
+          showGrid: qualityPct < 45,
+          gridDivs: 12,
+          gridAlpha: clamp((45 - qualityPct) / 40, 0, 0.35)
+        });
+        ctx.restore();
+
+        // Outer frame & vertical split divider
+        ctx.strokeStyle = C.navy;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(vx, vy, viewW, viewH);
+
+        ctx.strokeStyle = C.accentWarm;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(splitX, vy);
+        ctx.lineTo(splitX, vy + viewH);
+        ctx.stroke();
+
+        // Split handle circle
+        ctx.fillStyle = C.navy;
+        ctx.beginPath();
+        ctx.arc(splitX, vy + viewH * 0.5, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = C.bg;
+        ctx.beginPath();
+        ctx.arc(splitX, vy + viewH * 0.5, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Side tags inside top corners
+        ctx.font = `700 14px ${FONT_MONO}`;
+        ctx.fillStyle = C.navy;
+        ctx.textAlign = "left";
+        ctx.fillText("ORIGINAL", vx + 16, vy + 28);
+
+        ctx.fillStyle = qualityPct < 30 ? C.accentWarm : C.navy;
+        ctx.textAlign = "right";
+        ctx.fillText(`JPEG Q${qualityPct}%`, vx + viewW - 16, vy + 28);
+
+        // Live Quality Slider Bar below image (y = 775..920)
+        const sliderX = 96;
+        const sliderW = LOGICAL_W - 192;
+        const sliderY = 785;
+        const knobX = sliderX + sliderW * qualityNorm;
+
+        ctx.fillStyle = C.mist;
+        tracePill(ctx, sliderX, sliderY - 5, sliderW, 10, 5);
+        ctx.fill();
+
+        ctx.fillStyle = qualityPct < 30 ? C.accentWarm : C.navy;
+        tracePill(ctx, sliderX, sliderY - 5, sliderW * qualityNorm, 10, 5);
+        ctx.fill();
+
+        ctx.fillStyle = C.navy;
+        ctx.beginPath();
+        ctx.arc(knobX, sliderY, 13, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = `700 22px ${FONT_MONO}`;
+        ctx.fillStyle = C.navy;
+        ctx.textAlign = "center";
+        ctx.fillText(`QUALITY ${qualityPct}%   ·   ${sizeLabel}`, LOGICAL_W * 0.5, 845);
+
+        ctx.font = `600 16px ${FONT_SANS}`;
+        ctx.fillStyle = qualityPct < 30 ? C.accentWarm : C.slate;
+        const note =
+          qualityPct > 70 ? "Smooth gradients & crisp tower edges" :
+          qualityPct > 30 ? "Balanced size — nearly identical to eye" :
+          "Heavy compression — 8×8 grid blocks appear";
+        ctx.fillText(note, LOGICAL_W * 0.5, 888);
+
+        ctx.restore();
+
+        drawSubtitles(
+          ctx,
+          "Higher compression removes more wave frequencies.",
+          "Too much compression reveals the 8×8 grid.",
+          alpha
+        );
+      }
+
+      /**
+       * SCENE 6 (00:55–01:00 | Frames 1320–1439)
+       * 8x8 blocks reassemble seamlessly into the serene Ice Blue City skyline
+       * with full pipeline summary (Pixels -> YCbCr -> 8x8 DCT -> Compact JPEG).
+       */
+      function renderScene6(ctx, f) {
+        const enter = mapRange(f, 1320, 1338, 0, 1, easeOutCubic);
+        const lockT = mapRange(f, 1332, 1385, 0, 1, easeInOutCubic);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        // Complete Ice Blue City skyline showcase (y = 210..670)
+        const viewW = 588;
+        const viewH = 440;
+        const vx = LOGICAL_W * 0.5 - viewW * 0.5;
+        const vy = 215;
+
+        drawCityArtwork(ctx, vx, vy, viewW, viewH, {
+          parallax: (f - 1320) * 1.1,
+          tintMode: "full",
+          quality: lerp(0.75, 1.0, lockT),
+          showGrid: lockT < 0.85,
+          gridDivs: 8,
+          gridAlpha: (1 - lockT) * 0.25
+        });
+
+        ctx.strokeStyle = C.navy;
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(vx, vy, viewW, viewH);
+
+        // Drifting light particles across the serene skyline
+        for (let i = 0; i < 14; i++) {
+          const px = vx + ((seededRand(i * 7) * viewW + (f - 1320) * (1.2 + (i % 3) * 0.5)) % viewW);
+          const py = vy + 40 + seededRand(i * 19) * (viewH * 0.55) + Math.sin(f * 0.08 + i) * 8;
+          ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+          ctx.beginPath();
+          ctx.arc(px, py, 2.5 + (i % 2), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Clean 4-step pipeline flow below skyline (y = 740..930)
+        const steps = ["PIXELS", "YCbCr", "8×8 DCT", "JPEG"];
+        const stepY = 765;
+        const startX = 112;
+        const gap = (LOGICAL_W - startX * 2) / (steps.length - 1);
+
+        // Connecting line
+        ctx.strokeStyle = C.mist;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(startX, stepY);
+        ctx.lineTo(LOGICAL_W - startX, stepY);
+        ctx.stroke();
+
+        ctx.strokeStyle = C.navy;
+        ctx.beginPath();
+        ctx.moveTo(startX, stepY);
+        ctx.lineTo(startX + (LOGICAL_W - startX * 2) * lockT, stepY);
+        ctx.stroke();
+
+        for (let s = 0; s < steps.length; s++) {
+          const sx = startX + s * gap;
+          const reached = lockT >= s / (steps.length - 1) - 0.05;
+
+          ctx.fillStyle = reached ? C.navy : C.bg;
+          ctx.strokeStyle = C.navy;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(sx, stepY, 14, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.font = `700 15px ${FONT_MONO}`;
+          ctx.fillStyle = reached ? C.navy : C.slate;
+          ctx.textAlign = "center";
+          ctx.fillText(steps[s], sx, stepY + 38);
+        }
+
+        // Final crisp summary pill
+        ctx.fillStyle = C.navy;
+        tracePill(ctx, LOGICAL_W * 0.5 - 165, 865, 330, 46, 23);
+        ctx.fill();
+
+        ctx.font = `700 16px ${FONT_MONO}`;
+        ctx.fillStyle = C.bg;
+        ctx.textAlign = "center";
+        ctx.fillText("24 MB RAW  →  1.8 MB JPEG", LOGICAL_W * 0.5, 888);
+
+        ctx.restore();
+
+        drawSubtitles(
+          ctx,
+          "Smart math tuned to human vision.",
+          "Small files. Clear images everywhere.",
+          enter
+        );
+      }
+
+      // =========================================================================
+      // 6. HIGH-DPI CANVAS SETUP & DETERMINISTIC 24 FPS LOOP
+      // =========================================================================
+      const canvas = document.getElementById("jpegCanvas");
+      const ctx = canvas ? canvas.getContext("2d") : null;
+      let dpr = 1;
+
+      function configureCanvasResolution() {
+        if (!canvas || !ctx) return;
+        dpr = Math.min(window.devicePixelRatio || 1, 3);
+        const targetW = Math.round(LOGICAL_W * dpr);
+        const targetH = Math.round(LOGICAL_H * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+      }
+
+      function renderFrame(frameIndex) {
+        if (!ctx) return;
+        const f = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        drawAmbientStageBackdrop(ctx, f);
+
+        if (f < 120) {
+          renderScene1(ctx, f);
+        } else if (f < 360) {
+          renderScene2(ctx, f);
+        } else if (f < 720) {
+          renderScene3(ctx, f);
+        } else if (f < 1080) {
+          renderScene4(ctx, f);
+        } else if (f < 1320) {
+          renderScene5(ctx, f);
+        } else {
+          renderScene6(ctx, f);
+        }
+
+        drawTopHUD(ctx, f);
+        ctx.restore();
+      }
+
+      let currentFrame = 0;
+      let lastTime = null;
+      let accumulator = 0;
+
+      function animate(now) {
+        if (lastTime === null) {
+          lastTime = now;
+        } else {
+          const dt = Math.min(Math.max(0, now - lastTime), 250);
+          lastTime = now;
+          accumulator += dt;
+
+          let advanced = false;
+          while (accumulator >= FRAME_MS) {
+            accumulator -= FRAME_MS;
+            currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+            advanced = true;
+          }
+
+          if (advanced) {
+            renderFrame(currentFrame);
+          }
+        }
+        window.requestAnimationFrame(animate);
+      }
+
+      function boot() {
+        configureCanvasResolution();
+        renderFrame(0);
+        window.requestAnimationFrame(animate);
+      }
+
+      window.addEventListener("resize", function () {
+        configureCanvasResolution();
+        renderFrame(currentFrame);
+      });
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", boot);
+      } else {
+        boot();
+      }
+    })();
+  </script>
+</body>
+</html>

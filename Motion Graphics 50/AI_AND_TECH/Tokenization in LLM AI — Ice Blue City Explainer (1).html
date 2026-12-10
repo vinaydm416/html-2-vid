@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tokenization in LLM AI — Visual Explainer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #e4eff4;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    .canvas-shell {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #F3FAFC;
+      box-shadow: 0 22px 54px rgba(10, 44, 66, 0.14);
+    }
+    canvas#llmTokenCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background-color: #F3FAFC;
+    }
+  </style>
+</head>
+<body>
+  <div class="canvas-shell">
+    <canvas id="llmTokenCanvas"></canvas>
+  </div>
+
+  <script>
+    /**
+     * Tokenization in LLM AI — 60s Deterministic HTML5 Canvas 2D Visual Explainer
+     * - Resolution: 720 x 1280 logical pixels (9:16 portrait), responsive HiDPI scaling
+     * - Frame rate: 24 FPS | Total frames: 1,440 (frames 0..1439) | t = frame / 24
+     * - Ice Blue City Palette:
+     *     #F3FAFC (Pale Ice-Blue Sky / Ground)
+     *     #C9DAE2 (Soft Ice-Slate Mist / Distant Architecture / Raw Tokens)
+     *     #577B91 (Steel Slate Blue Midground Buildings / Subword Merge)
+     *     #0A2C42 (Deep Midnight Navy Foreground Skyline / Ink / Core Tokens)
+     */
+    (function () {
+      "use strict";
+
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440
+      const FRAME_MS = 1000 / FPS;
+
+      const COLORS = {
+        sky: "#F3FAFC",
+        skyTint: "#E7F2F7",
+        iceSlate: "#C9DAE2",
+        iceSlateLight: "#DCE8EE",
+        steelBlue: "#577B91",
+        steelBlueSoft: "rgba(87, 123, 145, 0.14)",
+        navy: "#0A2C42",
+        navySoft: "rgba(10, 44, 66, 0.08)",
+        navyHairline: "rgba(10, 44, 66, 0.16)",
+        white: "#FFFFFF"
+      };
+
+      const SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+      const MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+      const canvas = document.getElementById("llmTokenCanvas");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      function applyResponsiveDPR() {
+        try {
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          canvas.width = Math.round(LOGICAL_W * dpr);
+          canvas.height = Math.round(LOGICAL_H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        } catch (_e) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+        }
+      }
+
+      applyResponsiveDPR();
+      window.addEventListener("resize", applyResponsiveDPR);
+
+      // -------------------- Mathematical Easing & Helpers --------------------
+      function clamp01(v) {
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+      }
+
+      function lerp(a, b, u) {
+        return a + (b - a) * u;
+      }
+
+      function easeOutCubic(x) {
+        const t = clamp01(x);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(x) {
+        const t = clamp01(x);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(x) {
+        const t = clamp01(x);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function segment(frame, startF, endF, easeFn = easeInOutCubic) {
+        if (endF <= startF) return frame >= endF ? 1 : 0;
+        return easeFn((frame - startF) / (endF - startF));
+      }
+
+      function formatTime(secFloat) {
+        const s = Math.max(0, Math.min(DURATION_SEC, secFloat));
+        const whole = Math.floor(s);
+        const mm = String(Math.floor(whole / 60)).padStart(2, "0");
+        const ss = String(whole % 60).padStart(2, "0");
+        return `${mm}:${ss}`;
+      }
+
+      function drawFittedText(text, x, y, maxW, size, weight, family, color, align = "center", baseline = "middle") {
+        ctx.save();
+        let fontSize = size;
+        ctx.font = `${weight} ${fontSize}px ${family}`;
+        let w = ctx.measureText(text).width;
+        while (w > maxW && fontSize > 10.5) {
+          fontSize -= 0.5;
+          ctx.font = `${weight} ${fontSize}px ${family}`;
+          w = ctx.measureText(text).width;
+        }
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+        ctx.fillText(text, x, y);
+        ctx.restore();
+        return w;
+      }
+
+      function drawVectorBlock(x, y, w, h, r, fill, stroke, lineWidth = 2, alpha = 1) {
+        ctx.save();
+        ctx.globalAlpha = clamp01(alpha);
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+        ctx.fill();
+        if (stroke) {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = lineWidth;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawVectorArrow(x1, y1, x2, y2, color, width = 2.4, head = 8, alpha = 1) {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        ctx.save();
+        ctx.globalAlpha = clamp01(alpha);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // -------------------- Ice Blue City Parallax Skyline & Atmosphere --------------------
+      const FAR_BUILDINGS = [
+        { x: -40, w: 68, h: 175 },
+        { x: 24, w: 84, h: 210 },
+        { x: 102, w: 62, h: 160 },
+        { x: 160, w: 96, h: 230 },
+        { x: 252, w: 74, h: 185 },
+        { x: 320, w: 105, h: 240 },
+        { x: 420, w: 68, h: 170 },
+        { x: 484, w: 92, h: 218 },
+        { x: 572, w: 76, h: 190 },
+        { x: 644, w: 88, h: 225 },
+        { x: 728, w: 72, h: 180 }
+      ];
+
+      const MID_BUILDINGS = [
+        { x: -30, w: 78, h: 138, spire: false },
+        { x: 44, w: 92, h: 172, spire: true },
+        { x: 132, w: 70, h: 128, spire: false },
+        { x: 198, w: 104, h: 186, spire: true },
+        { x: 298, w: 82, h: 148, spire: false },
+        { x: 376, w: 98, h: 178, spire: false },
+        { x: 470, w: 76, h: 135, spire: false },
+        { x: 542, w: 108, h: 182, spire: true },
+        { x: 646, w: 88, h: 152, spire: false }
+      ];
+
+      const FORE_SILHOUETTE = [
+        { x: -20, w: 72, h: 92 },
+        { x: 48, w: 84, h: 118 },
+        { x: 128, w: 64, h: 86 },
+        { x: 188, w: 94, h: 126 },
+        { x: 278, w: 76, h: 98 },
+        { x: 350, w: 88, h: 122 },
+        { x: 434, w: 68, h: 88 },
+        { x: 498, w: 96, h: 124 },
+        { x: 590, w: 74, h: 94 },
+        { x: 660, w: 80, h: 112 }
+      ];
+
+      function drawIceBlueCityBackdrop(t) {
+        ctx.save();
+
+        // Pale Ice-Blue sky base (#F3FAFC)
+        ctx.fillStyle = COLORS.sky;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Soft geometric atmospheric mist bands drifting horizontally
+        const mistShift1 = Math.sin(t * 0.14) * 28;
+        const mistShift2 = Math.cos(t * 0.11) * 34;
+
+        ctx.fillStyle = "rgba(201, 218, 226, 0.24)";
+        ctx.beginPath();
+        ctx.roundRect(70 + mistShift1, 210, 220, 26, 13);
+        ctx.roundRect(430 - mistShift1, 310, 200, 22, 11);
+        ctx.roundRect(120 + mistShift2, 870, 260, 28, 14);
+        ctx.roundRect(460 - mistShift2, 920, 190, 22, 11);
+        ctx.fill();
+
+        // Subtle drifting ice-crystal motes
+        ctx.fillStyle = "rgba(87, 123, 145, 0.18)";
+        for (let i = 0; i < 14; i++) {
+          const px = ((i * 59 + t * (6 + (i % 3) * 3)) % (LOGICAL_W + 40)) - 20;
+          const py = 160 + ((i * 73 + Math.sin(t * 0.7 + i) * 14) % 840);
+          ctx.beginPath();
+          ctx.arc(px, py, 1.8 + (i % 2) * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Layer 1 (Distant): Soft ice-slate buildings (#C9DAE2)
+        const farOffset = -((t * 3.5) % 80);
+        ctx.fillStyle = COLORS.iceSlate;
+        FAR_BUILDINGS.forEach((b) => {
+          const bx = b.x + farOffset;
+          const by = LOGICAL_H - b.h;
+          ctx.fillRect(bx, by, b.w - 2, b.h);
+        });
+
+        // Layer 2 (Midground): Steel slate blue buildings (#577B91)
+        const midOffset = -((t * 6.5) % 90);
+        ctx.fillStyle = COLORS.steelBlue;
+        MID_BUILDINGS.forEach((b) => {
+          const bx = b.x + midOffset;
+          const by = LOGICAL_H - b.h;
+          ctx.fillRect(bx, by, b.w - 2, b.h);
+          if (b.spire) {
+            ctx.fillRect(bx + b.w * 0.45, by - 18, 4, 18);
+          }
+          // Minimal flat-vector window slits
+          ctx.fillStyle = "rgba(243, 250, 252, 0.22)";
+          for (let wy = by + 16; wy < LOGICAL_H - 125; wy += 22) {
+            ctx.fillRect(bx + 12, wy, b.w - 26, 3);
+          }
+          ctx.fillStyle = COLORS.steelBlue;
+        });
+
+        // Layer 3 (Foreground): Deep midnight navy city silhouette (#0A2C42)
+        const foreOffset = -((t * 10.5) % 85);
+        ctx.fillStyle = COLORS.navy;
+        FORE_SILHOUETTE.forEach((b) => {
+          const bx = b.x + foreOffset;
+          const by = LOGICAL_H - b.h;
+          ctx.fillRect(bx, by, b.w - 1, b.h);
+        });
+
+        // Solid navy ground band at very bottom for clean subtitle legibility
+        ctx.fillStyle = COLORS.navy;
+        ctx.fillRect(0, 1142, LOGICAL_W, 138);
+
+        // Crisp ice-blue horizon accent line above subtitle dock
+        ctx.fillStyle = COLORS.iceSlate;
+        ctx.fillRect(0, 1140, LOGICAL_W, 2);
+
+        ctx.restore();
+      }
+
+      // -------------------- Top HUD & Bottom Subtitle Dock --------------------
+      function drawTopHUD(frame, t) {
+        const padX = 56;
+        const barY = 26;
+        const barW = LOGICAL_W - padX * 2;
+        const barH = 6;
+        const progress = clamp01(frame / (TOTAL_FRAMES - 1));
+
+        ctx.save();
+
+        // Progress track
+        ctx.fillStyle = COLORS.iceSlate;
+        ctx.beginPath();
+        ctx.roundRect(padX, barY, barW, barH, 3);
+        ctx.fill();
+
+        // Progress fill
+        ctx.fillStyle = COLORS.navy;
+        ctx.beginPath();
+        ctx.roundRect(padX, barY, barW * progress, barH, 3);
+        ctx.fill();
+
+        // Topic Title at top
+        ctx.font = `700 19px ${SANS}`;
+        ctx.fillStyle = COLORS.navy;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("TOKENIZATION IN LLM AI", padX, 66);
+
+        // Live elapsed time / total duration (00:00 / 01:00)
+        ctx.font = `600 16px ${MONO}`;
+        ctx.fillStyle = COLORS.steelBlue;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`${formatTime(t)} / 01:00`, LOGICAL_W - padX, 66);
+
+        // Subtle horizontal divider rule
+        ctx.strokeStyle = COLORS.navyHairline;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(padX, 96);
+        ctx.lineTo(LOGICAL_W - padX, 96);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      function drawBottomSubtitles(lines, alpha = 1) {
+        if (!lines || lines.length === 0 || alpha <= 0.01) return;
+        const cleanLines = lines.slice(0, 3);
+        ctx.save();
+        ctx.globalAlpha = clamp01(alpha);
+
+        // Small steel-blue accent bar above subtitle text
+        ctx.fillStyle = COLORS.iceSlate;
+        ctx.beginPath();
+        ctx.roundRect(LOGICAL_W / 2 - 22, 1162, 44, 3.5, 2);
+        ctx.fill();
+
+        cleanLines.forEach((line, idx) => {
+          drawFittedText(
+            line,
+            LOGICAL_W / 2,
+            1192 + idx * 30,
+            608,
+            idx === 0 ? 20 : 18.5,
+            idx === 0 ? "600" : "400",
+            SANS,
+            idx === 0 ? COLORS.white : COLORS.iceSlate,
+            "center",
+            "middle"
+          );
+        });
+
+        ctx.restore();
+      }
+
+      // -------------------- Scene 1: 00–05 sec (Frames 0–119) --------------------
+      // Introduce the Topic Visually: Raw sentence sliced into discrete token blocks
+      function renderScene1(frame, t) {
+        const enter = segment(frame, 0, 14, easeOutCubic);
+        const sliceDown = segment(frame, 18, 52, easeInOutCubic);
+        const splitDrop = segment(frame, 44, 98, easeOutBack);
+        const exitFade = 1 - segment(frame, 108, 120, easeInOutCubic);
+        const alpha = enter * exitFade;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawFittedText("01 · SLICING RAW TEXT INTO TOKENS", LOGICAL_W / 2, 142, 580, 13, "700", MONO, COLORS.steelBlue);
+
+        // Top Stage: Continuous raw input sentence bar
+        const rawY = lerp(310, 235, splitDrop);
+        const rawW = 588;
+        const rawH = 82;
+        const rawX = (LOGICAL_W - rawW) / 2;
+
+        drawFittedText("RAW HUMAN SENTENCE", rawX + 6, rawY - 18, 300, 12, "700", MONO, COLORS.steelBlue, "left");
+        drawVectorBlock(rawX, rawY, rawW, rawH, 14, COLORS.white, COLORS.steelBlue, 2, 1 - 0.35 * splitDrop);
+        drawFittedText(
+          "\"Unbelievable AI models think fast!\"",
+          LOGICAL_W / 2,
+          rawY + rawH / 2,
+          rawW - 32,
+          23,
+          "700",
+          MONO,
+          COLORS.navy
+        );
+
+        // Vertical laser-like slice lines descending across the raw string
+        const sliceRelX = [0.11, 0.24, 0.34, 0.43, 0.59, 0.74, 0.89];
+        sliceRelX.forEach((rx, idx) => {
+          const sx = rawX + 26 + rx * (rawW - 52);
+          const lineProg = clamp01(sliceDown * 1.4 - idx * 0.06);
+          const lineFade = 1 - clamp01((splitDrop - 0.55) * 2.2);
+          if (lineProg > 0.01 && lineFade > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = alpha * lineFade;
+            ctx.strokeStyle = COLORS.navy;
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(sx, rawY - 14);
+            ctx.lineTo(sx, rawY + rawH + 28 * lineProg);
+            ctx.stroke();
+
+            // Laser tip dot
+            ctx.fillStyle = COLORS.steelBlue;
+            ctx.beginPath();
+            ctx.arc(sx, rawY + rawH + 28 * lineProg, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        });
+
+        // Two-row discrete geometric token blocks floating smoothly above skyline
+        const row1Tokens = [
+          { text: "\"Un\"", fill: COLORS.navy, txt: COLORS.white, w: 112 },
+          { text: "\"believ\"", fill: COLORS.steelBlue, txt: COLORS.white, w: 158 },
+          { text: "\"able\"", fill: COLORS.iceSlate, txt: COLORS.navy, w: 136 },
+          { text: "\" AI\"", fill: COLORS.navy, txt: COLORS.white, w: 112 }
+        ];
+
+        const row2Tokens = [
+          { text: "\" models\"", fill: COLORS.steelBlue, txt: COLORS.white, w: 168 },
+          { text: "\" think\"", fill: COLORS.iceSlate, txt: COLORS.navy, w: 148 },
+          { text: "\" fast\"", fill: COLORS.steelBlue, txt: COLORS.white, w: 134 },
+          { text: "\"!\"", fill: COLORS.navy, txt: COLORS.white, w: 72 }
+        ];
+
+        function drawTokenRow(list, targetY, rowOffsetIdx) {
+          const gap = 14;
+          const totalW = list.reduce((acc, item) => acc + item.w, 0) + gap * (list.length - 1);
+          let cursorX = (LOGICAL_W - totalW) / 2;
+
+          list.forEach((item, i) => {
+            const delayIdx = rowOffsetIdx * 4 + i;
+            const itemU = clamp01(splitDrop * 1.35 - delayIdx * 0.06);
+            const startX = LOGICAL_W / 2 - item.w / 2;
+            const bx = lerp(startX, cursorX, itemU);
+            const hover = Math.sin(t * 2.8 + delayIdx * 0.8) * 4 * itemU;
+            const by = lerp(rawY + 12, targetY, itemU) + hover;
+
+            if (itemU > 0.02) {
+              drawVectorBlock(bx, by, item.w, 76, 12, item.fill, COLORS.navy, 1.8, itemU);
+              drawFittedText(item.text, bx + item.w / 2, by + 38, item.w - 14, 19, "700", MONO, item.txt);
+            }
+            cursorX += item.w + gap;
+          });
+        }
+
+        drawTokenRow(row1Tokens, 475, 0);
+        drawTokenRow(row2Tokens, 585, 1);
+
+        // Clean summary badge below tokens
+        const badgeU = clamp01((splitDrop - 0.45) * 2);
+        if (badgeU > 0.02) {
+          drawVectorBlock(146, 718, 428, 52, 12, COLORS.white, COLORS.steelBlue, 1.8, badgeU);
+          drawFittedText(
+            "1 SENTENCE  →  8 DISCRETE VECTOR TOKENS",
+            LOGICAL_W / 2,
+            744,
+            396,
+            14,
+            "700",
+            MONO,
+            COLORS.navy
+          );
+        }
+
+        ctx.restore();
+
+        drawBottomSubtitles(
+          [
+            "AI models cannot read raw words directly.",
+            "First, text is sliced into smaller pieces called tokens."
+          ],
+          alpha
+        );
+      }
+
+      // -------------------- Scene 2: 05–15 sec (Frames 120–359) --------------------
+      // Main Concept: Subword Granularity Comparison & Vocabulary Lookup to Token IDs
+      function renderScene2(frame, t) {
+        const localF = frame - 120; // 0..239
+        const enter = segment(localF, 0, 16, easeOutCubic);
+        const modeReveal = segment(localF, 14, 105, easeInOutCubic);
+        const idFlip = segment(localF, 110, 200, easeInOutCubic);
+        const exitFade = 1 - segment(localF, 224, 240, easeInOutCubic);
+        const alpha = enter * exitFade;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawFittedText("02 · SUBWORD GRANULARITY & TOKEN IDs", LOGICAL_W / 2, 142, 580, 13, "700", MONO, COLORS.steelBlue);
+
+        // Mode 1: Character-Level (12 tiny blocks — too long)
+        const m1Y = 186;
+        drawVectorBlock(56, m1Y, 608, 126, 14, COLORS.white, COLORS.iceSlate, 2, 1);
+        drawFittedText("1. CHARACTER-LEVEL", 78, m1Y + 24, 260, 12.5, "700", MONO, COLORS.steelBlue, "left");
+        drawFittedText("12 tiny blocks · Too long", 642, m1Y + 24, 260, 12.5, "600", SANS, COLORS.steelBlue, "right");
+
+        const chars = ["U", "n", "b", "e", "l", "i", "e", "v", "a", "b", "l", "e"];
+        const chW = 40;
+        const chGap = 6;
+        const chStartX = (LOGICAL_W - (chars.length * chW + (chars.length - 1) * chGap)) / 2;
+        chars.forEach((c, i) => {
+          const u = clamp01(modeReveal * 2.5 - i * 0.05);
+          drawVectorBlock(chStartX + i * (chW + chGap), m1Y + 50, chW, 52, 8, COLORS.iceSlateLight, COLORS.steelBlue, 1.5, u);
+          drawFittedText(c, chStartX + i * (chW + chGap) + chW / 2, m1Y + 76, 30, 16, "700", MONO, COLORS.navy);
+        });
+
+        // Mode 2: Whole-Word Level (1 huge block — bloated dictionary)
+        const m2Y = 336;
+        drawVectorBlock(56, m2Y, 608, 126, 14, COLORS.white, COLORS.iceSlate, 2, 1);
+        drawFittedText("2. WHOLE-WORD LEVEL", 78, m2Y + 24, 260, 12.5, "700", MONO, COLORS.steelBlue, "left");
+        drawFittedText("1 huge block · Bloated vocabulary", 642, m2Y + 24, 300, 12.5, "600", SANS, COLORS.steelBlue, "right");
+
+        const w2U = clamp01(modeReveal * 2.0 - 0.35);
+        drawVectorBlock(180, m2Y + 48, 360, 56, 10, COLORS.iceSlate, COLORS.navy, 1.6, w2U);
+        drawFittedText("\"Unbelievable\"", LOGICAL_W / 2, m2Y + 76, 320, 19, "700", MONO, COLORS.navy);
+
+        // Mode 3: Subword Tokens (Balanced Sweet Spot) + Vocabulary ID Lookup
+        const m3Y = 488;
+        drawVectorBlock(56, m3Y, 608, 492, 16, COLORS.white, COLORS.navy, 2.2, 1);
+        drawFittedText("3. SUBWORD TOKENS (BALANCED SWEET SPOT)", 78, m3Y + 26, 440, 13, "700", MONO, COLORS.navy, "left");
+
+        const subwords = [
+          { word: "\"Un\"", id: "[1844]", w: 132, fill: COLORS.navy, txt: COLORS.white },
+          { word: "\"believ\"", id: "[31902]", w: 174, fill: COLORS.steelBlue, txt: COLORS.white },
+          { word: "\"able\"", id: "[540]", w: 148, fill: COLORS.navy, txt: COLORS.white }
+        ];
+        const swGap = 20;
+        const swTotalW = subwords.reduce((s, item) => s + item.w, 0) + swGap * (subwords.length - 1);
+        let swX = (LOGICAL_W - swTotalW) / 2;
+        const swY = m3Y + 62;
+
+        subwords.forEach((sw, i) => {
+          const swU = easeOutCubic(clamp01(modeReveal * 2.0 - 0.6 - i * 0.1));
+          const bx = swX;
+          const bob = Math.sin(t * 2.6 + i) * 3;
+          drawVectorBlock(bx, swY + bob, sw.w, 72, 12, sw.fill, COLORS.navy, 2, swU);
+          drawFittedText(sw.word, bx + sw.w / 2, swY + 36 + bob, sw.w - 16, 20, "700", MONO, sw.txt);
+
+          // Connecting arrow down to Vocabulary Lookup Column & Integer ID pill
+          const idU = easeOutCubic(clamp01(idFlip * 1.6 - i * 0.18));
+          if (idU > 0.05) {
+            drawVectorArrow(bx + sw.w / 2, swY + 78, bx + sw.w / 2, m3Y + 278, COLORS.steelBlue, 2.2, 8, idU);
+
+            const idBoxY = m3Y + 288 + (1 - idU) * 14;
+            drawVectorBlock(bx, idBoxY, sw.w, 68, 12, COLORS.iceSlateLight, COLORS.navy, 2, idU);
+            drawFittedText(sw.id, bx + sw.w / 2, idBoxY + 34, sw.w - 14, 19, "700", MONO, COLORS.navy);
+          }
+
+          swX += sw.w + swGap;
+        });
+
+        // Clean Vocabulary Lookup Band across the middle of Mode 3
+        const vocabU = easeOutCubic(clamp01(idFlip * 1.8));
+        drawVectorBlock(88, m3Y + 178, 544, 72, 12, COLORS.navy, COLORS.steelBlue, 2, 0.35 + 0.65 * vocabU);
+        drawFittedText("VOCABULARY LOOKUP TABLE (50,257 TOKENS)", LOGICAL_W / 2, m3Y + 202, 500, 12.5, "700", MONO, COLORS.iceSlate);
+        drawFittedText("Maps each subword piece → unique numeric Token ID", LOGICAL_W / 2, m3Y + 226, 500, 14, "500", SANS, COLORS.white);
+
+        // Final numeric array output at bottom of card
+        drawFittedText(
+          "Output ID Vector:  [ 1844, 31902, 540 ]",
+          LOGICAL_W / 2,
+          m3Y + 414,
+          540,
+          17,
+          "700",
+          MONO,
+          COLORS.navy
+        );
+
+        drawFittedText(
+          "Reusable subwords handle millions of words with a compact table.",
+          LOGICAL_W / 2,
+          m3Y + 450,
+          540,
+          14,
+          "500",
+          SANS,
+          COLORS.steelBlue
+        );
+
+        ctx.restore();
+
+        drawBottomSubtitles(
+          [
+            "Subword tokens balance meaning and efficiency.",
+            "Each piece maps to a unique numeric Token ID."
+          ],
+          alpha
+        );
+      }
+
+      // -------------------- Scene 3: 15–30 sec (Frames 360–719) --------------------
+      // How It Works: Byte Pair Encoding (BPE) Step-by-Step Merge Loop on "lower_lowest"
+      function renderScene3(frame, t) {
+        const localF = frame - 360; // 0..359 (15 seconds)
+        const enter = segment(localF, 0, 18, easeOutCubic);
+        const mergeStep1 = segment(localF, 65, 145, easeInOutCubic);  // 'l' + 'o' -> 'lo' (2x)
+        const mergeStep2 = segment(localF, 175, 255, easeInOutCubic); // 'lo' + 'w' -> 'low' (2x)
+        const exitFade = 1 - segment(localF, 342, 360, easeInOutCubic);
+        const alpha = enter * exitFade;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawFittedText("03 · BYTE PAIR ENCODING (BPE) MERGE LOOP", LOGICAL_W / 2, 142, 600, 13, "700", MONO, COLORS.steelBlue);
+
+        // Top Stage: Live Token Sequence ("l o w e r _ l o w e s t")
+        const seqBoxY = 182;
+        drawVectorBlock(56, seqBoxY, 608, 305, 16, COLORS.white, COLORS.navy, 2, 1);
+
+        let stageLabel = "STEP 1 · INITIAL CHARACTER TOKENS";
+        if (mergeStep2 > 0.5) {
+          stageLabel = "STEP 3 · MERGE \"lo\" + \"w\" → \"low\" (2×)";
+        } else if (mergeStep1 > 0.5) {
+          stageLabel = "STEP 2 · MERGE \"l\" + \"o\" → \"lo\" (2×)";
+        }
+        drawFittedText(stageLabel, 80, seqBoxY + 26, 560, 13, "700", MONO, COLORS.navy, "left");
+
+        // Render Word 1: "lower" & Word 2: "lowest" dynamically morphing across BPE merges
+        function drawWordRow(wordKind, rowY) {
+          // wordKind: "lower" or "lowest"
+          const suffix = wordKind === "lower" ? ["e", "r"] : ["e", "s", "t"];
+          const tiles = [];
+
+          if (mergeStep2 >= 0.85) {
+            tiles.push({ label: "low", w: 108, fill: COLORS.navy, txt: COLORS.white, highlight: true });
+          } else if (mergeStep1 >= 0.85) {
+            tiles.push({ label: "lo", w: 82, fill: COLORS.steelBlue, txt: COLORS.white, highlight: mergeStep2 > 0.1 });
+            tiles.push({ label: "w", w: 54, fill: COLORS.iceSlate, txt: COLORS.navy, highlight: mergeStep2 > 0.1 });
+          } else {
+            tiles.push({ label: "l", w: 50, fill: COLORS.iceSlate, txt: COLORS.navy, highlight: mergeStep1 > 0.1 });
+            tiles.push({ label: "o", w: 50, fill: COLORS.iceSlate, txt: COLORS.navy, highlight: mergeStep1 > 0.1 });
+            tiles.push({ label: "w", w: 54, fill: COLORS.iceSlate, txt: COLORS.navy, highlight: false });
+          }
+
+          suffix.forEach((ch) => {
+            tiles.push({ label: ch, w: 50, fill: COLORS.iceSlateLight, txt: COLORS.navy, highlight: false });
+          });
+
+          // Smooth gap compression during active merge
+          const activeGap = mergeStep1 < 0.85
+            ? lerp(12, 2, mergeStep1)
+            : mergeStep2 < 0.85
+              ? lerp(12, 2, mergeStep2)
+              : 12;
+
+          const totalW = tiles.reduce((s, item) => s + item.w, 0) + activeGap * (tiles.length - 1);
+          let cx = (LOGICAL_W - totalW) / 2;
+
+          tiles.forEach((tile) => {
+            drawVectorBlock(
+              cx,
+              rowY,
+              tile.w,
+              58,
+              10,
+              tile.fill,
+              tile.highlight ? COLORS.navy : COLORS.steelBlue,
+              tile.highlight ? 2.4 : 1.6,
+              1
+            );
+            drawFittedText(tile.label, cx + tile.w / 2, rowY + 29, tile.w - 10, 20, "700", MONO, tile.txt);
+            cx += tile.w + activeGap;
+          });
+        }
+
+        drawFittedText("WORD 1: \"lower\"", LOGICAL_W / 2, seqBoxY + 66, 300, 12, "700", MONO, COLORS.steelBlue);
+        drawWordRow("lower", seqBoxY + 84);
+
+        drawFittedText("WORD 2: \"lowest\"", LOGICAL_W / 2, seqBoxY + 172, 300, 12, "700", MONO, COLORS.steelBlue);
+        drawWordRow("lowest", seqBoxY + 190);
+
+        // Middle Stage: Adjacent Pair Frequency Detector
+        const freqY = 512;
+        drawVectorBlock(56, freqY, 608, 178, 16, COLORS.white, COLORS.steelBlue, 2, 1);
+        drawFittedText("ADJACENT PAIR FREQUENCY SCANNER", 80, freqY + 26, 460, 13, "700", MONO, COLORS.steelBlue, "left");
+
+        const pair1Count = mergeStep1 < 0.85 ? "2× (TOP PAIR)" : "MERGED → \"lo\"";
+        const pair2Count = mergeStep2 < 0.85 ? (mergeStep1 >= 0.85 ? "2× (TOP PAIR)" : "2× (NEXT)") : "MERGED → \"low\"";
+
+        // Pair Row 1: l + o
+        const p1Active = mergeStep1 > 0.05 && mergeStep1 < 0.95;
+        drawVectorBlock(80, freqY + 50, 560, 48, 10, p1Active ? COLORS.steelBlueSoft : COLORS.skyTint, p1Active ? COLORS.navy : COLORS.iceSlate, 1.8, 1);
+        drawFittedText("Pair  \"l\" + \"o\"", 102, freqY + 74, 240, 16, "700", MONO, COLORS.navy, "left");
+        drawFittedText(pair1Count, 618, freqY + 74, 240, 14, "700", MONO, p1Active ? COLORS.navy : COLORS.steelBlue, "right");
+
+        // Pair Row 2: lo + w
+        const p2Active = mergeStep2 > 0.05 && mergeStep2 < 0.95;
+        drawVectorBlock(80, freqY + 110, 560, 48, 10, p2Active ? COLORS.steelBlueSoft : COLORS.skyTint, p2Active ? COLORS.navy : COLORS.iceSlate, 1.8, 1);
+        drawFittedText("Pair  \"lo\" + \"w\"", 102, freqY + 134, 240, 16, "700", MONO, COLORS.navy, "left");
+        drawFittedText(pair2Count, 618, freqY + 134, 240, 14, "700", MONO, p2Active ? COLORS.navy : COLORS.steelBlue, "right");
+
+        // Bottom Stage: Growing Vocabulary Table
+        const vocY = 716;
+        drawVectorBlock(56, vocY, 608, 266, 16, COLORS.white, COLORS.navy, 2, 1);
+        drawFittedText("GROWING VOCABULARY TABLE", 80, vocY + 26, 420, 13, "700", MONO, COLORS.navy, "left");
+
+        const baseChars = ["l", "o", "w", "e", "r", "s", "t"];
+        const bcW = 64;
+        const bcGap = 12;
+        const bcStart = (LOGICAL_W - (baseChars.length * bcW + (baseChars.length - 1) * bcGap)) / 2;
+        baseChars.forEach((ch, idx) => {
+          drawVectorBlock(bcStart + idx * (bcW + bcGap), vocY + 52, bcW, 48, 8, COLORS.iceSlateLight, COLORS.steelBlue, 1.5, 1);
+          drawFittedText(ch, bcStart + idx * (bcW + bcGap) + bcW / 2, vocY + 76, 48, 17, "700", MONO, COLORS.navy);
+        });
+
+        // Newly learned merged tokens appearing in Vocabulary
+        const learnedY = vocY + 122;
+        const loAlpha = clamp01(mergeStep1 * 1.4);
+        const lowAlpha = clamp01(mergeStep2 * 1.4);
+
+        drawVectorBlock(104, learnedY, 236, 70, 12, COLORS.steelBlue, COLORS.navy, 2, 0.25 + 0.75 * loAlpha);
+        drawFittedText("NEW TOKEN #8: \"lo\"", 222, learnedY + 35, 212, 16, "700", MONO, loAlpha > 0.4 ? COLORS.white : COLORS.steelBlue);
+
+        drawVectorBlock(380, learnedY, 236, 70, 12, COLORS.navy, COLORS.steelBlue, 2, 0.25 + 0.75 * lowAlpha);
+        drawFittedText("NEW TOKEN #9: \"low\"", 498, learnedY + 35, 212, 16, "700", MONO, lowAlpha > 0.4 ? COLORS.white : COLORS.steelBlue);
+
+        drawFittedText(
+          "Common root \"low\" becomes 1 token; \"er\" & \"est\" stay reusable.",
+          LOGICAL_W / 2,
+          vocY + 230,
+          550,
+          14,
+          "500",
+          SANS,
+          COLORS.steelBlue
+        );
+
+        ctx.restore();
+
+        drawBottomSubtitles(
+          [
+            "Byte Pair Encoding repeatedly merges frequent pairs.",
+            "Common roots become single tokens; rare words split."
+          ],
+          alpha
+        );
+      }
+
+      // -------------------- Scene 4: 30–45 sec (Frames 720–1079) --------------------
+      // Real-World Application: Prompt -> Embedding Vectors -> Context Window -> Number Quirks
+      function renderScene4(frame, t) {
+        const localF = frame - 720; // 0..359 (15 seconds)
+        const enter = segment(localF, 0, 18, easeOutCubic);
+        const flowU = segment(localF, 15, 330, (x) => x);
+        const exitFade = 1 - segment(localF, 342, 360, easeInOutCubic);
+        const alpha = enter * exitFade;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawFittedText("04 · REAL-WORLD PIPELINE & CONTEXT WINDOW", LOGICAL_W / 2, 142, 600, 13, "700", MONO, COLORS.steelBlue);
+
+        // Stage 1: Real-world User Prompt -> Token IDs
+        const pY = 178;
+        drawVectorBlock(56, pY, 608, 150, 16, COLORS.white, COLORS.navy, 2, 1);
+        drawFittedText("USER PROMPT  →  TOKEN IDs", 80, pY + 24, 420, 13, "700", MONO, COLORS.steelBlue, "left");
+
+        const promptTokens = [
+          { word: "\"Explain\"", id: "40812", w: 174, fill: COLORS.navy, txt: COLORS.white },
+          { word: "\" gravity\"", id: "19430", w: 174, fill: COLORS.steelBlue, txt: COLORS.white },
+          { word: "\" simply\"", id: "7821", w: 174, fill: COLORS.navy, txt: COLORS.white }
+        ];
+        const ptGap = 16;
+        const ptTotal = promptTokens.reduce((s, item) => s + item.w, 0) + ptGap * 2;
+        let ptX = (LOGICAL_W - ptTotal) / 2;
+
+        promptTokens.forEach((pt, idx) => {
+          drawVectorBlock(ptX, pY + 46, pt.w, 82, 12, pt.fill, COLORS.navy, 1.8, 1);
+          drawFittedText(pt.word, ptX + pt.w / 2, pY + 72, pt.w - 16, 17, "700", MONO, pt.txt);
+          drawFittedText(pt.id, ptX + pt.w / 2, pY + 104, pt.w - 16, 15, "600", MONO, COLORS.iceSlate);
+
+          // Vector pathway arrow downward to Embedding Matrix
+          drawVectorArrow(ptX + pt.w / 2, pY + 132, ptX + pt.w / 2, 376, COLORS.steelBlue, 2.2, 8, 1);
+          ptX += pt.w + ptGap;
+        });
+
+        // Stage 2: Embedding Matrix & Semantic Vector Space
+        const embY = 382;
+        drawVectorBlock(56, embY, 608, 224, 16, COLORS.white, COLORS.steelBlue, 2, 1);
+        drawFittedText("EMBEDDING MATRIX  →  SEMANTIC VECTOR SPACE", 80, embY + 24, 540, 13, "700", MONO, COLORS.navy, "left");
+
+        // Left side of box: Numeric vector columns
+        const vecRows = [
+          "40812 → [ 0.42, -0.81,  0.19, ... ]",
+          "19430 → [-0.15,  0.94,  0.67, ... ]",
+          " 7821 → [ 0.73,  0.12, -0.58, ... ]"
+        ];
+        vecRows.forEach((vr, idx) => {
+          const vy = embY + 56 + idx * 46;
+          drawVectorBlock(78, vy, 346, 36, 8, COLORS.skyTint, COLORS.iceSlate, 1.4, 1);
+          drawFittedText(vr, 92, vy + 18, 320, 13.5, "600", MONO, COLORS.navy, "left");
+        });
+
+        // Right side of box: 2D geometric semantic coordinate axes & animated vector arrows
+        const originX = 544;
+        const originY = embY + 126;
+        ctx.strokeStyle = COLORS.iceSlate;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(458, originY);
+        ctx.lineTo(632, originY);
+        ctx.moveTo(originX, embY + 52);
+        ctx.lineTo(originX, embY + 198);
+        ctx.stroke();
+
+        const pulse = Math.sin(t * 3.0) * 0.12;
+        drawVectorArrow(originX, originY, originX + 64 * Math.cos(-0.6 + pulse), originY + 64 * Math.sin(-0.6 + pulse), COLORS.navy, 2.5, 7, 1);
+        drawVectorArrow(originX, originY, originX + 58 * Math.cos(-2.1 - pulse), originY + 58 * Math.sin(-2.1 - pulse), COLORS.steelBlue, 2.5, 7, 1);
+        drawVectorArrow(originX, originY, originX + 54 * Math.cos(0.75 + pulse), originY + 54 * Math.sin(0.75 + pulse), COLORS.navy, 2.5, 7, 1);
+
+        // Stage 3: Context Window Memory Bar (3 / 128K tokens + streaming output)
+        const cwY = 630;
+        drawVectorBlock(56, cwY, 608, 126, 16, COLORS.white, COLORS.navy, 2, 1);
+        const liveTokens = 3 + Math.floor(flowU * 9);
+        drawFittedText("LLM CONTEXT WINDOW CAPACITY", 80, cwY + 24, 340, 13, "700", MONO, COLORS.navy, "left");
+        drawFittedText(`${liveTokens} / 128K TOKENS`, 640, cwY + 24, 220, 13, "700", MONO, COLORS.steelBlue, "right");
+
+        // Segmented context bar
+        const segCount = 12;
+        const segGap = 6;
+        const segW = (560 - segGap * (segCount - 1)) / segCount;
+        for (let s = 0; s < segCount; s++) {
+          const sx = 80 + s * (segW + segGap);
+          const isPrompt = s < 3;
+          const isReply = s >= 3 && s < liveTokens;
+          const fill = isPrompt ? COLORS.navy : isReply ? COLORS.steelBlue : COLORS.iceSlateLight;
+          drawVectorBlock(sx, cwY + 48, segW, 34, 6, fill, null, 0, 1);
+        }
+        drawFittedText(
+          "Fewer tokens = faster generation & lower memory/API cost",
+          LOGICAL_W / 2,
+          cwY + 102,
+          540,
+          13.5,
+          "600",
+          SANS,
+          COLORS.steelBlue
+        );
+
+        // Stage 4: Why Numbers & Symbols Split ("3.14" -> "3", ".", "14")
+        const numY = 780;
+        drawVectorBlock(56, numY, 608, 198, 16, COLORS.white, COLORS.steelBlue, 2, 1);
+        drawFittedText("NUMBERS & PUNCTUATION SPLIT INTO MULTIPLE TOKENS", 80, numY + 26, 560, 12.5, "700", MONO, COLORS.steelBlue, "left");
+
+        // Left: "3.14"
+        drawVectorBlock(86, numY + 56, 132, 68, 12, COLORS.iceSlateLight, COLORS.navy, 1.8, 1);
+        drawFittedText("\"3.14\"", 152, numY + 90, 110, 22, "700", MONO, COLORS.navy);
+
+        drawVectorArrow(232, numY + 90, 292, numY + 90, COLORS.navy, 2.4, 8, 1);
+
+        // Right: ["3"] ["."] ["14"]
+        const numParts = [
+          { t: "\"3\"", w: 86, fill: COLORS.navy, txt: COLORS.white },
+          { t: "\".\"", w: 76, fill: COLORS.steelBlue, txt: COLORS.white },
+          { t: "\"14\"", w: 102, fill: COLORS.navy, txt: COLORS.white }
+        ];
+        let nx = 308;
+        numParts.forEach((np) => {
+          drawVectorBlock(nx, numY + 56, np.w, 68, 12, np.fill, COLORS.navy, 1.8, 1);
+          drawFittedText(np.t, nx + np.w / 2, numY + 90, np.w - 12, 20, "700", MONO, np.txt);
+          nx += np.w + 14;
+        });
+
+        drawFittedText(
+          "Digit chunking explains why LLMs treat math differently from words.",
+          LOGICAL_W / 2,
+          numY + 162,
+          550,
+          14,
+          "500",
+          SANS,
+          COLORS.steelBlue
+        );
+
+        ctx.restore();
+
+        drawBottomSubtitles(
+          [
+            "Token IDs become math vectors inside the context window.",
+            "Fewer tokens mean faster replies and lower compute cost."
+          ],
+          alpha
+        );
+      }
+
+      // -------------------- Scene 5: 45–55 sec (Frames 1080–1319) --------------------
+      // Scientific Principle: Lossless Reversible Compression & Information Density
+      function renderScene5(frame, t) {
+        const localF = frame - 1080; // 0..239 (10 seconds)
+        const enter = segment(localF, 0, 18, easeOutCubic);
+        const loopU = segment(localF, 20, 150, easeInOutCubic);
+        const scaleU = segment(localF, 60, 190, easeInOutCubic);
+        const exitFade = 1 - segment(localF, 224, 240, easeInOutCubic);
+        const alpha = enter * exitFade;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawFittedText("05 · LOSSLESS COMPRESSION & INFORMATION DENSITY", LOGICAL_W / 2, 142, 600, 13, "700", MONO, COLORS.steelBlue);
+
+        // Top Stage: Reversible Bijective Loop (Text <-> Token IDs <-> Exact Text)
+        const revY = 182;
+        drawVectorBlock(56, revY, 608, 260, 16, COLORS.white, COLORS.navy, 2, 1);
+        drawFittedText("PRINCIPLE 1 · REVERSIBLE LOSSLESS ENCODING (0% DATA LOSS)", 80, revY + 26, 560, 12.5, "700", MONO, COLORS.navy, "left");
+
+        // Left Node: Original Text
+        drawVectorBlock(82, revY + 62, 168, 92, 12, COLORS.iceSlateLight, COLORS.navy, 1.8, 1);
+        drawFittedText("TEXT", 166, revY + 88, 140, 12, "700", MONO, COLORS.steelBlue);
+        drawFittedText("\"Hello AI\"", 166, revY + 118, 146, 17, "700", MONO, COLORS.navy);
+
+        // Center Node: Token IDs
+        drawVectorBlock(286, revY + 62, 148, 92, 12, COLORS.navy, COLORS.steelBlue, 2, 1);
+        drawFittedText("TOKEN IDs", 360, revY + 88, 130, 12, "700", MONO, COLORS.iceSlate);
+        drawFittedText("[15496, 9552]", 360, revY + 118, 132, 15, "700", MONO, COLORS.white);
+
+        // Right Node: Exact Decoded Text
+        drawVectorBlock(470, revY + 62, 168, 92, 12, COLORS.steelBlue, COLORS.navy, 1.8, 0.35 + 0.65 * loopU);
+        drawFittedText("DECODED", 554, revY + 88, 140, 12, "700", MONO, COLORS.iceSlate);
+        drawFittedText("\"Hello AI\"", 554, revY + 118, 146, 17, "700", MONO, COLORS.white);
+
+        drawVectorArrow(254, revY + 108, 282, revY + 108, COLORS.navy, 2.4, 7, 1);
+        drawVectorArrow(438, revY + 108, 466, revY + 108, COLORS.steelBlue, 2.4, 7, loopU);
+
+        drawFittedText(
+          "encode(text) → IDs → decode(IDs)  ≡  Exact Original String",
+          LOGICAL_W / 2,
+          revY + 204,
+          550,
+          14.5,
+          "700",
+          MONO,
+          COLORS.navy
+        );
+
+        // Middle Stage: Information Density Comparison (English vs. Indented Code)
+        const denY = 468;
+        drawVectorBlock(56, denY, 608, 224, 16, COLORS.white, COLORS.steelBlue, 2, 1);
+        drawFittedText("PRINCIPLE 2 · INFORMATION DENSITY ACROSS FORMATS", 80, denY + 26, 560, 12.5, "700", MONO, COLORS.steelBlue, "left");
+
+        // Row A: Natural English ("Hello world") -> 2 high-density tokens
+        drawVectorBlock(80, denY + 52, 560, 66, 10, COLORS.skyTint, COLORS.iceSlate, 1.5, 1);
+        drawFittedText("English: \"Hello world\"", 98, denY + 74, 300, 15, "700", MONO, COLORS.navy, "left");
+        drawFittedText("2 TOKENS (HIGH DENSITY)", 622, denY + 74, 240, 12.5, "700", MONO, COLORS.navy, "right");
+        drawVectorBlock(98, denY + 94, 140, 12, 6, COLORS.navy, null, 0, 1);
+
+        // Row B: Code + Whitespace ("    def fn(x):") -> 6 tokens
+        drawVectorBlock(80, denY + 132, 560, 66, 10, COLORS.skyTint, COLORS.iceSlate, 1.5, 1);
+        drawFittedText("Code: \"    def fn(x):\"", 98, denY + 154, 300, 15, "700", MONO, COLORS.navy, "left");
+        drawFittedText("6 TOKENS (LOWER DENSITY)", 622, denY + 154, 240, 12.5, "700", MONO, COLORS.steelBlue, "right");
+        drawVectorBlock(98, denY + 174, 390, 12, 6, COLORS.steelBlue, null, 0, 1);
+
+        // Bottom Stage: Interactive Balance Scale (Vocabulary Size V vs. Sequence Length L)
+        const balY = 716;
+        drawVectorBlock(56, balY, 608, 266, 16, COLORS.white, COLORS.navy, 2, 1);
+        drawFittedText("PRINCIPLE 3 · VOCABULARY SIZE (V) VS. SEQUENCE LENGTH (L)", 80, balY + 26, 560, 12.5, "700", MONO, COLORS.navy, "left");
+
+        const pivotX = LOGICAL_W / 2;
+        const pivotY = balY + 158;
+        const tilt = Math.sin(t * 2.0) * 0.14 * scaleU;
+
+        // Fulcrum triangle
+        ctx.fillStyle = COLORS.navy;
+        ctx.beginPath();
+        ctx.moveTo(pivotX, pivotY);
+        ctx.lineTo(pivotX - 24, pivotY + 46);
+        ctx.lineTo(pivotX + 24, pivotY + 46);
+        ctx.closePath();
+        ctx.fill();
+
+        // Balance beam
+        const beamHalf = 196;
+        const lx = pivotX - beamHalf * Math.cos(tilt);
+        const ly = pivotY - beamHalf * Math.sin(tilt);
+        const rx = pivotX + beamHalf * Math.cos(tilt);
+        const ry = pivotY + beamHalf * Math.sin(tilt);
+
+        ctx.strokeStyle = COLORS.steelBlue;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(rx, ry);
+        ctx.stroke();
+
+        // Left pan: Vocabulary Size V
+        drawVectorBlock(lx - 86, ly - 54, 172, 46, 10, COLORS.navy, COLORS.steelBlue, 1.8, 1);
+        drawFittedText("VOCABULARY V", lx, ly - 31, 152, 13, "700", MONO, COLORS.white);
+
+        // Right pan: Sequence Length L
+        drawVectorBlock(rx - 86, ry - 54, 172, 46, 10, COLORS.steelBlue, COLORS.navy, 1.8, 1);
+        drawFittedText("SEQUENCE L", rx, ry - 31, 152, 13, "700", MONO, COLORS.white);
+
+        drawFittedText(
+          "Larger V shortens L (faster attention); smaller V lengthens L.",
+          LOGICAL_W / 2,
+          balY + 234,
+          550,
+          14,
+          "500",
+          SANS,
+          COLORS.steelBlue
+        );
+
+        ctx.restore();
+
+        drawBottomSubtitles(
+          [
+            "Tokenization is reversible, lossless text compression.",
+            "Smaller vocabulary means longer sequences; larger means shorter."
+          ],
+          alpha
+        );
+      }
+
+      // -------------------- Scene 6: 55–60 sec (Frames 1320–1439) --------------------
+      // Clear Visual Takeaway: Unified End-to-End Loop over the Ice Blue City Skyline
+      function renderScene6(frame, t) {
+        const localF = frame - 1320; // 0..119 (5 seconds)
+        const enter = segment(localF, 0, 18, easeOutCubic);
+        const cascade = segment(localF, 14, 92, easeOutCubic);
+        const alpha = enter;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawFittedText("06 · END-TO-END TOKENIZATION ARCHITECTURE", LOGICAL_W / 2, 142, 600, 13, "700", MONO, COLORS.steelBlue);
+
+        const steps = [
+          {
+            tag: "01 · RAW HUMAN LANGUAGE",
+            main: "\"Unbelievable AI models think fast!\"",
+            sub: "Natural words, spaces, and punctuation",
+            fill: COLORS.white,
+            stroke: COLORS.steelBlue,
+            tagCol: COLORS.steelBlue,
+            mainCol: COLORS.navy,
+            subCol: COLORS.steelBlue
+          },
+          {
+            tag: "02 · SUBWORD TOKEN SLICING",
+            main: "[ \"Un\" | \"believ\" | \"able\" | \" AI\" | \"...\" ]",
+            sub: "Byte Pair Encoding splits text into reusable atoms",
+            fill: COLORS.iceSlateLight,
+            stroke: COLORS.navy,
+            tagCol: COLORS.navy,
+            mainCol: COLORS.navy,
+            subCol: COLORS.steelBlue
+          },
+          {
+            tag: "03 · INTEGER TOKEN IDs",
+            main: "[ 1844, 31902, 540, 15592, ... ]",
+            sub: "Vocabulary lookup assigns unique integer indices",
+            fill: COLORS.steelBlue,
+            stroke: COLORS.navy,
+            tagCol: COLORS.iceSlate,
+            mainCol: COLORS.white,
+            subCol: COLORS.iceSlateLight
+          },
+          {
+            tag: "04 · NEURAL VECTOR SPACE & GENERATION",
+            main: "Math Embeddings  →  Next-Token Output",
+            sub: "Decoded seamlessly back into human language",
+            fill: COLORS.navy,
+            stroke: COLORS.steelBlue,
+            tagCol: COLORS.iceSlate,
+            mainCol: COLORS.white,
+            subCol: COLORS.iceSlate
+          }
+        ];
+
+        const cardW = 592;
+        const cardH = 148;
+        const gap = 46;
+        const startY = 188;
+
+        steps.forEach((st, idx) => {
+          const itemU = easeOutCubic(clamp01(cascade * 1.45 - idx * 0.16));
+          const cx = (LOGICAL_W - cardW) / 2;
+          const cy = startY + idx * (cardH + gap) + (1 - itemU) * 18;
+
+          drawVectorBlock(cx, cy, cardW, cardH, 16, st.fill, st.stroke, 2.2, 0.35 + 0.65 * itemU);
+          drawFittedText(st.tag, cx + 24, cy + 26, cardW - 48, 12.5, "700", MONO, st.tagCol, "left");
+          drawFittedText(st.main, cx + cardW / 2, cy + 74, cardW - 40, 20, "700", MONO, st.mainCol, "center");
+          drawFittedText(st.sub, cx + cardW / 2, cy + 116, cardW - 44, 14, "500", SANS, st.subCol, "center");
+
+          if (idx < steps.length - 1) {
+            drawVectorArrow(
+              LOGICAL_W / 2,
+              cy + cardH + 8,
+              LOGICAL_W / 2,
+              cy + cardH + gap - 8,
+              COLORS.navy,
+              2.6,
+              9,
+              itemU
+            );
+          }
+        });
+
+        ctx.restore();
+
+        drawBottomSubtitles(
+          [
+            "Tokens are the fundamental atoms of language in AI.",
+            "Bridging human words and neural mathematics."
+          ],
+          alpha
+        );
+      }
+
+      // -------------------- Master Deterministic Frame Renderer --------------------
+      function renderFrame(frameIndex) {
+        try {
+          const f = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+          const t = f / FPS;
+
+          ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+          // Continuous Ice Blue City parallax backdrop across all 60 seconds
+          drawIceBlueCityBackdrop(t);
+
+          // Six choreographed scenes (1,440 frames total @ 24 FPS):
+          // 00–05s (0..119)
+          // 05–15s (120..359)
+          // 15–30s (360..719)
+          // 30–45s (720..1079)
+          // 45–55s (1080..1319)
+          // 55–60s (1320..1439)
+          if (f < 120) {
+            renderScene1(f, t);
+          } else if (f < 360) {
+            renderScene2(f, t);
+          } else if (f < 720) {
+            renderScene3(f, t);
+          } else if (f < 1080) {
+            renderScene4(f, t);
+          } else if (f < 1320) {
+            renderScene5(f, t);
+          } else {
+            renderScene6(f, t);
+          }
+
+          // Top HUD progress bar & live 00:00 / 01:00 clock
+          drawTopHUD(f, t);
+        } catch (_err) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          drawIceBlueCityBackdrop(0);
+          drawTopHUD(0, 0);
+        }
+      }
+
+      // Synchronous Frame 0 render immediately on load
+      renderFrame(0);
+
+      // Smooth 24 FPS deterministic frame accumulator loop
+      let lastTimestamp = null;
+      let accumulatorMs = 0;
+      let currentFrame = 0;
+
+      function animateLoop(nowMs) {
+        if (lastTimestamp === null) {
+          lastTimestamp = nowMs;
+        }
+        const deltaMs = Math.min(nowMs - lastTimestamp, 250);
+        lastTimestamp = nowMs;
+        accumulatorMs += deltaMs;
+
+        while (accumulatorMs >= FRAME_MS) {
+          accumulatorMs -= FRAME_MS;
+          currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+        }
+
+        renderFrame(currentFrame);
+        window.requestAnimationFrame(animateLoop);
+      }
+
+      window.requestAnimationFrame(animateLoop);
+    })();
+  </script>
+</body>
+</html>

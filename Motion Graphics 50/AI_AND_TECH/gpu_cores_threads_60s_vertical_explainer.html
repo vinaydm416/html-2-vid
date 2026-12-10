@@ -1,0 +1,1301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GPU Cores & Threads — 60s Vertical Explainer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #F7F6F2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: 100vh;
+      background-color: #F7F6F2;
+    }
+    @media (max-aspect-ratio: 9/16) {
+      canvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="explainerCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("explainerCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // =========================================================================
+      // 1. VIDEO & DESIGN SYSTEM CONSTANTS (720x1280 @ 24 FPS, 60 Seconds = 1440f)
+      // =========================================================================
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const TOTAL_DURATION = 60.0; // seconds
+      const TOTAL_FRAMES = Math.round(TOTAL_DURATION * FPS); // 1440 frames
+
+      // Color Palette (Clean Warm Alabaster, Deep Obsidian, Emerald Teal, Amber Coral)
+      const COLORS = {
+        bg: "#F7F6F2",
+        ink: "#141824",
+        inkSoft: "#2A3142",
+        slate: "#6E768A",
+        slateLight: "#D7DCE5",
+        slateTrack: "#E6E4DD",
+        emerald: "#0F9D7A",
+        emeraldSoft: "#D5F2EA",
+        coral: "#E86A33",
+        coralSoft: "#FBE2D6",
+        gold: "#D99B26",
+        white: "#FFFFFF"
+      };
+
+      // Safe Margins & Structural Vertical Zones
+      const MARGIN_X = 40;
+      const SAFE_W = WIDTH - MARGIN_X * 2; // 640px (x: 40 to 680)
+      const SUBTITLE_ZONE = { top: 112, bottom: 268 };
+      const STAGE_ZONE = { top: 300, bottom: 1220, height: 920, centerY: 760, centerX: 360 };
+
+      // =========================================================================
+      // 2. EASING & DETERMINISTIC MATH UTILITIES
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+      const smoothstep = (e0, e1, x) => {
+        const t = invLerp(e0, e1, x);
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      function drawRoundedRect(x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      // =========================================================================
+      // 3. SYNCHRONIZED 60-SECOND NARRATION SCRIPT & KARAOKE SUBTITLE ENGINE
+      // =========================================================================
+      // Strictly timed segments across 0.0s -> 60.0s, max 2-3 lines per phrase
+      const SCRIPT_SEGMENTS = [
+        // SCENE 1: 00:00 - 00:12 (GPU Silicon Die & Streaming Multiprocessors)
+        {
+          start: 0.0,
+          end: 4.0,
+          accent: COLORS.emerald,
+          text: "Inside every modern GPU sits a dense silicon die built for massive parallelism."
+        },
+        {
+          start: 4.0,
+          end: 8.2,
+          accent: COLORS.emerald,
+          text: "Instead of a few giant cores, it packs dozens of Streaming Multiprocessors."
+        },
+        {
+          start: 8.2,
+          end: 12.0,
+          accent: COLORS.coral,
+          text: "Each block houses thousands of tiny arithmetic cores ready to fire together."
+        },
+
+        // SCENE 2: 00:12 - 00:24 (CUDA Cores / Shading Units)
+        {
+          start: 12.0,
+          end: 16.2,
+          accent: COLORS.coral,
+          text: "A single CPU core tackles complex tasks one heavy instruction at a time."
+        },
+        {
+          start: 16.2,
+          end: 20.2,
+          accent: COLORS.emerald,
+          text: "GPU shader cores are lightweight calculators built for fast multiply-add math."
+        },
+        {
+          start: 20.2,
+          end: 24.0,
+          accent: COLORS.emerald,
+          text: "Hundreds crunch separate pixels and vertices across the screen simultaneously."
+        },
+
+        // SCENE 3: 00:24 - 00:36 (Threads & Warps - 32-Thread Lockstep)
+        {
+          start: 24.0,
+          end: 28.0,
+          accent: COLORS.emerald,
+          text: "Every individual pixel or data point runs as its own lightweight thread."
+        },
+        {
+          start: 28.0,
+          end: 32.2,
+          accent: COLORS.coral,
+          text: "Hardware bundles thirty-two threads together into a lockstep group called a Warp."
+        },
+        {
+          start: 32.2,
+          end: 36.0,
+          accent: COLORS.emerald,
+          text: "Like rowers in sync, every thread in a warp executes the exact same instruction."
+        },
+
+        // SCENE 4: 00:36 - 00:48 (Zero-Cost Context Switching & Latency Hiding)
+        {
+          start: 36.0,
+          end: 40.2,
+          accent: COLORS.coral,
+          text: "Fetching textures from slow VRAM memory normally stalls a processor for cycles."
+        },
+        {
+          start: 40.2,
+          end: 44.2,
+          accent: COLORS.emerald,
+          text: "So the Warp Scheduler swaps in a ready warp in a single clock cycle."
+        },
+        {
+          start: 44.2,
+          end: 48.0,
+          accent: COLORS.emerald,
+          text: "Zero-cost context switching hides latency and keeps every ALU core busy."
+        },
+
+        // SCENE 5: 00:48 - 00:60 (Massive Parallel Frame Assembly)
+        {
+          start: 48.0,
+          end: 52.2,
+          accent: COLORS.emerald,
+          text: "Thousands of warps interleave seamlessly across every Streaming Multiprocessor."
+        },
+        {
+          start: 52.2,
+          end: 56.2,
+          accent: COLORS.coral,
+          text: "Vertices transform, pixels shade, and lighting resolves in millions of parallel steps."
+        },
+        {
+          start: 56.2,
+          end: 60.0,
+          accent: COLORS.emerald,
+          text: "That parallel engine turns raw math into smooth real-time 3D frames."
+        }
+      ];
+
+      // Pre-compute word timings and wrapped lines so text NEVER exceeds x=40..680
+      function prepareScriptLayout() {
+        ctx.font = "700 33px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+        const maxLineWidth = SAFE_W - 12; // 628px strict safety inside 640px
+
+        SCRIPT_SEGMENTS.forEach((seg) => {
+          const rawWords = seg.text.split(" ");
+          // Weight word duration by character length + punctuation pause
+          const weights = rawWords.map((w) => {
+            let weight = Math.max(2.5, w.length * 0.85);
+            if (w.endsWith(",") || w.endsWith(".")) weight += 1.8;
+            return weight;
+          });
+          const totalWeight = weights.reduce((a, b) => a + b, 0);
+          const segDur = seg.end - seg.start;
+
+          let accTime = seg.start;
+          const wordObjs = rawWords.map((word, idx) => {
+            const wDur = (weights[idx] / totalWeight) * segDur;
+            const obj = {
+              word,
+              start: accTime,
+              end: accTime + wDur,
+              width: ctx.measureText(word).width
+            };
+            accTime += wDur;
+            return obj;
+          });
+
+          // Wrap words into 2-3 balanced lines within maxLineWidth
+          const spaceW = ctx.measureText(" ").width;
+          const lines = [];
+          let currentLine = [];
+          let currentW = 0;
+
+          wordObjs.forEach((wObj) => {
+            const needed = currentLine.length === 0 ? wObj.width : currentW + spaceW + wObj.width;
+            if (needed > maxLineWidth && currentLine.length > 0) {
+              lines.push({ words: currentLine, width: currentW });
+              currentLine = [wObj];
+              currentW = wObj.width;
+            } else {
+              currentLine.push(wObj);
+              currentW = needed;
+            }
+          });
+          if (currentLine.length > 0) {
+            lines.push({ words: currentLine, width: currentW });
+          }
+
+          seg.lines = lines;
+          seg.spaceW = spaceW;
+        });
+      }
+
+      prepareScriptLayout();
+
+      // =========================================================================
+      // 4. TOP HUD (PROGRESS BAR, ELAPSED TIME, CONSISTENT TOPIC TITLE)
+      // =========================================================================
+      function formatTime(sec) {
+        const clamped = Math.max(0, Math.min(60, Math.floor(sec + 0.0001)));
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+      }
+
+      function renderTopHeader(t) {
+        const progress = clamp(t / TOTAL_DURATION, 0, 1);
+
+        // 1. Minimal Progress Bar at the very top (y=16, height=4, x=40..680)
+        const barX = MARGIN_X;
+        const barY = 16;
+        const barW = SAFE_W;
+        const barH = 4;
+
+        ctx.fillStyle = COLORS.slateTrack;
+        drawRoundedRect(barX, barY, barW, barH, 2);
+        ctx.fill();
+
+        if (progress > 0) {
+          ctx.fillStyle = COLORS.emerald;
+          drawRoundedRect(barX, barY, Math.max(4, barW * progress), barH, 2);
+          ctx.fill();
+        }
+
+        // 2. Topic Title at Top-Left (x=40, y=58) within safe margins
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "800 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+        ctx.fillText("GPU CORES & THREADS", MARGIN_X, 58);
+
+        // Subtle scene chapter indicator pill under title (minimal, clean)
+        const chapterNames = [
+          "01  SILICON DIE & SMs",
+          "02  SHADER ALU CORES",
+          "03  THREADS & 32-WARPS",
+          "04  ZERO-COST SWITCHING",
+          "05  PARALLEL RENDERING"
+        ];
+        const chapterIdx = Math.min(4, Math.floor(t / 12.0));
+        ctx.fillStyle = COLORS.slate;
+        ctx.font = "600 13px 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace";
+        ctx.fillText(chapterNames[chapterIdx], MARGIN_X, 80);
+
+        // 3. Monospace Elapsed Time / Total Duration (00:00 / 01:00) right-aligned at y=36..58
+        ctx.textAlign = "right";
+        ctx.fillStyle = COLORS.slate;
+        ctx.font = "600 16px 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace";
+        ctx.fillText(`${formatTime(t)} / 01:00`, WIDTH - MARGIN_X, 56);
+      }
+
+      // =========================================================================
+      // 5. UPPER-CANVAS KARAOKE SUBTITLES (y=112 to y=268)
+      // =========================================================================
+      function renderKaraokeSubtitles(t) {
+        const seg =
+          SCRIPT_SEGMENTS.find((s) => t >= s.start && t < s.end) ||
+          SCRIPT_SEGMENTS[SCRIPT_SEGMENTS.length - 1];
+
+        const segAge = t - seg.start;
+        const segRem = seg.end - t;
+        const enterAlpha = smoothstep(0.0, 0.22, segAge);
+        const exitAlpha = smoothstep(0.0, 0.18, segRem);
+        const alpha = Math.min(enterAlpha, exitAlpha);
+        const slideY = (1 - easeOutCubic(clamp(segAge / 0.25, 0, 1))) * 8;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = "700 33px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+
+        const lineHeight = 44;
+        const totalBlockH = seg.lines.length * lineHeight;
+        const zoneMidY = (SUBTITLE_ZONE.top + SUBTITLE_ZONE.bottom) / 2;
+        const startY = zoneMidY - totalBlockH / 2 + lineHeight / 2 + slideY;
+
+        seg.lines.forEach((line, lineIdx) => {
+          const y = startY + lineIdx * lineHeight;
+          // Left-aligned cleanly at MARGIN_X (x=40) for effortless vertical reading
+          let cursorX = MARGIN_X;
+
+          line.words.forEach((wObj) => {
+            const isPast = t > wObj.end;
+            const isActive = t >= wObj.start && t <= wObj.end;
+            const wordProgress = isActive ? invLerp(wObj.start, wObj.end, t) : isPast ? 1 : 0;
+
+            ctx.save();
+            const wordCenterX = cursorX + wObj.width / 2;
+
+            if (isActive) {
+              // Subtle pop-up scale & soft highlight pill behind active word
+              const pop = 1 + Math.sin(wordProgress * Math.PI) * 0.065;
+              ctx.translate(wordCenterX, y);
+              ctx.scale(pop, pop);
+              ctx.translate(-wordCenterX, -y);
+
+              ctx.fillStyle = seg.accent === COLORS.coral ? COLORS.coralSoft : COLORS.emeraldSoft;
+              drawRoundedRect(cursorX - 6, y - 20, wObj.width + 12, 38, 8);
+              ctx.fill();
+
+              ctx.fillStyle = seg.accent;
+            } else if (isPast) {
+              ctx.fillStyle = COLORS.ink;
+            } else {
+              ctx.fillStyle = COLORS.slate;
+            }
+
+            ctx.fillText(wObj.word, cursorX, y);
+            ctx.restore();
+
+            cursorX += wObj.width + seg.spaceW;
+          });
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. LOWER VISUAL STAGE: 5 CONTINUOUS ANIMATED EXPLAINER SCENES (y=300..1220)
+      // =========================================================================
+
+      // Helper: Draw a clean rounded technical badge/label inside the stage
+      function drawStagePill(text, cx, cy, bgColor, textColor) {
+        ctx.save();
+        ctx.font = "700 15px 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace";
+        const tw = ctx.measureText(text).width;
+        const pw = tw + 26;
+        const ph = 32;
+        ctx.fillStyle = bgColor;
+        drawRoundedRect(cx - pw / 2, cy - ph / 2, pw, ph, 16);
+        ctx.fill();
+
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, cx, cy + 1);
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // SCENE 1 (00:00 - 00:12): GPU Silicon Die & Streaming Multiprocessors (SMs)
+      // -------------------------------------------------------------------------
+      function renderScene1(t) {
+        const localT = t; // 0..12
+        const exitT = smoothstep(11.0, 12.0, localT);
+        const cx = STAGE_ZONE.centerX;
+        const cy = 735;
+
+        ctx.save();
+        ctx.globalAlpha = 1 - exitT;
+
+        // Smooth zoom-in from full chip package to internal SM array
+        const zoomPhase = easeInOutCubic(invLerp(1.2, 6.2, localT));
+        const chipScale = lerp(0.86, 1.06, zoomPhase) * (1 + exitT * 0.15);
+
+        ctx.translate(cx, cy);
+        ctx.scale(chipScale, chipScale);
+        ctx.translate(-cx, -cy);
+
+        // Outer PCB / Package pins radiating cleanly
+        const dieSize = 480;
+        const dieX = cx - dieSize / 2;
+        const dieY = cy - dieSize / 2;
+
+        // Subtle animated gold contact pins on all 4 sides
+        const pinCount = 14;
+        const pinEntrance = easeOutCubic(invLerp(0.0, 1.2, localT));
+        ctx.fillStyle = COLORS.slateLight;
+        for (let i = 0; i < pinCount; i++) {
+          const offset = ((i + 0.5) / pinCount) * (dieSize - 40) + 20;
+          const pinLen = 18 * pinEntrance;
+          // Top & bottom pins
+          drawRoundedRect(dieX + offset - 4, dieY - pinLen - 6, 8, pinLen, 3);
+          ctx.fill();
+          drawRoundedRect(dieX + offset - 4, dieY + dieSize + 6, 8, pinLen, 3);
+          ctx.fill();
+          // Left & right pins
+          drawRoundedRect(dieX - pinLen - 6, dieY + offset - 4, pinLen, 8, 3);
+          ctx.fill();
+          drawRoundedRect(dieX + dieSize + 6, dieY + offset - 4, pinLen, 8, 3);
+          ctx.fill();
+        }
+
+        // Main Silicon Die Substrate
+        ctx.fillStyle = COLORS.ink;
+        drawRoundedRect(dieX, dieY, dieSize, dieSize, 32);
+        ctx.fill();
+
+        // Inner L2 Cache Spine (Horizontal & Vertical Crossbar)
+        const cacheReveal = smoothstep(2.0, 3.8, localT);
+        if (cacheReveal > 0) {
+          ctx.save();
+          ctx.globalAlpha = cacheReveal;
+          ctx.fillStyle = COLORS.inkSoft;
+          drawRoundedRect(dieX + 24, cy - 16, dieSize - 48, 32, 8);
+          ctx.fill();
+          drawRoundedRect(cx - 16, dieY + 24, 32, dieSize - 48, 8);
+          ctx.fill();
+
+          ctx.fillStyle = COLORS.slate;
+          ctx.font = "700 13px 'SFMono-Regular', Consolas, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("HIGH-SPEED L2 CACHE INTERCONNECT", cx, cy);
+          ctx.restore();
+        }
+
+        // 4x4 Grid of Streaming Multiprocessors (16 SMs, each containing a 4x4 mini ALU array = 256 visible cores)
+        const smGrid = 4;
+        const smGap = 16;
+        const pad = 28;
+        const crossbarGap = 42;
+        const quadSize = (dieSize - pad * 2 - crossbarGap) / 2;
+        const smSize = (quadSize - smGap) / 2;
+
+        const smReveal = smoothstep(2.4, 4.8, localT);
+        const coreWavePhase = localT * 3.4;
+
+        for (let row = 0; row < smGrid; row++) {
+          for (let col = 0; col < smGrid; col++) {
+            const idx = row * smGrid + col;
+            const stagger = idx * 0.08;
+            const appear = easeOutBack(invLerp(2.2 + stagger, 3.4 + stagger, localT));
+
+            const quadX = col < 2 ? dieX + pad : cx + crossbarGap / 2;
+            const quadY = row < 2 ? dieY + pad : cy + crossbarGap / 2;
+            const localCol = col % 2;
+            const localRow = row % 2;
+
+            const smX = quadX + localCol * (smSize + smGap);
+            const smY = quadY + localRow * (smSize + smGap);
+
+            ctx.save();
+            const smCx = smX + smSize / 2;
+            const smCy = smY + smSize / 2;
+            ctx.translate(smCx, smCy);
+            ctx.scale(appear, appear);
+            ctx.translate(-smCx, -smCy);
+
+            // SM Module Housing
+            ctx.fillStyle = "#1E2436";
+            ctx.strokeStyle = smReveal > 0.5 ? COLORS.emerald : COLORS.slate;
+            ctx.lineWidth = 2;
+            drawRoundedRect(smX, smY, smSize, smSize, 12);
+            ctx.fill();
+            ctx.stroke();
+
+            // Tiny ALU Cores inside each SM (4x4 = 16 cores per SM)
+            const cGrid = 4;
+            const cPad = 10;
+            const cGap = 4;
+            const cSize = (smSize - cPad * 2 - cGap * (cGrid - 1)) / cGrid;
+
+            for (let cr = 0; cr < cGrid; cr++) {
+              for (let cc = 0; cc < cGrid; cc++) {
+                const wave = Math.sin(coreWavePhase - (row * 0.7 + col * 0.7 + cr * 0.3 + cc * 0.3));
+                const isLit = localT > 5.0 && wave > 0.15;
+                const isCoralPulse = localT > 8.2 && ((row + col + cr + cc) % 5 === 0) && wave > 0.4;
+
+                ctx.fillStyle = isCoralPulse
+                  ? COLORS.coral
+                  : isLit
+                  ? COLORS.emerald
+                  : "#333D57";
+
+                const cxPos = smX + cPad + cc * (cSize + cGap);
+                const cyPos = smY + cPad + cr * (cSize + cGap);
+                drawRoundedRect(cxPos, cyPos, cSize, cSize, 3);
+                ctx.fill();
+              }
+            }
+
+            ctx.restore();
+          }
+        }
+
+        // Initial Silicon Die Emblem overlay (fades out as SMs zoom in)
+        const emblemAlpha = 1 - smoothstep(1.5, 3.2, localT);
+        if (emblemAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = emblemAlpha;
+          ctx.fillStyle = COLORS.ink;
+          drawRoundedRect(cx - 140, cy - 70, 280, 140, 20);
+          ctx.fill();
+          ctx.strokeStyle = COLORS.emerald;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = "800 32px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("GPU DIE", cx, cy - 12);
+
+          ctx.fillStyle = COLORS.emerald;
+          ctx.font = "700 15px 'SFMono-Regular', Consolas, monospace";
+          ctx.fillText("PARALLEL ARCHITECTURE", cx, cy + 24);
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // Bottom Stage Metric Callout
+        ctx.save();
+        ctx.globalAlpha = 1 - exitT;
+        const pillText =
+          localT < 4.5
+            ? "SILICON DIE  •  BILLIONS OF TRANSISTORS"
+            : localT < 8.5
+            ? "STREAMING MULTIPROCESSORS (SMs)"
+            : "THOUSANDS OF PARALLEL ALU CORES";
+        drawStagePill(pillText, cx, 1085, COLORS.emeraldSoft, COLORS.emerald);
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // SCENE 2 (00:12 - 00:24): CUDA Cores / Shading Units vs. Heavy CPU Core
+      // -------------------------------------------------------------------------
+      function renderScene2(t) {
+        const localT = t - 12.0; // 0..12
+        const enterT = smoothstep(0.0, 0.8, localT);
+        const exitT = smoothstep(11.0, 12.0, localT);
+        const alpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const cx = STAGE_ZONE.centerX;
+
+        // TOP HALF OF STAGE: 1 Heavy CPU Core (Serial Execution)
+        const cpuBoxY = 355;
+        const cpuBoxH = 210;
+        const cpuSlide = (1 - easeOutCubic(invLerp(0.0, 0.9, localT))) * -30;
+
+        ctx.save();
+        ctx.translate(0, cpuSlide);
+
+        ctx.fillStyle = COLORS.white;
+        ctx.strokeStyle = COLORS.slateLight;
+        ctx.lineWidth = 2.5;
+        drawRoundedRect(MARGIN_X, cpuBoxY, SAFE_W, cpuBoxH, 24);
+        ctx.fill();
+        ctx.stroke();
+
+        // Heavy CPU Core Icon on Left
+        const cpuCoreX = MARGIN_X + 34;
+        const cpuCoreY = cpuBoxY + 35;
+        const cpuCoreSize = 140;
+        ctx.fillStyle = COLORS.ink;
+        drawRoundedRect(cpuCoreX, cpuCoreY, cpuCoreSize, cpuCoreSize, 20);
+        ctx.fill();
+
+        // Rotating control logic gear inside CPU core
+        ctx.save();
+        ctx.translate(cpuCoreX + cpuCoreSize / 2, cpuCoreY + cpuCoreSize / 2);
+        ctx.rotate(localT * 1.4);
+        ctx.strokeStyle = COLORS.coral;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(-26, -26, 52, 52);
+        ctx.rotate(Math.PI / 4);
+        ctx.strokeRect(-26, -26, 52, 52);
+        ctx.restore();
+
+        ctx.fillStyle = COLORS.white;
+        ctx.font = "800 16px 'SFMono-Regular', Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("CPU CORE", cpuCoreX + cpuCoreSize / 2, cpuCoreY + cpuCoreSize - 14);
+
+        // Serial Pipeline Queue (1 task moving slowly through)
+        ctx.textAlign = "left";
+        ctx.fillStyle = COLORS.ink;
+        ctx.font = "700 20px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText("Serial Execution (1 Task / Cycle)", cpuCoreX + cpuCoreSize + 28, cpuBoxY + 56);
+
+        ctx.fillStyle = COLORS.slate;
+        ctx.font = "500 16px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText("Large cache & branch prediction", cpuCoreX + cpuCoreSize + 28, cpuBoxY + 84);
+
+        // 4 Serial blocks processed one after another
+        const serialBarX = cpuCoreX + cpuCoreSize + 28;
+        const serialBarY = cpuBoxY + 114;
+        const activeSerialIdx = Math.floor(localT * 1.5) % 4;
+
+        for (let i = 0; i < 4; i++) {
+          const bx = serialBarX + i * 96;
+          const isCurrent = i === activeSerialIdx;
+          ctx.fillStyle = isCurrent ? COLORS.coral : COLORS.slateTrack;
+          drawRoundedRect(bx, serialBarY, 84, 48, 10);
+          ctx.fill();
+
+          ctx.fillStyle = isCurrent ? COLORS.white : COLORS.slate;
+          ctx.font = "700 14px 'SFMono-Regular', Consolas, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(isCurrent ? "EXEC" : "WAIT", bx + 42, serialBarY + 24);
+        }
+        ctx.restore();
+
+        // BOTTOM HALF OF STAGE: Parallel GPU Shading Cores (FMA Math Engine)
+        const gpuBoxY = 605;
+        const gpuBoxH = 540;
+        const gpuAppear = smoothstep(2.5, 4.2, localT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha * Math.max(0.25, gpuAppear);
+
+        ctx.fillStyle = COLORS.ink;
+        drawRoundedRect(MARGIN_X, gpuBoxY, SAFE_W, gpuBoxH, 28);
+        ctx.fill();
+
+        // Header inside GPU card
+        ctx.fillStyle = COLORS.white;
+        ctx.font = "800 22px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        ctx.fillText("GPU Shader Cores (Parallel ALUs)", MARGIN_X + 32, gpuBoxY + 46);
+
+        // Live FMA Formula Pill on top-right of GPU card
+        drawStagePill("FMA:  A × B + C", WIDTH - MARGIN_X - 125, gpuBoxY + 38, "#1F293D", COLORS.emerald);
+
+        // 8x6 Grid of Lightweight ALU Cores (48 animated cores computing simultaneously)
+        const cols = 8;
+        const rows = 6;
+        const gridX = MARGIN_X + 32;
+        const gridY = gpuBoxY + 74;
+        const gridW = SAFE_W - 64;
+        const gridH = 340;
+        const gap = 10;
+        const cellW = (gridW - gap * (cols - 1)) / cols;
+        const cellH = (gridH - gap * (rows - 1)) / rows;
+
+        const cycleProgress = (localT * 1.8) % 1;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const idx = r * cols + c;
+            const cellX = gridX + c * (cellW + gap);
+            const cellY = gridY + r * (cellH + gap);
+
+            // Staggered ripple across all cores simultaneously
+            const phase = (localT * 2.2 - (r * 0.12 + c * 0.08)) % 1;
+            const pulse = Math.sin(clamp(phase, 0, 1) * Math.PI);
+            const isActive = localT > 3.2;
+
+            ctx.fillStyle = isActive
+              ? pulse > 0.55
+                ? COLORS.emerald
+                : "#1E3A3A"
+              : "#1D2436";
+
+            drawRoundedRect(cellX, cellY, cellW, cellH, 10);
+            ctx.fill();
+
+            if (isActive) {
+              ctx.fillStyle = pulse > 0.55 ? COLORS.white : COLORS.emerald;
+              ctx.font = "700 12px 'SFMono-Regular', Consolas, monospace";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(pulse > 0.55 ? "A×B+C" : `ALU${idx + 1}`, cellX + cellW / 2, cellY + cellH / 2);
+            }
+          }
+        }
+
+        // Bottom output strip: Pixels & Vertices resolved in parallel
+        const outY = gpuBoxY + 440;
+        ctx.fillStyle = "#1B2234";
+        drawRoundedRect(gridX, outY, gridW, 68, 16);
+        ctx.fill();
+
+        const resolvedPixels = Math.floor(clamp((localT - 3.0) / 8.0, 0, 1) * 2073600);
+        ctx.fillStyle = COLORS.emerald;
+        ctx.font = "800 20px 'SFMono-Regular', Consolas, monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`PIXELS SHADED: ${resolvedPixels.toLocaleString()}`, gridX + 22, outY + 34);
+
+        // Mini colorful pixel swatch bar filling smoothly
+        const swatchCount = 12;
+        const swatchStartX = gridX + gridW - 22 - swatchCount * 18;
+        for (let s = 0; s < swatchCount; s++) {
+          const lit = ((s / swatchCount) <= cycleProgress) && localT > 3.2;
+          ctx.fillStyle = lit
+            ? s % 2 === 0
+              ? COLORS.emerald
+              : COLORS.coral
+            : "#2B354D";
+          drawRoundedRect(swatchStartX + s * 18, outY + 20, 13, 28, 4);
+          ctx.fill();
+        }
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // SCENE 3 (00:24 - 00:36): Threads & Warps (32-Thread Lockstep Execution)
+      // -------------------------------------------------------------------------
+      function renderScene3(t) {
+        const localT = t - 24.0; // 0..12
+        const enterT = smoothstep(0.0, 0.8, localT);
+        const exitT = smoothstep(11.0, 12.0, localT);
+        const alpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const cx = STAGE_ZONE.centerX;
+
+        // Top Instruction Broadcast Bar (SIMD / SIMT Single Instruction Multiple Threads)
+        const instrY = 345;
+        ctx.fillStyle = COLORS.ink;
+        drawRoundedRect(MARGIN_X, instrY, SAFE_W, 92, 22);
+        ctx.fill();
+
+        const instrList = [
+          "INST 01:  LOAD  PIXEL_UV",
+          "INST 02:  MUL   LIGHT_VEC",
+          "INST 03:  ADD   AMBIENT_RGB",
+          "INST 04:  STORE FRAMEBUFFER"
+        ];
+        const currentInstrIdx = Math.floor(localT * 0.9) % instrList.length;
+        const broadcastPulse = (localT * 0.9) % 1;
+
+        ctx.fillStyle = COLORS.coral;
+        ctx.font = "700 13px 'SFMono-Regular', Consolas, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText("WARP INSTRUCTION DISPATCH (SIMT LOCKSTEP)", MARGIN_X + 26, instrY + 32);
+
+        ctx.fillStyle = COLORS.white;
+        ctx.font = "800 22px 'SFMono-Regular', Consolas, monospace";
+        ctx.fillText(instrList[currentInstrIdx], MARGIN_X + 26, instrY + 66);
+
+        // Animated broadcast pulse lines shooting down to the 32 threads
+        const groupProgress = smoothstep(2.2, 4.5, localT);
+
+        // 32 Individual Threads arranged in 4 rows x 8 columns = 32 Threads (1 Warp)
+        const warpBoxX = MARGIN_X;
+        const warpBoxY = 495;
+        const warpBoxW = SAFE_W;
+        const warpBoxH = 470;
+
+        // Warp Container Frame expands smoothly as threads bundle into a 32-thread Warp
+        if (groupProgress > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = groupProgress;
+          ctx.fillStyle = COLORS.white;
+          ctx.strokeStyle = COLORS.emerald;
+          ctx.lineWidth = 3;
+          drawRoundedRect(warpBoxX, warpBoxY, warpBoxW, warpBoxH, 28);
+          ctx.fill();
+          ctx.stroke();
+
+          // Warp Header Badge
+          drawStagePill("1 WARP  =  32 LOCKSTEP THREADS", cx, warpBoxY, COLORS.emerald, COLORS.white);
+          ctx.restore();
+        }
+
+        const cols = 8;
+        const rows = 4;
+        const padX = 32;
+        const padY = 48;
+        const gapX = 12;
+        const gapY = 18;
+        const usableW = warpBoxW - padX * 2;
+        const usableH = warpBoxH - padY * 2;
+        const nodeW = (usableW - gapX * (cols - 1)) / cols;
+        const nodeH = (usableH - gapY * (rows - 1)) / rows;
+
+        // Synchronized rowing / wave motion across all 32 threads
+        const lockstepPhase = localT * 3.8;
+        const lockstepOffsetY = Math.sin(lockstepPhase) * 10 * groupProgress;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const threadId = r * cols + c;
+
+            // Before grouping (0..2.5s), threads float independently; after grouping, they lock together!
+            const scatteredX = Math.sin(localT * 2.1 + threadId * 1.3) * 18 * (1 - groupProgress);
+            const scatteredY = Math.cos(localT * 1.9 + threadId * 0.9) * 22 * (1 - groupProgress);
+
+            const tx = warpBoxX + padX + c * (nodeW + gapX) + scatteredX;
+            const ty = warpBoxY + padY + r * (nodeH + gapY) + scatteredY + lockstepOffsetY;
+
+            // Broadcast beam from top instruction unit to top row of warp
+            if (r === 0 && broadcastPulse < 0.45) {
+              ctx.save();
+              ctx.strokeStyle = COLORS.coral;
+              ctx.globalAlpha = (1 - broadcastPulse / 0.45) * 0.45;
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(cx, instrY + 92);
+              ctx.lineTo(tx + nodeW / 2, ty);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Thread Pill Card
+            const isBeat = Math.sin(lockstepPhase) > 0.25 && groupProgress > 0.5;
+            ctx.fillStyle = isBeat ? COLORS.emerald : COLORS.ink;
+            drawRoundedRect(tx, ty, nodeW, nodeH, 12);
+            ctx.fill();
+
+            // Synchronized Oar / Execution Indicator Bar inside each thread
+            const barProgress = 0.25 + 0.75 * ((Math.sin(lockstepPhase) + 1) / 2);
+            ctx.fillStyle = isBeat ? COLORS.white : COLORS.coral;
+            drawRoundedRect(tx + 10, ty + nodeH - 18, (nodeW - 20) * barProgress, 7, 3.5);
+            ctx.fill();
+
+            // Thread ID Label (T00 .. T31)
+            ctx.fillStyle = COLORS.white;
+            ctx.font = "700 14px 'SFMono-Regular', Consolas, monospace";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(`T${String(threadId).padStart(2, "0")}`, tx + nodeW / 2, ty + 24);
+          }
+        }
+
+        // Bottom Synchronized Execution Wave Visualizer
+        const waveY = 1045;
+        ctx.fillStyle = COLORS.emeraldSoft;
+        drawRoundedRect(MARGIN_X, waveY, SAFE_W, 84, 20);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.emerald;
+        ctx.font = "800 18px 'SFMono-Regular', Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("SINGLE INSTRUCTION  →  32 PARALLEL RESULTS", cx, waveY + 42);
+
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // SCENE 4 (00:36 - 00:48): Zero-Cost Context Switching & Latency Hiding
+      // -------------------------------------------------------------------------
+      function renderScene4(t) {
+        const localT = t - 36.0; // 0..12
+        const enterT = smoothstep(0.0, 0.8, localT);
+        const exitT = smoothstep(11.0, 12.0, localT);
+        const alpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const cx = STAGE_ZONE.centerX;
+
+        // Top: ALU Execution Engine (Stays 100% Active!)
+        const aluY = 340;
+        const aluH = 190;
+        ctx.fillStyle = COLORS.ink;
+        drawRoundedRect(MARGIN_X, aluY, SAFE_W, aluH, 26);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.white;
+        ctx.font = "800 21px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("SM EXECUTION CORES", MARGIN_X + 28, aluY + 42);
+
+        // 100% Utilization Live Meter
+        drawStagePill("100% CORE UTILIZATION", WIDTH - MARGIN_X - 145, aluY + 36, COLORS.emerald, COLORS.white);
+
+        // Continuous high-speed ALU pipeline blocks
+        const pipeX = MARGIN_X + 28;
+        const pipeY = aluY + 72;
+        const pipeW = SAFE_W - 56;
+        const pipeH = 86;
+
+        ctx.fillStyle = "#1E2538";
+        drawRoundedRect(pipeX, pipeY, pipeW, pipeH, 16);
+        ctx.fill();
+
+        // Determine which Warp currently owns the ALU (swaps every 3.0s in 1 cycle!)
+        const swapPeriod = 3.0;
+        const activeWarpIdx = Math.floor(localT / swapPeriod) % 3;
+        const warpColors = [COLORS.emerald, COLORS.coral, COLORS.gold];
+        const warpNames = ["WARP A", "WARP B", "WARP C"];
+
+        // Sliding execution blocks inside ALU showing zero gaps / zero stalls
+        const blockCount = 7;
+        const blockW = (pipeW - 24) / blockCount;
+        const scroll = (localT * 3.2) % 1;
+
+        ctx.save();
+        drawRoundedRect(pipeX + 8, pipeY + 8, pipeW - 16, pipeH - 16, 12);
+        ctx.clip();
+
+        for (let b = -1; b <= blockCount; b++) {
+          const bx = pipeX + 12 + (b + scroll) * blockW;
+          const colorIdx = (activeWarpIdx + (b < 2 ? 0 : 0)) % 3;
+          ctx.fillStyle = warpColors[colorIdx];
+          drawRoundedRect(bx + 3, pipeY + 14, blockW - 8, pipeH - 28, 8);
+          ctx.fill();
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = "800 13px 'SFMono-Regular', Consolas, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(warpNames[colorIdx], bx + blockW / 2 - 1, pipeY + pipeH / 2);
+        }
+        ctx.restore();
+
+        // Middle: Warp Scheduler Pool (3 Warps: 1 Running, 1 Ready, 1 Waiting on VRAM)
+        const poolY = 585;
+        ctx.fillStyle = COLORS.slate;
+        ctx.font = "700 15px 'SFMono-Regular', Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("WARP SCHEDULER  •  1-CYCLE INSTANT SWAP", cx, poolY - 16);
+
+        for (let w = 0; w < 3; w++) {
+          const cardY = poolY + w * 116;
+          const cardH = 98;
+          const isRunning = w === activeWarpIdx;
+          const isStalled = w === (activeWarpIdx + 2) % 3; // Waiting on slow VRAM
+          const statusLabel = isRunning
+            ? "EXECUTING ON ALU"
+            : isStalled
+            ? "WAITING ON VRAM"
+            : "READY IN REGISTERS";
+
+          const statusColor = isRunning
+            ? COLORS.emerald
+            : isStalled
+            ? COLORS.coral
+            : COLORS.ink;
+
+          // Subtle horizontal shift when active
+          const shiftX = isRunning ? 12 : 0;
+
+          ctx.fillStyle = COLORS.white;
+          ctx.strokeStyle = isRunning ? COLORS.emerald : isStalled ? COLORS.coral : COLORS.slateLight;
+          ctx.lineWidth = isRunning ? 3 : 2;
+          drawRoundedRect(MARGIN_X + shiftX, cardY, SAFE_W - shiftX * 2, cardH, 20);
+          ctx.fill();
+          ctx.stroke();
+
+          // Warp Color Badge
+          ctx.fillStyle = warpColors[w];
+          drawRoundedRect(MARGIN_X + shiftX + 18, cardY + 20, 118, 58, 12);
+          ctx.fill();
+
+          ctx.fillStyle = COLORS.white;
+          ctx.font = "800 18px 'SFMono-Regular', Consolas, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(warpNames[w], MARGIN_X + shiftX + 77, cardY + 49);
+
+          // Status Text
+          ctx.fillStyle = statusColor;
+          ctx.font = "800 17px 'SFMono-Regular', Consolas, monospace";
+          ctx.textAlign = "left";
+          ctx.fillText(statusLabel, MARGIN_X + shiftX + 156, cardY + 38);
+
+          // Progress / Wait bar
+          const barX = MARGIN_X + shiftX + 156;
+          const barY = cardY + 58;
+          const barW = SAFE_W - shiftX * 2 - 180;
+          ctx.fillStyle = COLORS.slateTrack;
+          drawRoundedRect(barX, barY, barW, 12, 6);
+          ctx.fill();
+
+          const fillRatio = isRunning
+            ? ((localT % swapPeriod) / swapPeriod)
+            : isStalled
+            ? ((localT * 0.35) % 1)
+            : 1.0;
+          ctx.fillStyle = statusColor;
+          drawRoundedRect(barX, barY, Math.max(12, barW * fillRatio), 12, 6);
+          ctx.fill();
+        }
+
+        // Bottom: Off-Chip VRAM Memory Latency Bar (Slow fetch hidden behind active warps)
+        const vramY = 965;
+        ctx.fillStyle = COLORS.coralSoft;
+        drawRoundedRect(MARGIN_X, vramY, SAFE_W, 145, 24);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.coral;
+        ctx.font = "800 18px 'SFMono-Regular', Consolas, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText("EXTERNAL VRAM MEMORY BUS (HIGH LATENCY)", MARGIN_X + 26, vramY + 38);
+
+        // Moving memory packet traveling slowly across bus
+        const busX = MARGIN_X + 26;
+        const busY = vramY + 66;
+        const busW = SAFE_W - 52;
+        ctx.fillStyle = COLORS.white;
+        drawRoundedRect(busX, busY, busW, 48, 12);
+        ctx.fill();
+
+        const packetT = (localT * 0.45) % 1;
+        const packetW = 150;
+        const packetX = busX + 8 + packetT * (busW - packetW - 16);
+        ctx.fillStyle = COLORS.coral;
+        drawRoundedRect(packetX, busY + 7, packetW, 34, 8);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.white;
+        ctx.font = "700 13px 'SFMono-Regular', Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("TEXTURE FETCH", packetX + packetW / 2, busY + 24);
+
+        ctx.restore();
+      }
+
+      // -------------------------------------------------------------------------
+      // SCENE 5 (00:48 - 01:00): Massive Parallel Frame Assembly (3D Shaded Sphere)
+      // -------------------------------------------------------------------------
+      function renderScene5(t) {
+        const localT = t - 48.0; // 0..12
+        const enterT = smoothstep(0.0, 0.9, localT);
+
+        ctx.save();
+        ctx.globalAlpha = enterT;
+
+        const cx = STAGE_ZONE.centerX;
+        const cy = 700;
+        const radius = 235;
+
+        // 1. Converging Warp Streams feeding into the 3D Render Target from Left & Right
+        const streamCount = 8;
+        for (let i = 0; i < streamCount; i++) {
+          const sy = 500 + i * 56;
+          const progress = (localT * 1.4 + i * 0.17) % 1;
+
+          // Left Warp Stream
+          const lx = lerp(MARGIN_X, cx - radius - 22, progress);
+          ctx.fillStyle = i % 2 === 0 ? COLORS.emerald : COLORS.coral;
+          drawRoundedRect(lx, sy - 6, 36, 12, 6);
+          ctx.fill();
+
+          // Right Warp Stream
+          const rx = lerp(WIDTH - MARGIN_X - 36, cx + radius - 14, progress);
+          drawRoundedRect(rx, sy - 6, 36, 12, 6);
+          ctx.fill();
+        }
+
+        // 2. Real-Time Software-Rasterized 3D Geodesic / Lat-Lon Polygon Sphere
+        // Morphs smoothly from wireframe vertices -> flat-shaded polygons -> full lit 3D frame
+        const shadeProgress = smoothstep(2.0, 7.5, localT);
+        const rotY = localT * 0.85;
+        const rotX = 0.35 + Math.sin(localT * 0.5) * 0.12;
+
+        const latBands = 14;
+        const lonBands = 20;
+        const vertices = [];
+
+        for (let lat = 0; lat <= latBands; lat++) {
+          const theta = (lat * Math.PI) / latBands;
+          const sinTheta = Math.sin(theta);
+          const cosTheta = Math.cos(theta);
+
+          const row = [];
+          for (let lon = 0; lon <= lonBands; lon++) {
+            const phi = (lon * 2 * Math.PI) / lonBands + rotY;
+            const x = Math.cos(phi) * sinTheta;
+            const y0 = cosTheta;
+            const z0 = Math.sin(phi) * sinTheta;
+
+            // Tilt around X axis
+            const y = y0 * Math.cos(rotX) - z0 * Math.sin(rotX);
+            const z = y0 * Math.sin(rotX) + z0 * Math.cos(rotX);
+
+            row.push({
+              x: cx + x * radius,
+              y: cy + y * radius,
+              z,
+              nx: x,
+              ny: y,
+              nz: z
+            });
+          }
+          vertices.push(row);
+        }
+
+        // Collect visible front-facing quads and painter-sort by Z
+        const quads = [];
+        const lightDir = { x: -0.5, y: -0.6, z: 0.62 };
+
+        for (let lat = 0; lat < latBands; lat++) {
+          for (let lon = 0; lon < lonBands; lon++) {
+            const v0 = vertices[lat][lon];
+            const v1 = vertices[lat][lon + 1];
+            const v2 = vertices[lat + 1][lon + 1];
+            const v3 = vertices[lat + 1][lon];
+
+            const avgZ = (v0.z + v1.z + v2.z + v3.z) / 4;
+            if (avgZ > -0.15) {
+              const avgNx = (v0.nx + v1.nx + v2.nx + v3.nx) / 4;
+              const avgNy = (v0.ny + v1.ny + v2.ny + v3.ny) / 4;
+              const avgNz = (v0.nz + v1.nz + v2.nz + v3.nz) / 4;
+
+              const dot = clamp(avgNx * lightDir.x + avgNy * lightDir.y + avgNz * lightDir.z, 0, 1);
+              quads.push({ v0, v1, v2, v3, avgZ, dot, lat, lon });
+            }
+          }
+        }
+
+        quads.sort((a, b) => a.avgZ - b.avgZ);
+
+        // Draw sorted 3D polygons
+        quads.forEach((q, idx) => {
+          const quadReveal = clamp(shadeProgress * 1.3 - (idx / quads.length) * 0.3, 0, 1);
+
+          ctx.beginPath();
+          ctx.moveTo(q.v0.x, q.v0.y);
+          ctx.lineTo(q.v1.x, q.v1.y);
+          ctx.lineTo(q.v2.x, q.v2.y);
+          ctx.lineTo(q.v3.x, q.v3.y);
+          ctx.closePath();
+
+          if (quadReveal > 0.05) {
+            // Alternating emerald & coral equatorial band with directional Lambertian shading
+            const isCoralBand = q.lat >= 5 && q.lat <= 8;
+            const baseR = isCoralBand ? 232 : 15;
+            const baseG = isCoralBand ? 106 : 157;
+            const baseB = isCoralBand ? 51 : 122;
+
+            const shade = 0.42 + q.dot * 0.68;
+            const r = Math.min(255, Math.round(baseR * shade));
+            const g = Math.min(255, Math.round(baseG * shade));
+            const b = Math.min(255, Math.round(baseB * shade));
+
+            ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${quadReveal})`;
+            ctx.fill();
+          }
+
+          ctx.strokeStyle = quadReveal > 0.7 ? "rgba(255,255,255,0.22)" : COLORS.ink;
+          ctx.lineWidth = quadReveal > 0.7 ? 1 : 1.4;
+          ctx.stroke();
+        });
+
+        // 3. Bottom Telemetry Summary Strip
+        const statsY = 1005;
+        ctx.fillStyle = COLORS.ink;
+        drawRoundedRect(MARGIN_X, statsY, SAFE_W, 118, 24);
+        ctx.fill();
+
+        const metrics = [
+          { label: "ACTIVE CORES", val: "4,096+", color: COLORS.emerald },
+          { label: "WARPS IN FLIGHT", val: "1,536", color: COLORS.coral },
+          { label: "FRAME RATE", val: "120 FPS", color: COLORS.white }
+        ];
+
+        metrics.forEach((m, i) => {
+          const colW = SAFE_W / 3;
+          const mx = MARGIN_X + colW * i + colW / 2;
+
+          ctx.fillStyle = COLORS.slate;
+          ctx.font = "700 13px 'SFMono-Regular', Consolas, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "alphabetic";
+          ctx.fillText(m.label, mx, statsY + 42);
+
+          ctx.fillStyle = m.color;
+          ctx.font = "800 26px 'SFMono-Regular', Consolas, monospace";
+          ctx.fillText(m.val, mx, statsY + 84);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. DETERMINISTIC FRAME RENDERER & 24 FPS PLAYBACK ENGINE
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = frameIndex % TOTAL_FRAMES;
+        const t = clampedFrame / FPS; // Exact deterministic time in seconds [0.00 .. 59.958]
+
+        // 1. Clean Plain Solid-Color Background (#F7F6F2)
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // 2. Top Progress Bar, Elapsed Time, and Consistent Topic Title
+        renderTopHeader(t);
+
+        // 3. Upper-Canvas Karaoke Subtitles (y=112..268)
+        renderKaraokeSubtitles(t);
+
+        // 4. Lower Animated Explainer Stage (y=300..1220)
+        if (t < 12.0) {
+          renderScene1(t);
+        } else if (t < 24.0) {
+          renderScene2(t);
+        } else if (t < 36.0) {
+          renderScene3(t);
+        } else if (t < 48.0) {
+          renderScene4(t);
+        } else {
+          renderScene5(t);
+        }
+      }
+
+      // 24 FPS deterministic loop locked to requestAnimationFrame
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function animationLoop(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+        const elapsedSec = (timestamp - startTimestamp) / 1000;
+        const currentFrame = Math.floor(elapsedSec * FPS) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(animationLoop);
+      }
+
+      // Initial immediate paint of Frame 0, then start 24 FPS playback
+      renderFrame(0);
+      requestAnimationFrame(animationLoop);
+    })();
+  </script>
+</body>
+</html>

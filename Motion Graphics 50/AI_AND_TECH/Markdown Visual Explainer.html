@@ -1,0 +1,1354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Markdown — Visual Explainer</title>
+  <style>
+    /* Clean page framing around a centered 9:16 vertical portrait canvas */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #f4f5f7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .stage-frame {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #ffffff;
+      box-shadow: 0 24px 60px rgba(31, 36, 33, 0.12);
+    }
+    canvas#markdownCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background-color: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-frame">
+    <canvas id="markdownCanvas"></canvas>
+  </div>
+
+  <script>
+    /**
+     * Markdown Visual Explainer — 60s Deterministic HTML5 Canvas 2D Animation
+     * - Logical dimensions: 720 x 1280 (9:16 vertical portrait)
+     * - Frame rate: 24 FPS | Total frames: 1440 | t = frame / 24
+     * - Palette: Pure white (#FFFFFF), terracotta coral (#E07846),
+     *            deep extrusion rust (#9E4A24), charcoal ink (#1F2421)
+     */
+    (function () {
+      "use strict";
+
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440
+
+      const PALETTE = {
+        white: "#FFFFFF",
+        softTint: "#FDF8F5",
+        hairline: "rgba(31, 36, 33, 0.11)",
+        hairlineStrong: "rgba(31, 36, 33, 0.22)",
+        ink: "#1F2421",
+        inkMuted: "#525C56",
+        inkFaint: "#859089",
+        coral: "#E07846",
+        coralSoft: "rgba(224, 120, 70, 0.14)",
+        coralGlow: "rgba(224, 120, 70, 0.28)",
+        rust: "#9E4A24",
+        rustSoft: "rgba(158, 74, 36, 0.14)",
+        slateAccent: "#3B4D5E",
+        slateSoft: "rgba(59, 77, 94, 0.10)",
+        codeBg: "#F5F2EE",
+        progressTrack: "rgba(31, 36, 33, 0.10)"
+      };
+
+      const SANS_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      const MONO_FONT = '"JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+      const canvas = document.getElementById("markdownCanvas");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      // Scale backing store cleanly for HiDPI displays while preserving 720x1280 logical space
+      function updateCanvasScale() {
+        try {
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          canvas.width = Math.round(LOGICAL_W * dpr);
+          canvas.height = Math.round(LOGICAL_H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        } catch (_err) {
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+        }
+      }
+
+      updateCanvasScale();
+      window.addEventListener("resize", updateCanvasScale);
+
+      // -------------------- Math & Easing Helpers --------------------
+      function clamp01(v) {
+        return v < 0 ? 0 : v > 1 ? 1 : v;
+      }
+
+      function lerp(a, b, u) {
+        return a + (b - a) * u;
+      }
+
+      function easeOutCubic(x) {
+        const t = clamp01(x);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(x) {
+        const t = clamp01(x);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeInOutQuint(x) {
+        const t = clamp01(x);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      }
+
+      function phase(frame, startF, endF, easeFn = easeInOutCubic) {
+        if (endF <= startF) return frame >= endF ? 1 : 0;
+        return easeFn((frame - startF) / (endF - startF));
+      }
+
+      function formatClock(secFloat) {
+        const safeSec = Math.max(0, Math.min(DURATION_SEC, secFloat));
+        const whole = Math.floor(safeSec);
+        const mins = Math.floor(whole / 60);
+        const secs = whole % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+
+      // -------------------- Shared Visual Primitives --------------------
+      function drawPureWhiteGround(driftX = 0, driftY = 0) {
+        ctx.save();
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Subtle architectural dot/grid texture well inside safe visual field
+        const step = 48;
+        const ox = ((driftX % step) + step) % step;
+        const oy = ((driftY % step) + step) % step;
+
+        ctx.fillStyle = "rgba(31, 36, 33, 0.055)";
+        for (let x = ox; x <= LOGICAL_W; x += step) {
+          for (let y = 132 + ((oy + 132) % step); y < 1070; y += step) {
+            ctx.beginPath();
+            ctx.arc(x, y, 1.35, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // Extruded 3D-style architectural card/block with deep rust depth shadow
+      function drawExtrudedBlock(x, y, w, h, radius, fill, stroke, extrudeX = 0, extrudeY = 6, alpha = 1) {
+        ctx.save();
+        ctx.globalAlpha = clamp01(alpha);
+
+        if (extrudeX !== 0 || extrudeY !== 0) {
+          ctx.fillStyle = PALETTE.rust;
+          ctx.beginPath();
+          ctx.roundRect(x + extrudeX, y + extrudeY, w, h, radius);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, radius);
+        ctx.fill();
+
+        if (stroke) {
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Crisp directional connector arrow
+      function drawConnectorArrow(x1, y1, x2, y2, color, width = 2.5, head = 10) {
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Minimal top HUD: ONLY progress bar + time readout (00:00 / 01:00) + concise title header
+      function drawTopBar(frame, t) {
+        const padX = 44;
+        const barY = 44;
+        const barH = 6;
+        const barW = LOGICAL_W - padX * 2;
+        const progress = clamp01(frame / TOTAL_FRAMES);
+
+        ctx.save();
+
+        // Track
+        ctx.fillStyle = PALETTE.progressTrack;
+        ctx.beginPath();
+        ctx.roundRect(padX, barY, barW, barH, 3);
+        ctx.fill();
+
+        // Active terracotta coral progress fill
+        ctx.fillStyle = PALETTE.coral;
+        ctx.beginPath();
+        ctx.roundRect(padX, barY, barW * progress, barH, 3);
+        ctx.fill();
+
+        // Title on left
+        ctx.font = `700 22px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("Markdown", padX, barY + 16);
+
+        // Strictly formatted time readout: 00:00 / 01:00
+        ctx.font = `600 16px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(`${formatClock(t)} / 01:00`, LOGICAL_W - padX, barY + 19);
+
+        // Clean hairline separator
+        ctx.strokeStyle = PALETTE.hairline;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(padX, 104);
+        ctx.lineTo(LOGICAL_W - padX, 104);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Concise bottom caption (1-2 short lines inside safe bottom margins)
+      function drawCaption(lines, accent = PALETTE.coral, alpha = 1) {
+        if (!lines || lines.length === 0 || alpha <= 0.01) return;
+        const list = lines.slice(0, 2);
+        const startY = 1112;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(alpha);
+
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.roundRect(LOGICAL_W / 2 - 22, startY - 18, 44, 4, 2);
+        ctx.fill();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        list.forEach((line, idx) => {
+          ctx.font = idx === 0 ? `600 21px ${SANS_FONT}` : `400 18px ${SANS_FONT}`;
+          ctx.fillStyle = idx === 0 ? PALETTE.ink : PALETTE.inkMuted;
+          ctx.fillText(line, LOGICAL_W / 2, startY + 8 + idx * 30);
+        });
+
+        ctx.restore();
+      }
+
+      // -------------------- Scene 1: 00–05s (Frames 0–120) --------------------
+      // Plain-text syntax symbols (#, *, `, >) transforming into structured visual blocks
+      function renderScene1(frame, t) {
+        const localF = frame; // 0..120
+        const enter = phase(localF, 0, 18, easeOutCubic);
+        const transformU = phase(localF, 34, 96, easeInOutQuint);
+
+        drawPureWhiteGround(-t * 10, 0);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.fillText("01 · PLAIN SYMBOLS TO STRUCTURE", LOGICAL_W / 2, 134);
+
+        const symbols = [
+          { sym: "#", role: "Heading", y: 270, blockW: 420, blockH: 76, accent: PALETTE.coral },
+          { sym: "*", role: "Emphasis & List", y: 445, blockW: 420, blockH: 76, accent: PALETTE.rust },
+          { sym: "`", role: "Code Span", y: 620, blockW: 420, blockH: 76, accent: PALETTE.slateAccent },
+          { sym: ">", role: "Blockquote", y: 795, blockW: 420, blockH: 76, accent: PALETTE.coral }
+        ];
+
+        // Ambient floating syntax particles
+        for (let p = 0; p < 14; p++) {
+          const px = 85 + ((p * 97 + Math.floor(t * 28)) % (LOGICAL_W - 170));
+          const py = 210 + ((p * 73 + Math.sin(t * 1.8 + p) * 26) % 720);
+          const pAlpha = 0.14 + 0.08 * Math.sin(t * 2.5 + p);
+          ctx.save();
+          ctx.globalAlpha = enter * pAlpha;
+          ctx.font = `700 18px ${MONO_FONT}`;
+          ctx.fillStyle = p % 2 === 0 ? PALETTE.coral : PALETTE.rust;
+          ctx.textAlign = "center";
+          ctx.fillText(["#", "*", "`", ">"][p % 4], px, py);
+          ctx.restore();
+        }
+
+        symbols.forEach((item, idx) => {
+          const stagger = phase(localF, idx * 8, idx * 8 + 24, easeOutCubic);
+          const localMorph = phase(localF, 34 + idx * 10, 88 + idx * 10, easeInOutQuint);
+          const floatY = Math.sin(t * 2.4 + idx * 1.1) * 5;
+          const cy = item.y + floatY;
+
+          // Left raw token badge
+          const symBoxX = lerp(LOGICAL_W / 2 - 42, 118, localMorph);
+          const symBoxW = 76;
+          const symBoxH = 68;
+
+          drawExtrudedBlock(
+            symBoxX - symBoxW / 2,
+            cy - symBoxH / 2,
+            symBoxW,
+            symBoxH,
+            12,
+            PALETTE.softTint,
+            item.accent,
+            0,
+            4,
+            enter * stagger
+          );
+
+          ctx.save();
+          ctx.globalAlpha = enter * stagger;
+          ctx.font = `700 28px ${MONO_FONT}`;
+          ctx.fillStyle = item.accent;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(item.sym, symBoxX, cy + 1);
+
+          // Morphing structured visual block on the right
+          const outX = 182;
+          const outW = lerp(40, item.blockW, localMorph);
+          const outH = lerp(24, item.blockH, localMorph);
+
+          if (localMorph > 0.04) {
+            drawExtrudedBlock(
+              outX,
+              cy - outH / 2,
+              outW,
+              outH,
+              14,
+              PALETTE.white,
+              PALETTE.hairlineStrong,
+              0,
+              5,
+              enter * stagger * localMorph
+            );
+
+            ctx.globalAlpha = enter * stagger * clamp01((localMorph - 0.25) / 0.75);
+
+            if (idx === 0) {
+              // Heading bar + underline accent
+              ctx.fillStyle = PALETTE.ink;
+              ctx.beginPath();
+              ctx.roundRect(outX + 24, cy - 12, outW * 0.56, 14, 4);
+              ctx.fill();
+              ctx.fillStyle = PALETTE.coral;
+              ctx.beginPath();
+              ctx.roundRect(outX + 24, cy + 10, outW * 0.28, 5, 2.5);
+              ctx.fill();
+            } else if (idx === 1) {
+              // Bullet & bold emphasis bars
+              ctx.fillStyle = PALETTE.rust;
+              ctx.beginPath();
+              ctx.arc(outX + 30, cy, 6, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = PALETTE.ink;
+              ctx.beginPath();
+              ctx.roundRect(outX + 48, cy - 8, outW * 0.44, 9, 4);
+              ctx.fill();
+              ctx.fillStyle = PALETTE.coral;
+              ctx.beginPath();
+              ctx.roundRect(outX + 48 + outW * 0.46, cy - 8, outW * 0.24, 9, 4);
+              ctx.fill();
+            } else if (idx === 2) {
+              // Monospace code chip
+              ctx.fillStyle = PALETTE.codeBg;
+              ctx.beginPath();
+              ctx.roundRect(outX + 22, cy - 16, outW - 44, 32, 8);
+              ctx.fill();
+              ctx.font = `600 16px ${MONO_FONT}`;
+              ctx.fillStyle = PALETTE.slateAccent;
+              ctx.textAlign = "left";
+              ctx.fillText("const ready = true;", outX + 36, cy + 1);
+            } else if (idx === 3) {
+              // Blockquote bar + quote lines
+              ctx.fillStyle = PALETTE.coral;
+              ctx.beginPath();
+              ctx.roundRect(outX + 22, cy - 20, 6, 40, 3);
+              ctx.fill();
+              ctx.fillStyle = PALETTE.inkMuted;
+              ctx.beginPath();
+              ctx.roundRect(outX + 40, cy - 12, outW * 0.62, 8, 4);
+              ctx.roundRect(outX + 40, cy + 5, outW * 0.46, 8, 4);
+              ctx.fill();
+            }
+
+            ctx.font = `600 13px ${SANS_FONT}`;
+            ctx.fillStyle = PALETTE.inkMuted;
+            ctx.textAlign = "right";
+            ctx.fillText(item.role, outX + outW - 18, cy - outH / 2 + 18);
+          }
+
+          ctx.restore();
+        });
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Simple symbols like #, *, ` and >",
+            "turn plain text into clear structure."
+          ],
+          PALETTE.coral,
+          enter * (0.65 + 0.35 * transformU)
+        );
+      }
+
+      // -------------------- Scene 2: 05–15s (Frames 120–360) --------------------
+      // Raw Markdown source vs. rendered typography (headings, emphasis, lists, code)
+      function renderScene2(frame, t) {
+        const localF = frame - 120; // 0..240
+        const enter = phase(localF, 0, 20, easeOutCubic);
+        const revealRows = phase(localF, 18, 130, easeInOutCubic);
+
+        drawPureWhiteGround(0, t * 6);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.fillText("02 · RAW MARKDOWN VS. RENDERED OUTPUT", LOGICAL_W / 2, 134);
+
+        const colW = 294;
+        const leftColX = 48;
+        const rightColX = 378;
+        const topY = 185;
+        const rowH = 185;
+        const gapY = 20;
+
+        // Column headers
+        ctx.font = `700 15px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "left";
+        ctx.fillText("SOURCE (.md)", leftColX + 12, topY - 14);
+
+        ctx.font = `700 15px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("RENDERED VIEW", rightColX + 12, topY - 14);
+
+        const pairs = [
+          {
+            rawLines: ["## Release Notes", "v2.4 — Fast Sync"],
+            renderType: "heading",
+            title: "Release Notes",
+            sub: "v2.4 — Fast Sync",
+            accent: PALETTE.coral
+          },
+          {
+            rawLines: ["**Bold** and *Italic*", "clarity in prose"],
+            renderType: "emphasis",
+            accent: PALETTE.rust
+          },
+          {
+            rawLines: ["- Zero lock-in", "- Clean diffs"],
+            renderType: "list",
+            accent: PALETTE.slateAccent
+          },
+          {
+            rawLines: ["`npm run build`", "inline & block code"],
+            renderType: "code",
+            accent: PALETTE.coral
+          }
+        ];
+
+        pairs.forEach((p, idx) => {
+          const rowEnter = clamp01(revealRows * 4.2 - idx * 0.85);
+          const ry = topY + idx * (rowH + gapY);
+          const hoverPulse = 1 + 0.012 * Math.sin(t * 3 + idx);
+
+          // Left raw card
+          drawExtrudedBlock(
+            leftColX,
+            ry,
+            colW,
+            rowH,
+            14,
+            PALETTE.softTint,
+            PALETTE.hairlineStrong,
+            0,
+            4,
+            enter * rowEnter
+          );
+
+          // Right rendered card
+          drawExtrudedBlock(
+            rightColX,
+            ry,
+            colW,
+            rowH,
+            14,
+            PALETTE.white,
+            p.accent,
+            0,
+            5,
+            enter * rowEnter
+          );
+
+          // Small linking arrow between columns
+          drawConnectorArrow(
+            leftColX + colW + 4,
+            ry + rowH / 2,
+            rightColX - 4,
+            ry + rowH / 2,
+            p.accent,
+            2,
+            7
+          );
+
+          ctx.save();
+          ctx.globalAlpha = enter * rowEnter;
+          ctx.translate(0, ry);
+          ctx.scale(1, hoverPulse);
+
+          // Draw raw source text
+          ctx.font = `600 17px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText(p.rawLines[0], leftColX + 18, 34);
+
+          ctx.font = `400 15px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.fillText(p.rawLines[1], leftColX + 18, 66);
+
+          ctx.font = `600 12px ${MONO_FONT}`;
+          ctx.fillStyle = p.accent;
+          ctx.fillText("PLAIN TEXT", leftColX + 18, rowH - 34);
+
+          // Draw rendered output
+          if (p.renderType === "heading") {
+            ctx.font = `800 26px ${SANS_FONT}`;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillText(p.title, rightColX + 20, 28);
+
+            ctx.fillStyle = PALETTE.coral;
+            ctx.beginPath();
+            ctx.roundRect(rightColX + 20, 64, 92, 4, 2);
+            ctx.fill();
+
+            ctx.font = `500 16px ${SANS_FONT}`;
+            ctx.fillStyle = PALETTE.inkMuted;
+            ctx.fillText(p.sub, rightColX + 20, 80);
+          } else if (p.renderType === "emphasis") {
+            ctx.font = `700 22px ${SANS_FONT}`;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillText("Bold", rightColX + 20, 32);
+
+            ctx.font = `400 21px ${SANS_FONT}`;
+            ctx.fillStyle = PALETTE.inkMuted;
+            ctx.fillText("and", rightColX + 82, 33);
+
+            ctx.save();
+            ctx.font = `italic 600 22px ${SANS_FONT}`;
+            ctx.fillStyle = PALETTE.rust;
+            ctx.fillText("Italic", rightColX + 126, 32);
+            ctx.restore();
+
+            ctx.font = `400 16px ${SANS_FONT}`;
+            ctx.fillStyle = PALETTE.inkMuted;
+            ctx.fillText("clarity in prose", rightColX + 20, 74);
+          } else if (p.renderType === "list") {
+            const items = ["Zero lock-in", "Clean diffs"];
+            items.forEach((txt, bIdx) => {
+              const by = 36 + bIdx * 38;
+              ctx.fillStyle = PALETTE.coral;
+              ctx.beginPath();
+              ctx.arc(rightColX + 28, by + 10, 5.5, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.font = `600 19px ${SANS_FONT}`;
+              ctx.fillStyle = PALETTE.ink;
+              ctx.fillText(txt, rightColX + 46, by);
+            });
+          } else if (p.renderType === "code") {
+            ctx.fillStyle = PALETTE.codeBg;
+            ctx.beginPath();
+            ctx.roundRect(rightColX + 20, 30, colW - 40, 44, 8);
+            ctx.fill();
+
+            ctx.font = `600 17px ${MONO_FONT}`;
+            ctx.fillStyle = PALETTE.slateAccent;
+            ctx.fillText("npm run build", rightColX + 32, 42);
+
+            ctx.font = `400 15px ${SANS_FONT}`;
+            ctx.fillStyle = PALETTE.inkMuted;
+            ctx.fillText("inline & block code", rightColX + 20, 88);
+          }
+
+          ctx.restore();
+        });
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Lightweight markers map directly to",
+            "headings, emphasis, lists, and code."
+          ],
+          PALETTE.rust,
+          enter
+        );
+      }
+
+      // -------------------- Scene 3: 15–30s (Frames 360–720) --------------------
+      // Live working parser animation: tokens stream through compiler/renderer flow
+      // with before/after states and animated motion trails
+      function renderScene3(frame, t) {
+        const localF = frame - 360; // 0..360 (15s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+
+        drawPureWhiteGround(-t * 14, 0);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.fillText("03 · LIVE TOKENIZER & PARSER PIPELINE", LOGICAL_W / 2, 134);
+
+        // Central Parser / Renderer Engine box
+        const engX = 160;
+        const engY = 475;
+        const engW = LOGICAL_W - 320;
+        const engH = 110;
+
+        drawExtrudedBlock(
+          engX,
+          engY,
+          engW,
+          engH,
+          18,
+          PALETTE.ink,
+          PALETTE.coral,
+          0,
+          7,
+          enter
+        );
+
+        ctx.font = `700 18px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.white;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("MARKDOWN PARSER", LOGICAL_W / 2, engY + 42);
+
+        ctx.font = `500 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("TOKENIZE → AST → RENDER", LOGICAL_W / 2, engY + 74);
+
+        // Four token lanes streaming from top (before) through parser to bottom (after)
+        const lanes = [
+          { raw: "# Title", afterType: "h1", label: "H1" },
+          { raw: "**Bold**", afterType: "bold", label: "BOLD" },
+          { raw: "- Item", afterType: "li", label: "LIST" },
+          { raw: "`code`", afterType: "code", label: "CODE" }
+        ];
+
+        const laneSpread = 148;
+        const startY = 235;
+        const endY = 825;
+
+        lanes.forEach((lane, idx) => {
+          const lx = LOGICAL_W / 2 + (idx - 1.5) * laneSpread;
+
+          // Subtle vertical guide track
+          ctx.strokeStyle = PALETTE.hairline;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(lx, startY);
+          ctx.lineTo(lx, endY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Continuous streaming progress per token lane (0..1)
+          const u = ((t * 0.34 + idx * 0.23) % 1 + 1) % 1;
+          const curY = lerp(startY, endY, easeInOutCubic(u));
+          const pastParser = curY > engY + engH / 2;
+
+          // Animated motion trail behind token
+          const trailSteps = 8;
+          for (let s = 1; s <= trailSteps; s++) {
+            const tu = clamp01(u - s * 0.022);
+            const ty = lerp(startY, endY, easeInOutCubic(tu));
+            const tAlpha = (1 - s / (trailSteps + 1)) * 0.32;
+            ctx.save();
+            ctx.globalAlpha = enter * tAlpha;
+            ctx.fillStyle = ty > engY + engH / 2 ? PALETTE.coral : PALETTE.rust;
+            ctx.beginPath();
+            ctx.arc(lx, ty, 6 - s * 0.45, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Token pill: Before parser = raw syntax; After parser = styled visual node
+          const pillW = 114;
+          const pillH = 54;
+
+          if (!pastParser) {
+            // BEFORE: Raw Markdown token
+            drawExtrudedBlock(
+              lx - pillW / 2,
+              curY - pillH / 2,
+              pillW,
+              pillH,
+              10,
+              PALETTE.softTint,
+              PALETTE.rust,
+              0,
+              3,
+              enter
+            );
+            ctx.font = `700 15px ${MONO_FONT}`;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(lane.raw, lx, curY + 1);
+          } else {
+            // AFTER: Rendered hierarchy / weight / bullet / code token
+            drawExtrudedBlock(
+              lx - pillW / 2,
+              curY - pillH / 2,
+              pillW,
+              pillH,
+              10,
+              PALETTE.white,
+              PALETTE.coral,
+              0,
+              4,
+              enter
+            );
+
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+
+            if (lane.afterType === "h1") {
+              ctx.font = `800 20px ${SANS_FONT}`;
+              ctx.fillStyle = PALETTE.ink;
+              ctx.fillText("Title", lx, curY - 4);
+              ctx.fillStyle = PALETTE.coral;
+              ctx.fillRect(lx - 26, curY + 11, 52, 3);
+            } else if (lane.afterType === "bold") {
+              ctx.font = `800 18px ${SANS_FONT}`;
+              ctx.fillStyle = PALETTE.rust;
+              ctx.fillText("BOLD", lx, curY + 1);
+            } else if (lane.afterType === "li") {
+              ctx.fillStyle = PALETTE.coral;
+              ctx.beginPath();
+              ctx.arc(lx - 28, curY + 1, 5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.font = `600 16px ${SANS_FONT}`;
+              ctx.fillStyle = PALETTE.ink;
+              ctx.fillText("Item", lx + 8, curY + 1);
+            } else {
+              ctx.fillStyle = PALETTE.codeBg;
+              ctx.beginPath();
+              ctx.roundRect(lx - 44, curY - 14, 88, 28, 6);
+              ctx.fill();
+              ctx.font = `700 14px ${MONO_FONT}`;
+              ctx.fillStyle = PALETTE.slateAccent;
+              ctx.fillText("code()", lx, curY + 1);
+            }
+          }
+        });
+
+        // Side labels for BEFORE (top) and AFTER (bottom)
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "left";
+        ctx.fillText("BEFORE · RAW SYNTAX", 52, 185);
+
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("AFTER · RENDERED NODES", 52, 895);
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Tokens stream through a parser, turning",
+            "raw markers into styled visual blocks."
+          ],
+          PALETTE.coral,
+          enter
+        );
+      }
+
+      // -------------------- Scene 4: 30–45s (Frames 720–1080) --------------------
+      // Practical engineering & documentation workflow: README specs, technical notes,
+      // clean web/Git rendering without heavy formatting tools
+      function renderScene4(frame, t) {
+        const localF = frame - 720; // 0..360 (15s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+        const docU = phase(localF, 20, 110, easeInOutCubic);
+
+        drawPureWhiteGround(t * 8, 0);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.fillText("04 · REAL-WORLD DOCS & GIT WORKFLOW", LOGICAL_W / 2, 134);
+
+        // Top card: README.md source file in editor
+        const editorX = 64;
+        const editorY = 185;
+        const editorW = LOGICAL_W - 128;
+        const editorH = 260;
+
+        drawExtrudedBlock(
+          editorX,
+          editorY,
+          editorW,
+          editorH,
+          16,
+          PALETTE.softTint,
+          PALETTE.hairlineStrong,
+          0,
+          5,
+          enter
+        );
+
+        ctx.font = `700 14px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "left";
+        ctx.fillText("README.md", editorX + 24, editorY + 26);
+
+        const mdLines = [
+          "# Sensor Telemetry API",
+          "Streams live frames at **24 FPS**.",
+          "- `GET /v1/stream` — active socket",
+          "- `status` — healthy"
+        ];
+
+        mdLines.forEach((line, i) => {
+          const ly = editorY + 64 + i * 42;
+          const lineProg = clamp01(docU * 3.5 - i * 0.65);
+          ctx.save();
+          ctx.globalAlpha = enter * lineProg;
+          ctx.font = i === 0 ? `700 18px ${MONO_FONT}` : `500 16px ${MONO_FONT}`;
+          ctx.fillStyle = i === 0 ? PALETTE.coral : PALETTE.ink;
+          ctx.fillText(line, editorX + 24, ly);
+          ctx.restore();
+        });
+
+        // Arrow from README.md to rendered Git/Web documentation view
+        drawConnectorArrow(
+          LOGICAL_W / 2,
+          editorY + editorH + 8,
+          LOGICAL_W / 2,
+          editorY + editorH + 58,
+          PALETTE.coral,
+          2.6,
+          10
+        );
+
+        // Bottom card: Clean rendered technical documentation page
+        const webX = 64;
+        const webY = 515;
+        const webW = LOGICAL_W - 128;
+        const webH = 445;
+
+        drawExtrudedBlock(
+          webX,
+          webY,
+          webW,
+          webH,
+          16,
+          PALETTE.white,
+          PALETTE.coral,
+          0,
+          7,
+          enter
+        );
+
+        // Top doc bar inside rendered spec
+        ctx.fillStyle = PALETTE.softTint;
+        ctx.beginPath();
+        ctx.roundRect(webX + 2, webY + 2, webW - 4, 42, [14, 14, 0, 0]);
+        ctx.fill();
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = "left";
+        ctx.fillText("docs / telemetry-spec", webX + 24, webY + 17);
+
+        // Animated highlight indicator scanning down rendered sections
+        const scanIdx = Math.floor((t * 0.9) % 3);
+
+        // Rendered H1
+        ctx.font = `800 28px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("Sensor Telemetry API", webX + 28, webY + 76);
+
+        ctx.fillStyle = PALETTE.coral;
+        ctx.beginPath();
+        ctx.roundRect(webX + 28, webY + 114, 110, 4, 2);
+        ctx.fill();
+
+        // Rendered body line with bold accent
+        ctx.font = `400 19px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText("Streams live frames at", webX + 28, webY + 144);
+
+        ctx.font = `700 19px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("24 FPS.", webX + 236, webY + 144);
+
+        // Rendered endpoint items
+        const endpoints = [
+          { code: "GET /v1/stream", desc: "active socket" },
+          { code: "status", desc: "healthy" }
+        ];
+
+        endpoints.forEach((ep, idx) => {
+          const ey = webY + 205 + idx * 78;
+          const active = scanIdx === idx + 1;
+
+          if (active) {
+            ctx.fillStyle = PALETTE.coralSoft;
+            ctx.beginPath();
+            ctx.roundRect(webX + 20, ey - 10, webW - 40, 56, 10);
+            ctx.fill();
+          }
+
+          ctx.fillStyle = PALETTE.coral;
+          ctx.beginPath();
+          ctx.arc(webX + 38, ey + 18, 5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = PALETTE.codeBg;
+          ctx.beginPath();
+          ctx.roundRect(webX + 56, ey + 2, 185, 32, 7);
+          ctx.fill();
+
+          ctx.font = `600 15px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.slateAccent;
+          ctx.fillText(ep.code, webX + 68, ey + 11);
+
+          ctx.font = `500 17px ${SANS_FONT}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(`— ${ep.desc}`, webX + 255, ey + 10);
+        });
+
+        // Bottom note inside rendered doc
+        ctx.font = `500 15px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText(
+          "No heavy layout files required — readable anywhere.",
+          webX + 28,
+          webY + webH - 36
+        );
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "READMEs and technical specs render cleanly",
+            "across Git, web, and code editors."
+          ],
+          PALETTE.rust,
+          enter
+        );
+      }
+
+      // -------------------- Scene 5: 45–55s (Frames 1080–1320) --------------------
+      // Core design principle: Human readability in raw text paired with
+      // portable structure across tools, platforms, and version control
+      function renderScene5(frame, t) {
+        const localF = frame - 1080; // 0..240 (10s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+        const balanceU = phase(localF, 25, 110, easeInOutQuint);
+
+        drawPureWhiteGround(0, -t * 7);
+
+        ctx.save();
+        ctx.globalAlpha = enter;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.fillText("05 · CORE DESIGN PRINCIPLE", LOGICAL_W / 2, 134);
+
+        // Pillar 1: Human Readability in Raw Text
+        const p1Y = 210;
+        const pW = LOGICAL_W - 112;
+        const pX = 56;
+        const pH = 215;
+
+        drawExtrudedBlock(
+          pX,
+          p1Y,
+          pW,
+          pH,
+          16,
+          PALETTE.white,
+          PALETTE.ink,
+          0,
+          6,
+          enter
+        );
+
+        ctx.font = `700 14px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.fillText("PILLAR 01 · HUMAN READABILITY", pX + 24, p1Y + 28);
+
+        ctx.font = `700 24px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("Clear even before rendering", pX + 24, p1Y + 66);
+
+        // Raw snippet showing natural reading flow
+        ctx.fillStyle = PALETTE.softTint;
+        ctx.beginPath();
+        ctx.roundRect(pX + 24, p1Y + 108, pW - 48, 78, 10);
+        ctx.fill();
+
+        ctx.font = `600 16px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("### Setup Steps", pX + 40, p1Y + 126);
+
+        ctx.font = `400 15px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText("1. Open config.md   2. Edit **values**", pX + 40, p1Y + 156);
+
+        // Pillar 2: Portable Structure Across Tools & Version Control
+        const p2Y = 465;
+        const p2H = 235;
+
+        drawExtrudedBlock(
+          pX,
+          p2Y,
+          pW,
+          p2H,
+          16,
+          PALETTE.white,
+          PALETTE.rust,
+          0,
+          6,
+          enter
+        );
+
+        ctx.font = `700 14px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.fillText("PILLAR 02 · PORTABLE STRUCTURE", pX + 24, p2Y + 28);
+
+        ctx.font = `700 24px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("One plain file, every platform", pX + 24, p2Y + 66);
+
+        // Three portable platform badges that gently pulse in turn
+        const platforms = ["Editors", "Git Diffs", "Web & Docs"];
+        const badgeW = 166;
+        const badgeGap = 15;
+
+        platforms.forEach((plat, idx) => {
+          const bx = pX + 24 + idx * (badgeW + badgeGap);
+          const by = p2Y + 122;
+          const active = Math.floor(t * 1.2) % 3 === idx;
+
+          ctx.fillStyle = active ? PALETTE.coralSoft : PALETTE.softTint;
+          ctx.strokeStyle = active ? PALETTE.coral : PALETTE.hairlineStrong;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, badgeW, 68, 12);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.font = `700 16px ${SANS_FONT}`;
+          ctx.fillStyle = active ? PALETTE.rust : PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.fillText(plat, bx + badgeW / 2, by + 25);
+
+          ctx.font = `500 12px ${MONO_FONT}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.fillText(".md text", bx + badgeW / 2, by + 48);
+        });
+
+        // Dual-anchor synthesis bar at bottom of scene
+        const barY = 765;
+        const barW = lerp(180, pW, balanceU);
+        ctx.fillStyle = PALETTE.softTint;
+        ctx.strokeStyle = PALETTE.hairlineStrong;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(LOGICAL_W / 2 - barW / 2, barY, barW, 88, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = `700 18px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.fillText("Readable to Humans  +  Structured for Machines", LOGICAL_W / 2, barY + 33);
+
+        ctx.font = `500 15px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("plain text  →  semantic hierarchy", LOGICAL_W / 2, barY + 62);
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Plain text stays readable by hand while",
+            "keeping clean structure across tools."
+          ],
+          PALETTE.coral,
+          enter
+        );
+      }
+
+      // -------------------- Scene 6: 55–60s (Frames 1320–1440) --------------------
+      // Final unified visual synthesis: raw plain text cleanly resolving into
+      // clear, structured visual hierarchy
+      function renderScene6(frame, t) {
+        const localF = frame - 1320; // 0..120 (5s)
+        const enter = phase(localF, 0, 20, easeOutCubic);
+        const resolveU = phase(localF, 16, 84, easeInOutQuint);
+        const loopFade = 1 - phase(localF, 102, 120, easeInOutCubic);
+
+        const alpha = enter * loopFade;
+        drawPureWhiteGround(-t * 6, 0);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        ctx.font = `600 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.textAlign = "center";
+        ctx.fillText("06 · UNIFIED VISUAL TAKEAWAY", LOGICAL_W / 2, 134);
+
+        const cardX = 68;
+        const cardW = LOGICAL_W - 136;
+        const cardY = 195;
+        const cardH = 820;
+
+        drawExtrudedBlock(
+          cardX,
+          cardY,
+          cardW,
+          cardH,
+          20,
+          PALETTE.white,
+          PALETTE.ink,
+          0,
+          8,
+          alpha
+        );
+
+        // Top tag inside unified synthesis board
+        ctx.font = `700 13px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.fillText("RAW TEXT → STRUCTURED HIERARCHY", cardX + 32, cardY + 34);
+
+        // Block 1: Heading (#)
+        const b1Y = cardY + 95;
+        ctx.font = `600 16px ${MONO_FONT}`;
+        ctx.fillStyle = lerp(1, 0.25, resolveU) > 0.5 ? PALETTE.rust : PALETTE.inkFaint;
+        ctx.fillText("# ", cardX + 32, b1Y + 8);
+
+        const h1Size = lerp(20, 34, resolveU);
+        ctx.font = `800 ${Math.round(h1Size)}px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("Clear Documentation", cardX + lerp(56, 32, resolveU), b1Y);
+
+        ctx.fillStyle = PALETTE.coral;
+        ctx.beginPath();
+        ctx.roundRect(cardX + 32, b1Y + 46, lerp(40, 140, resolveU), 5, 2.5);
+        ctx.fill();
+
+        // Block 2: Emphasis (*)
+        const b2Y = cardY + 205;
+        ctx.font = `500 16px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.fillText("*Key idea:* ", cardX + 32, b2Y);
+
+        ctx.font = `700 20px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("Write naturally,", cardX + lerp(155, 32, resolveU), b2Y + 34);
+
+        ctx.save();
+        ctx.font = `italic 600 20px ${SANS_FONT}`;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.fillText("publish cleanly.", cardX + lerp(155, 184, resolveU), b2Y + 34);
+        ctx.restore();
+
+        // Block 3: List (-)
+        const b3Y = cardY + 335;
+        const points = [
+          "Scannable headings and sections",
+          "Lightweight syntax with zero clutter",
+          "Portable across teams and repos"
+        ];
+
+        points.forEach((pt, idx) => {
+          const py = b3Y + idx * 54;
+          const dotR = lerp(3, 6, resolveU);
+
+          ctx.fillStyle = idx === 0 ? PALETTE.coral : PALETTE.rust;
+          ctx.beginPath();
+          ctx.arc(cardX + 42, py + 11, dotR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `600 19px ${SANS_FONT}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(pt, cardX + 64, py);
+        });
+
+        // Block 4: Code snippet (`)
+        const b4Y = cardY + 535;
+        ctx.fillStyle = PALETTE.softTint;
+        ctx.strokeStyle = PALETTE.hairlineStrong;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(cardX + 32, b4Y, cardW - 64, 108, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = `600 17px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.slateAccent;
+        ctx.fillText("```md", cardX + 52, b4Y + 26);
+
+        ctx.font = `600 17px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("# Markdown = Plain Text + Structure", cardX + 52, b4Y + 56);
+
+        ctx.font = `600 17px ${MONO_FONT}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("```", cardX + 52, b4Y + 84);
+
+        // Subtle animated pulse ring at bottom of card
+        const pulseR = 10 + 4 * Math.sin(t * 3.5);
+        ctx.fillStyle = PALETTE.coral;
+        ctx.beginPath();
+        ctx.arc(LOGICAL_W / 2, cardY + cardH - 58, pulseR * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = PALETTE.coralGlow;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(LOGICAL_W / 2, cardY + cardH - 58, pulseR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.restore();
+
+        drawCaption(
+          [
+            "Plain text in, clear visual hierarchy out —",
+            "simple syntax built to last."
+          ],
+          PALETTE.coral,
+          alpha
+        );
+      }
+
+      // -------------------- Master Frame Dispatcher --------------------
+      function renderFrame(frameIndex) {
+        try {
+          const safeFrame = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+          const t = safeFrame / FPS;
+
+          ctx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+          // 6 timed scenes across 1440 frames (60s @ 24 FPS):
+          // 1. 00–05s (0..120)
+          // 2. 05–15s (120..360)
+          // 3. 15–30s (360..720)
+          // 4. 30–45s (720..1080)
+          // 5. 45–55s (1080..1320)
+          // 6. 55–60s (1320..1440)
+          if (safeFrame < 120) {
+            renderScene1(safeFrame, t);
+          } else if (safeFrame < 360) {
+            renderScene2(safeFrame, t);
+          } else if (safeFrame < 720) {
+            renderScene3(safeFrame, t);
+          } else if (safeFrame < 1080) {
+            renderScene4(safeFrame, t);
+          } else if (safeFrame < 1320) {
+            renderScene5(safeFrame, t);
+          } else {
+            renderScene6(safeFrame, t);
+          }
+
+          // Top progress bar & time readout always remain visible and clean
+          drawTopBar(safeFrame, t);
+        } catch (_renderErr) {
+          // Safe fallback frame so canvas never halts on a transient error
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.fillStyle = PALETTE.white;
+          ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+          drawTopBar(0, 0);
+        }
+      }
+
+      // Immediate deterministic render at t = 0 (frame 0)
+      renderFrame(0);
+
+      // Continuous deterministic 24 FPS playback loop
+      let originMs = null;
+
+      function stepLoop(nowMs) {
+        if (originMs === null) {
+          originMs = nowMs;
+        }
+        const elapsedSec = (nowMs - originMs) / 1000;
+        const currentFrame = Math.floor(elapsedSec * FPS) % TOTAL_FRAMES;
+        renderFrame(currentFrame);
+        window.requestAnimationFrame(stepLoop);
+      }
+
+      window.requestAnimationFrame(stepLoop);
+    })();
+  </script>
+</body>
+</html>
