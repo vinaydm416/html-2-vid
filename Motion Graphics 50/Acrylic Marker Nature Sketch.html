@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Acrylic Marker Nature Sketch</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #1F1B18;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas#stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      max-width: calc(100vh * 9 / 16);
+      max-height: calc(100vw * 16 / 9);
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('stage');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // =========================================================================
+      // CANVAS & TIMING CONSTANTS (720x1280 9:16, 60s @ 24fps = 1440 frames)
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1440;
+
+      // Exact Color Palette
+      const PALETTE = {
+        paperBase: '#F6F3EC',
+        paperGrain: '#EDE8DC',
+        tangerine: '#E67E22',
+        goldenOchre: '#F4C430',
+        espresso: '#3D241C',
+        rust: '#B84326',
+        terracotta: '#D98A4E'
+      };
+
+      // Safe Zones
+      const MARGIN_X = 52;
+      const TOP_SAFE_Y = 98;
+      const BOTTOM_SAFE_Y = H - 104;
+
+      // Deterministic PRNG (Mulberry32)
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      // Cubic-bezier(0.22, 1, 0.36, 1) analytical ease-out
+      function easeOutCubicBezier(t) {
+        const u = clamp(t, 0, 1);
+        const p1x = 0.22, p1y = 1.0, p2x = 0.36, p2y = 1.0;
+        let s = u;
+        for (let i = 0; i < 6; i++) {
+          const inv = 1 - s;
+          const x = 3 * inv * inv * s * p1x + 3 * inv * s * s * p2x + s * s * s;
+          const dx = 3 * inv * inv * p1x + 6 * inv * s * (p2x - p1x) + 3 * s * s * (1 - p2x);
+          if (Math.abs(dx) < 1e-6) break;
+          s = clamp(s - (x - u) / dx, 0, 1);
+        }
+        const inv = 1 - s;
+        return 3 * inv * inv * s * p1y + 3 * inv * s * s * p2y + s * s * s;
+      }
+
+      // =========================================================================
+      // OFFSCREEN SKETCH-PAPER TOOTH PATTERN (GENERATED ONCE AT STARTUP)
+      // =========================================================================
+      const paperPatternCanvas = document.createElement('canvas');
+      paperPatternCanvas.width = 240;
+      paperPatternCanvas.height = 240;
+      const pCtx = paperPatternCanvas.getContext('2d');
+
+      (function buildPaperTexture() {
+        const rand = mulberry32(9162026);
+        pCtx.fillStyle = PALETTE.paperBase;
+        pCtx.fillRect(0, 0, 240, 240);
+
+        // Organic fine tooth speckles & subtle cold-press fibers
+        for (let i = 0; i < 3400; i++) {
+          const x = rand() * 240;
+          const y = rand() * 240;
+          const r = 0.6 + rand() * 1.6;
+          pCtx.fillStyle = rand() > 0.32 ? PALETTE.paperGrain : '#E5DFD0';
+          pCtx.globalAlpha = 0.22 + rand() * 0.36;
+          pCtx.beginPath();
+          pCtx.ellipse(x, y, r * 1.25, r * 0.85, rand() * Math.PI, 0, Math.PI * 2);
+          pCtx.fill();
+        }
+
+        // Delicate organic cotton-paper fibers
+        pCtx.strokeStyle = '#E2DAC9';
+        pCtx.lineWidth = 0.75;
+        for (let i = 0; i < 160; i++) {
+          const x = rand() * 240;
+          const y = rand() * 240;
+          const ang = rand() * Math.PI * 2;
+          const len = 4 + rand() * 10;
+          pCtx.globalAlpha = 0.18 + rand() * 0.2;
+          pCtx.beginPath();
+          pCtx.moveTo(x, y);
+          pCtx.quadraticCurveTo(
+            x + Math.cos(ang + 0.3) * len * 0.5,
+            y + Math.sin(ang + 0.3) * len * 0.5,
+            x + Math.cos(ang) * len,
+            y + Math.sin(ang) * len
+          );
+          pCtx.stroke();
+        }
+        pCtx.globalAlpha = 1;
+      })();
+
+      const paperPattern = ctx.createPattern(paperPatternCanvas, 'repeat');
+
+      // =========================================================================
+      // PROCEDURAL GROUND RIDGE STROKES, HIERARCHICAL TREE & FOLIAGE CLUSTERS
+      // =========================================================================
+      const rand = mulberry32(420771);
+      const GROUND_BASE_Y = 1045;
+
+      // 1. Grounded horizon ridge strokes (layered espresso, rust, terracotta)
+      const groundStrokes = [];
+      (function generateGroundStrokes() {
+        const colors = [PALETTE.espresso, PALETTE.rust, PALETTE.terracotta, PALETTE.espresso];
+        for (let i = 0; i < 46; i++) {
+          const t = i / 45;
+          const cx = lerp(68, W - 68, t) + (rand() - 0.5) * 26;
+          const hillOffset = -Math.sin(t * Math.PI) * 24 + Math.cos(t * Math.PI * 2.2) * 8;
+          const cy = GROUND_BASE_Y + hillOffset + (rand() - 0.45) * 22;
+          const len = 34 + rand() * 68;
+          const angle = -0.14 + (rand() - 0.5) * 0.24 + (t - 0.5) * 0.18;
+          const width = 3.5 + rand() * 6.5;
+          const color = colors[Math.floor(rand() * colors.length)];
+          groundStrokes.push({
+            x1: cx - Math.cos(angle) * len * 0.5,
+            y1: cy - Math.sin(angle) * len * 0.5,
+            x2: cx + Math.cos(angle) * len * 0.5,
+            y2: cy + Math.sin(angle) * len * 0.5,
+            ctrlY: cy - 3 - rand() * 6,
+            width: width,
+            color: color,
+            alpha: 0.82 + rand() * 0.16,
+            startFrame: Math.floor(4 + t * 56 + rand() * 14),
+            dur: 14 + Math.floor(rand() * 10)
+          });
+        }
+      })();
+
+      // 2. Hierarchical Autumn Maple Tree Skeleton (Trunk -> Primary -> Secondary -> Twigs)
+      const branches = [];
+      const canopyAnchors = [];
+
+      function buildTreeSkeleton() {
+        // Recursive organic branch builder with natural maple lean
+        function addBranch(x0, y0, angle, length, startWidth, endWidth, depth, startFrame, dur, swayFactor) {
+          const segments = depth === 0 ? 18 : depth === 1 ? 14 : depth === 2 ? 10 : 7;
+          const pts = [];
+          let cx = x0;
+          let cy = y0;
+          let curAngle = angle;
+          const curveBias = (rand() - 0.48) * (depth === 0 ? 0.032 : 0.065);
+          const stepLen = length / segments;
+
+          for (let i = 0; i <= segments; i++) {
+            const u = i / segments;
+            pts.push({
+              x: cx,
+              y: cy,
+              w: lerp(startWidth, endWidth, Math.pow(u, 0.85)),
+              u: u
+            });
+            curAngle += curveBias + Math.sin(u * Math.PI * 1.5 + depth) * 0.022;
+            cx += Math.cos(curAngle) * stepLen;
+            cy += Math.sin(curAngle) * stepLen;
+          }
+
+          const branchObj = {
+            pts: pts,
+            depth: depth,
+            startFrame: startFrame,
+            dur: dur,
+            swayFactor: swayFactor,
+            swayPhase: rand() * Math.PI * 2,
+            chiselOffset: (rand() - 0.5) * 1.8
+          };
+          branches.push(branchObj);
+
+          // Register foliage cluster anchor points on outer branches and twigs
+          if (depth >= 2) {
+            const tip = pts[pts.length - 1];
+            const mid = pts[Math.floor(pts.length * 0.65)];
+            canopyAnchors.push({
+              x: tip.x,
+              y: tip.y,
+              radius: depth === 2 ? 64 : 52,
+              swayFactor: swayFactor,
+              swayPhase: branchObj.swayPhase,
+              revealOrder: startFrame + dur * 0.5
+            });
+            if (depth === 3 && rand() > 0.35) {
+              canopyAnchors.push({
+                x: mid.x,
+                y: mid.y,
+                radius: 46,
+                swayFactor: swayFactor * 0.85,
+                swayPhase: branchObj.swayPhase + 0.4,
+                revealOrder: startFrame + dur * 0.35
+              });
+            }
+          }
+
+          // Spawn child limbs
+          if (depth === 0) {
+            // Trunk splits into 4 strong primary maple boughs
+            const boughSpecs = [
+              { u: 0.54, dAng: -0.52, len: 215, w0: 14.5, w1: 6.2, sf: 66, d: 34 },
+              { u: 0.68, dAng: 0.48, len: 205, w0: 13.5, w1: 5.8, sf: 74, d: 34 },
+              { u: 0.84, dAng: -0.34, len: 195, w0: 12.5, w1: 5.2, sf: 84, d: 34 },
+              { u: 0.98, dAng: 0.24, len: 185, w0: 11.5, w1: 4.8, sf: 92, d: 34 }
+            ];
+            for (let i = 0; i < boughSpecs.length; i++) {
+              const sp = boughSpecs[i];
+              const idx = Math.floor(sp.u * (pts.length - 1));
+              const origin = pts[idx];
+              addBranch(
+                origin.x,
+                origin.y,
+                curAngle + sp.dAng,
+                sp.len,
+                sp.w0,
+                sp.w1,
+                1,
+                sp.sf,
+                sp.d,
+                0.35
+              );
+            }
+          } else if (depth === 1) {
+            // Primary boughs fork into secondary limbs
+            const forks = [
+              { u: 0.48, dAng: -0.46, len: 132, sfOffset: 16 },
+              { u: 0.72, dAng: 0.44, len: 126, sfOffset: 22 },
+              { u: 0.98, dAng: -0.22, len: 118, sfOffset: 26 },
+              { u: 0.98, dAng: 0.28, len: 114, sfOffset: 28 }
+            ];
+            for (let i = 0; i < forks.length; i++) {
+              const fk = forks[i];
+              const idx = Math.floor(fk.u * (pts.length - 1));
+              const origin = pts[idx];
+              addBranch(
+                origin.x,
+                origin.y,
+                curAngle + fk.dAng + (rand() - 0.5) * 0.12,
+                fk.len * (0.9 + rand() * 0.2),
+                origin.w * 0.78,
+                2.6,
+                2,
+                startFrame + fk.sfOffset,
+                28,
+                0.68
+              );
+            }
+          } else if (depth === 2) {
+            // Secondary limbs branch into delicate fine twigs
+            const twigCount = 3;
+            for (let i = 0; i < twigCount; i++) {
+              const u = 0.52 + i * 0.23;
+              const idx = Math.min(pts.length - 1, Math.floor(u * (pts.length - 1)));
+              const origin = pts[idx];
+              const side = i % 2 === 0 ? -1 : 1;
+              addBranch(
+                origin.x,
+                origin.y,
+                curAngle + side * (0.34 + rand() * 0.25),
+                58 + rand() * 34,
+                Math.max(2.2, origin.w * 0.72),
+                1.1,
+                3,
+                Math.max(195, startFrame + 18 + i * 10),
+                24,
+                1.0
+              );
+            }
+          }
+        }
+
+        // Main trunk rising gracefully from ground ridge (x: 332, y: 1038)
+        addBranch(332, 1038, -Math.PI * 0.485, 345, 29, 13.5, 0, 14, 72, 0.12);
+
+        // Exposed surface roots anchoring trunk into the sketch ground ridge
+        const roots = [
+          { ang: Math.PI * 0.88, len: 74, w0: 11, sf: 24 },
+          { ang: Math.PI * 0.11, len: 82, w0: 11.5, sf: 28 },
+          { ang: Math.PI * 0.78, len: 48, w0: 7.5, sf: 34 },
+          { ang: Math.PI * 0.22, len: 52, w0: 7.5, sf: 36 }
+        ];
+        for (let i = 0; i < roots.length; i++) {
+          const rt = roots[i];
+          addBranch(332 + (i % 2 === 0 ? -6 : 6), 1034, rt.ang, rt.len, rt.w0, 1.5, 4, rt.sf, 22, 0.02);
+        }
+      }
+
+      buildTreeSkeleton();
+
+      // 3. Layered Acrylic-Marker Foliage Dabs (4 distinct pigment passes)
+      // Layer 0: Deep inner espresso shadow dabs (#3D241C) -> frames 215..360
+      // Layer 1: Rich rust-vermilion (#B84326) & terracotta (#D98A4E) midtones -> frames 280..475
+      // Layer 2: Sunlit tangerine-orange (#E67E22) primary foliage -> frames 485..690
+      // Layer 3: Bright golden-ochre (#F4C430) sunlit tips -> frames 610..825
+      const foliageDabs = [];
+
+      (function generateFoliageDabs() {
+        // Compute canopy bounding center to determine sunlit upper-left bias
+        const canopyCenterX = 355;
+        const canopyCenterY = 510;
+
+        for (let aIdx = 0; aIdx < canopyAnchors.length; aIdx++) {
+          const anc = canopyAnchors[aIdx];
+          // Normalized sun exposure score: higher toward upper-left (-X, -Y)
+          const sunExposure = clamp(
+            0.52 - ((anc.x - canopyCenterX) / 290) * 0.34 - ((anc.y - canopyCenterY) / 270) * 0.38,
+            0.05,
+            0.98
+          );
+
+          // Layer 0: Deep Espresso Shadow Dabs (concentrated toward lower/inner canopy)
+          const shadowCount = Math.floor(5 + (1 - sunExposure) * 7);
+          for (let i = 0; i < shadowCount; i++) {
+            const ang = rand() * Math.PI * 2;
+            const dist = Math.pow(rand(), 0.65) * anc.radius * 0.85;
+            const dx = Math.cos(ang) * dist + 6;
+            const dy = Math.sin(ang) * dist + 10;
+            const baseStart = 215 + (1 - sunExposure) * 65 + rand() * 65;
+            foliageDabs.push({
+              layer: 0,
+              x: anc.x + dx,
+              y: anc.y + dy,
+              rx: 9 + rand() * 8,
+              ry: 4.5 + rand() * 3.5,
+              rot: ang * 0.4 + (rand() - 0.5) * 1.1,
+              color: PALETTE.espresso,
+              alpha: 0.84 + rand() * 0.12,
+              swayFactor: anc.swayFactor,
+              swayPhase: anc.swayPhase + rand() * 0.6,
+              startFrame: Math.floor(baseStart),
+              dur: 14
+            });
+          }
+
+          // Layer 1: Rust-Vermilion & Terracotta-Ochre Midtone Dabs
+          const midCount = 12 + Math.floor(rand() * 6);
+          for (let i = 0; i < midCount; i++) {
+            const ang = rand() * Math.PI * 2;
+            const dist = Math.pow(rand(), 0.58) * anc.radius * 1.05;
+            const dx = Math.cos(ang) * dist;
+            const dy = Math.sin(ang) * dist;
+            const isTerracotta = rand() < 0.38 + sunExposure * 0.22;
+            const baseStart = 285 + rand() * 165;
+            foliageDabs.push({
+              layer: 1,
+              x: anc.x + dx,
+              y: anc.y + dy,
+              rx: 10 + rand() * 9,
+              ry: 4.8 + rand() * 3.8,
+              rot: -0.55 + (rand() - 0.5) * 1.35,
+              color: isTerracotta ? PALETTE.terracotta : PALETTE.rust,
+              alpha: 0.86 + rand() * 0.12,
+              swayFactor: anc.swayFactor * 1.05,
+              swayPhase: anc.swayPhase + rand() * 0.8,
+              startFrame: Math.floor(baseStart),
+              dur: 14
+            });
+          }
+
+          // Layer 2: Vibrant Tangerine-Orange Sunlit Foliage Dabs
+          const orangeCount = Math.floor(9 + sunExposure * 10);
+          for (let i = 0; i < orangeCount; i++) {
+            const ang = rand() * Math.PI * 2;
+            const dist = Math.pow(rand(), 0.55) * anc.radius * 1.08;
+            const dx = Math.cos(ang) * dist - 5;
+            const dy = Math.sin(ang) * dist - 6;
+            const baseStart = 485 + (1 - sunExposure) * 75 + rand() * 115;
+            foliageDabs.push({
+              layer: 2,
+              x: anc.x + dx,
+              y: anc.y + dy,
+              rx: 10.5 + rand() * 9.5,
+              ry: 4.6 + rand() * 3.6,
+              rot: -0.65 + (rand() - 0.5) * 1.3,
+              color: PALETTE.tangerine,
+              alpha: 0.88 + rand() * 0.1,
+              swayFactor: anc.swayFactor * 1.12,
+              swayPhase: anc.swayPhase + rand() * 0.9,
+              startFrame: Math.floor(baseStart),
+              dur: 14
+            });
+          }
+
+          // Layer 3: Bright Golden-Ochre Sunlit Tip Highlights
+          if (sunExposure > 0.28) {
+            const goldCount = Math.floor(3 + sunExposure * 11);
+            for (let i = 0; i < goldCount; i++) {
+              const ang = rand() * Math.PI * 2;
+              const dist = Math.pow(rand(), 0.52) * anc.radius * 1.05;
+              const dx = Math.cos(ang) * dist - 9;
+              const dy = Math.sin(ang) * dist - 10;
+              const baseStart = 610 + (1 - sunExposure) * 80 + rand() * 115;
+              foliageDabs.push({
+                layer: 3,
+                x: anc.x + dx,
+                y: anc.y + dy,
+                rx: 9.5 + rand() * 8.5,
+                ry: 4.2 + rand() * 3.2,
+                rot: -0.7 + (rand() - 0.5) * 1.25,
+                color: PALETTE.goldenOchre,
+                alpha: 0.9 + rand() * 0.08,
+                swayFactor: anc.swayFactor * 1.18,
+                swayPhase: anc.swayPhase + rand() * 1.0,
+                startFrame: Math.floor(baseStart),
+                dur: 14
+              });
+            }
+          }
+        }
+
+        // Sort strictly by pigment layer then startFrame so acrylic strokes overlap naturally
+        foliageDabs.sort(function (a, b) {
+          if (a.layer !== b.layer) return a.layer - b.layer;
+          return a.startFrame - b.startFrame;
+        });
+      })();
+
+      // 4. Drifting 3-Lobed Maple Leaves (active during wind drift & closing acts)
+      const driftingLeaves = [];
+      (function generateDriftingLeaves() {
+        const leafColors = [
+          PALETTE.tangerine,
+          PALETTE.rust,
+          PALETTE.goldenOchre,
+          PALETTE.terracotta,
+          PALETTE.tangerine
+        ];
+        for (let i = 0; i < 26; i++) {
+          driftingLeaves.push({
+            startX: 165 + rand() * 380,
+            startY: 360 + rand() * 340,
+            endY: GROUND_BASE_Y - 6 + (rand() - 0.5) * 18,
+            driftX: 70 + rand() * 180,
+            swayAmp: 22 + rand() * 34,
+            swayFreq: 0.032 + rand() * 0.025,
+            phase: rand() * Math.PI * 2,
+            spinSpeed: (rand() > 0.5 ? 1 : -1) * (0.045 + rand() * 0.04),
+            scale: 0.78 + rand() * 0.45,
+            color: leafColors[i % leafColors.length],
+            spawnFrame: 830 + Math.floor((i / 26) * 340),
+            fallDuration: 210 + Math.floor(rand() * 90)
+          });
+        }
+      })();
+
+      // =========================================================================
+      // RENDERING PRIMITIVES (ACRYLIC CHISEL STROKES & MAPLE LEAVES)
+      // =========================================================================
+
+      // Soft warm side-lighting & organic paper vignette
+      function drawPaperAndLighting(frameIndex) {
+        ctx.fillStyle = paperPattern || PALETTE.paperBase;
+        ctx.fillRect(0, 0, W, H);
+
+        // Warm upper-left natural sunlight wash building subtly during sunlit layers
+        const sunBloom = clamp((frameIndex - 460) / 240, 0, 1);
+        const sunGrad = ctx.createRadialGradient(130, 260, 30, 240, 420, 760);
+        sunGrad.addColorStop(0, 'rgba(244, 196, 48, ' + (0.04 + sunBloom * 0.085).toFixed(3) + ')');
+        sunGrad.addColorStop(0.55, 'rgba(230, 126, 34, ' + (0.015 + sunBloom * 0.03).toFixed(3) + ')');
+        sunGrad.addColorStop(1, 'rgba(246, 243, 236, 0)');
+        ctx.fillStyle = sunGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle warm paper edge falloff (no hard borders)
+        const edgeGrad = ctx.createRadialGradient(W * 0.5, H * 0.5, 340, W * 0.5, H * 0.5, 860);
+        edgeGrad.addColorStop(0, 'rgba(61, 36, 28, 0)');
+        edgeGrad.addColorStop(1, 'rgba(61, 36, 28, 0.045)');
+        ctx.fillStyle = edgeGrad;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      // Compute wind sway offset at a given frame and height
+      function getWindSway(frameIndex, swayFactor, swayPhase) {
+        // Gentle ambient breeze early, swelling smoothly at frame 840 (35s)
+        const windBoost = 0.28 + 0.72 * easeOutCubicBezier(clamp((frameIndex - 820) / 140, 0, 1));
+        const gust = Math.sin(frameIndex * 0.026) * 0.65 + Math.sin(frameIndex * 0.061 + swayPhase) * 0.35;
+        return gust * 14 * swayFactor * windBoost;
+      }
+
+      // 1. Grounded horizon ridge acrylic marker strokes
+      function drawGroundRidge(frameIndex) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let i = 0; i < groundStrokes.length; i++) {
+          const st = groundStrokes[i];
+          if (frameIndex < st.startFrame) continue;
+          const p = easeOutCubicBezier(clamp((frameIndex - st.startFrame) / st.dur, 0, 1));
+
+          const curX2 = lerp(st.x1, st.x2, p);
+          const curY2 = lerp(st.y1, st.y2, p);
+          const midX = (st.x1 + curX2) * 0.5;
+          const midY = lerp(st.y1, st.ctrlY, p);
+
+          ctx.strokeStyle = st.color;
+          ctx.globalAlpha = st.alpha * clamp(p * 1.4, 0, 1);
+          ctx.lineWidth = st.width;
+          ctx.beginPath();
+          ctx.moveTo(st.x1, st.y1);
+          ctx.quadraticCurveTo(midX, midY, curX2, curY2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 2. Tapering multi-pass acrylic marker trunk & branches
+      function drawBranches(frameIndex) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        for (let bIdx = 0; bIdx < branches.length; bIdx++) {
+          const br = branches[bIdx];
+          if (frameIndex < br.startFrame) continue;
+
+          const growth = easeOutCubicBezier(clamp((frameIndex - br.startFrame) / br.dur, 0, 1));
+          const pts = br.pts;
+          const maxFloatIdx = growth * (pts.length - 1);
+          const lastFullIdx = Math.floor(maxFloatIdx);
+          const frac = maxFloatIdx - lastFullIdx;
+
+          if (lastFullIdx < 1 && frac <= 0.01) continue;
+
+          // Build animated points with wind sway
+          const activePts = [];
+          for (let i = 0; i <= lastFullIdx; i++) {
+            const pt = pts[i];
+            const sway = getWindSway(frameIndex, br.swayFactor * pt.u, br.swayPhase);
+            activePts.push({ x: pt.x + sway, y: pt.y + Math.abs(sway) * 0.08, w: pt.w });
+          }
+          if (lastFullIdx < pts.length - 1 && frac > 0.01) {
+            const pA = pts[lastFullIdx];
+            const pB = pts[lastFullIdx + 1];
+            const u = lerp(pA.u, pB.u, frac);
+            const sway = getWindSway(frameIndex, br.swayFactor * u, br.swayPhase);
+            activePts.push({
+              x: lerp(pA.x, pB.x, frac) + sway,
+              y: lerp(pA.y, pB.y, frac) + Math.abs(sway) * 0.08,
+              w: lerp(pA.w, pB.w, frac)
+            });
+          }
+
+          // Draw tapered marker segments
+          for (let i = 0; i < activePts.length - 1; i++) {
+            const p0 = activePts[i];
+            const p1 = activePts[i + 1];
+
+            // Primary deep espresso marker stroke
+            ctx.strokeStyle = PALETTE.espresso;
+            ctx.globalAlpha = 0.94;
+            ctx.lineWidth = (p0.w + p1.w) * 0.5;
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.stroke();
+
+            // Subtle warm terracotta/rust bark highlight along sunlit left edge of thick limbs
+            if (br.depth <= 1 && p0.w > 6.5) {
+              ctx.strokeStyle = PALETTE.rust;
+              ctx.globalAlpha = 0.34;
+              ctx.lineWidth = Math.max(1.8, (p0.w + p1.w) * 0.16);
+              ctx.beginPath();
+              ctx.moveTo(p0.x - p0.w * 0.24, p0.y);
+              ctx.lineTo(p1.x - p1.w * 0.24, p1.y);
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      // 3. Individual acrylic chisel-tip foliage dab
+      function drawSingleFoliageDab(dab, frameIndex) {
+        if (frameIndex < dab.startFrame) return;
+        const p = easeOutCubicBezier(clamp((frameIndex - dab.startFrame) / dab.dur, 0, 1));
+        const swayX = getWindSway(frameIndex, dab.swayFactor, dab.swayPhase);
+        const swayY = Math.sin(frameIndex * 0.045 + dab.swayPhase) * 1.4 * dab.swayFactor;
+        const rotFlutter = Math.sin(frameIndex * 0.05 + dab.swayPhase) * 0.06 * dab.swayFactor;
+
+        const cx = dab.x + swayX;
+        const cy = dab.y + swayY;
+        const rx = dab.rx * (0.35 + 0.65 * p);
+        const ry = dab.ry * (0.45 + 0.55 * p);
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(dab.rot + rotFlutter);
+        ctx.globalAlpha = dab.alpha * clamp(p * 1.35, 0, 1);
+        ctx.fillStyle = dab.color;
+
+        // Chisel-marker rounded brush dab silhouette
+        ctx.beginPath();
+        ctx.moveTo(-rx, -ry * 0.35);
+        ctx.quadraticCurveTo(0, -ry * 1.15, rx, -ry * 0.25);
+        ctx.quadraticCurveTo(rx * 1.12, ry * 0.35, rx * 0.82, ry * 0.72);
+        ctx.quadraticCurveTo(-rx * 0.1, ry * 1.05, -rx * 0.92, ry * 0.45);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle acrylic pigment ridge edge for tactile marker feel
+        ctx.globalAlpha *= 0.28;
+        ctx.strokeStyle = dab.layer === 3 ? PALETTE.tangerine : PALETTE.espresso;
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 4. Delicate 3-lobed acrylic-marker maple leaf drifting on breeze
+      function drawMapleLeaf(x, y, rot, scale, color, alpha) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = alpha;
+
+        // Delicate espresso stem
+        ctx.strokeStyle = PALETTE.espresso;
+        ctx.lineWidth = 1.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(0, 6);
+        ctx.lineTo(0, 15);
+        ctx.stroke();
+
+        // 3-lobed marker-dab maple silhouette
+        ctx.fillStyle = color;
+        // Center lobe
+        ctx.beginPath();
+        ctx.ellipse(0, -3.5, 4.2, 8.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Left lobe
+        ctx.beginPath();
+        ctx.ellipse(-5.5, 1.2, 3.4, 6.2, -0.68, 0, Math.PI * 2);
+        ctx.fill();
+        // Right lobe
+        ctx.beginPath();
+        ctx.ellipse(5.5, 1.2, 3.4, 6.2, 0.68, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawDriftingLeaves(frameIndex) {
+        if (frameIndex < 830) return;
+
+        for (let i = 0; i < driftingLeaves.length; i++) {
+          const lf = driftingLeaves[i];
+          if (frameIndex < lf.spawnFrame) continue;
+
+          const age = frameIndex - lf.spawnFrame;
+          // Loop individual leaf gently if it settles on ground early
+          const cycleAge = age % (lf.fallDuration + 90);
+          const fallT = clamp(cycleAge / lf.fallDuration, 0, 1);
+          const easedFall = 1 - Math.pow(1 - fallT, 1.35);
+
+          const windFlutter = Math.sin(cycleAge * lf.swayFreq + lf.phase) * lf.swayAmp * (1 - fallT * 0.65);
+          const curX = lf.startX + lf.driftX * easedFall + windFlutter;
+          const curY = lerp(lf.startY, lf.endY, easedFall) + Math.cos(cycleAge * lf.swayFreq * 1.4 + lf.phase) * 5 * (1 - fallT);
+          const curRot = lf.phase + cycleAge * lf.spinSpeed * (1 - fallT * 0.75);
+
+          const fadeIn = clamp(cycleAge / 16, 0, 1);
+          const fadeOut = cycleAge > lf.fallDuration + 55 ? clamp(1 - (cycleAge - (lf.fallDuration + 55)) / 35, 0, 1) : 1;
+
+          drawMapleLeaf(curX, curY, curRot, lf.scale, lf.color, 0.92 * fadeIn * fadeOut);
+        }
+      }
+
+      // =========================================================================
+      // BORDERLESS TYPOGRAPHY IN TOP & BOTTOM SAFE ZONES
+      // =========================================================================
+      function getPhaseCue(frameIndex) {
+        if (frameIndex < 192) {
+          return { text: '00 · BOTANICAL STRUCTURE', start: 26, end: 192 };
+        }
+        if (frameIndex < 480) {
+          return { text: '01 · STRUCTURE & MIDTONES', start: 192, end: 480 };
+        }
+        if (frameIndex < 840) {
+          return { text: '02 · SUNLIT PIGMENT LAYERS', start: 480, end: 840 };
+        }
+        if (frameIndex < 1200) {
+          return { text: '03 · SEASONAL WIND DRIFT', start: 840, end: 1200 };
+        }
+        return { text: 'AUTUMN CANOPY · COMPLETE', start: 1200, end: 1440 };
+      }
+
+      function drawSafeZoneTypography(frameIndex) {
+        // Upper Safe Zone: Main Borderless Title & Subtitle
+        const titleEase = easeOutCubicBezier(clamp((frameIndex - 8) / 26, 0, 1));
+        const subEase = easeOutCubicBezier(clamp((frameIndex - 18) / 26, 0, 1));
+
+        ctx.save();
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        // Main Title: "AUTUMN CANOPY"
+        ctx.globalAlpha = titleEase;
+        ctx.fillStyle = PALETTE.espresso;
+        ctx.font = '800 50px "Helvetica Neue", Inter, Arial, sans-serif';
+        ctx.fillText('AUTUMN CANOPY', MARGIN_X, TOP_SAFE_Y + (1 - titleEase) * 14);
+
+        // Subtitle: "ACRYLIC MARKER STUDY"
+        ctx.globalAlpha = subEase * 0.85;
+        ctx.fillStyle = PALETTE.rust;
+        ctx.font = '600 19px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillText('ACRYLIC MARKER STUDY', MARGIN_X + 2, TOP_SAFE_Y + 60 + (1 - subEase) * 10);
+
+        // Minimal hairline pigment accent dash under subtitle (no box/card)
+        ctx.globalAlpha = subEase * 0.9;
+        ctx.fillStyle = PALETTE.tangerine;
+        ctx.fillRect(MARGIN_X + 2, TOP_SAFE_Y + 90, 44 * subEase, 3.5);
+        ctx.fillStyle = PALETTE.goldenOchre;
+        ctx.fillRect(MARGIN_X + 2 + 48 * subEase, TOP_SAFE_Y + 90, 20 * subEase, 3.5);
+
+        // Lower Safe Zone: Sparse Phase Cue
+        const cue = getPhaseCue(frameIndex);
+        const localF = frameIndex - cue.start;
+        const remainF = cue.end - frameIndex;
+        const inAlpha = easeOutCubicBezier(clamp(localF / 16, 0, 1));
+        const outAlpha = cue.end === TOTAL_FRAMES ? 1 : clamp(remainF / 14, 0, 1);
+
+        ctx.globalAlpha = inAlpha * outAlpha * 0.86;
+        ctx.fillStyle = PALETTE.espresso;
+        ctx.font = '500 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(cue.text, W * 0.5, BOTTOM_SAFE_Y + (1 - inAlpha) * 8);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDER PIPELINE
+      // =========================================================================
+      function render(frameIndex) {
+        const f = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+
+        // 1. Sketch-paper background & warm side-lighting
+        drawPaperAndLighting(f);
+
+        // 2. Ground horizon ridge strokes
+        drawGroundRidge(f);
+
+        // 3. Layer 0 deep inner espresso shadow dabs behind branches
+        for (let i = 0; i < foliageDabs.length; i++) {
+          if (foliageDabs[i].layer === 0) {
+            drawSingleFoliageDab(foliageDabs[i], f);
+          }
+        }
+
+        // 4. Tapering espresso trunk, boughs, and twigs
+        drawBranches(f);
+
+        // 5. Layers 1, 2, 3 acrylic-marker foliage dabs (Rust/Terracotta -> Tangerine -> Golden Ochre)
+        for (let i = 0; i < foliageDabs.length; i++) {
+          if (foliageDabs[i].layer >= 1) {
+            drawSingleFoliageDab(foliageDabs[i], f);
+          }
+        }
+
+        // 6. Drifting maple leaves on gentle breeze
+        drawDriftingLeaves(f);
+
+        // 7. Borderless safe-zone typography
+        drawSafeZoneTypography(f);
+      }
+
+      // =========================================================================
+      // DETERMINISTIC 24FPS FIXED-TIMESTEP LOOP + INSPECTION HOOK
+      // =========================================================================
+      let currentFrame = 0;
+      let lastTime = null;
+      let accumulator = 0;
+
+      window.__renderAtFrame = function (frameIndex) {
+        accumulator = 0;
+        currentFrame = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+        render(currentFrame);
+        return currentFrame;
+      };
+
+      function tick(now) {
+        if (lastTime === null) {
+          lastTime = now;
+        }
+        const dt = clamp(now - lastTime, 0, 250);
+        lastTime = now;
+        accumulator += dt;
+
+        let shouldDraw = false;
+        while (accumulator >= FRAME_MS) {
+          accumulator -= FRAME_MS;
+          currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+          shouldDraw = true;
+        }
+
+        if (shouldDraw) {
+          render(currentFrame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately on startup
+      render(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

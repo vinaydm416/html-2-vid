@@ -1,0 +1,1079 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ukiyo-e Woodblock Wave</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0E1014;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    /**
+     * Ukiyo-e Woodblock Wave
+     * - Logical Resolution: 720 x 1280 (9:16 vertical)
+     * - Duration: 60.0s = 1440 frames @ deterministic 24fps
+     * - Zero external libraries, zero audio, zero UI controls or HTML overlays
+     * - Exact Palette:
+     *     Sky Parchment: #E8D5B7 -> #EFE4CE
+     *     Primary Indigo Wave: #1D427A
+     *     Secondary Vermilion Accent: #C83228
+     *     Shadow / Deep Navy-Indigo: #112547
+     *     Foam / Snow / Contour Flow: #F6F2E9
+     *     Display Sumi Ink: #14181F
+     */
+    (function () {
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440;
+
+      const COL = {
+        skyTop: '#E8D5B7',
+        skyHorizon: '#EFE4CE',
+        indigo: '#1D427A',
+        vermilion: '#C83228',
+        shadow: '#112547',
+        foam: '#F6F2E9',
+        ink: '#14181F'
+      };
+
+      const FONT_STACK = "'Helvetica Neue', 'Inter', system-ui, -apple-system, sans-serif";
+
+      // =========================================================================
+      // DETERMINISTIC MATH & CUBIC-BEZIER(0.25, 0.85, 0.25, 1) EASING
+      // =========================================================================
+      function clamp(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(e0, e1, x) {
+        const u = clamp((x - e0) / (e1 - e0), 0, 1);
+        return u * u * (3 - 2 * u);
+      }
+
+      function cubicBezier(p1x, p1y, p2x, p2y) {
+        const sx = (t) => {
+          const i = 1 - t;
+          return 3 * i * i * t * p1x + 3 * i * t * t * p2x + t * t * t;
+        };
+        const sy = (t) => {
+          const i = 1 - t;
+          return 3 * i * i * t * p1y + 3 * i * t * t * p2y + t * t * t;
+        };
+        const dx = (t) => {
+          const i = 1 - t;
+          return 3 * i * i * p1x + 6 * i * t * (p2x - p1x) + 3 * t * t * (1 - p2x);
+        };
+        return function (x) {
+          const u = clamp(x, 0, 1);
+          let g = u;
+          for (let k = 0; k < 6; k++) {
+            const err = sx(g) - u;
+            if (Math.abs(err) < 1e-5) break;
+            const der = dx(g);
+            if (Math.abs(der) < 1e-6) break;
+            g = clamp(g - err / der, 0, 1);
+          }
+          return sy(g);
+        };
+      }
+
+      const easeTidal = cubicBezier(0.25, 0.85, 0.25, 1);
+
+      // Deterministic PRNG for procedural paper grain & spray particles
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // =========================================================================
+      // PROCEDURAL OFFSCREEN WASHI PAPER & BAREN GRAIN TEXTURE
+      // =========================================================================
+      const paperCanvas = document.createElement('canvas');
+      paperCanvas.width = W;
+      paperCanvas.height = H;
+      const pCtx = paperCanvas.getContext('2d');
+
+      (function buildWashiTexture() {
+        const rand = mulberry32(20261210);
+        pCtx.clearRect(0, 0, W, H);
+
+        // Subtle horizontal baren rubbing striations
+        for (let y = 0; y < H; y += 3) {
+          const alpha = 0.08 + rand() * 0.14;
+          pCtx.fillStyle = rand() > 0.5 ? `rgba(17, 37, 71, ${alpha})` : `rgba(246, 242, 233, ${alpha})`;
+          pCtx.fillRect(0, y, W, 1.5);
+        }
+
+        // Organic mulberry paper fibers
+        pCtx.lineCap = 'round';
+        for (let i = 0; i < 650; i++) {
+          const x = rand() * W;
+          const y = rand() * H;
+          const len = 8 + rand() * 26;
+          const ang = (rand() - 0.5) * 0.7;
+          pCtx.strokeStyle = rand() > 0.45 ? 'rgba(246, 242, 233, 0.45)' : 'rgba(20, 24, 31, 0.22)';
+          pCtx.lineWidth = 0.6 + rand() * 0.9;
+          pCtx.beginPath();
+          pCtx.moveTo(x, y);
+          pCtx.quadraticCurveTo(
+            x + Math.cos(ang + 0.3) * len * 0.5,
+            y + Math.sin(ang + 0.3) * len * 0.5,
+            x + Math.cos(ang) * len,
+            y + Math.sin(ang) * len
+          );
+          pCtx.stroke();
+        }
+      })();
+
+      // =========================================================================
+      // BALLISTIC FOAM SPRAY PARTICLES (PRE-SEEDED DETERMINISTIC POOL)
+      // =========================================================================
+      const SPRAY_COUNT = 54;
+      const sprayPool = [];
+      (function initSprayPool() {
+        const rand = mulberry32(88421);
+        for (let i = 0; i < SPRAY_COUNT; i++) {
+          sprayPool.push({
+            clawIdx: i % 5,
+            phaseOffset: rand(),
+            speed: 0.55 + rand() * 0.55,
+            vx: 55 + rand() * 145,
+            vy: -95 - rand() * 135,
+            gravity: 210 + rand() * 110,
+            radius: 2.2 + rand() * 4.4,
+            wobble: rand() * Math.PI * 2
+          });
+        }
+      })();
+
+      // =========================================================================
+      // 60-SECOND NARRATIVE CHOREOGRAPHY PARAMETERS (SMOOTHLY INTERPOLATED)
+      // =========================================================================
+      function getChoreographyState(frame) {
+        const t = frame / FPS;
+        // Seamless cyclic wave phase (24 full swell cycles over 60 seconds)
+        const tau = (frame / TOTAL_FRAMES) * Math.PI * 2;
+
+        // Keyframe anchors across the 5 narrative beats (0-8s, 8-20s, 20-35s, 35-50s, 50-60s)
+        // Frame 1440 smoothly wraps back to Frame 0 state
+        const keys = [
+          { f: 0,    camX: 0,   camY: 0,   zoom: 1.00, swellAmp: 0.88, crestLift: 0.82, boatX: 590, fujiX: 495 },
+          { f: 120,  camX: 0,   camY: 0,   zoom: 1.02, swellAmp: 1.00, crestLift: 1.00, boatX: 525, fujiX: 488 },
+          { f: 240,  camX: -12, camY: -10, zoom: 1.07, swellAmp: 1.12, crestLift: 1.08, boatX: 465, fujiX: 482 },
+          { f: 420,  camX: -24, camY: -18, zoom: 1.14, swellAmp: 1.18, crestLift: 1.14, boatX: 430, fujiX: 476 },
+          { f: 560,  camX: -58, camY: -44, zoom: 1.28, swellAmp: 1.24, crestLift: 1.22, boatX: 405, fujiX: 468 },
+          { f: 760,  camX: -62, camY: -48, zoom: 1.28, swellAmp: 1.22, crestLift: 1.20, boatX: 392, fujiX: 466 },
+          { f: 920,  camX: 12,  camY: -8,  zoom: 1.04, swellAmp: 1.28, crestLift: 1.16, boatX: 345, fujiX: 485 },
+          { f: 1120, camX: 18,  camY: 0,   zoom: 1.00, swellAmp: 1.22, crestLift: 1.10, boatX: 435, fujiX: 492 },
+          { f: 1260, camX: 4,   camY: 0,   zoom: 1.00, swellAmp: 0.96, crestLift: 0.92, boatX: 530, fujiX: 495 },
+          { f: 1440, camX: 0,   camY: 0,   zoom: 1.00, swellAmp: 0.88, crestLift: 0.82, boatX: 590, fujiX: 495 }
+        ];
+
+        let k0 = keys[0];
+        let k1 = keys[keys.length - 1];
+        for (let i = 0; i < keys.length - 1; i++) {
+          if (frame >= keys[i].f && frame <= keys[i + 1].f) {
+            k0 = keys[i];
+            k1 = keys[i + 1];
+            break;
+          }
+        }
+
+        const span = Math.max(1, k1.f - k0.f);
+        const u = easeTidal((frame - k0.f) / span);
+
+        return {
+          frame,
+          t,
+          tau,
+          camX: lerp(k0.camX, k1.camX, u),
+          camY: lerp(k0.camY, k1.camY, u),
+          zoom: lerp(k0.zoom, k1.zoom, u),
+          swellAmp: lerp(k0.swellAmp, k1.swellAmp, u),
+          crestLift: lerp(k0.crestLift, k1.crestLift, u),
+          boatX: lerp(k0.boatX, k1.boatX, u) + Math.sin(tau * 6) * 14,
+          fujiX: lerp(k0.fujiX, k1.fujiX, u)
+        };
+      }
+
+      // =========================================================================
+      // LAYER 1: AGED PARCHMENT SKY & BOKASHI BANDING
+      // =========================================================================
+      function renderSky(st) {
+        const grad = ctx.createLinearGradient(0, 0, 0, 770);
+        grad.addColorStop(0.0, COL.skyTop);
+        grad.addColorStop(0.62, '#ECDEC4');
+        grad.addColorStop(1.0, COL.skyHorizon);
+        ctx.fillStyle = grad;
+        ctx.fillRect(-120, -120, W + 240, 920);
+
+        // Subtle traditional woodblock bokashi tonal gradient at top edge
+        const topBokashi = ctx.createLinearGradient(0, 0, 0, 175);
+        topBokashi.addColorStop(0, 'rgba(29, 66, 122, 0.14)');
+        topBokashi.addColorStop(0.55, 'rgba(29, 66, 122, 0.04)');
+        topBokashi.addColorStop(1, 'rgba(29, 66, 122, 0)');
+        ctx.fillStyle = topBokashi;
+        ctx.fillRect(-120, -120, W + 240, 295);
+
+        // Low vermilion-tinted horizon sun glow behind the distant peak
+        const sunX = st.fujiX - 18;
+        const sunY = 678;
+        const sunGrad = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 155);
+        sunGrad.addColorStop(0, 'rgba(200, 50, 40, 0.22)');
+        sunGrad.addColorStop(0.5, 'rgba(200, 50, 40, 0.07)');
+        sunGrad.addColorStop(1, 'rgba(200, 50, 40, 0)');
+        ctx.fillStyle = sunGrad;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 155, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // =========================================================================
+      // LAYER 2: DISTANT SNOW-CAPPED PEAK (MT. FUJI) WITH PARALLAX
+      // =========================================================================
+      function renderDistantPeak(st) {
+        const px = st.fujiX;
+        const peakY = 636 + Math.sin(st.tau * 8) * 1.5;
+        const baseY = 746;
+
+        ctx.save();
+        // Main volcanic cone body in deep navy-indigo (#112547)
+        ctx.beginPath();
+        ctx.moveTo(px - 235, baseY);
+        ctx.quadraticCurveTo(px - 96, baseY - 24, px - 18, peakY);
+        ctx.lineTo(px + 18, peakY);
+        ctx.quadraticCurveTo(px + 102, baseY - 22, px + 245, baseY);
+        ctx.closePath();
+
+        const coneGrad = ctx.createLinearGradient(0, peakY, 0, baseY);
+        coneGrad.addColorStop(0, COL.shadow);
+        coneGrad.addColorStop(0.65, COL.indigo);
+        coneGrad.addColorStop(1, '#395B8C');
+        ctx.fillStyle = coneGrad;
+        ctx.fill();
+
+        // Crisp snow-cap with classic woodblock finger ridges (#F6F2E9)
+        ctx.beginPath();
+        ctx.moveTo(px - 18, peakY);
+        ctx.lineTo(px + 18, peakY);
+        ctx.quadraticCurveTo(px + 38, peakY + 22, px + 56, peakY + 41);
+        ctx.lineTo(px + 34, peakY + 34);
+        ctx.lineTo(px + 25, peakY + 51);
+        ctx.lineTo(px + 9, peakY + 36);
+        ctx.lineTo(px - 2, peakY + 54);
+        ctx.lineTo(px - 15, peakY + 37);
+        ctx.lineTo(px - 31, peakY + 49);
+        ctx.lineTo(px - 41, peakY + 34);
+        ctx.lineTo(px - 55, peakY + 40);
+        ctx.quadraticCurveTo(px - 36, peakY + 21, px - 18, peakY);
+        ctx.closePath();
+        ctx.fillStyle = COL.foam;
+        ctx.fill();
+
+        // 1.5px sumi keyblock contour outline
+        ctx.strokeStyle = COL.ink;
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(px - 235, baseY);
+        ctx.quadraticCurveTo(px - 96, baseY - 24, px - 18, peakY);
+        ctx.lineTo(px + 18, peakY);
+        ctx.quadraticCurveTo(px + 102, baseY - 22, px + 245, baseY);
+        ctx.stroke();
+
+        // Subtle horizon mist band at foot of mountain
+        const mist = ctx.createLinearGradient(0, baseY - 22, 0, baseY + 14);
+        mist.addColorStop(0, 'rgba(246, 242, 233, 0)');
+        mist.addColorStop(0.55, 'rgba(246, 242, 233, 0.55)');
+        mist.addColorStop(1, 'rgba(246, 242, 233, 0.1)');
+        ctx.fillStyle = mist;
+        ctx.fillRect(-100, baseY - 22, W + 200, 36);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // LAYER 3A: FAR HORIZON SWELL
+      // =========================================================================
+      function renderFarHorizonSwell(st) {
+        const p1 = st.tau * 12;
+        const p2 = st.tau * 24;
+        const amp = st.swellAmp;
+
+        const baseY = 738;
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-80, H + 80);
+        ctx.lineTo(-80, baseY);
+
+        const steps = 36;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = lerp(-80, W + 80, u);
+          const y =
+            baseY +
+            Math.sin(u * Math.PI * 3.2 - p1) * 11 * amp +
+            Math.cos(u * Math.PI * 6.5 - p2) * 4.5 * amp;
+          ctx.lineTo(x, y);
+        }
+
+        ctx.lineTo(W + 80, H + 80);
+        ctx.closePath();
+
+        const g = ctx.createLinearGradient(0, baseY - 15, 0, baseY + 120);
+        g.addColorStop(0, '#2B5592');
+        g.addColorStop(0.5, COL.indigo);
+        g.addColorStop(1, COL.shadow);
+        ctx.fillStyle = g;
+        ctx.fill();
+
+        // Crisp crest highlight + keyblock stroke
+        ctx.strokeStyle = COL.foam;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = lerp(-80, W + 80, u);
+          const y =
+            baseY +
+            Math.sin(u * Math.PI * 3.2 - p1) * 11 * amp +
+            Math.cos(u * Math.PI * 6.5 - p2) * 4.5 * amp;
+          if (i === 0) ctx.moveTo(x, y + 1.5);
+          else ctx.lineTo(x, y + 1.5);
+        }
+        ctx.stroke();
+
+        ctx.strokeStyle = COL.ink;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // LAYER 3B: MID-BACKGROUND ROLL WITH PARALLEL WOODBLOCK FLOW LINES
+      // =========================================================================
+      function getMidSwellSurface(x, st) {
+        const p1 = st.tau * 12;
+        const p2 = st.tau * 24;
+        const amp = st.swellAmp;
+        const u = x / W;
+
+        // Asymmetric rolling woodblock wave profile
+        const y =
+          815 +
+          Math.sin(u * Math.PI * 2.5 - p1 + 0.6) * 26 * amp +
+          Math.sin(u * Math.PI * 5.0 - p2 + 1.1) * 8 * amp -
+          Math.exp(-Math.pow((u - 0.72) / 0.22, 2)) * 24 * amp;
+
+        const eps = 2;
+        const yNext =
+          815 +
+          Math.sin(((x + eps) / W) * Math.PI * 2.5 - p1 + 0.6) * 26 * amp +
+          Math.sin(((x + eps) / W) * Math.PI * 5.0 - p2 + 1.1) * 8 * amp -
+          Math.exp(-Math.pow(((x + eps) / W - 0.72) / 0.22, 2)) * 24 * amp;
+
+        const slope = Math.atan2(yNext - y, eps);
+        return { y, slope };
+      }
+
+      function renderMidBackgroundSwell(st) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-80, H + 80);
+
+        const steps = 64;
+        const pts = [];
+        for (let i = 0; i <= steps; i++) {
+          const x = lerp(-80, W + 80, i / steps);
+          const { y } = getMidSwellSurface(x, st);
+          pts.push({ x, y });
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(W + 80, H + 80);
+        ctx.closePath();
+
+        const g = ctx.createLinearGradient(0, 770, 0, 990);
+        g.addColorStop(0, COL.indigo);
+        g.addColorStop(0.45, '#173666');
+        g.addColorStop(1, COL.shadow);
+        ctx.fillStyle = g;
+        ctx.fill();
+
+        // Parallel woodblock contour flow lines inside mid swell
+        ctx.save();
+        ctx.clip();
+        for (let row = 1; row <= 8; row++) {
+          const offset = row * 15;
+          ctx.strokeStyle = row % 2 === 1 ? 'rgba(246, 242, 233, 0.55)' : 'rgba(17, 37, 71, 0.85)';
+          ctx.lineWidth = row === 1 ? 2.0 : 1.3;
+          ctx.beginPath();
+          for (let i = 0; i <= steps; i++) {
+            const p = pts[i];
+            const drift = Math.sin(p.x * 0.025 - st.tau * 24 + row * 0.7) * 3.5;
+            const cy = p.y + offset + drift;
+            if (i === 0) ctx.moveTo(p.x, cy);
+            else ctx.lineTo(p.x, cy);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Foam rim & keyblock line along top edge
+        ctx.strokeStyle = COL.foam;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        pts.forEach((p, idx) => {
+          if (idx === 0) ctx.moveTo(p.x, p.y + 1.5);
+          else ctx.lineTo(p.x, p.y + 1.5);
+        });
+        ctx.stroke();
+
+        ctx.strokeStyle = COL.ink;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // LAYER 3C: THE VERMILION VESSEL (OSHIOKURI-BUNE) COUPLED TO SWELL
+      // =========================================================================
+      function renderVermilionVessel(st) {
+        const bx = st.boatX;
+        const surf = getMidSwellSurface(bx, st);
+        // Subtle vertical buoyancy bob synced to 24fps
+        const bob = Math.sin(st.tau * 24 + 0.8) * 2.2;
+        const by = surf.y + 3 + bob;
+        const pitch = surf.slope * 0.85 + Math.cos(st.tau * 24) * 0.025;
+
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(pitch);
+
+        // Hull shadow cast onto water surface
+        ctx.fillStyle = 'rgba(17, 37, 71, 0.65)';
+        ctx.beginPath();
+        ctx.ellipse(0, 7, 68, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Oars / rowers silhouette inside boat (traditional oshiokuri-bune detail)
+        ctx.strokeStyle = COL.ink;
+        ctx.lineWidth = 1.4;
+        for (let r = -26; r <= 24; r += 12) {
+          // Rower head & shoulder silhouette
+          ctx.fillStyle = COL.shadow;
+          ctx.beginPath();
+          ctx.arc(r, -9, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Slanted oar dipping into the wave
+          const oarSwing = Math.sin(st.tau * 24 + r * 0.2) * 3;
+          ctx.beginPath();
+          ctx.moveTo(r, -7);
+          ctx.lineTo(r + 12 + oarSwing, 13);
+          ctx.stroke();
+        }
+
+        // Sleek upturned vermilion-red wooden hull (#C83228)
+        ctx.beginPath();
+        ctx.moveTo(-78, -16); // Sharp upturned prow (left, facing the great wave)
+        ctx.quadraticCurveTo(-45, -3, 0, -3);
+        ctx.quadraticCurveTo(46, -3, 74, -13); // Stern (right)
+        ctx.lineTo(66, 4);
+        ctx.quadraticCurveTo(22, 11, -24, 10);
+        ctx.quadraticCurveTo(-58, 8, -78, -16);
+        ctx.closePath();
+
+        ctx.fillStyle = COL.vermilion;
+        ctx.fill();
+
+        // Warm cream deck gunwale highlight (#F6F2E9)
+        ctx.strokeStyle = COL.foam;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-73, -13);
+        ctx.quadraticCurveTo(-38, -2, 0, -2);
+        ctx.quadraticCurveTo(42, -2, 70, -11);
+        ctx.stroke();
+
+        // Dark indigo timber strake line (#112547)
+        ctx.strokeStyle = COL.shadow;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-64, -5);
+        ctx.quadraticCurveTo(-15, 3, 64, -4);
+        ctx.stroke();
+
+        // Crisp 1.6px sumi keyblock hull outline
+        ctx.strokeStyle = COL.ink;
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-78, -16);
+        ctx.quadraticCurveTo(-45, -3, 0, -3);
+        ctx.quadraticCurveTo(46, -3, 74, -13);
+        ctx.lineTo(66, 4);
+        ctx.quadraticCurveTo(22, 11, -24, 10);
+        ctx.quadraticCurveTo(-58, 8, -78, -16);
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // LAYER 4: HERO GREAT WAVE CREST, CONCAVE BELLY & CLAW FOAM FINGERS
+      // =========================================================================
+      function getGreatWaveGeometry(st) {
+        const surge = Math.sin(st.tau * 12);
+        const crestPulse = Math.cos(st.tau * 12);
+        const lift = st.crestLift;
+
+        // Key anchor points of the great curling wave
+        const baseLeft = { x: -90, y: 1090 };
+        const crestPeak = {
+          x: 245 + surge * 18,
+          y: 445 - (lift - 1) * 95 + crestPulse * 12
+        };
+        const curlTip = {
+          x: 382 + surge * 26,
+          y: 486 - (lift - 1) * 85 + crestPulse * 15
+        };
+        const innerBellyApex = {
+          x: 266 + surge * 14,
+          y: 575 - (lift - 1) * 65 + crestPulse * 10
+        };
+        const troughBottom = {
+          x: 330 + surge * 10,
+          y: 945 + surge * 12
+        };
+        const rightTail = {
+          x: W + 90,
+          y: 995 - surge * 14
+        };
+
+        return {
+          surge,
+          crestPulse,
+          lift,
+          baseLeft,
+          crestPeak,
+          curlTip,
+          innerBellyApex,
+          troughBottom,
+          rightTail
+        };
+      }
+
+      function renderGreatWave(st) {
+        const gw = getGreatWaveGeometry(st);
+
+        ctx.save();
+
+        // 1. Main Great Wave Silhouette Path
+        ctx.beginPath();
+        ctx.moveTo(-90, H + 90);
+        ctx.lineTo(gw.baseLeft.x, gw.baseLeft.y);
+        // Sweeping outer left back of the wave rising to crestPeak
+        ctx.bezierCurveTo(
+          -35, 830,
+          65, 515 - (gw.lift - 1) * 70,
+          gw.crestPeak.x, gw.crestPeak.y
+        );
+        // Overarching crest hood toward curlTip
+        ctx.bezierCurveTo(
+          gw.crestPeak.x + 58, gw.crestPeak.y - 18,
+          gw.curlTip.x - 24, gw.curlTip.y - 26,
+          gw.curlTip.x, gw.curlTip.y
+        );
+        // Inner curling hook under the claws
+        ctx.bezierCurveTo(
+          gw.curlTip.x - 32, gw.curlTip.y + 42,
+          gw.innerBellyApex.x + 28, gw.innerBellyApex.y - 24,
+          gw.innerBellyApex.x, gw.innerBellyApex.y
+        );
+        // Deep concave under-crest wall plunging down into foreground trough
+        ctx.bezierCurveTo(
+          gw.innerBellyApex.x - 52, gw.innerBellyApex.y + 68,
+          gw.troughBottom.x - 115, gw.troughBottom.y - 35,
+          gw.troughBottom.x, gw.troughBottom.y
+        );
+        // Rising right shoulder out of the trough
+        ctx.bezierCurveTo(
+          gw.troughBottom.x + 150, gw.troughBottom.y + 38,
+          W - 90, 960,
+          gw.rightTail.x, gw.rightTail.y
+        );
+        ctx.lineTo(W + 90, H + 90);
+        ctx.closePath();
+
+        // Deep Prussian-Indigo base fill (#1D427A)
+        const waveGrad = ctx.createLinearGradient(60, 440, 420, 1060);
+        waveGrad.addColorStop(0.0, '#275496');
+        waveGrad.addColorStop(0.42, COL.indigo);
+        waveGrad.addColorStop(0.85, COL.shadow);
+        waveGrad.addColorStop(1.0, '#0B1933');
+        ctx.fillStyle = waveGrad;
+        ctx.fill();
+
+        // 2. Clipped Internal Woodblock Shading & Parallel Contour Flow Striations
+        ctx.save();
+        ctx.clip();
+
+        // Shaded concave belly under the arch (#112547)
+        ctx.fillStyle = COL.shadow;
+        ctx.beginPath();
+        ctx.moveTo(gw.curlTip.x + 10, gw.curlTip.y - 10);
+        ctx.bezierCurveTo(
+          gw.innerBellyApex.x + 20, gw.innerBellyApex.y - 35,
+          gw.innerBellyApex.x - 75, gw.innerBellyApex.y + 80,
+          gw.troughBottom.x + 20, gw.troughBottom.y + 30
+        );
+        ctx.lineTo(140, 1080);
+        ctx.bezierCurveTo(
+          155, 760,
+          200, 560,
+          gw.curlTip.x + 10, gw.curlTip.y - 10
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        // Rhythmic parallel woodblock contour flow curves sweeping up the wave face
+        const flowPhase = (st.frame / TOTAL_FRAMES) * 16; // continuous smooth phase
+        const numStriations = 18;
+        for (let i = 0; i < numStriations; i++) {
+          const frac = i / numStriations;
+          const insetX = 16 + frac * 175;
+          const insetY = 18 + frac * 220;
+
+          // Alternating cream (#F6F2E9) and deep navy (#112547) woodblock lines
+          const isCream = i % 3 === 0 || i < 3;
+          ctx.strokeStyle = isCream
+            ? `rgba(246, 242, 233, ${lerp(0.88, 0.25, frac)})`
+            : `rgba(17, 37, 71, ${lerp(0.95, 0.45, frac)})`;
+          ctx.lineWidth = i < 2 ? 2.4 : 1.5;
+
+          // Subtle traveling wave ripple along the contour
+          const ripple = Math.sin(frac * 10 - flowPhase * Math.PI * 2) * 5;
+
+          ctx.beginPath();
+          ctx.moveTo(-80 + insetX * 0.4, 1090 + insetY * 0.3);
+          ctx.bezierCurveTo(
+            -25 + insetX + ripple, 830 + insetY * 0.45,
+            68 + insetX + ripple, 525 + insetY * 0.65,
+            gw.crestPeak.x + insetX * 0.38, gw.crestPeak.y + insetY * 0.78
+          );
+          ctx.bezierCurveTo(
+            gw.crestPeak.x + 55 + insetX * 0.25, gw.crestPeak.y - 8 + insetY * 0.72,
+            gw.curlTip.x - 24 + insetX * 0.15, gw.curlTip.y - 14 + insetY * 0.65,
+            gw.curlTip.x - 12, gw.curlTip.y + 12 + insetY * 0.45
+          );
+          ctx.stroke();
+        }
+
+        // Secondary flowing current lines sweeping from trough toward right shoulder
+        for (let j = 0; j < 9; j++) {
+          const off = j * 18;
+          ctx.strokeStyle = j % 2 === 0 ? 'rgba(246, 242, 233, 0.48)' : 'rgba(17, 37, 71, 0.8)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(gw.troughBottom.x - 60, gw.troughBottom.y + off);
+          ctx.bezierCurveTo(
+            gw.troughBottom.x + 140, gw.troughBottom.y + 38 + off + Math.sin(st.tau * 24 + j) * 3,
+            W - 90, 960 + off,
+            gw.rightTail.x, gw.rightTail.y + off
+          );
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        // 3. Crisp Keyblock Outline of Great Wave
+        ctx.strokeStyle = COL.ink;
+        ctx.lineWidth = 1.8;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(gw.baseLeft.x, gw.baseLeft.y);
+        ctx.bezierCurveTo(
+          -35, 830,
+          65, 515 - (gw.lift - 1) * 70,
+          gw.crestPeak.x, gw.crestPeak.y
+        );
+        ctx.bezierCurveTo(
+          gw.crestPeak.x + 58, gw.crestPeak.y - 18,
+          gw.curlTip.x - 24, gw.curlTip.y - 26,
+          gw.curlTip.x, gw.curlTip.y
+        );
+        ctx.bezierCurveTo(
+          gw.curlTip.x - 32, gw.curlTip.y + 42,
+          gw.innerBellyApex.x + 28, gw.innerBellyApex.y - 24,
+          gw.innerBellyApex.x, gw.innerBellyApex.y
+        );
+        ctx.bezierCurveTo(
+          gw.innerBellyApex.x - 52, gw.innerBellyApex.y + 68,
+          gw.troughBottom.x - 115, gw.troughBottom.y - 35,
+          gw.troughBottom.x, gw.troughBottom.y
+        );
+        ctx.bezierCurveTo(
+          gw.troughBottom.x + 150, gw.troughBottom.y + 38,
+          W - 90, 960,
+          gw.rightTail.x, gw.rightTail.y
+        );
+        ctx.stroke();
+
+        // 4. Iconic Ukiyo-e Claw-Like Foam Fingers (#F6F2E9 outlined in #112547)
+        renderFoamClawsAndSpray(st, gw);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ICONIC CLAW-LIKE FOAM FINGERS & BALLISTIC SPRAY DROPLETS
+      // =========================================================================
+      function renderFoamClawsAndSpray(st, gw) {
+        const clawConfigs = [
+          { dx: -115, dy: 42, len: 56, ang: -0.52, w: 15 },
+          { dx: -68,  dy: 12, len: 68, ang: -0.26, w: 17 },
+          { dx: -18,  dy: -4, len: 76, ang: 0.04,  w: 18 },
+          { dx: 34,   dy: 4,  len: 82, ang: 0.34,  w: 19 },
+          { dx: 82,   dy: 24, len: 72, ang: 0.66,  w: 16 }
+        ];
+
+        const clawTips = [];
+
+        // Frothy white foam cap band uniting the claws along the wave ridge
+        ctx.save();
+        ctx.fillStyle = COL.foam;
+        ctx.strokeStyle = COL.shadow;
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = 'round';
+
+        ctx.beginPath();
+        ctx.moveTo(gw.crestPeak.x - 135, gw.crestPeak.y + 56);
+        ctx.quadraticCurveTo(
+          gw.crestPeak.x - 20, gw.crestPeak.y - 16,
+          gw.curlTip.x + 6, gw.curlTip.y + 4
+        );
+        ctx.quadraticCurveTo(
+          gw.curlTip.x - 18, gw.curlTip.y + 36,
+          gw.crestPeak.x - 95, gw.crestPeak.y + 72
+        );
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Individual curling claw fingers
+        clawConfigs.forEach((c, idx) => {
+          const flex = Math.sin(st.tau * 24 + idx * 0.9) * 0.07;
+          const baseX = gw.crestPeak.x + c.dx;
+          const baseY = gw.crestPeak.y + c.dy;
+          const ang = c.ang + flex;
+
+          const tipX = baseX + Math.cos(ang) * c.len;
+          const tipY = baseY + Math.sin(ang) * c.len + Math.pow(idx * 0.35, 2) * 5;
+          clawTips.push({ x: tipX, y: tipY });
+
+          const perpX = -Math.sin(ang);
+          const perpY = Math.cos(ang);
+
+          ctx.beginPath();
+          ctx.moveTo(baseX - perpX * c.w * 0.5, baseY - perpY * c.w * 0.5);
+          ctx.quadraticCurveTo(
+            baseX + Math.cos(ang - 0.25) * c.len * 0.62 - perpX * c.w * 0.4,
+            baseY + Math.sin(ang - 0.25) * c.len * 0.62 - perpY * c.w * 0.4,
+            tipX,
+            tipY
+          );
+          ctx.quadraticCurveTo(
+            baseX + Math.cos(ang + 0.35) * c.len * 0.55 + perpX * c.w * 0.45,
+            baseY + Math.sin(ang + 0.35) * c.len * 0.55 + perpY * c.w * 0.45,
+            baseX + perpX * c.w * 0.5,
+            baseY + perpY * c.w * 0.5
+          );
+          ctx.closePath();
+          ctx.fillStyle = COL.foam;
+          ctx.fill();
+          ctx.strokeStyle = COL.shadow;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        });
+
+        // Ballistic foam droplets arcing off the breaking claw tips
+        const cycleTime = (st.frame / TOTAL_FRAMES) * 20; // exact integer cycles for seamless loop
+        for (let i = 0; i < SPRAY_COUNT; i++) {
+          const p = sprayPool[i];
+          const origin = clawTips[p.clawIdx];
+          const life = (cycleTime * p.speed + p.phaseOffset) % 1;
+
+          const sx = origin.x + p.vx * life + Math.sin(life * Math.PI * 2 + p.wobble) * 5;
+          const sy = origin.y + p.vy * life + 0.5 * p.gravity * life * life;
+          const r = p.radius * Math.sin(life * Math.PI);
+
+          if (r > 0.6) {
+            ctx.beginPath();
+            ctx.arc(sx, sy, r, 0, Math.PI * 2);
+            ctx.fillStyle = COL.foam;
+            ctx.fill();
+            ctx.strokeStyle = COL.shadow;
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // LAYER 5: FOREGROUND FRAMING SWELL
+      // =========================================================================
+      function renderForegroundSwell(st) {
+        const p1 = st.tau * 12;
+        const p2 = st.tau * 24;
+        const amp = st.swellAmp;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-90, H + 90);
+
+        const steps = 60;
+        const pts = [];
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = lerp(-90, W + 90, u);
+          // Framing foreground wave rising higher on bottom-left and bottom-right
+          const bowl = Math.pow((u - 0.52) * 1.8, 2) * 55;
+          const y =
+            1135 -
+            bowl +
+            Math.sin(u * Math.PI * 2.8 - p1 + 1.9) * 22 * amp +
+            Math.cos(u * Math.PI * 5.6 - p2) * 6 * amp;
+          pts.push({ x, y });
+          ctx.lineTo(x, y);
+        }
+
+        ctx.lineTo(W + 90, H + 90);
+        ctx.closePath();
+
+        const fgGrad = ctx.createLinearGradient(0, 1060, 0, H);
+        fgGrad.addColorStop(0, COL.indigo);
+        fgGrad.addColorStop(0.35, COL.shadow);
+        fgGrad.addColorStop(1, '#09152B');
+        ctx.fillStyle = fgGrad;
+        ctx.fill();
+
+        // Parallel woodblock striations inside foreground framing swell
+        ctx.save();
+        ctx.clip();
+        for (let k = 1; k <= 7; k++) {
+          const dy = k * 17;
+          ctx.strokeStyle = k % 2 === 1 ? 'rgba(246, 242, 233, 0.52)' : 'rgba(11, 25, 51, 0.9)';
+          ctx.lineWidth = k === 1 ? 2.1 : 1.4;
+          ctx.beginPath();
+          pts.forEach((p, idx) => {
+            const waveOffset = Math.sin(p.x * 0.02 - p2 + k) * 3;
+            if (idx === 0) ctx.moveTo(p.x, p.y + dy + waveOffset);
+            else ctx.lineTo(p.x, p.y + dy + waveOffset);
+          });
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Crisp foam edge & sumi keyblock outline
+        ctx.strokeStyle = COL.foam;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        pts.forEach((p, idx) => {
+          if (idx === 0) ctx.moveTo(p.x, p.y + 1.5);
+          else ctx.lineTo(p.x, p.y + 1.5);
+        });
+        ctx.stroke();
+
+        ctx.strokeStyle = COL.ink;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // LAYER 6: BORDERLESS SUMI-INK TYPOGRAPHY IN UPPER SKY SAFE ZONE
+      // (>= 56px left/right margins, >= 120px top safe zone, zero boxes/borders)
+      // =========================================================================
+      function renderTypography(frame) {
+        const stages = [
+          { start: 0,    end: 191,  title: 'UKIYO-E WAVE',        sub: 'THE POWER OF FLOW' },
+          { start: 192,  end: 479,  title: 'RISING MOMENTUM',     sub: 'RHYTHM & CURRENT' },
+          { start: 480,  end: 839,  title: 'CREST & SPRAY',       sub: 'CURLING ARCH & FOAM' },
+          { start: 840,  end: 1199, title: 'ENDURING BALANCE',    sub: 'NAVIGATING THE SURGE' },
+          { start: 1200, end: 1440, title: 'STILLNESS IN MOTION', sub: 'WOODBLOCK HARMONY' }
+        ];
+
+        for (let i = 0; i < stages.length; i++) {
+          const s = stages[i];
+          if (frame < s.start || frame > s.end) continue;
+
+          const fadeIn = i === 0 ? smoothstep(6, 26, frame) : smoothstep(s.start, s.start + 18, frame);
+          const fadeOut = i === stages.length - 1 ? 1 : 1 - smoothstep(s.end - 18, s.end, frame);
+          const alpha = Math.min(fadeIn, fadeOut);
+          if (alpha <= 0.001) continue;
+
+          const slideY = (1 - easeTidal(fadeIn)) * 14;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+
+          // Subtle vermilion woodblock accent bar (28px x 3px, zero box/border)
+          ctx.fillStyle = COL.vermilion;
+          ctx.fillRect(58, 134 + slideY, 32, 3.5);
+
+          // Secondary stage subtitle
+          ctx.font = `600 20px ${FONT_STACK}`;
+          ctx.fillStyle = COL.shadow;
+          ctx.fillText(s.sub, 102, 141 + slideY);
+
+          // Primary display title in deep sumi ink (#14181F)
+          ctx.font = `800 44px ${FONT_STACK}`;
+          ctx.fillStyle = COL.ink;
+          ctx.fillText(s.title, 58, 198 + slideY);
+
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // MASTER FRAME COMPOSITOR (720x1280 LOGICAL STAGE)
+      // =========================================================================
+      let viewW = 0;
+      let viewH = 0;
+      let dpr = 1;
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+        canvas.width = Math.floor(viewW * dpr);
+        canvas.height = Math.floor(viewH * dpr);
+      }
+
+      function renderFrame(frame) {
+        const st = getChoreographyState(frame);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#0E1014';
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        // Fit 720x1280 (9:16) cleanly inside viewport without scrolling
+        const scale = Math.min(viewW / W, viewH / H);
+        const offsetX = (viewW - W * scale) * 0.5;
+        const offsetY = (viewH - H * scale) * 0.5;
+
+        ctx.save();
+        ctx.translate(offsetX, offsetY);
+        ctx.scale(scale, scale);
+
+        // Strict clip to 720x1280 canvas
+        ctx.beginPath();
+        ctx.rect(0, 0, W, H);
+        ctx.clip();
+
+        // Apply smooth narrative camera framing to the woodblock world
+        ctx.save();
+        ctx.translate(W * 0.5 + st.camX, H * 0.5 + st.camY);
+        ctx.scale(st.zoom, st.zoom);
+        ctx.translate(-W * 0.5, -H * 0.5);
+
+        renderSky(st);
+        renderDistantPeak(st);
+        renderFarHorizonSwell(st);
+        renderMidBackgroundSwell(st);
+        renderVermilionVessel(st);
+        renderGreatWave(st);
+        renderForegroundSwell(st);
+
+        ctx.restore();
+
+        // Borderless upper-sky sumi typography anchored inside safe zone
+        renderTypography(frame);
+
+        // Subtle procedural washi paper & baren grain overlay (~0.06 alpha)
+        ctx.save();
+        ctx.globalAlpha = 0.065;
+        ctx.drawImage(paperCanvas, 0, 0);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // DETERMINISTIC 24FPS TIMING LOOP (1440 FRAMES = 60.0 SECONDS)
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+        const elapsedMs = now - startTime;
+        const frame = Math.floor((elapsedMs / 1000) * FPS) % TOTAL_FRAMES;
+
+        if (frame !== lastRenderedFrame) {
+          lastRenderedFrame = frame;
+          renderFrame(frame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener('resize', () => {
+        resize();
+        renderFrame(Math.max(0, lastRenderedFrame));
+      });
+
+      window.addEventListener('load', () => {
+        resize();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

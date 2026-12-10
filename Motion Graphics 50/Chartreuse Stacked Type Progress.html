@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chartreuse Stacked Type Progress</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #C8EC66;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas#stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      max-width: calc(100vh * 9 / 16);
+      max-height: calc(100vw * 16 / 9);
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * =========================================================================
+     * EDITABLE CONFIGURATION (Chartreuse Stacked Type Progress)
+     * Customize colors, font families, size scales, alignment, and stacked lines
+     * without touching the deterministic 24fps rendering engine below.
+     * =========================================================================
+     */
+    const CONFIG = {
+      bgColor: '#C8EC66',
+      primaryTextColor: '#18241C',
+      secondaryTextColor: '#2E3B32',
+      progressFillColor: '#18241C',
+      progressTrackColor: '#A6C94A',
+      progressHeight: 5,
+
+      fontFamily: 'Impact, "Arial Narrow", "Helvetica Neue", Arial, sans-serif',
+      secondaryFontFamily: '"Helvetica Neue", Inter, Arial, sans-serif',
+
+      kickerScale: 1.0,
+      heroScale: 1.0,
+      subScale: 1.0,
+      alignment: 'center', // 'center' | 'left'
+
+      scenes: [
+        {
+          // 0–8s Hook (frames 0–192)
+          startFrame: 0,
+          endFrame: 192,
+          lines: [
+            { text: 'LESS NOISE', role: 'kicker', size: 68, tracking: 6, lineHeight: 0.94 },
+            { text: 'DEEP', role: 'hero', size: 224, tracking: -2, lineHeight: 0.88 },
+            { text: 'FOCUS', role: 'hero', size: 214, tracking: -2, lineHeight: 0.88 },
+            { text: 'THE QUIET ADVANTAGE', role: 'sub', size: 32, tracking: 5, lineHeight: 1.15 }
+          ]
+        },
+        {
+          // 8–20s Core Mechanism (frames 192–480)
+          startFrame: 192,
+          endFrame: 480,
+          lines: [
+            { text: 'THE RULE', role: 'kicker', size: 58, tracking: 7, lineHeight: 0.95 },
+            { text: 'ONE TASK', role: 'hero', size: 174, tracking: -1, lineHeight: 0.89 },
+            { text: 'AT A TIME', role: 'hero', size: 168, tracking: -1, lineHeight: 0.89 },
+            { text: 'ZERO CONTEXT SWITCHING', role: 'sub', size: 30, tracking: 4, lineHeight: 1.15 }
+          ]
+        },
+        {
+          // 20–35s Deep Dive / Visual Proof (frames 480–840)
+          startFrame: 480,
+          endFrame: 840,
+          lines: [
+            { text: 'UNBROKEN', role: 'kicker', size: 64, tracking: 6, lineHeight: 0.94 },
+            { text: 'ATTENTION', role: 'hero', size: 162, tracking: -2, lineHeight: 0.88 },
+            { text: 'COMPOUNDS', role: 'hero', size: 152, tracking: -2, lineHeight: 0.88 },
+            { text: 'DEPTH BEATS SPEED', role: 'sub', size: 32, tracking: 5, lineHeight: 1.15 }
+          ]
+        },
+        {
+          // 35–50s Real-World Impact (frames 840–1200)
+          startFrame: 840,
+          endFrame: 1200,
+          lines: [
+            { text: 'SAY NO TO URGENCY', role: 'kicker', size: 52, tracking: 5, lineHeight: 0.95 },
+            { text: 'PROTECT', role: 'hero', size: 178, tracking: -2, lineHeight: 0.88 },
+            { text: 'YOUR HOURS', role: 'hero', size: 156, tracking: -2, lineHeight: 0.88 },
+            { text: 'GUARD YOUR PEAK ENERGY', role: 'sub', size: 30, tracking: 4, lineHeight: 1.15 }
+          ]
+        },
+        {
+          // 50–60s Closing Takeaway (frames 1200–1440)
+          startFrame: 1200,
+          endFrame: 1440,
+          lines: [
+            { text: 'CLEAR MIND · SHARP WORK', role: 'kicker', size: 46, tracking: 5, lineHeight: 0.96 },
+            { text: 'BUILD WHAT', role: 'hero', size: 162, tracking: -2, lineHeight: 0.88 },
+            { text: 'MATTERS', role: 'hero', size: 184, tracking: -2, lineHeight: 0.88 },
+            { text: 'START NOW', role: 'sub', size: 34, tracking: 7, lineHeight: 1.15 }
+          ]
+        }
+      ]
+    };
+
+    /**
+     * =========================================================================
+     * DETERMINISTIC 24FPS KINETIC TYPOGRAPHY ENGINE
+     * =========================================================================
+     */
+    (function () {
+      const canvas = document.getElementById('stage');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1440;
+
+      // Safe zone boundaries
+      const MARGIN_X = 48; // >= 44px left/right margins
+      const MAX_TEXT_W = W - MARGIN_X * 2; // 624px safe text width
+      const SAFE_TOP = CONFIG.progressHeight + 32; // >= 24px clearance below progress bar
+      const SAFE_BOTTOM = H - 110; // >= 100px bottom margin
+      const SAFE_CENTER_Y = (SAFE_TOP + SAFE_BOTTOM) * 0.5;
+
+      // Keep document backdrop synced with CONFIG.bgColor
+      document.documentElement.style.backgroundColor = CONFIG.bgColor;
+      document.body.style.backgroundColor = CONFIG.bgColor;
+
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      // Cubic-bezier(0.22, 1, 0.36, 1) analytical evaluation for punchy snap-in & damped settle
+      function cubicBezierEaseOut(t) {
+        const u = clamp(t, 0, 1);
+        const p1x = 0.22, p1y = 1.0, p2x = 0.36, p2y = 1.0;
+        let s = u;
+        for (let i = 0; i < 6; i++) {
+          const inv = 1 - s;
+          const x = 3 * inv * inv * s * p1x + 3 * inv * s * s * p2x + s * s * s;
+          const dx = 3 * inv * inv * p1x + 6 * inv * s * (p2x - p1x) + 3 * s * s * (1 - p2x);
+          if (Math.abs(dx) < 1e-6) break;
+          s = clamp(s - (x - u) / dx, 0, 1);
+        }
+        const inv = 1 - s;
+        return 3 * inv * inv * s * p1y + 3 * inv * s * s * p2y + s * s * s;
+      }
+
+      function getFontSpec(line, fontSize) {
+        if (line.role === 'hero') {
+          return '900 ' + fontSize + 'px ' + CONFIG.fontFamily;
+        }
+        if (line.role === 'kicker') {
+          return '800 ' + fontSize + 'px ' + CONFIG.secondaryFontFamily;
+        }
+        return '700 ' + fontSize + 'px ' + CONFIG.secondaryFontFamily;
+      }
+
+      function getRoleScale(role) {
+        if (role === 'hero') return CONFIG.heroScale;
+        if (role === 'kicker') return CONFIG.kickerScale;
+        return CONFIG.subScale;
+      }
+
+      // Measure text width with explicit letter-spacing (tracking)
+      function measureTrackedText(text, tracking) {
+        if (!text || text.length === 0) return 0;
+        let total = 0;
+        for (let i = 0; i < text.length; i++) {
+          total += ctx.measureText(text[i]).width;
+          if (i < text.length - 1) total += tracking;
+        }
+        return total;
+      }
+
+      // Draw crisp letter-spaced text aligned cleanly to center or left
+      function drawTrackedText(text, x, y, tracking, align) {
+        if (!text || text.length === 0) return;
+        const totalW = measureTrackedText(text, tracking);
+        let cursorX = align === 'left' ? x : x - totalW * 0.5;
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i];
+          ctx.fillText(ch, cursorX, y);
+          cursorX += ctx.measureText(ch).width + tracking;
+        }
+      }
+
+      // Resolve fitted font sizes and non-overlapping vertical layout for a scene
+      function layoutSceneLines(lines) {
+        const computed = [];
+        let totalBlockH = 0;
+
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const scale = getRoleScale(line.role);
+          let fontSize = Math.round(line.size * scale);
+          let tracking = (line.tracking || 0) * scale;
+
+          ctx.font = getFontSpec(line, fontSize);
+          let measuredW = measureTrackedText(line.text, tracking);
+
+          // Auto-fit clamp so wide words never exceed safe horizontal margins
+          if (measuredW > MAX_TEXT_W && measuredW > 0) {
+            const fitRatio = MAX_TEXT_W / measuredW;
+            fontSize = Math.max(18, Math.floor(fontSize * fitRatio));
+            tracking = tracking * fitRatio;
+            ctx.font = getFontSpec(line, fontSize);
+            measuredW = measureTrackedText(line.text, tracking);
+          }
+
+          const lh = line.lineHeight || (line.role === 'hero' ? 0.88 : 1.05);
+          const slotH = fontSize * lh;
+          const extraGap = (i > 0 && lines[i - 1].role !== line.role) ? 18 : 6;
+
+          computed.push({
+            text: line.text,
+            role: line.role,
+            fontSize: fontSize,
+            tracking: tracking,
+            slotH: slotH,
+            extraGap: i === 0 ? 0 : extraGap
+          });
+
+          totalBlockH += slotH + (i === 0 ? 0 : extraGap);
+        }
+
+        // Scale vertically if cumulative stack height ever exceeds vertical safe zone
+        const maxSafeH = SAFE_BOTTOM - SAFE_TOP;
+        if (totalBlockH > maxSafeH && totalBlockH > 0) {
+          const vRatio = maxSafeH / totalBlockH;
+          totalBlockH = 0;
+          for (let i = 0; i < computed.length; i++) {
+            computed[i].fontSize = Math.max(16, Math.floor(computed[i].fontSize * vRatio));
+            computed[i].tracking *= vRatio;
+            computed[i].slotH *= vRatio;
+            computed[i].extraGap *= vRatio;
+            totalBlockH += computed[i].slotH + computed[i].extraGap;
+          }
+        }
+
+        let cursorY = SAFE_CENTER_Y - totalBlockH * 0.5;
+        for (let i = 0; i < computed.length; i++) {
+          cursorY += computed[i].extraGap;
+          computed[i].centerY = cursorY + computed[i].slotH * 0.5;
+          cursorY += computed[i].slotH;
+        }
+
+        return computed;
+      }
+
+      // Render top timeline progress bar anchored along y = 0
+      function drawTopProgressBar(frameIndex) {
+        const progress = clamp(frameIndex / (TOTAL_FRAMES - 1), 0, 1);
+        const h = CONFIG.progressHeight;
+
+        // Subtle muted olive-lime track
+        ctx.fillStyle = CONFIG.progressTrackColor;
+        ctx.fillRect(0, 0, W, h);
+
+        // Solid deep forest-charcoal fill tracking exact frame / 1440 progress
+        const fillW = Math.round(W * progress * 10) / 10;
+        ctx.fillStyle = CONFIG.progressFillColor;
+        ctx.fillRect(0, 0, fillW, h);
+      }
+
+      // Render active stacked typographic scene
+      function drawStackedScene(frameIndex) {
+        const scenes = CONFIG.scenes;
+        let activeScene = scenes[0];
+        let sceneIndex = 0;
+
+        for (let i = 0; i < scenes.length; i++) {
+          if (frameIndex >= scenes[i].startFrame && frameIndex < scenes[i].endFrame) {
+            activeScene = scenes[i];
+            sceneIndex = i;
+            break;
+          }
+        }
+
+        const localFrame = frameIndex - activeScene.startFrame;
+        const sceneDuration = activeScene.endFrame - activeScene.startFrame;
+        const framesRemaining = sceneDuration - localFrame;
+        const isLastScene = sceneIndex === scenes.length - 1;
+
+        const layout = layoutSceneLines(activeScene.lines);
+        const anchorX = CONFIG.alignment === 'left' ? MARGIN_X : W * 0.5;
+
+        for (let i = 0; i < layout.length; i++) {
+          const item = layout[i];
+
+          // Rhythmic sequential stagger per line (5 frames apart)
+          const staggerDelay = i * 5;
+          const enterDuration = 16;
+          const enterRaw = clamp((localFrame - staggerDelay) / enterDuration, 0, 1);
+          const enterEase = cubicBezierEaseOut(enterRaw);
+
+          // Crisp exit transition at end of scene (except final closing hold)
+          const exitDuration = 11;
+          const exitStagger = (layout.length - 1 - i) * 2;
+          let exitEase = 1;
+          if (!isLastScene && framesRemaining <= exitDuration + exitStagger) {
+            const exitRaw = clamp((framesRemaining - exitStagger) / exitDuration, 0, 1);
+            exitEase = cubicBezierEaseOut(exitRaw);
+          }
+
+          const visibility = enterEase * exitEase;
+          if (visibility <= 0.002) continue;
+
+          // Punchy vertical snap-in rise + crisp exit lift
+          const enterOffsetY = (1 - enterEase) * 44;
+          const exitOffsetY = !isLastScene ? -(1 - exitEase) * 28 : 0;
+
+          // Subtle ambient breathing weight settle while holding
+          const holdTime = Math.max(0, localFrame - (staggerDelay + enterDuration));
+          const breathePhase = Math.sin(holdTime * 0.085 - i * 0.65);
+          const breatheScale = 1 + breathePhase * 0.009 * enterEase;
+
+          // Subtle scale snap settle on entrance
+          const snapScale = lerp(0.92, 1.0, enterEase) * lerp(0.95, 1.0, exitEase) * breatheScale;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(visibility, 0, 1);
+          ctx.translate(anchorX, item.centerY + enterOffsetY + exitOffsetY);
+          ctx.scale(snapScale, snapScale);
+
+          ctx.font = getFontSpec(item, item.fontSize);
+          ctx.fillStyle = item.role === 'sub'
+            ? CONFIG.secondaryTextColor
+            : CONFIG.primaryTextColor;
+
+          drawTrackedText(item.text, 0, 0, item.tracking, CONFIG.alignment);
+          ctx.restore();
+        }
+      }
+
+      function render(frameIndex) {
+        const f = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+
+        // 1. Solid lime-chartreuse background
+        ctx.fillStyle = CONFIG.bgColor;
+        ctx.fillRect(0, 0, W, H);
+
+        // 2. Stacked borderless kinetic typography
+        drawStackedScene(f);
+
+        // 3. Top linear progress bar
+        drawTopProgressBar(f);
+      }
+
+      // Deterministic 24fps fixed-timestep accumulator loop + inspection hook
+      let currentFrame = 0;
+      let lastTime = null;
+      let accumulator = 0;
+
+      window.__renderAtFrame = function (frameIndex) {
+        accumulator = 0;
+        currentFrame = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+        render(currentFrame);
+        return currentFrame;
+      };
+
+      function tick(now) {
+        if (lastTime === null) {
+          lastTime = now;
+        }
+        const dt = clamp(now - lastTime, 0, 250);
+        lastTime = now;
+        accumulator += dt;
+
+        let shouldDraw = false;
+        while (accumulator >= FRAME_MS) {
+          accumulator -= FRAME_MS;
+          currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+          shouldDraw = true;
+        }
+
+        if (shouldDraw) {
+          render(currentFrame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately on load
+      render(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

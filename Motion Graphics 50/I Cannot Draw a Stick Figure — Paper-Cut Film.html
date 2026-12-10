@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>I Cannot Draw a Stick Figure — Paper-Cut Film</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #161513;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    /* Cinema Stage Container */
+    #stage-wrapper {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+      padding: 12px 12px 48px 12px;
+    }
+
+    /* 9:16 Vertical Paper-Cut Film Frame */
+    #film-canvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-height: 100%;
+      max-width: 100%;
+      height: auto;
+      width: auto;
+      border-radius: 10px;
+      box-shadow:
+        0 24px 64px rgba(0, 0, 0, 0.78),
+        0 0 0 1px rgba(255, 250, 240, 0.09);
+      background: #EFE8DC;
+      cursor: pointer;
+    }
+
+    /* Discreet Cinema Scrubber Bar tucked cleanly beneath the 9:16 frame */
+    #scrubber-bar {
+      position: fixed;
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 14px;
+      background: rgba(28, 25, 22, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 248, 236, 0.1);
+      border-radius: 999px;
+      color: #EFE8DC;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      z-index: 10;
+      transition: opacity 0.25s ease;
+    }
+
+    #scrubber-bar button {
+      background: none;
+      border: none;
+      color: #F4EFE6;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+
+    #scrubber-bar button:hover {
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    #scrubber-bar button:active {
+      transform: scale(0.92);
+    }
+
+    #timeline-track {
+      position: relative;
+      width: 180px;
+      max-width: 38vw;
+      height: 5px;
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+      cursor: pointer;
+      overflow: hidden;
+    }
+
+    #timeline-fill {
+      height: 100%;
+      width: 0%;
+      background: #B8432E;
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    #time-readout {
+      font-variant-numeric: tabular-nums;
+      color: #C7BFA9;
+      min-width: 72px;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrapper">
+    <canvas id="film-canvas" width="720" height="1280" title="Click to Play / Pause"></canvas>
+  </div>
+
+  <!-- Minimal discreet transport bar outside the canvas -->
+  <div id="scrubber-bar">
+    <button id="btn-play" aria-label="Play or Pause" title="Play / Pause (Space)">
+      <svg id="icon-pause" width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+        <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+        <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+      </svg>
+      <svg id="icon-play" width="13" height="13" viewBox="0 0 24 24" fill="currentColor" style="display:none;">
+        <polygon points="6,4 20,12 6,20"></polygon>
+      </svg>
+    </button>
+    <div id="timeline-track" title="Seek">
+      <div id="timeline-fill"></div>
+    </div>
+    <span id="time-readout">00:00 / 01:00</span>
+    <button id="btn-replay" aria-label="Replay" title="Restart Film (R)">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="1 4 1 10 7 10"></polyline>
+        <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+      </svg>
+    </button>
+  </div>
+
+  <script>
+    /**
+     * ============================================================================
+     * "I CANNOT DRAW A STICK FIGURE" — 60s (1,440 Frames @ 24fps) Paper-Cut Film
+     * Zero External Dependencies · HTML5 Canvas 2D Procedural Cotton Paper & Depth
+     * ============================================================================
+     */
+
+    (function () {
+      const canvas = document.getElementById('film-canvas');
+      const ctx = canvas.getContext('2d');
+
+      // Logical 9:16 cinema resolution
+      const W = 720;
+      const H = 1280;
+
+      // Deterministic 24fps timing: 60 seconds = 1,440 frames
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440;
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      // Archival Cotton Paper & Cutout Swatches
+      const PALETTE = {
+        cottonCream: '#EFE8DC',
+        cottonLight: '#F4EFE6',
+        cottonWarm: '#E6DCC8',
+        espresso: '#231F1D',
+        inkSoft: '#4A423B',
+        rustAccent: '#A83824',
+        terracotta: '#C86D44',
+        ochreSun: '#E3A83B',
+        skyBlue: '#79A6C7',
+        skyDeep: '#4C7BA1',
+        seaBlue: '#3A6F94',
+        seaDeep: '#275270',
+        sandstone: '#E5CFA8',
+        sandstoneShadow: '#C7AC7E',
+        pastelPeach: '#EBC29E',
+        pastelMint: '#9EC4B0',
+        pastelGold: '#ECCB7E',
+        bougainvillea: '#C94C63',
+        foliage: '#4F7A5A',
+        candleGlow: '#FFE38A',
+        candleCore: '#FFF8D6',
+        windowFrame: '#3C332B'
+      };
+
+      // Playback State
+      let currentFrame = 0;
+      let isPlaying = true;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      // UI Elements
+      const btnPlay = document.getElementById('btn-play');
+      const iconPlay = document.getElementById('icon-play');
+      const iconPause = document.getElementById('icon-pause');
+      const btnReplay = document.getElementById('btn-replay');
+      const timelineTrack = document.getElementById('timeline-track');
+      const timelineFill = document.getElementById('timeline-fill');
+      const timeReadout = document.getElementById('time-readout');
+
+      // =========================================================================
+      // 1. PROCEDURAL COTTON PAPER FIBER & SPECKLE TEXTURES
+      // =========================================================================
+      const patterns = {};
+
+      function createCottonPattern(baseHex, fiberAlpha = 0.055, grainAlpha = 0.045, seedOffset = 1) {
+        const size = 180;
+        const pCanvas = document.createElement('canvas');
+        pCanvas.width = size;
+        pCanvas.height = size;
+        const pCtx = pCanvas.getContext('2d');
+
+        pCtx.fillStyle = baseHex;
+        pCtx.fillRect(0, 0, size, size);
+
+        let seed = 4219 * seedOffset;
+        const rand = () => {
+          seed = (seed * 16807) % 2147483647;
+          return (seed - 1) / 2147483646;
+        };
+
+        // Delicate cotton linter fibers
+        pCtx.lineWidth = 0.85;
+        for (let i = 0; i < 320; i++) {
+          const x = rand() * size;
+          const y = rand() * size;
+          const len = 4 + rand() * 10;
+          const ang = rand() * Math.PI * 2;
+          pCtx.strokeStyle = rand() > 0.52
+            ? `rgba(255, 252, 245, ${fiberAlpha})`
+            : `rgba(55, 42, 30, ${fiberAlpha * 0.85})`;
+          pCtx.beginPath();
+          pCtx.moveTo(x, y);
+          pCtx.quadraticCurveTo(
+            x + Math.cos(ang + 0.35) * (len * 0.5),
+            y + Math.sin(ang + 0.35) * (len * 0.5),
+            x + Math.cos(ang) * len,
+            y + Math.sin(ang) * len
+          );
+          pCtx.stroke();
+        }
+
+        // Fine paper tooth grain
+        for (let i = 0; i < 780; i++) {
+          const x = rand() * size;
+          const y = rand() * size;
+          const r = 0.5 + rand() * 1.15;
+          pCtx.fillStyle = rand() > 0.45
+            ? `rgba(255, 250, 240, ${grainAlpha})`
+            : `rgba(40, 30, 20, ${grainAlpha * 0.95})`;
+          pCtx.beginPath();
+          pCtx.arc(x, y, r, 0, Math.PI * 2);
+          pCtx.fill();
+        }
+
+        return ctx.createPattern(pCanvas, 'repeat');
+      }
+
+      function initPatterns() {
+        patterns.cottonCream = createCottonPattern(PALETTE.cottonCream, 0.05, 0.045, 1);
+        patterns.cottonLight = createCottonPattern(PALETTE.cottonLight, 0.045, 0.04, 2);
+        patterns.cottonWarm = createCottonPattern(PALETTE.cottonWarm, 0.055, 0.05, 3);
+        patterns.skyBlue = createCottonPattern(PALETTE.skyBlue, 0.05, 0.04, 4);
+        patterns.seaBlue = createCottonPattern(PALETTE.seaBlue, 0.06, 0.05, 5);
+        patterns.sandstone = createCottonPattern(PALETTE.sandstone, 0.065, 0.055, 6);
+        patterns.sandstoneShadow = createCottonPattern(PALETTE.sandstoneShadow, 0.07, 0.06, 7);
+        patterns.pastelPeach = createCottonPattern(PALETTE.pastelPeach, 0.055, 0.045, 8);
+        patterns.pastelMint = createCottonPattern(PALETTE.pastelMint, 0.055, 0.045, 9);
+        patterns.pastelGold = createCottonPattern(PALETTE.pastelGold, 0.055, 0.045, 10);
+        patterns.terracotta = createCottonPattern(PALETTE.terracotta, 0.06, 0.05, 11);
+        patterns.foliage = createCottonPattern(PALETTE.foliage, 0.065, 0.055, 12);
+        patterns.bougainvillea = createCottonPattern(PALETTE.bougainvillea, 0.06, 0.05, 13);
+      }
+
+      // =========================================================================
+      // 2. EASING & DECKLED PAPER-CUT GEOMETRY HELPERS
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      };
+
+      function popElastic(t) {
+        t = clamp(t, 0, 1);
+        if (t === 0 || t === 1) return t;
+        const c4 = (2 * Math.PI) / 3.5;
+        return Math.pow(2, -8.5 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+      }
+
+      /**
+       * Renders a paper cutout with crisp contact shadow, top-edge paper thickness highlight,
+       * and optional deckled / hand-scissored edge micro-waviness.
+       */
+      function drawCutPaper(buildPathFn, opts = {}) {
+        const {
+          fill = patterns.cottonLight,
+          shadowBlur = 10,
+          shadowOffsetX = 2.5,
+          shadowOffsetY = 5,
+          shadowAlpha = 0.28,
+          edgeHighlight = 0.42,
+          strokeColor = null,
+          strokeWidth = 0
+        } = opts;
+
+        ctx.save();
+
+        // 1. Contact drop shadow beneath cut paper layer
+        ctx.save();
+        ctx.shadowColor = `rgba(26, 20, 14, ${shadowAlpha})`;
+        ctx.shadowBlur = shadowBlur;
+        ctx.shadowOffsetX = shadowOffsetX;
+        ctx.shadowOffsetY = shadowOffsetY;
+        buildPathFn(ctx);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Subtle top/left cardstock bevel edge highlight
+        if (edgeHighlight > 0) {
+          ctx.save();
+          buildPathFn(ctx);
+          ctx.clip();
+          ctx.translate(0, -1.1);
+          buildPathFn(ctx);
+          ctx.strokeStyle = `rgba(255, 252, 246, ${edgeHighlight})`;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 3. Optional crisp outline
+        if (strokeColor && strokeWidth > 0) {
+          buildPathFn(ctx);
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = strokeWidth;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Helper to trace a subtly deckled horizontal line between two points
+      function traceDeckledSegment(c, x1, y1, x2, y2, steps = 16, amp = 1.4, seed = 1) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        const nx = len > 0 ? -dy / len : 0;
+        const ny = len > 0 ? dx / len : 0;
+
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          const wave = i < steps
+            ? Math.sin(i * 2.35 + seed * 1.7) * amp + Math.cos(i * 4.1 + seed) * (amp * 0.45)
+            : 0;
+          const px = x1 + dx * t + nx * wave;
+          const py = y1 + dy * t + ny * wave;
+          c.lineTo(px, py);
+        }
+      }
+
+      // =========================================================================
+      // 3. OUTER ARCHIVAL COTTON PAPER SHEET & EDITORIAL TYPOGRAPHY
+      // =========================================================================
+      function drawOuterCottonSheet(frame) {
+        // Base warm archival cream cotton paper
+        ctx.fillStyle = patterns.cottonCream;
+        ctx.fillRect(0, 0, W, H);
+
+        // Soft warm vignette around outer margins
+        const vig = ctx.createRadialGradient(W * 0.5, H * 0.48, 220, W * 0.5, H * 0.5, 860);
+        vig.addColorStop(0, 'rgba(255, 252, 245, 0.14)');
+        vig.addColorStop(1, 'rgba(130, 108, 82, 0.16)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle inner deckled stationery sheet frame
+        const sheetReveal = smoothstep(0, 24, frame);
+        const padX = 28;
+        const padY = 26;
+        const sheetW = W - padX * 2;
+        const sheetH = H - padY * 2;
+
+        ctx.save();
+        ctx.globalAlpha = sheetReveal;
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.moveTo(padX, padY);
+          traceDeckledSegment(c, padX, padY, padX + sheetW, padY, 24, 1.3, 1.2);
+          traceDeckledSegment(c, padX + sheetW, padY, padX + sheetW, padY + sheetH, 36, 1.3, 2.4);
+          traceDeckledSegment(c, padX + sheetW, padY + sheetH, padX, padY + sheetH, 24, 1.3, 3.6);
+          traceDeckledSegment(c, padX, padY + sheetH, padX, padY, 36, 1.3, 4.8);
+          c.closePath();
+        }, {
+          fill: patterns.cottonLight,
+          shadowBlur: 14,
+          shadowOffsetX: 2,
+          shadowOffsetY: 6,
+          shadowAlpha: 0.22,
+          edgeHighlight: 0.55,
+          strokeColor: 'rgba(155, 136, 110, 0.28)',
+          strokeWidth: 1
+        });
+        ctx.restore();
+      }
+
+      // Top Header Label: "DRAWING SKILL: 0 / 10"
+      function drawSkillHeader(frame) {
+        const alpha = smoothstep(6, 32, frame);
+        if (alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.rustAccent;
+        ctx.font = '700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.letterSpacing = '3.2px';
+        ctx.fillText('DRAWING SKILL: 0 / 10', W * 0.5, 92);
+
+        // Delicate hairline rule accent
+        ctx.strokeStyle = 'rgba(168, 56, 36, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.5 - 92, 112);
+        ctx.lineTo(W * 0.5 + 92, 112);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Editorial Hook Below Studio Window:
+      // "I cannot draw a stick figure, and I still made this entire animated paper-cut film."
+      // With italic accent on "draw"
+      function drawEditorialHook(frame, captionText) {
+        const reveal = smoothstep(14, 48, frame);
+        if (reveal <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = reveal;
+        const baseOffsetY = (1 - popElastic(reveal)) * 14;
+        ctx.translate(0, baseOffsetY);
+
+        const serifRegular = '700 39px Georgia, "Times New Roman", serif';
+        const serifItalic = 'italic 700 40px Georgia, "Times New Roman", serif';
+
+        // Line 1: "I cannot " + italic "draw" + " a stick figure,"
+        const yLine1 = 838;
+        const part1 = 'I cannot ';
+        const partDraw = 'draw';
+        const part2 = ' a stick figure,';
+
+        ctx.font = serifRegular;
+        const w1 = ctx.measureText(part1).width;
+        ctx.font = serifItalic;
+        const wDraw = ctx.measureText(partDraw).width;
+        ctx.font = serifRegular;
+        const w2 = ctx.measureText(part2).width;
+
+        const totalW1 = w1 + wDraw + w2;
+        let curX = (W - totalW1) * 0.5;
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+
+        // "I cannot "
+        ctx.font = serifRegular;
+        ctx.fillStyle = PALETTE.espresso;
+        ctx.fillText(part1, curX, yLine1);
+        curX += w1;
+
+        // Italic accent on "draw" with subtle warm underline/highlight
+        ctx.font = serifItalic;
+        ctx.fillStyle = PALETTE.rustAccent;
+        ctx.fillText(partDraw, curX, yLine1);
+        ctx.strokeStyle = 'rgba(168, 56, 36, 0.34)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(curX, yLine1 + 5);
+        ctx.lineTo(curX + wDraw, yLine1 + 5);
+        ctx.stroke();
+        curX += wDraw;
+
+        // " a stick figure,"
+        ctx.font = serifRegular;
+        ctx.fillStyle = PALETTE.espresso;
+        ctx.fillText(part2, curX, yLine1);
+
+        // Line 2 & Line 3 centered below Line 1
+        ctx.textAlign = 'center';
+        ctx.font = serifRegular;
+        ctx.fillStyle = PALETTE.espresso;
+        ctx.fillText('and I still made this entire', W * 0.5, 888);
+        ctx.fillText('animated paper-cut film.', W * 0.5, 938);
+
+        // Subtle explanatory sub-caption / film beat note below hook (strictly non-overlapping)
+        if (captionText) {
+          ctx.fillStyle = PALETTE.inkSoft;
+          ctx.font = 'italic 500 18px Georgia, "Times New Roman", serif';
+          ctx.fillText(captionText, W * 0.5, 996);
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. "PAPER STUDIO · LIVE OUTPUT" WINDOW & MULTI-LAYERED CUT-PAPER SCENES
+      // =========================================================================
+
+      // Draws a seagull cut-paper silhouette
+      function drawSeagull(x, y, wingPhase, scale = 1, alpha = 1) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        const flap = Math.sin(wingPhase) * 0.42;
+
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.moveTo(0, 2);
+          c.quadraticCurveTo(-10, -10 - flap * 16, -22, -4 - flap * 20);
+          c.quadraticCurveTo(-11, -3 - flap * 9, 0, 5);
+          c.quadraticCurveTo(11, -3 - flap * 9, 22, -4 - flap * 20);
+          c.quadraticCurveTo(10, -10 - flap * 16, 0, 2);
+          c.closePath();
+        }, {
+          fill: patterns.cottonLight,
+          shadowBlur: 4,
+          shadowOffsetX: 1,
+          shadowOffsetY: 2.5,
+          shadowAlpha: 0.25,
+          edgeHighlight: 0.4
+        });
+
+        ctx.restore();
+      }
+
+      // Draws a small paper boat sailing across the harbor water
+      function drawHarborBoat(x, y, bobPhase, scale = 1) {
+        ctx.save();
+        ctx.translate(x, y + Math.sin(bobPhase) * 2.2);
+        ctx.rotate(Math.cos(bobPhase) * 0.04);
+        ctx.scale(scale, scale);
+
+        // Hull
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.moveTo(-18, 0);
+          c.lineTo(18, 0);
+          c.lineTo(12, 8);
+          c.lineTo(-12, 8);
+          c.closePath();
+        }, {
+          fill: patterns.terracotta,
+          shadowBlur: 5,
+          shadowOffsetX: 1,
+          shadowOffsetY: 3,
+          shadowAlpha: 0.3,
+          edgeHighlight: 0.35
+        });
+
+        // Sail
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.moveTo(-1, -1);
+          c.lineTo(-1, -20);
+          c.lineTo(13, -3);
+          c.closePath();
+        }, {
+          fill: patterns.cottonLight,
+          shadowBlur: 4,
+          shadowOffsetX: 1,
+          shadowOffsetY: 2,
+          shadowAlpha: 0.22,
+          edgeHighlight: 0.5
+        });
+
+        ctx.restore();
+      }
+
+      // Draws a flanking pastel townhouse with shuttered windows & flower boxes
+      function drawPastelTownhouse(x, bottomY, w, h, wallPattern, side, revealP, frame) {
+        if (revealP <= 0.005) return;
+        const sp = popElastic(revealP);
+
+        ctx.save();
+        ctx.translate(x, bottomY);
+        ctx.scale(1, Math.max(0.02, sp));
+
+        // Main building facade
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.rect(-w * 0.5, -h, w, h);
+        }, {
+          fill: wallPattern,
+          shadowBlur: 9,
+          shadowOffsetX: side < 0 ? 3 : -3,
+          shadowOffsetY: 4,
+          shadowAlpha: 0.28,
+          edgeHighlight: 0.4
+        });
+
+        // Terracotta roof strip
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.moveTo(-w * 0.5 - 4, -h);
+          c.lineTo(w * 0.5 + 4, -h);
+          c.lineTo(w * 0.5, -h - 11);
+          c.lineTo(-w * 0.5, -h - 11);
+          c.closePath();
+        }, {
+          fill: patterns.terracotta,
+          shadowBlur: 6,
+          shadowOffsetX: 0,
+          shadowOffsetY: 3,
+          shadowAlpha: 0.26,
+          edgeHighlight: 0.35
+        });
+
+        // Rows of paper-cut windows + blooming flower boxes
+        const rows = 3;
+        const cols = 2;
+        for (let r = 0; r < rows; r++) {
+          for (let col = 0; col < cols; col++) {
+            const wx = col === 0 ? -w * 0.23 : w * 0.23;
+            const wy = -h + 24 + r * 36;
+
+            // Window opening
+            ctx.fillStyle = PALETTE.windowFrame;
+            ctx.fillRect(wx - 8, wy - 10, 16, 20);
+
+            // Warm interior glint
+            ctx.fillStyle = 'rgba(255, 227, 138, 0.45)';
+            ctx.fillRect(wx - 6, wy - 8, 12, 16);
+
+            // Flower box on sill
+            const sway = Math.sin(frame * 0.08 + r + col) * 0.8;
+            ctx.fillStyle = PALETTE.terracotta;
+            ctx.fillRect(wx - 10 + sway * 0.3, wy + 10, 20, 5);
+
+            // Pink/coral blossoms
+            ctx.fillStyle = PALETTE.bougainvillea;
+            ctx.beginPath();
+            ctx.arc(wx - 5 + sway, wy + 9, 3.2, 0, Math.PI * 2);
+            ctx.arc(wx + 1 + sway, wy + 8, 3.6, 0, Math.PI * 2);
+            ctx.arc(wx + 6 + sway, wy + 9.5, 3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Draws the central Baroque Church Facade with warm glowing doorway candles
+      function drawBaroqueChurch(cx, bottomY, revealP, candleIntensity, frame) {
+        if (revealP <= 0.005) return;
+        const sp = popElastic(revealP);
+
+        ctx.save();
+        ctx.translate(cx, bottomY);
+        ctx.scale(Math.min(1, 0.88 + sp * 0.12), Math.max(0.02, sp));
+
+        // 1. Bell Tower on Left Side of Facade
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.rect(-108, -214, 42, 214);
+        }, {
+          fill: patterns.sandstoneShadow,
+          shadowBlur: 10,
+          shadowOffsetX: 3,
+          shadowOffsetY: 4,
+          shadowAlpha: 0.3,
+          edgeHighlight: 0.4
+        });
+
+        // Bell tower belfry arch & cupola
+        ctx.fillStyle = PALETTE.windowFrame;
+        ctx.beginPath();
+        ctx.arc(-87, -184, 8, Math.PI, 0);
+        ctx.lineTo(-79, -166);
+        ctx.lineTo(-95, -166);
+        ctx.closePath();
+        ctx.fill();
+
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.moveTo(-112, -214);
+          c.quadraticCurveTo(-87, -242, -62, -214);
+          c.closePath();
+        }, {
+          fill: patterns.terracotta,
+          shadowBlur: 6,
+          shadowOffsetX: 1,
+          shadowOffsetY: 3,
+          shadowAlpha: 0.28,
+          edgeHighlight: 0.4
+        });
+
+        // 2. Main Baroque Church Facade Body
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.rect(-68, -178, 136, 178);
+        }, {
+          fill: patterns.sandstone,
+          shadowBlur: 12,
+          shadowOffsetX: 0,
+          shadowOffsetY: 6,
+          shadowAlpha: 0.32,
+          edgeHighlight: 0.48
+        });
+
+        // Pediment / Gabled Roof Top
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.moveTo(-76, -178);
+          c.lineTo(0, -222);
+          c.lineTo(76, -178);
+          c.closePath();
+        }, {
+          fill: patterns.sandstone,
+          shadowBlur: 10,
+          shadowOffsetX: 0,
+          shadowOffsetY: 4,
+          shadowAlpha: 0.28,
+          edgeHighlight: 0.5
+        });
+
+        // Decorative Pilasters (layered vertical sandstone strips)
+        [-52, -28, 28, 52].forEach((px) => {
+          ctx.fillStyle = patterns.sandstoneShadow;
+          ctx.fillRect(px - 4, -172, 8, 168);
+        });
+
+        // Rose / Ocular Window above portal
+        ctx.fillStyle = PALETTE.windowFrame;
+        ctx.beginPath();
+        ctx.arc(0, -138, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.sandstone;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // Flanking niches
+        [-40, 40].forEach((nx) => {
+          ctx.fillStyle = PALETTE.sandstoneShadow;
+          ctx.beginPath();
+          ctx.arc(nx, -116, 7, Math.PI, 0);
+          ctx.lineTo(nx + 7, -96);
+          ctx.lineTo(nx - 7, -96);
+          ctx.closePath();
+          ctx.fill();
+        });
+
+        // 3. Arched Church Portal with Warm Glowing Candles
+        const portalW = 44;
+        const portalH = 66;
+        ctx.fillStyle = '#2B1D14';
+        ctx.beginPath();
+        ctx.arc(0, -portalH + portalW * 0.5, portalW * 0.5, Math.PI, 0);
+        ctx.lineTo(portalW * 0.5, 0);
+        ctx.lineTo(-portalW * 0.5, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm golden-amber candle glow inside doorway
+        const glowPulse = 0.85 + 0.15 * Math.sin(frame * 0.19);
+        const activeGlow = clamp(candleIntensity * glowPulse, 0, 1.15);
+
+        if (activeGlow > 0.02) {
+          const glowGrad = ctx.createRadialGradient(0, -24, 3, 0, -24, 54);
+          glowGrad.addColorStop(0, `rgba(255, 248, 214, ${0.95 * activeGlow})`);
+          glowGrad.addColorStop(0.45, `rgba(255, 196, 82, ${0.65 * activeGlow})`);
+          glowGrad.addColorStop(1, 'rgba(255, 150, 40, 0)');
+          ctx.fillStyle = glowGrad;
+          ctx.beginPath();
+          ctx.arc(0, -24, 54, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Individual tiny glowing candle flames along threshold & altar
+        const candlePositions = [
+          { x: -12, y: -12, h: 9 },
+          { x: -5,  y: -15, h: 11 },
+          { x: 5,   y: -15, h: 11 },
+          { x: 12,  y: -12, h: 9 },
+          { x: 0,   y: -30, h: 12 }
+        ];
+
+        candlePositions.forEach((cd, idx) => {
+          if (activeGlow <= 0.05) return;
+          const flicker = Math.sin(frame * 0.27 + idx * 1.9) * 1.4;
+          // Wax stick
+          ctx.fillStyle = PALETTE.cottonLight;
+          ctx.fillRect(cd.x - 1.6, cd.y, 3.2, cd.h);
+          // Flame
+          ctx.fillStyle = PALETTE.candleCore;
+          ctx.beginPath();
+          ctx.ellipse(cd.x + flicker * 0.3, cd.y - 3.5, 2.2, 4.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Stone steps leading into the square
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.rect(-48, -2, 96, 8);
+          c.rect(-58, 5, 116, 8);
+        }, {
+          fill: patterns.sandstoneShadow,
+          shadowBlur: 5,
+          shadowOffsetX: 0,
+          shadowOffsetY: 3,
+          shadowAlpha: 0.25,
+          edgeHighlight: 0.35
+        });
+
+        ctx.restore();
+      }
+
+      // Renders the multi-layered cut-paper scene inside the STUDIO WINDOW
+      function drawStudioSceneContent(wx, wy, ww, wh, frame, sceneProgress) {
+        // Scene progression stages:
+        // 0.00 - 0.30: Sun-drenched sky, distant hills & harbor water with boats & seagulls
+        // 0.30 - 0.65: Flanking pastel buildings with flower boxes & baroque church facade
+        // 0.65 - 1.00: Warm glowing candles inside church doorway + coastal town square bustle
+
+        const skyP = smoothstep(0.0, 0.22, sceneProgress);
+        const waterP = smoothstep(0.08, 0.32, sceneProgress);
+        const hillsP = smoothstep(0.16, 0.42, sceneProgress);
+        const townP = smoothstep(0.28, 0.58, sceneProgress);
+        const churchP = smoothstep(0.38, 0.68, sceneProgress);
+        const candlesP = smoothstep(0.56, 0.88, sceneProgress);
+
+        const horizonY = wy + wh * 0.54;
+        const squareTopY = wy + wh * 0.67;
+
+        // 1. Sun-Drenched Paper Sky
+        ctx.fillStyle = patterns.skyBlue;
+        ctx.fillRect(wx, wy, ww, wh);
+
+        // Warm sun disc in upper-left paper sky
+        if (skyP > 0.01) {
+          const sunSp = popElastic(skyP);
+          drawCutPaper((c) => {
+            c.beginPath();
+            c.arc(wx + 88, wy + 56, 26 * sunSp, 0, Math.PI * 2);
+          }, {
+            fill: PALETTE.ochreSun,
+            shadowBlur: 12,
+            shadowOffsetX: 0,
+            shadowOffsetY: 3,
+            shadowAlpha: 0.22,
+            edgeHighlight: 0.5
+          });
+        }
+
+        // Layered paper-cut clouds drifting gently
+        const cloudShift = Math.sin(frame * 0.025) * 10;
+        [
+          { cx: wx + 220 + cloudShift, cy: wy + 48, s: 0.9 },
+          { cx: wx + 465 - cloudShift * 0.7, cy: wy + 66, s: 1.05 }
+        ].forEach((cl) => {
+          drawCutPaper((c) => {
+            c.beginPath();
+            c.roundRect(cl.cx - 34 * cl.s, cl.cy - 6 * cl.s, 68 * cl.s, 18 * cl.s, 9 * cl.s);
+            c.arc(cl.cx - 10 * cl.s, cl.cy - 8 * cl.s, 14 * cl.s, 0, Math.PI * 2);
+            c.arc(cl.cx + 12 * cl.s, cl.cy - 5 * cl.s, 11 * cl.s, 0, Math.PI * 2);
+          }, {
+            fill: patterns.cottonLight,
+            shadowBlur: 6,
+            shadowOffsetX: 1,
+            shadowOffsetY: 3,
+            shadowAlpha: 0.2,
+            edgeHighlight: 0.45
+          });
+        });
+
+        // 2. Coastal Harbor Water Band + Boats
+        if (waterP > 0.01) {
+          const wSp = popElastic(waterP);
+          drawCutPaper((c) => {
+            c.beginPath();
+            c.moveTo(wx, horizonY + (1 - wSp) * 50);
+            traceDeckledSegment(c, wx, horizonY + (1 - wSp) * 50, wx + ww, horizonY + (1 - wSp) * 50, 20, 1.5, 2.1);
+            c.lineTo(wx + ww, squareTopY);
+            c.lineTo(wx, squareTopY);
+            c.closePath();
+          }, {
+            fill: patterns.seaBlue,
+            shadowBlur: 6,
+            shadowOffsetX: 0,
+            shadowOffsetY: 3,
+            shadowAlpha: 0.24,
+            edgeHighlight: 0.35
+          });
+
+          // Sailing boats gliding across harbor
+          const boat1X = wx + 135 + ((frame * 0.35) % 160);
+          const boat2X = wx + ww - 140 - ((frame * 0.25) % 130);
+          drawHarborBoat(boat1X, horizonY + 26, frame * 0.12, 0.85);
+          drawHarborBoat(boat2X, horizonY + 18, frame * 0.1 + 1.8, 0.68);
+        }
+
+        // 3. Distant Coastal Headland / Hills
+        if (hillsP > 0.01) {
+          const hSp = popElastic(hillsP);
+          drawCutPaper((c) => {
+            c.beginPath();
+            c.moveTo(wx - 10, horizonY + 10);
+            c.quadraticCurveTo(wx + ww * 0.24, horizonY - 34 * hSp, wx + ww * 0.52, horizonY - 8 * hSp);
+            c.quadraticCurveTo(wx + ww * 0.78, horizonY - 40 * hSp, wx + ww + 10, horizonY + 8);
+            c.lineTo(wx + ww + 10, horizonY + 14);
+            c.lineTo(wx - 10, horizonY + 14);
+            c.closePath();
+          }, {
+            fill: patterns.foliage,
+            shadowBlur: 7,
+            shadowOffsetX: 0,
+            shadowOffsetY: 3,
+            shadowAlpha: 0.24,
+            edgeHighlight: 0.35
+          });
+        }
+
+        // 4. Flanking Pastel Buildings (Left & Right)
+        drawPastelTownhouse(wx + 76, squareTopY + 6, 118, 128, patterns.pastelGold, -1, townP, frame);
+        drawPastelTownhouse(wx + ww - 76, squareTopY + 6, 118, 128, patterns.pastelPeach, 1, townP, frame);
+
+        // Inner pastel wing houses
+        const innerTownP = clamp((townP - 0.2) / 0.8, 0, 1);
+        drawPastelTownhouse(wx + 168, squareTopY + 4, 78, 96, patterns.pastelMint, -1, innerTownP, frame);
+        drawPastelTownhouse(wx + ww - 168, squareTopY + 4, 78, 96, patterns.pastelGold, 1, innerTownP, frame);
+
+        // 5. Central Baroque Church Facade with Glowing Doorway Candles
+        drawBaroqueChurch(wx + ww * 0.5, squareTopY + 8, churchP, candlesP, frame);
+
+        // 6. Sun-Drenched Cobblestone Town Square Foreground
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.moveTo(wx - 6, squareTopY);
+          traceDeckledSegment(c, wx - 6, squareTopY, wx + ww + 6, squareTopY, 22, 1.4, 5.4);
+          c.lineTo(wx + ww + 6, wy + wh + 6);
+          c.lineTo(wx - 6, wy + wh + 6);
+          c.closePath();
+        }, {
+          fill: patterns.cottonWarm,
+          shadowBlur: 10,
+          shadowOffsetX: 0,
+          shadowOffsetY: -3,
+          shadowAlpha: 0.3,
+          edgeHighlight: 0.52
+        });
+
+        // Subtle cobblestone paving lines in foreground square
+        ctx.save();
+        ctx.strokeStyle = 'rgba(92, 74, 54, 0.2)';
+        ctx.lineWidth = 1.2;
+        for (let row = 0; row < 4; row++) {
+          const ry = squareTopY + 16 + row * 18;
+          ctx.beginPath();
+          ctx.moveTo(wx + 12, ry);
+          ctx.lineTo(wx + ww - 12, ry);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 7. Flying Seagulls across upper sky
+        const gull1X = wx + 490 + Math.sin(frame * 0.045) * 32;
+        const gull1Y = wy + 44 + Math.cos(frame * 0.06) * 8;
+        const gull2X = wx + 532 + Math.sin(frame * 0.045 + 0.8) * 28;
+        const gull2Y = wy + 58 + Math.cos(frame * 0.06 + 0.8) * 7;
+        const gull3X = wx + 568 + Math.sin(frame * 0.045 + 1.6) * 24;
+        const gull3Y = wy + 38 + Math.cos(frame * 0.06 + 1.6) * 9;
+
+        drawSeagull(gull1X, gull1Y, frame * 0.24, 0.82, skyP);
+        drawSeagull(gull2X, gull2Y, frame * 0.24 + 1.1, 0.68, skyP);
+        drawSeagull(gull3X, gull3Y, frame * 0.24 + 2.2, 0.58, skyP);
+
+        // 8. Lower-Third Narrative Caption Pill inside Studio Window
+        const capAlpha = smoothstep(0.12, 0.35, sceneProgress);
+        if (capAlpha > 0.01) {
+          const pillText =
+            sceneProgress < 0.34
+              ? 'Layer 1: cut-paper sky, sea & distant hills.'
+              : sceneProgress < 0.66
+              ? 'Layer 2: pastel townhouses & baroque facade.'
+              : '...while candles burned in its homes and churches.';
+
+          ctx.save();
+          ctx.globalAlpha = capAlpha;
+          ctx.font = '600 17px Georgia, "Times New Roman", serif';
+          const textW = ctx.measureText(pillText).width;
+          const pillW = Math.min(ww - 36, textW + 34);
+          const pillH = 34;
+          const pillX = wx + (ww - pillW) * 0.5;
+          const pillY = wy + wh - 48;
+
+          drawCutPaper((c) => {
+            c.beginPath();
+            c.roundRect(pillX, pillY, pillW, pillH, 6);
+          }, {
+            fill: patterns.cottonLight,
+            shadowBlur: 8,
+            shadowOffsetX: 0,
+            shadowOffsetY: 3,
+            shadowAlpha: 0.3,
+            edgeHighlight: 0.5
+          });
+
+          ctx.fillStyle = PALETTE.espresso;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(pillText, wx + ww * 0.5, pillY + pillH * 0.5 + 0.5);
+          ctx.restore();
+        }
+      }
+
+      // Draws the outer "PAPER STUDIO · LIVE OUTPUT" framed viewport window
+      function drawPaperStudioWindow(frame, sceneProgress) {
+        const winReveal = smoothstep(8, 36, frame);
+        if (winReveal <= 0.01) return;
+
+        const wx = 54;
+        const wy = 136;
+        const ww = W - wx * 2; // 612px
+        const wh = 638;
+        const barH = 38;
+
+        ctx.save();
+        ctx.globalAlpha = winReveal;
+
+        // Window frame outer cut-paper card
+        drawCutPaper((c) => {
+          c.beginPath();
+          c.roundRect(wx, wy, ww, wh, 12);
+        }, {
+          fill: patterns.cottonLight,
+          shadowBlur: 18,
+          shadowOffsetX: 2,
+          shadowOffsetY: 8,
+          shadowAlpha: 0.32,
+          edgeHighlight: 0.55,
+          strokeColor: 'rgba(60, 51, 43, 0.25)',
+          strokeWidth: 1.2
+        });
+
+        // Top studio chrome header bar
+        ctx.fillStyle = PALETTE.cottonWarm;
+        ctx.beginPath();
+        ctx.roundRect(wx + 1, wy + 1, ww - 2, barH, [11, 11, 0, 0]);
+        ctx.fill();
+
+        // Divider line under studio bar
+        ctx.strokeStyle = 'rgba(60, 51, 43, 0.16)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(wx, wy + barH);
+        ctx.lineTo(wx + ww, wy + barH);
+        ctx.stroke();
+
+        // Three tactile paper window dots on top-left
+        const dotColors = ['#D96B52', '#E5B34C', '#6FA384'];
+        dotColors.forEach((col, i) => {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(wx + 20 + i * 16, wy + barH * 0.5, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Studio label on top-right: "PAPER STUDIO · LIVE OUTPUT"
+        ctx.fillStyle = PALETTE.inkSoft;
+        ctx.font = '700 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.letterSpacing = '1.8px';
+        ctx.fillText('PAPER STUDIO · LIVE OUTPUT', wx + ww - 18, wy + barH * 0.5 + 0.5);
+
+        // Clip viewport interior for live multi-layered cut-paper scene
+        const innerX = wx + 12;
+        const innerY = wy + barH + 10;
+        const innerW = ww - 24;
+        const innerH = wh - barH - 22;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(innerX, innerY, innerW, innerH, 6);
+        ctx.clip();
+
+        drawStudioSceneContent(innerX, innerY, innerW, innerH, frame, sceneProgress);
+
+        // Subtle inner inset shadow for depth
+        ctx.strokeStyle = 'rgba(35, 31, 29, 0.18)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(innerX, innerY, innerW, innerH);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. DETERMINISTIC 24FPS CHOREOGRAPHY (1,440 FRAMES = 60 SECONDS)
+      // =========================================================================
+      function renderFrame(f) {
+        ctx.clearRect(0, 0, W, H);
+
+        // Progressive scene building across the 60-second film:
+        // Builds smoothly to full town square + glowing candles, then gently cycles/evolves
+        const buildPhase = smoothstep(20, 720, f);
+        const holdAndDriftPhase = smoothstep(720, TOTAL_FRAMES - 1, f);
+        const sceneProgress = clamp(0.18 + buildPhase * 0.82 + holdAndDriftPhase * 0.08, 0, 1);
+
+        // Sub-caption below the editorial hook evolves gently with the film
+        let subCaption = 'No stick figures required — just layered paper, light & shadow.';
+        if (f >= 480 && f < 980) {
+          subCaption = 'Cut shapes, overlapping planes & warm light do the heavy lifting.';
+        } else if (f >= 980) {
+          subCaption = '...while candles burned in its homes and churches.';
+        }
+
+        // Layer 1: Archival Cream Cotton Paper Sheet
+        drawOuterCottonSheet(f);
+
+        // Layer 2: Top Header ("DRAWING SKILL: 0 / 10")
+        drawSkillHeader(f);
+
+        // Layer 3: "PAPER STUDIO · LIVE OUTPUT" Window & Multi-Layered Cut-Paper Scene
+        drawPaperStudioWindow(f, sceneProgress);
+
+        // Layer 4: Bold Editorial Serif Display Hook with Italic "draw"
+        drawEditorialHook(f, subCaption);
+      }
+
+      // =========================================================================
+      // 6. TRANSPORT CONTROLS & SCRUBBER LOOP
+      // =========================================================================
+      function formatTime(frameNum) {
+        const totalSec = Math.floor(frameNum / FPS);
+        const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+        const secs = String(totalSec % 60).padStart(2, '0');
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      function updateUI() {
+        const pct = (currentFrame / (TOTAL_FRAMES - 1)) * 100;
+        timelineFill.style.width = `${pct}%`;
+        timeReadout.textContent = formatTime(currentFrame);
+        iconPause.style.display = isPlaying ? 'block' : 'none';
+        iconPlay.style.display = isPlaying ? 'none' : 'block';
+      }
+
+      function togglePlay() {
+        if (currentFrame >= TOTAL_FRAMES - 1 && !isPlaying) {
+          currentFrame = 0;
+        }
+        isPlaying = !isPlaying;
+        updateUI();
+      }
+
+      function restartFilm() {
+        currentFrame = 0;
+        accumulator = 0;
+        isPlaying = true;
+        renderFrame(currentFrame);
+        updateUI();
+      }
+
+      function seekFromEvent(e) {
+        const rect = timelineTrack.getBoundingClientRect();
+        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+        const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
+        currentFrame = Math.round(ratio * (TOTAL_FRAMES - 1));
+        renderFrame(currentFrame);
+        updateUI();
+      }
+
+      canvas.addEventListener('click', togglePlay);
+      btnPlay.addEventListener('click', togglePlay);
+      btnReplay.addEventListener('click', restartFilm);
+
+      let isScrubbing = false;
+      timelineTrack.addEventListener('mousedown', (e) => {
+        isScrubbing = true;
+        seekFromEvent(e);
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (isScrubbing) seekFromEvent(e);
+      });
+      window.addEventListener('mouseup', () => {
+        isScrubbing = false;
+      });
+
+      timelineTrack.addEventListener('touchstart', (e) => {
+        isScrubbing = true;
+        seekFromEvent(e);
+      }, { passive: true });
+      window.addEventListener('touchmove', (e) => {
+        if (isScrubbing) seekFromEvent(e);
+      }, { passive: true });
+      window.addEventListener('touchend', () => {
+        isScrubbing = false;
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') {
+          e.preventDefault();
+          togglePlay();
+        } else if (e.code === 'KeyR') {
+          restartFilm();
+        } else if (e.code === 'ArrowRight') {
+          currentFrame = clamp(currentFrame + 24, 0, TOTAL_FRAMES - 1);
+          renderFrame(currentFrame);
+          updateUI();
+        } else if (e.code === 'ArrowLeft') {
+          currentFrame = clamp(currentFrame - 24, 0, TOTAL_FRAMES - 1);
+          renderFrame(currentFrame);
+          updateUI();
+        }
+      });
+
+      function animateLoop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+
+        if (isPlaying && !isScrubbing) {
+          accumulator += delta;
+          while (accumulator >= FRAME_DURATION_MS) {
+            accumulator -= FRAME_DURATION_MS;
+            if (currentFrame < TOTAL_FRAMES - 1) {
+              currentFrame++;
+            } else {
+              isPlaying = false;
+              break;
+            }
+          }
+          renderFrame(currentFrame);
+          updateUI();
+        }
+
+        requestAnimationFrame(animateLoop);
+      }
+
+      window.onload = function () {
+        initPatterns();
+        renderFrame(0);
+        updateUI();
+        requestAnimationFrame(animateLoop);
+      };
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Obsidian Exploded 3D Teardown — Wireless ANC Earbud</title>
+  <style>
+    /* Zero external dependencies, zero UI chrome, pure 9:16 obsidian viewport */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      background-color: #08080A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      background-color: #08080A;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="teardownCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * OBSIDIAN EXPLODED 3D TEARDOWN — WIRELESS ANC EARBUD
+     * Resolution: 720 x 1280 (9:16 vertical)
+     * Duration: 60 seconds @ 24fps = 1440 deterministic frames (0..1439)
+     * Zero external libraries, zero audio, zero buttons, zero overlays.
+     */
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('teardownCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Deterministic timing constants
+      const FPS = 24;
+      const FRAME_STEP_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1440; // 60s * 24fps
+      const W = 720;
+      const H = 1280;
+
+      // Exact Color Palette
+      const COLORS = {
+        bgTop: '#070708',
+        bgMid: '#08080A',
+        bgBot: '#0E0E10',
+        primaryFill: '#181A1F',
+        primaryMid: '#22252D',
+        primaryEdge: '#2E323D',
+        vermilion: '#E63929',
+        vermilionBright: '#FF4E3D',
+        vermilionDark: '#A82115',
+        vermilionDim: 'rgba(230, 57, 41, 0.24)',
+        shadow: '#040405',
+        pcbGreen: '#2E7D32',
+        pcbGreenDark: '#1C5220',
+        pcbGreenLight: '#43A047',
+        copperGold: '#C89B3C',
+        slateGrey: '#A8ADB5',
+        slateDark: '#737984',
+        slateLight: '#C5CAD2',
+        offWhite: '#D8DCE2',
+        whitePure: '#ECEFF4',
+        mutedText: '#8F96A0'
+      };
+
+      const SANS_FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+      const MONO_FONT = "ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace";
+
+      // Shared Isometric Axis positioned left-of-center so right-side callouts stay collision-free
+      const ISO_ORIGIN_X = 236;
+      const COS30 = 0.8660254;
+      const SIN30 = 0.5;
+
+      // Deterministic math & easing utilities
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function invLerp(a, b, v) {
+        if (a === b) return 0;
+        return clamp((v - a) / (b - a), 0, 1);
+      }
+
+      // Damped cubic ease-out approximating cubic-bezier(0.22, 1, 0.36, 1)
+      function easeOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+
+      function easeOutQuint(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 5);
+      }
+
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      function windowProgress(frame, startF, endF, easeFn = easeOutCubic) {
+        const raw = invLerp(startF, endF, frame);
+        return easeFn ? easeFn(raw) : raw;
+      }
+
+      /**
+       * True Isometric 2D Projection Helper
+       * x: right-forward axis (acoustic head -> stem extends toward -x/+y or +x/-y)
+       * y: left-forward axis
+       * z: vertical explosion axis (positive = upward on canvas)
+       */
+      function iso(x, y, z, baseY) {
+        return {
+          x: ISO_ORIGIN_X + (x - y) * COS30,
+          y: baseY + (x + y) * SIN30 - z
+        };
+      }
+
+      /**
+       * Draw an isometric 3D cylinder / disc along the vertical Z-axis
+       * Used for ear tips, acoustic driver diaphragm, voice coil, magnet, and coin cell
+       */
+      function drawIsoCylinder(opts) {
+        const {
+          cx = 0,
+          cy = 0,
+          rxBottom,
+          ryBottom,
+          rxTop = rxBottom,
+          ryTop = ryBottom,
+          z0,
+          z1,
+          baseY,
+          topFill,
+          sideFillLeft,
+          sideFillRight,
+          strokeColor = COLORS.shadow,
+          strokeWidth = 1.2,
+          segments = 48
+        } = opts;
+
+        const botCenter = iso(cx, cy, z0, baseY);
+        const topCenter = iso(cx, cy, z1, baseY);
+
+        // Isometric ellipse radii on screen
+        const bRx = rxBottom * 1.22;
+        const bRy = ryBottom * 0.71;
+        const tRx = rxTop * 1.22;
+        const tRy = ryTop * 0.71;
+
+        // Draw front-facing side wall (angles 0 .. PI around screen ellipse)
+        const grad = ctx.createLinearGradient(
+          botCenter.x - bRx,
+          botCenter.y,
+          botCenter.x + bRx,
+          botCenter.y
+        );
+        grad.addColorStop(0, sideFillLeft);
+        grad.addColorStop(0.55, lerpColorHex(sideFillLeft, sideFillRight, 0.45));
+        grad.addColorStop(1, sideFillRight);
+
+        ctx.beginPath();
+        for (let i = 0; i <= segments; i++) {
+          const a = (i / segments) * Math.PI;
+          const px = topCenter.x + Math.cos(a) * tRx;
+          const py = topCenter.y + Math.sin(a) * tRy;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        for (let i = segments; i >= 0; i--) {
+          const a = (i / segments) * Math.PI;
+          const px = botCenter.x + Math.cos(a) * bRx;
+          const py = botCenter.y + Math.sin(a) * bRy;
+          ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+        if (strokeWidth > 0) {
+          ctx.lineWidth = strokeWidth;
+          ctx.strokeStyle = strokeColor;
+          ctx.stroke();
+        }
+
+        // Draw top elliptical cap
+        ctx.beginPath();
+        ctx.ellipse(topCenter.x, topCenter.y, tRx, tRy, 0, 0, Math.PI * 2);
+        ctx.fillStyle = topFill;
+        ctx.fill();
+        if (strokeWidth > 0) {
+          ctx.lineWidth = strokeWidth;
+          ctx.strokeStyle = strokeColor;
+          ctx.stroke();
+        }
+      }
+
+      // Simple hex color interpolation for smooth cylindrical shading
+      function lerpColorHex(hexA, hexB, t) {
+        const a = parseInt(hexA.slice(1), 16);
+        const b = parseInt(hexB.slice(1), 16);
+        const r = Math.round(((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * t);
+        const g = Math.round(((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * t);
+        const bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * t);
+        return `rgb(${r},${g},${bl})`;
+      }
+
+      /**
+       * Generate an ergonomic 2D plan-view silhouette (array of {x, y} points)
+       * representing the earbud acoustic chamber + angled stem extending forward-left
+       */
+      function getEarbudPlanPolygon(scaleHead = 1, stemLength = 94, stemWidth = 24) {
+        const pts = [];
+        const headRx = 52 * scaleHead;
+        const headRy = 42 * scaleHead;
+        const headCx = 14;
+        const headCy = -14;
+
+        // Round acoustic chamber arc from -140 deg to +115 deg
+        const startAng = -2.35;
+        const endAng = 2.02;
+        const arcSteps = 26;
+        for (let i = 0; i <= arcSteps; i++) {
+          const a = lerp(startAng, endAng, i / arcSteps);
+          pts.push({
+            x: headCx + Math.cos(a) * headRx,
+            y: headCy + Math.sin(a) * headRy
+          });
+        }
+
+        // Smooth transition into angled stem extending toward (-x, +y)
+        const hw = stemWidth * 0.5;
+        const tipX = -stemLength;
+        const tipY = stemLength * 0.52;
+
+        // Bottom/front edge of stem
+        pts.push({ x: -16, y: 24 + hw * 0.45 });
+        pts.push({ x: tipX + 8, y: tipY + hw });
+
+        // Rounded stem end cap
+        const capSteps = 10;
+        for (let i = 0; i <= capSteps; i++) {
+          const a = lerp(0.95, 3.65, i / capSteps);
+          pts.push({
+            x: tipX + Math.cos(a) * (hw * 0.92),
+            y: tipY + Math.sin(a) * (hw * 0.92)
+          });
+        }
+
+        // Upper/back edge of stem returning to acoustic chamber
+        pts.push({ x: tipX + 4, y: tipY - hw });
+        pts.push({ x: -24, y: 2 - hw * 0.55 });
+
+        return pts;
+      }
+
+      /**
+       * Extrude any closed 2D polygon into a crisp 3D isometric solid prism
+       */
+      function drawExtrudedIsoPolygon(opts) {
+        const {
+          poly,
+          z0,
+          z1,
+          baseY,
+          topFill,
+          wallFillDark,
+          wallFillMid,
+          strokeColor = COLORS.shadow,
+          strokeWidth = 1.2
+        } = opts;
+
+        const n = poly.length;
+
+        // Draw side wall quads for edges facing toward viewer (+x + +y normal in iso)
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        for (let pass = 0; pass < 2; pass++) {
+          for (let i = 0; i < n; i++) {
+            const p0 = poly[i];
+            const p1 = poly[(i + 1) % n];
+
+            const b0 = iso(p0.x, p0.y, z0, baseY);
+            const b1 = iso(p1.x, p1.y, z0, baseY);
+            const t1 = iso(p1.x, p1.y, z1, baseY);
+            const t0 = iso(p0.x, p0.y, z1, baseY);
+
+            // Screen-space outward normal check (cross product of top edge vs downward extrusion)
+            const dx = t1.x - t0.x;
+            const isFrontFacing = dx < 0; // Counter-clockwise top polygon: front edges go right-to-left on screen
+
+            if ((pass === 0 && !isFrontFacing) || (pass === 1 && isFrontFacing)) {
+              const shade = clamp(0.5 + (t0.x - ISO_ORIGIN_X) / 220, 0, 1);
+              ctx.beginPath();
+              ctx.moveTo(t0.x, t0.y);
+              ctx.lineTo(t1.x, t1.y);
+              ctx.lineTo(b1.x, b1.y);
+              ctx.lineTo(b0.x, b0.y);
+              ctx.closePath();
+              ctx.fillStyle = lerpColorHex(wallFillDark, wallFillMid, shade);
+              ctx.fill();
+              if (strokeWidth > 0 && isFrontFacing) {
+                ctx.lineWidth = strokeWidth * 0.65;
+                ctx.strokeStyle = strokeColor;
+                ctx.stroke();
+              }
+            }
+          }
+        }
+
+        // Draw top face polygon
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const pt = iso(poly[i].x, poly[i].y, z1, baseY);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = topFill;
+        ctx.fill();
+        if (strokeWidth > 0) {
+          ctx.lineWidth = strokeWidth;
+          ctx.strokeStyle = strokeColor;
+          ctx.stroke();
+        }
+      }
+
+      // Deep obsidian background (#070708 -> #08080A -> #0E0E10)
+      function drawObsidianBackground() {
+        const grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, COLORS.bgTop);
+        grad.addColorStop(0.55, COLORS.bgMid);
+        grad.addColorStop(1, COLORS.bgBot);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      /**
+       * LAYER 05: MATTE ACOUSTIC SHELL & STEM (#181A1F + #040405 recessed cavity + charging pins)
+       */
+      function renderLayer05Shell(baseY, activeAmt) {
+        const outerPoly = getEarbudPlanPolygon(1.0, 96, 25);
+        const innerPoly = getEarbudPlanPolygon(0.84, 86, 17);
+
+        // Recessed ambient shadow below the earbud shell
+        const shCenter = iso(-18, 12, -20, baseY);
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(shCenter.x, shCenter.y, 108, 52, -0.32, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.shadow;
+        ctx.fill();
+        ctx.restore();
+
+        // Lower sculptural body shell (#181A1F)
+        drawExtrudedIsoPolygon({
+          poly: outerPoly,
+          z0: 0,
+          z1: 20,
+          baseY,
+          topFill: COLORS.primaryMid,
+          wallFillDark: COLORS.shadow,
+          wallFillMid: COLORS.primaryFill,
+          strokeColor: activeAmt > 0.12 ? COLORS.vermilion : COLORS.shadow,
+          strokeWidth: activeAmt > 0.12 ? 1.5 : 1.2
+        });
+
+        // Recessed internal acoustic chamber floor (#040405)
+        ctx.beginPath();
+        for (let i = 0; i < innerPoly.length; i++) {
+          const p = iso(innerPoly[i].x, innerPoly[i].y, 20.2, baseY);
+          if (i === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = COLORS.shadow;
+        ctx.fill();
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = COLORS.primaryEdge;
+        ctx.stroke();
+
+        // Acoustic bass-vent grille & gold pogo charging contacts at stem base
+        const ventPt = iso(36, -24, 11, baseY);
+        ctx.beginPath();
+        ctx.ellipse(ventPt.x, ventPt.y, 9, 5.5, 0.45, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.shadow;
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = activeAmt > 0.12 ? COLORS.vermilion : COLORS.slateDark;
+        ctx.stroke();
+
+        // Capacitive force-touch sensor strip along outer stem wall
+        const touchA = iso(-36, 18, 13, baseY);
+        const touchB = iso(-74, 38, 13, baseY);
+        ctx.beginPath();
+        ctx.moveTo(touchA.x, touchA.y);
+        ctx.lineTo(touchB.x, touchB.y);
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = activeAmt > 0.12 ? COLORS.vermilion : COLORS.primaryEdge;
+        ctx.stroke();
+
+        // Dual gold charging contacts on stem tip
+        const pin1 = iso(-92, 46, 7, baseY);
+        const pin2 = iso(-88, 52, 7, baseY);
+        ctx.fillStyle = COLORS.copperGold;
+        ctx.beginPath();
+        ctx.arc(pin1.x, pin1.y, 2.3, 0, Math.PI * 2);
+        ctx.arc(pin2.x, pin2.y, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      /**
+       * LAYER 04: MICRO LI-ION BATTERY CELL (#A8ADB5 / #181A1F + #E63929 positive terminal)
+       */
+      function renderLayer04Battery(baseY, activeAmt, chargePhase) {
+        // Seated inside the acoustic head cavity (cx = 12, cy = -12)
+        const cx = 12;
+        const cy = -12;
+
+        // Main steel-clad cylindrical lithium-ion coin cell
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 27,
+          ryBottom: 27,
+          z0: 0,
+          z1: 14,
+          baseY,
+          topFill: COLORS.slateLight,
+          sideFillLeft: COLORS.slateDark,
+          sideFillRight: COLORS.primaryFill,
+          strokeColor: activeAmt > 0.12 ? COLORS.vermilion : COLORS.shadow,
+          strokeWidth: activeAmt > 0.12 ? 1.5 : 1.1
+        });
+
+        // Dark insulating polymer gasket ring (#181A1F)
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 21,
+          ryBottom: 21,
+          z0: 14,
+          z1: 15.5,
+          baseY,
+          topFill: COLORS.primaryFill,
+          sideFillLeft: COLORS.shadow,
+          sideFillRight: COLORS.shadow,
+          strokeColor: COLORS.shadow,
+          strokeWidth: 0.9
+        });
+
+        // Vermilion-red positive cathode cap (#E63929)
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 14,
+          ryBottom: 14,
+          z0: 15.5,
+          z1: 17.5,
+          baseY,
+          topFill: activeAmt > 0.12 ? COLORS.vermilionBright : COLORS.vermilion,
+          sideFillLeft: COLORS.vermilionDark,
+          sideFillRight: COLORS.vermilion,
+          strokeColor: COLORS.shadow,
+          strokeWidth: 0.9
+        });
+
+        // Flexible copper battery ribbon tab extending toward stem PCB connector
+        const tab0 = iso(cx - 18, cy + 12, 16, baseY);
+        const tab1 = iso(cx - 38, cy + 22, 16, baseY);
+        const tab2 = iso(cx - 34, cy + 28, 16, baseY);
+        const tab3 = iso(cx - 14, cy + 18, 16, baseY);
+
+        ctx.beginPath();
+        ctx.moveTo(tab0.x, tab0.y);
+        ctx.lineTo(tab1.x, tab1.y);
+        ctx.lineTo(tab2.x, tab2.y);
+        ctx.lineTo(tab3.x, tab3.y);
+        ctx.closePath();
+        ctx.fillStyle = COLORS.copperGold;
+        ctx.fill();
+        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = COLORS.shadow;
+        ctx.stroke();
+
+        // Subtle energy pulse dot traveling along ribbon tab
+        const pulseT = (chargePhase % 1 + 1) % 1;
+        const pPt = iso(lerp(cx - 16, cx - 36, pulseT), lerp(cy + 15, cy + 25, pulseT), 17, baseY);
+        ctx.beginPath();
+        ctx.arc(pPt.x, pPt.y, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.vermilionBright;
+        ctx.fill();
+      }
+
+      /**
+       * LAYER 03: ANC & BLUETOOTH PCB (#2E7D32 FR4 substrate + DSP SoC + MEMS mics + traces)
+       */
+      function renderLayer03PCB(baseY, activeAmt, signalPhase) {
+        const pcbPoly = getEarbudPlanPolygon(0.82, 84, 16);
+
+        // Circuit-Board Green (#2E7D32) custom contoured PCB
+        drawExtrudedIsoPolygon({
+          poly: pcbPoly,
+          z0: 0,
+          z1: 5.5,
+          baseY,
+          topFill: COLORS.pcbGreen,
+          wallFillDark: COLORS.pcbGreenDark,
+          wallFillMid: '#246628',
+          strokeColor: activeAmt > 0.12 ? COLORS.vermilion : COLORS.shadow,
+          strokeWidth: activeAmt > 0.12 ? 1.5 : 1.1
+        });
+
+        // Copper & Light-Green Signal Traces across PCB top surface
+        const tracePaths = [
+          [iso(26, -24, 5.8, baseY), iso(6, -12, 5.8, baseY), iso(-28, 12, 5.8, baseY), iso(-74, 36, 5.8, baseY)],
+          [iso(20, -4, 5.8, baseY), iso(-8, 6, 5.8, baseY), iso(-56, 30, 5.8, baseY)],
+          [iso(4, -28, 5.8, baseY), iso(-14, -8, 5.8, baseY), iso(-44, 16, 5.8, baseY)]
+        ];
+
+        for (let i = 0; i < tracePaths.length; i++) {
+          const pts = tracePaths[i];
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let j = 1; j < pts.length; j++) {
+            ctx.lineTo(pts[j].x, pts[j].y);
+          }
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = COLORS.pcbGreenLight;
+          ctx.stroke();
+
+          // Animated ANC data pulse along PCB trace
+          const segT = ((signalPhase + i * 0.31) % 1 + 1) % 1;
+          const idx = Math.min(pts.length - 2, Math.floor(segT * (pts.length - 1)));
+          const localT = segT * (pts.length - 1) - idx;
+          const px = lerp(pts[idx].x, pts[idx + 1].x, localT);
+          const py = lerp(pts[idx].y, pts[idx + 1].y, localT);
+
+          ctx.beginPath();
+          ctx.arc(px, py, activeAmt > 0.12 ? 2.8 : 2.0, 0, Math.PI * 2);
+          ctx.fillStyle = activeAmt > 0.12 ? COLORS.vermilionBright : COLORS.copperGold;
+          ctx.fill();
+        }
+
+        // Primary ANC + Bluetooth 5.3 DSP System-on-Chip (mounted in head section)
+        drawIsoCylinder({
+          cx: 12,
+          cy: -14,
+          rxBottom: 14,
+          ryBottom: 14,
+          z0: 5.5,
+          z1: 8.5,
+          baseY,
+          topFill: COLORS.primaryFill,
+          sideFillLeft: COLORS.shadow,
+          sideFillRight: COLORS.shadow,
+          strokeColor: COLORS.copperGold,
+          strokeWidth: 1.0,
+          segments: 24
+        });
+
+        // Feedforward & Feedback MEMS Microphone Cans (gold housings with acoustic ports)
+        const mics = [
+          { x: 30, y: -22 },
+          { x: -64, y: 33 }
+        ];
+        for (let m = 0; m < mics.length; m++) {
+          drawIsoCylinder({
+            cx: mics[m].x,
+            cy: mics[m].y,
+            rxBottom: 5.5,
+            ryBottom: 5.5,
+            z0: 5.5,
+            z1: 8.0,
+            baseY,
+            topFill: COLORS.copperGold,
+            sideFillLeft: '#8C6B23',
+            sideFillRight: COLORS.copperGold,
+            strokeColor: COLORS.shadow,
+            strokeWidth: 0.8,
+            segments: 20
+          });
+        }
+      }
+
+      /**
+       * LAYER 02: 11MM DYNAMIC ACOUSTIC DRIVER (#A8ADB5 diaphragm + #181A1F magnet + #E63929 voice coil)
+       */
+      function renderLayer02Driver(baseY, activeAmt, excursionWave) {
+        const cx = 14;
+        const cy = -14;
+
+        // Subtle piston-like diaphragm excursion when driver is active
+        const pistonZ = activeAmt > 0.08 ? Math.sin(excursionWave) * 2.2 * activeAmt : 0;
+
+        // Rear Neodymium Magnet Cup (#181A1F)
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 22,
+          ryBottom: 22,
+          z0: 0,
+          z1: 8,
+          baseY,
+          topFill: COLORS.primaryMid,
+          sideFillLeft: COLORS.shadow,
+          sideFillRight: COLORS.primaryFill,
+          strokeColor: COLORS.shadow,
+          strokeWidth: 1.1
+        });
+
+        // Copper / Vermilion Voice Coil Ring (#E63929)
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 27,
+          ryBottom: 27,
+          z0: 8,
+          z1: 12.5 + pistonZ * 0.5,
+          baseY,
+          topFill: COLORS.vermilion,
+          sideFillLeft: COLORS.vermilionDark,
+          sideFillRight: COLORS.vermilion,
+          strokeColor: COLORS.shadow,
+          strokeWidth: 1.0
+        });
+
+        // Outer Metallic Driver Basket Frame (#A8ADB5)
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 34,
+          ryBottom: 34,
+          z0: 12,
+          z1: 16 + pistonZ,
+          baseY,
+          topFill: COLORS.slateGrey,
+          sideFillLeft: COLORS.slateDark,
+          sideFillRight: COLORS.primaryFill,
+          strokeColor: activeAmt > 0.12 ? COLORS.vermilion : COLORS.shadow,
+          strokeWidth: activeAmt > 0.12 ? 1.5 : 1.1
+        });
+
+        // Bio-Cellulose / Titanium Acoustic Diaphragm Dome (#D8DCE2)
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 26,
+          ryBottom: 26,
+          rxTop: 14,
+          ryTop: 14,
+          z0: 16 + pistonZ,
+          z1: 21 + pistonZ,
+          baseY,
+          topFill: COLORS.offWhite,
+          sideFillLeft: COLORS.slateGrey,
+          sideFillRight: COLORS.slateDark,
+          strokeColor: COLORS.shadow,
+          strokeWidth: 1.0
+        });
+
+        // Animated concentric acoustic wave ring radiating upward when active (Scene 2 & 4)
+        if (activeAmt > 0.1) {
+          const waveT = ((excursionWave * 0.22) % 1 + 1) % 1;
+          const waveCenter = iso(cx, cy, 24 + waveT * 26, baseY);
+          ctx.save();
+          ctx.globalAlpha = (1 - waveT) * 0.75 * activeAmt;
+          ctx.beginPath();
+          ctx.ellipse(
+            waveCenter.x,
+            waveCenter.y,
+            (22 + waveT * 24) * 1.22,
+            (22 + waveT * 24) * 0.71,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = COLORS.vermilion;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      /**
+       * LAYER 01: SILICONE EAR TIP (#D8DCE2 / #A8ADB5 tapered dome + internal acoustic mesh)
+       */
+      function renderLayer01EarTip(baseY, activeAmt) {
+        const cx = 14;
+        const cy = -14;
+
+        // Soft medical-grade silicone outer skirt (tapered dome frustum)
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 33,
+          ryBottom: 33,
+          rxTop: 22,
+          ryTop: 22,
+          z0: 0,
+          z1: 16,
+          baseY,
+          topFill: COLORS.offWhite,
+          sideFillLeft: COLORS.slateLight,
+          sideFillRight: COLORS.slateDark,
+          strokeColor: activeAmt > 0.12 ? COLORS.vermilion : COLORS.shadow,
+          strokeWidth: activeAmt > 0.12 ? 1.5 : 1.1
+        });
+
+        // Upper rounded silicone dome lip
+        drawIsoCylinder({
+          cx,
+          cy,
+          rxBottom: 22,
+          ryBottom: 22,
+          rxTop: 14,
+          ryTop: 14,
+          z0: 16,
+          z1: 23,
+          baseY,
+          topFill: COLORS.whitePure,
+          sideFillLeft: COLORS.offWhite,
+          sideFillRight: COLORS.slateGrey,
+          strokeColor: COLORS.shadow,
+          strokeWidth: 1.0
+        });
+
+        // Recessed Dark Acoustic Wax-Guard Mesh Nozzle (#181A1F + vermilion ring accent)
+        const nozzleCenter = iso(cx, cy, 23.2, baseY);
+        ctx.beginPath();
+        ctx.ellipse(nozzleCenter.x, nozzleCenter.y, 12.5, 7.3, 0, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.primaryFill;
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = activeAmt > 0.12 ? COLORS.vermilion : COLORS.slateDark;
+        ctx.stroke();
+
+        // Fine acoustic micro-mesh crosshatch inside nozzle
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(nozzleCenter.x, nozzleCenter.y, 11, 6.2, 0, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.strokeStyle = COLORS.slateDark;
+        ctx.lineWidth = 0.8;
+        for (let gx = -12; gx <= 12; gx += 4) {
+          ctx.beginPath();
+          ctx.moveTo(nozzleCenter.x + gx, nozzleCenter.y - 8);
+          ctx.lineTo(nozzleCenter.x + gx, nozzleCenter.y + 8);
+          ctx.stroke();
+        }
+        for (let gy = -8; gy <= 8; gy += 4) {
+          ctx.beginPath();
+          ctx.moveTo(nozzleCenter.x - 14, nozzleCenter.y + gy);
+          ctx.lineTo(nozzleCenter.x + 14, nozzleCenter.y + gy);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      /**
+       * BORDERLESS TECHNICAL CALLOUT & LEADER LINE RENDERER
+       * Connects a vermilion anchor dot on the right edge of each isometric layer
+       * horizontally to a clean right-column callout block (x = 434..680) with zero boxes.
+       */
+      function drawLayerCallout(opts) {
+        const {
+          indexStr,
+          title,
+          spec,
+          metric,
+          anchorPt,
+          labelY,
+          reveal,
+          activeAmt
+        } = opts;
+
+        if (reveal <= 0.01) return;
+
+        const eased = easeOutCubic(reveal);
+        const elbowX = 396;
+        const textStartX = 432;
+
+        ctx.save();
+        ctx.globalAlpha = eased;
+
+        // 1. Crisp 1px leader line with clean elbow
+        const lineColor = activeAmt > 0.15 ? COLORS.vermilion : COLORS.mutedText;
+        ctx.beginPath();
+        ctx.moveTo(anchorPt.x, anchorPt.y);
+
+        const seg1T = clamp(eased * 1.4, 0, 1);
+        ctx.lineTo(lerp(anchorPt.x, elbowX, seg1T), lerp(anchorPt.y, labelY, seg1T));
+
+        if (eased > 0.5) {
+          const seg2T = invLerp(0.5, 1.0, eased);
+          ctx.lineTo(lerp(elbowX, textStartX - 10, seg2T), labelY);
+        }
+
+        ctx.lineWidth = activeAmt > 0.15 ? 1.5 : 1.0;
+        ctx.strokeStyle = lineColor;
+        ctx.stroke();
+
+        // 2. Vermilion anchor dot on the isometric layer edge
+        if (activeAmt > 0.15) {
+          ctx.beginPath();
+          ctx.arc(anchorPt.x, anchorPt.y, 7.5, 0, Math.PI * 2);
+          ctx.fillStyle = COLORS.vermilionDim;
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(anchorPt.x, anchorPt.y, activeAmt > 0.15 ? 4.2 : 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fill();
+
+        // 3. Borderless Floating Typography in Right Column (outer margin >= 40px)
+        const slideOffset = (1 - eased) * 14;
+        const tx = textStartX + slideOffset;
+
+        // Vermilion index number ("01" .. "05")
+        ctx.font = `700 15px ${MONO_FONT}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText(indexStr, tx, labelY - 11);
+
+        // Bold 700 Layer Title
+        ctx.font = `700 22px ${SANS_FONT}`;
+        ctx.fillStyle = activeAmt > 0.15 ? COLORS.whitePure : COLORS.offWhite;
+        ctx.fillText(title, tx + 28, labelY - 11);
+
+        // Concise Material / Spec Sub-line in Muted Cool Grey (#8F96A0)
+        ctx.font = `500 14px ${MONO_FONT}`;
+        ctx.fillStyle = COLORS.mutedText;
+        ctx.fillText(spec, tx, labelY + 12);
+
+        // Real-World Impact readout during sequential spotlight (Scene 4)
+        if (activeAmt > 0.05 && metric) {
+          ctx.save();
+          ctx.globalAlpha = eased * activeAmt;
+          ctx.font = `600 13px ${MONO_FONT}`;
+          ctx.fillStyle = COLORS.vermilion;
+          ctx.fillText(`→ ${metric}`, tx, labelY + 31);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * TOP HEADER & BOTTOM TAKEAWAY BORDERLESS TYPOGRAPHY
+       * Safe zones: >= 40px left/right margins, >= 90px top/bottom margins
+       */
+      function drawHeaderAndFooter(f) {
+        const headerIn = windowProgress(f, 4, 28, easeOutCubic);
+        const slideY = (1 - headerIn) * 16;
+
+        ctx.save();
+        ctx.globalAlpha = headerIn;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        // Vermilion technical eyebrow tag (y = 92px -> respects >= 90px top safe zone)
+        ctx.font = `700 14px ${MONO_FONT}`;
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillText('INTERNAL ARCHITECTURE  //  HYBRID ANC', 44, 92 + slideY);
+
+        // Main Display Title (700 bold geometric sans, borderless)
+        ctx.font = `700 40px ${SANS_FONT}`;
+        ctx.fillStyle = COLORS.whitePure;
+        ctx.fillText('WIRELESS ANC EARBUD', 44, 118 + slideY);
+
+        // Subtitle
+        ctx.font = `500 20px ${SANS_FONT}`;
+        ctx.fillStyle = COLORS.mutedText;
+        ctx.fillText('EXPLODED 3D TEARDOWN', 44, 166 + slideY);
+
+        // Minimalist vermilion accent rule
+        ctx.fillStyle = COLORS.vermilion;
+        ctx.fillRect(44, 202 + slideY, 48 * headerIn, 2.5);
+        ctx.restore();
+
+        // Phase indicator in upper-right corner (borderless mono readout)
+        let phaseTag = '01 / SEALED ENCLOSURE';
+        if (f >= 192 && f < 480) phaseTag = '02 / ACOUSTIC STACK';
+        else if (f >= 480 && f < 840) phaseTag = '03 / ANC & POWER CORE';
+        else if (f >= 840 && f < 1200) phaseTag = '04 / ACTIVE TELEMETRY';
+        else if (f >= 1200) phaseTag = '05 / COMPLETE ASSEMBLY';
+
+        ctx.save();
+        ctx.globalAlpha = headerIn * 0.9;
+        ctx.font = `500 13px ${MONO_FONT}`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = COLORS.mutedText;
+        ctx.fillText(phaseTag, W - 44, 92 + slideY);
+        ctx.restore();
+
+        // Closing Takeaway in Scene 5 (50–60s, Frames 1200–1440)
+        // Positioned above bottom 90px safe zone (y = 1134..1182)
+        if (f >= 1195) {
+          const footerIn = windowProgress(f, 1200, 1236, easeOutCubic);
+          const fSlide = (1 - footerIn) * 14;
+          ctx.save();
+          ctx.globalAlpha = footerIn;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+
+          ctx.fillStyle = COLORS.vermilion;
+          ctx.fillRect(44, 1134 + fSlide, 32, 2);
+
+          ctx.font = `700 20px ${SANS_FONT}`;
+          ctx.fillStyle = COLORS.offWhite;
+          ctx.fillText('PRECISION ACOUSTICS IN MICRO-SCALE.', 44, 1148 + fSlide);
+
+          ctx.font = `500 14px ${MONO_FONT}`;
+          ctx.fillStyle = COLORS.mutedText;
+          ctx.fillText('-45DB HYBRID ANC  •  11MM TITANIUM DRIVER', 44, 1176 + fSlide);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * MAIN FRAME RENDERER (Deterministic across frames 0..1439)
+       */
+      function renderFrame(frame) {
+        const f = ((frame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const timeSec = f / FPS;
+
+        // 1. Deep Obsidian Background
+        drawObsidianBackground();
+
+        // 2. Ambient Micro-Motion (2px-4px calm continuous vertical oscillation)
+        const globalFloat = Math.sin(timeSec * Math.PI * 0.7) * 3.2;
+
+        // 3. Isometric Layer Vertical Separation Choreography:
+        // Scene 1 (0–8s / 0–192): Compact assembled earbud with subtle breathing motion & initial parting breath
+        const hookBreath = f < 192
+          ? Math.sin(windowProgress(f, 108, 192, easeInOutCubic) * Math.PI) * 0.12
+          : 0;
+
+        // Scene 2 (8–20s / 192–480): Separate upper layers (01 Silicone Ear Tip & 02 11mm Dynamic Driver) upward
+        const upperSep = windowProgress(f, 196, 272, easeOutQuint) + hookBreath;
+
+        // Scene 3 (20–35s / 480–840): Expand middle & lower layers (03 ANC PCB & 04 Micro Li-Ion Battery) from 05 Shell
+        const lowerSep = windowProgress(f, 484, 568, easeOutQuint);
+
+        const assembledCenterY = 665 + globalFloat;
+
+        // Deterministic vertical coordinates for all 5 isometric layers
+        const y05Shell   = lerp(assembledCenterY + 18, 985, lowerSep) + globalFloat * 0.85;
+        const y04Battery = lerp(assembledCenterY + 6,  825, lowerSep) + globalFloat * 0.92;
+        const y03PCB     = lerp(assembledCenterY + 1,  665, Math.max(upperSep * 0.18, lowerSep)) + globalFloat;
+        const y02Driver  = lerp(assembledCenterY - 8,  505, clamp(upperSep, 0, 1)) + globalFloat * 1.08;
+        const y01EarTip  = lerp(assembledCenterY - 22, 345, clamp(upperSep, 0, 1)) + globalFloat * 1.15;
+
+        // 4. Sequential Layer Spotlight Logic (Scene 4: Frames 840–1200 + contextual highlights)
+        const activeAmts = [0, 0, 0, 0, 0];
+
+        if (f >= 120 && f < 192) {
+          activeAmts[0] = Math.sin(invLerp(120, 192, f) * Math.PI) * 0.6;
+        } else if (f >= 230 && f < 480) {
+          // Scene 2: Spotlight 01 Ear Tip then 02 Dynamic Driver with acoustic waves
+          if (f < 355) {
+            activeAmts[0] = Math.sin(invLerp(230, 355, f) * Math.PI) * 0.85;
+          } else {
+            activeAmts[1] = Math.sin(invLerp(355, 480, f) * Math.PI) * 0.9;
+          }
+        } else if (f >= 530 && f < 840) {
+          // Scene 3: Spotlight 03 ANC PCB then 04 Micro Li-Ion Cell
+          if (f < 685) {
+            activeAmts[2] = Math.sin(invLerp(530, 685, f) * Math.PI) * 0.9;
+          } else {
+            activeAmts[3] = Math.sin(invLerp(685, 840, f) * Math.PI) * 0.85;
+          }
+        } else if (f >= 840 && f < 1200) {
+          // Scene 4: Real-world impact scan across all 5 layers (72 frames / 3s each)
+          const scanOffset = f - 840;
+          const layerIdx = Math.min(4, Math.floor(scanOffset / 72));
+          const localT = (scanOffset % 72) / 72;
+          const envelope = Math.sin(clamp(localT, 0, 1) * Math.PI);
+          activeAmts[layerIdx] = easeOutCubic(Math.min(1, envelope * 1.35));
+        } else if (f >= 1200) {
+          // Scene 5: Calm balanced glow
+          activeAmts[1] = 0.22;
+        }
+
+        // Subtle emphasis micro-lift (+5px) when a layer is spotlighted
+        const lift01 = activeAmts[0] * 5;
+        const lift02 = activeAmts[1] * 5;
+        const lift03 = activeAmts[2] * 5;
+        const lift04 = activeAmts[3] * 5;
+        const lift05 = activeAmts[4] * 5;
+
+        // 5. Render Isometric Layers from Bottom (05) to Top (01) for clean painter's occlusion
+        const signalPhase = timeSec * 0.7;
+        const excursionWave = timeSec * 5.2;
+
+        renderLayer05Shell(y05Shell - lift05, activeAmts[4]);
+        renderLayer04Battery(y04Battery - lift04, activeAmts[3], signalPhase);
+        renderLayer03PCB(y03PCB - lift03, activeAmts[2], signalPhase);
+        renderLayer02Driver(y02Driver - lift02, activeAmts[1], excursionWave);
+        renderLayer01EarTip(y01EarTip - lift01, activeAmts[0]);
+
+        // 6. Compute Right-Edge Isometric Anchor Points for Leader Lines
+        const anchor01 = iso(44, -22, 10, y01EarTip - lift01);
+        const anchor02 = iso(48, -14, 14, y02Driver - lift02);
+        const anchor03 = iso(54, -18, 3, y03PCB - lift03);
+        const anchor04 = iso(39, -12, 9, y04Battery - lift04);
+        const anchor05 = iso(66, -14, 12, y05Shell - lift05);
+
+        // 7. Callout Reveal Progress Curves
+        const reveal01 = windowProgress(f, 224, 256, easeOutCubic);
+        const reveal02 = windowProgress(f, 248, 280, easeOutCubic);
+        const reveal03 = windowProgress(f, 514, 546, easeOutCubic);
+        const reveal04 = windowProgress(f, 536, 568, easeOutCubic);
+        const reveal05 = windowProgress(f, 558, 590, easeOutCubic);
+
+        const calloutDefs = [
+          {
+            indexStr: '01',
+            title: 'EAR TIP',
+            spec: 'LIQUID SILICONE  •  MESH GUARD',
+            metric: 'PASSIVE SEAL ISOLATION',
+            anchorPt: anchor01,
+            labelY: 345,
+            reveal: reveal01,
+            activeAmt: activeAmts[0]
+          },
+          {
+            indexStr: '02',
+            title: 'ACOUSTIC DRIVER',
+            spec: '11MM TITANIUM  •  N52 MAGNET',
+            metric: '20HZ–40KHZ HIGH EXCURSION',
+            anchorPt: anchor02,
+            labelY: 505,
+            reveal: reveal02,
+            activeAmt: activeAmts[1]
+          },
+          {
+            indexStr: '03',
+            title: 'ANC PCB',
+            spec: 'DUAL-CORE DSP  •  3X MEMS MICS',
+            metric: '-45DB REAL-TIME CANCELLATION',
+            anchorPt: anchor03,
+            labelY: 665,
+            reveal: reveal03,
+            activeAmt: activeAmts[2]
+          },
+          {
+            indexStr: '04',
+            title: 'LI-ION CELL',
+            spec: '55MAH MICRO COIN  •  3.85V',
+            metric: '8HR CONTINUOUS PLAYBACK',
+            anchorPt: anchor04,
+            labelY: 825,
+            reveal: reveal04,
+            activeAmt: activeAmts[3]
+          },
+          {
+            indexStr: '05',
+            title: 'OUTER SHELL',
+            spec: 'MATTE POLYMER  •  IPX4 VENTED',
+            metric: 'FORCE-TOUCH STEM CONTROL',
+            anchorPt: anchor05,
+            labelY: 985,
+            reveal: reveal05,
+            activeAmt: activeAmts[4]
+          }
+        ];
+
+        for (let i = 0; i < calloutDefs.length; i++) {
+          drawLayerCallout(calloutDefs[i]);
+        }
+
+        // 8. Top Header & Closing Takeaway Typography
+        drawHeaderAndFooter(f);
+      }
+
+      // Deterministic 24fps fixed-step animation loop
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function loop(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+        const elapsedMs = now - startTimestamp;
+        const targetFrame = Math.floor(elapsedMs / FRAME_STEP_MS) % TOTAL_FRAMES;
+
+        if (targetFrame !== lastRenderedFrame) {
+          renderFrame(targetFrame);
+          lastRenderedFrame = targetFrame;
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render frame 0 immediately and start deterministic loop
+      renderFrame(0);
+      lastRenderedFrame = 0;
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

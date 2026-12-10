@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kinetic Typographic Motion Grid</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #070A0E;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas#stage {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      max-width: calc(100vh * 9 / 16);
+      max-height: calc(100vw * 16 / 9);
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('stage');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // =========================================================================
+      // CANVAS, PALETTE & TIMING CONSTANTS (720x1280 9:16, 60s @ 24fps = 1440)
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1440;
+
+      const PALETTE = {
+        bg: '#070A0E',
+        surface: '#11151C',
+        ink: '#F4F1EA',
+        accent: '#E84316',
+        muted: '#8D949E'
+      };
+
+      const MARGIN_X = 64;
+      const SAFE_TOP = 112;
+      const SAFE_BOTTOM = H - 112;
+
+      const FONT_DISPLAY = '800 68px "Helvetica Neue", Inter, Arial, sans-serif';
+      const FONT_MONO = '600 17px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+      // =========================================================================
+      // MATH & EASING PRIMITIVES
+      // =========================================================================
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // General analytical cubic-bezier solver for (x1, y1, x2, y2)
+      function cubicBezier(t, x1, y1, x2, y2) {
+        const u = clamp(t, 0, 1);
+        let s = u;
+        for (let i = 0; i < 6; i++) {
+          const inv = 1 - s;
+          const x = 3 * inv * inv * s * x1 + 3 * inv * s * s * x2 + s * s * s;
+          const dx = 3 * inv * inv * x1 + 6 * inv * s * (x2 - x1) + 3 * s * s * (1 - x2);
+          if (Math.abs(dx) < 1e-6) break;
+          s = clamp(s - (x - u) / dx, 0, 1);
+        }
+        const inv = 1 - s;
+        return 3 * inv * inv * s * y1 + 3 * inv * s * s * y2 + s * s * s;
+      }
+
+      // Signature snappy ease-out: cubic-bezier(0.22, 1, 0.36, 1)
+      function easeOutQuintic(t) {
+        return cubicBezier(t, 0.22, 1.0, 0.36, 1.0);
+      }
+
+      // Smooth symmetric ease-in-out: cubic-bezier(0.65, 0, 0.35, 1)
+      function easeInOutSine(t) {
+        return cubicBezier(t, 0.65, 0.0, 0.35, 1.0);
+      }
+
+      // Scene envelope returning normalized [0..1] fade/presence with clean entry & exit
+      function getSceneEnvelope(frame, startF, endF, fadeInDur, fadeOutDur) {
+        const fIn = easeOutQuintic(clamp((frame - startF) / fadeInDur, 0, 1));
+        const fOut = endF >= TOTAL_FRAMES
+          ? 1
+          : 1 - smoothstep(endF - fadeOutDur, endF, frame);
+        return {
+          in: fIn,
+          out: fOut,
+          alpha: fIn * fOut,
+          localFrame: frame - startF,
+          duration: endF - startF,
+          progress: clamp((frame - startF) / (endF - startF), 0, 1)
+        };
+      }
+
+      // =========================================================================
+      // AMBIENT BACKGROUND & SUBTLE STRUCTURAL GRID
+      // =========================================================================
+      function drawBackdrop(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle radial ambient depth in #11151C
+        const pulse = 0.5 + 0.5 * Math.sin((frame / TOTAL_FRAMES) * Math.PI * 4);
+        const rad = ctx.createRadialGradient(W * 0.5, H * 0.48, 40, W * 0.5, H * 0.48, 680);
+        rad.addColorStop(0, '#11151C');
+        rad.addColorStop(0.65, 'rgba(17, 21, 28, ' + (0.38 + pulse * 0.12).toFixed(3) + ')');
+        rad.addColorStop(1, 'rgba(7, 10, 14, 0)');
+        ctx.fillStyle = rad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle ambient micro-dot lattice in #11151C (non-intrusive architectural rhythm)
+        ctx.fillStyle = PALETTE.surface;
+        const step = 48;
+        for (let y = 128; y <= H - 128; y += step) {
+          for (let x = 72; x <= W - 72; x += step) {
+            ctx.beginPath();
+            ctx.arc(x, y, 1.35, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // =========================================================================
+      // SCENE 1 (0–8s, frames 0–191): HOOK — "EVERY FRAME IS CODE"
+      // =========================================================================
+      function drawScene1(frame) {
+        if (frame >= 192) return;
+        const env = getSceneEnvelope(frame, 0, 192, 22, 18);
+        const lf = env.localFrame;
+
+        ctx.save();
+        ctx.globalAlpha = env.alpha;
+
+        // Top Stage Cue
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('01 / THE PHYSICS OF MOTION & EASING', MARGIN_X, SAFE_TOP);
+
+        // Hero Stacked Kinetic Typography (Upper-Middle Zone: y = 195..465)
+        const lines = [
+          { text: 'EVERY', color: PALETTE.ink, delay: 4 },
+          { text: 'FRAME', color: PALETTE.ink, delay: 11 },
+          { text: 'IS', color: PALETTE.ink, delay: 18 },
+          { text: 'CODE', color: PALETTE.accent, delay: 25 }
+        ];
+
+        ctx.font = '800 84px "Helvetica Neue", Inter, Arial, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        for (let i = 0; i < lines.length; i++) {
+          const item = lines[i];
+          const t = easeOutQuintic(clamp((lf - item.delay) / 22, 0, 1));
+          const yPos = 192 + i * 82 + (1 - t) * 28;
+          ctx.save();
+          ctx.globalAlpha = env.alpha * t;
+          ctx.fillStyle = item.color;
+          ctx.fillText(item.text, MARGIN_X, yPos);
+          ctx.restore();
+        }
+
+        // Lower-Middle Zone: Crisp Cubic-Bezier Easing Curve & Snapping Impulse Dot
+        const boxX = MARGIN_X + 12;
+        const boxW = W - (MARGIN_X + 12) * 2; // 568px
+        const boxTop = 620;
+        const boxH = 380;
+        const boxBottom = boxTop + boxH; // 1000
+
+        // Hairline coordinate axes in #8D949E
+        const axisReveal = easeOutQuintic(clamp((lf - 14) / 24, 0, 1));
+        ctx.strokeStyle = PALETTE.muted;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = env.alpha * 0.45 * axisReveal;
+
+        // Vertical axis (Displacement) & Horizontal axis (Time)
+        ctx.beginPath();
+        ctx.moveTo(boxX, boxBottom);
+        ctx.lineTo(boxX, lerp(boxBottom, boxTop, axisReveal));
+        ctx.moveTo(boxX, boxBottom);
+        ctx.lineTo(lerp(boxX, boxX + boxW, axisReveal), boxBottom);
+        ctx.stroke();
+
+        // Axis tick marks
+        if (axisReveal > 0.4) {
+          for (let k = 1; k <= 4; k++) {
+            const tx = boxX + (boxW * k) / 4;
+            const ty = boxBottom - (boxH * k) / 4;
+            ctx.beginPath();
+            ctx.moveTo(tx, boxBottom - 5);
+            ctx.lineTo(tx, boxBottom + 5);
+            ctx.moveTo(boxX - 5, ty);
+            ctx.lineTo(boxX + 5, ty);
+            ctx.stroke();
+          }
+        }
+
+        // Bezier Control Handle Tangents (P0->P1 and P3->P2)
+        const p0 = { x: boxX, y: boxBottom };
+        const p1 = { x: boxX + boxW * 0.22, y: boxTop };
+        const p2 = { x: boxX + boxW * 0.36, y: boxTop };
+        const p3 = { x: boxX + boxW, y: boxTop };
+
+        ctx.globalAlpha = env.alpha * 0.55 * axisReveal;
+        ctx.strokeStyle = PALETTE.muted;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.moveTo(p3.x, p3.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Control handle anchor nodes
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.arc(p1.x, p1.y, 4.5, 0, Math.PI * 2);
+        ctx.arc(p2.x, p2.y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Progressive Bezier Curve Path Drawing
+        const drawProg = easeOutQuintic(clamp((lf - 24) / 38, 0, 1));
+        const steps = 80;
+        const maxStep = Math.floor(steps * drawProg);
+
+        if (maxStep >= 1) {
+          ctx.globalAlpha = env.alpha;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          for (let s = 0; s <= maxStep; s++) {
+            const u = s / steps;
+            const inv = 1 - u;
+            const bx = inv * inv * inv * p0.x + 3 * inv * inv * u * p1.x + 3 * inv * u * u * p2.x + u * u * u * p3.x;
+            const by = inv * inv * inv * p0.y + 3 * inv * inv * u * p1.y + 3 * inv * u * u * p2.y + u * u * u * p3.y;
+            if (s === 0) ctx.moveTo(bx, by);
+            else ctx.lineTo(bx, by);
+          }
+          ctx.stroke();
+        }
+
+        // Cyclic Impulse Dot snapping along the Bezier Curve (repeating every 48 frames after curve draws)
+        const cycleT = lf < 62
+          ? easeOutQuintic(clamp((lf - 24) / 38, 0, 1))
+          : easeOutQuintic(((lf - 62) % 48) / 38);
+
+        const invC = 1 - cycleT;
+        const dotX = invC * invC * invC * p0.x + 3 * invC * invC * cycleT * p1.x + 3 * invC * cycleT * cycleT * p2.x + cycleT * cycleT * cycleT * p3.x;
+        const dotY = invC * invC * invC * p0.y + 3 * invC * invC * cycleT * p1.y + 3 * invC * cycleT * cycleT * p2.y + cycleT * cycleT * cycleT * p3.y;
+
+        // Subtle vertical projection drop-line from impulse dot to X-axis
+        ctx.globalAlpha = env.alpha * 0.4;
+        ctx.strokeStyle = PALETTE.accent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(dotX, dotY);
+        ctx.lineTo(dotX, boxBottom);
+        ctx.stroke();
+
+        // Vermilion Impulse Dot + Pulse Halo
+        const haloPulse = 1 + 0.35 * Math.sin(lf * 0.25);
+        ctx.globalAlpha = env.alpha * 0.25;
+        ctx.fillStyle = PALETTE.accent;
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 16 * haloPulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = env.alpha;
+        ctx.fillStyle = PALETTE.accent;
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Lower Safe Zone Formula Label
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('CUBIC-BEZIER(0.22, 1.00, 0.36, 1.00)', MARGIN_X, SAFE_BOTTOM);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 2 (8–20s, frames 192–479): CORE MECHANISM — "TIMING DEFINES WEIGHT"
+      // =========================================================================
+      function drawScene2(frame) {
+        if (frame < 192 || frame >= 480) return;
+        const env = getSceneEnvelope(frame, 192, 480, 20, 20);
+        const lf = env.localFrame;
+
+        ctx.save();
+        ctx.globalAlpha = env.alpha;
+
+        // Top Stage Cue
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('02 / CURVE COMPARISON', MARGIN_X, SAFE_TOP);
+
+        // Title: "TIMING DEFINES WEIGHT"
+        const t1 = easeOutQuintic(clamp((lf - 4) / 22, 0, 1));
+        const t2 = easeOutQuintic(clamp((lf - 12) / 22, 0, 1));
+        ctx.font = '800 66px "Helvetica Neue", Inter, Arial, sans-serif';
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText('TIMING', MARGIN_X, 182 + (1 - t1) * 24);
+        ctx.fillText('DEFINES', MARGIN_X, 254 + (1 - t1) * 24);
+        ctx.fillStyle = PALETTE.accent;
+        ctx.fillText('WEIGHT', MARGIN_X, 326 + (1 - t2) * 24);
+
+        // Two Stacked Comparative Tracks (Linear vs Ease-Out)
+        const trackX = MARGIN_X;
+        const trackW = W - MARGIN_X * 2; // 592px
+
+        // Repeated 56-frame cycle (40 frames travel + 16 frames hold)
+        const cycleLen = 56;
+        const rawPhase = clamp((lf % cycleLen) / 40, 0, 1);
+        const linearU = rawPhase;
+        const easedU = easeOutQuintic(rawPhase);
+
+        // --- TRACK A: LINEAR (y = 530..695) ---
+        const linAxisY = 670;
+        const linCurveTop = 535;
+        ctx.strokeStyle = PALETTE.muted;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = env.alpha * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(trackX, linAxisY);
+        ctx.lineTo(trackX + trackW, linAxisY);
+        ctx.stroke();
+
+        // Linear diagonal reference line
+        ctx.strokeStyle = PALETTE.muted;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = env.alpha * 0.65;
+        ctx.beginPath();
+        ctx.moveTo(trackX, linAxisY);
+        ctx.lineTo(trackX + trackW, linCurveTop);
+        ctx.stroke();
+
+        // Uniform velocity ticks (10 evenly spaced samples)
+        for (let i = 0; i <= 10; i++) {
+          const u = i / 10;
+          const tx = trackX + u * trackW;
+          ctx.globalAlpha = env.alpha * (u <= linearU ? 0.85 : 0.25);
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(tx, linAxisY - 7);
+          ctx.lineTo(tx, linAxisY + 7);
+          ctx.stroke();
+        }
+
+        // Linear Traveling Dot
+        const linDotX = trackX + linearU * trackW;
+        ctx.globalAlpha = env.alpha;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.arc(linDotX, linAxisY, 11, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Track A Label
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('A / LINEAR  —  CONSTANT VELOCITY', trackX, linCurveTop - 14);
+
+        // --- TRACK B: CUBIC-BEZIER EASE-OUT (y = 830..1015) ---
+        const easeAxisY = 995;
+        const easeCurveTop = 835;
+        const easeCurveH = easeAxisY - easeCurveTop;
+
+        ctx.strokeStyle = PALETTE.muted;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = env.alpha * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(trackX, easeAxisY);
+        ctx.lineTo(trackX + trackW, easeAxisY);
+        ctx.stroke();
+
+        // Ease-Out Bezier Curve above Track B
+        ctx.strokeStyle = PALETTE.accent;
+        ctx.lineWidth = 2.5;
+        ctx.globalAlpha = env.alpha * 0.9;
+        ctx.beginPath();
+        for (let s = 0; s <= 60; s++) {
+          const u = s / 60;
+          const bx = trackX + u * trackW;
+          const by = easeAxisY - easeOutQuintic(u) * easeCurveH;
+          if (s === 0) ctx.moveTo(bx, by);
+          else ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+
+        // Non-uniform velocity ticks (sampled at equal time intervals -> shows deceleration)
+        for (let i = 0; i <= 10; i++) {
+          const timeU = i / 10;
+          const posU = easeOutQuintic(timeU);
+          const tx = trackX + posU * trackW;
+          ctx.globalAlpha = env.alpha * (timeU <= rawPhase ? 0.95 : 0.25);
+          ctx.strokeStyle = PALETTE.accent;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(tx, easeAxisY - 9);
+          ctx.lineTo(tx, easeAxisY + 9);
+          ctx.stroke();
+        }
+
+        // Ease-Out Traveling Dot + Tracer on Curve
+        const easeDotX = trackX + easedU * trackW;
+        const easeCurveY = easeAxisY - easedU * easeCurveH;
+
+        ctx.globalAlpha = env.alpha * 0.4;
+        ctx.strokeStyle = PALETTE.accent;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(easeDotX, easeCurveY);
+        ctx.lineTo(easeDotX, easeAxisY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Halo + Vermilion Dot
+        ctx.globalAlpha = env.alpha * 0.25;
+        ctx.fillStyle = PALETTE.accent;
+        ctx.beginPath();
+        ctx.arc(easeDotX, easeAxisY, 20, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = env.alpha;
+        ctx.fillStyle = PALETTE.accent;
+        ctx.beginPath();
+        ctx.arc(easeDotX, easeAxisY, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.arc(easeDotX, easeCurveY, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Track B Label
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('B / EASE-OUT  —  HIGH IMPULSE + DAMPED SETTLE', trackX, easeCurveTop - 14);
+
+        // Bottom Safe Zone Note
+        ctx.fillStyle = PALETTE.muted;
+        ctx.fillText('EQUAL DURATION (40 FRAMES) · UNEQUAL MASS', trackX, SAFE_BOTTOM);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 3 (20–35s, frames 480–839): DEEP DIVE — "RHYTHM SCALES"
+      // =========================================================================
+      function drawScene3(frame) {
+        if (frame < 480 || frame >= 840) return;
+        const env = getSceneEnvelope(frame, 480, 840, 22, 22);
+        const lf = env.localFrame;
+
+        ctx.save();
+        ctx.globalAlpha = env.alpha;
+
+        // Top Stage Cue
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('03 / HARMONIC PROPAGATION', MARGIN_X, SAFE_TOP);
+
+        // Borderless Title: "RHYTHM SCALES"
+        const t1 = easeOutQuintic(clamp((lf - 4) / 22, 0, 1));
+        const t2 = easeOutQuintic(clamp((lf - 12) / 22, 0, 1));
+        ctx.font = '800 72px "Helvetica Neue", Inter, Arial, sans-serif';
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText('RHYTHM', MARGIN_X, 180 + (1 - t1) * 24);
+        ctx.fillStyle = PALETTE.accent;
+        ctx.fillText('SCALES', MARGIN_X, 256 + (1 - t2) * 24);
+
+        // 9 Columns x 13 Rows Uniform Circular Dot-Matrix Grid (y = 395..1075)
+        const cols = 9;
+        const rows = 13;
+        const gridLeft = 96;
+        const gridRight = W - 96; // 624 -> width = 528 -> 66px col spacing
+        const gridTop = 400;
+        const gridBottom = 1072; // height = 672 -> 56px row spacing
+
+        const spacingX = (gridRight - gridLeft) / (cols - 1);
+        const spacingY = (gridBottom - gridTop) / (rows - 1);
+
+        // Moving radial wave epicenter that breathes gently across the grid
+        const centerCol = (cols - 1) * 0.5 + Math.sin(lf * 0.025) * 1.4;
+        const centerRow = (rows - 1) * 0.5 + Math.cos(lf * 0.02) * 1.8;
+
+        const gridEnter = easeOutQuintic(clamp(lf / 28, 0, 1));
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const baseX = gridLeft + c * spacingX;
+            const baseY = gridTop + r * spacingY;
+
+            const dx = c - centerCol;
+            const dy = r - centerRow;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            // Radial phase wave traveling outward
+            const phase = dist * 0.85 - lf * 0.16;
+            const wave = Math.sin(phase); // [-1 .. 1]
+            const crest = clamp(wave, 0, 1);
+
+            // Radial displacement & dot radius modulation
+            const angle = Math.atan2(dy, dx);
+            const push = wave * 6.5 * gridEnter;
+            const px = baseX + (dist > 0.01 ? Math.cos(angle) * push : 0);
+            const py = baseY + (dist > 0.01 ? Math.sin(angle) * push : 0);
+
+            const radius = (3.2 + crest * 6.8) * gridEnter;
+
+            // Color shifts cleanly between warm alabaster (#F4F1EA) and vermilion (#E84316) on wave peaks
+            const isPeak = crest > 0.62;
+            ctx.globalAlpha = env.alpha * (0.35 + crest * 0.65);
+            ctx.fillStyle = isPeak ? PALETTE.accent : PALETTE.ink;
+
+            ctx.beginPath();
+            ctx.arc(px, py, Math.max(1.5, radius), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Bottom Safe Zone Label
+        ctx.globalAlpha = env.alpha;
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('9 × 13 MATRIX  ·  PHASE-SHIFTED STAGGER', MARGIN_X, SAFE_BOTTOM);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 4 (35–50s, frames 840–1199): REAL-WORLD IMPACT — "WEIGHT"
+      // =========================================================================
+      function drawScene4(frame) {
+        if (frame < 840 || frame >= 1200) return;
+        const env = getSceneEnvelope(frame, 840, 1200, 14, 22);
+        const lf = env.localFrame;
+
+        ctx.save();
+        ctx.globalAlpha = env.alpha;
+
+        // Top Stage Cue
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('04 / DECISIVE ANCHOR', MARGIN_X, SAFE_TOP);
+
+        // Impact Drop & Damped Spring Physics (repeats cleanly every 120 frames = 5s)
+        const beatFrame = lf % 120;
+        const dropDur = 16;
+        const impactY = 670;
+        const startDropY = 230;
+
+        let wordY = impactY;
+        let squashX = 1;
+        let squashY = 1;
+        let barDeflect = 0;
+        let ringProgress = 0;
+
+        if (beatFrame < dropDur) {
+          // Accelerating gravity drop (ease-in)
+          const u = beatFrame / dropDur;
+          const fall = u * u * u;
+          wordY = lerp(startDropY, impactY, fall);
+          squashX = lerp(1, 0.94, fall);
+          squashY = lerp(1, 1.08, fall);
+        } else {
+          // Damped spring settle + baseline deflection after impact
+          const t = (beatFrame - dropDur) / 24;
+          const decay = Math.exp(-3.4 * t);
+          const osc = Math.cos(t * Math.PI * 3.2);
+          barDeflect = 22 * decay * Math.sin(clamp(t * Math.PI * 2.5, 0, Math.PI * 3));
+          wordY = impactY + barDeflect * 0.75 - Math.abs(osc) * 18 * decay * (t < 0.35 ? 0 : 1);
+
+          const squashAmt = 0.16 * decay * Math.cos(t * Math.PI * 4.5);
+          squashX = 1 + squashAmt;
+          squashY = 1 - squashAmt * 0.85;
+          ringProgress = clamp((beatFrame - dropDur) / 68, 0, 1);
+        }
+
+        // Radiating Harmonic Dot Rings expanding from impact center
+        if (ringProgress > 0 && ringProgress < 1) {
+          const ringEase = easeOutQuintic(ringProgress);
+          const ringAlpha = (1 - ringProgress) * 0.85;
+          const radii = [120 + ringEase * 210, 70 + ringEase * 145];
+          const dotCounts = [36, 24];
+
+          for (let rIdx = 0; rIdx < radii.length; rIdx++) {
+            const rad = radii[rIdx];
+            const count = dotCounts[rIdx];
+            ctx.fillStyle = rIdx === 0 ? PALETTE.accent : PALETTE.ink;
+            ctx.globalAlpha = env.alpha * ringAlpha * (rIdx === 0 ? 0.9 : 0.55);
+
+            for (let d = 0; d < count; d++) {
+              const ang = (d / count) * Math.PI * 2 + lf * 0.01;
+              const rx = W * 0.5 + Math.cos(ang) * rad;
+              const ry = impactY - 35 + Math.sin(ang) * (rad * 0.55);
+              ctx.beginPath();
+              ctx.arc(rx, ry, rIdx === 0 ? 3.5 : 2.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        // Oversized Anchor Keyword: "WEIGHT" in #F4F1EA
+        ctx.save();
+        ctx.globalAlpha = env.alpha;
+        ctx.translate(W * 0.5, wordY);
+        ctx.scale(squashX, squashY);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = '800 132px "Helvetica Neue", Inter, Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('WEIGHT', 0, -14);
+        ctx.restore();
+
+        // Crisp Vermilion-Orange Baseline Bar (#E84316) that deflects & recovers
+        const barLeft = MARGIN_X;
+        const barRight = W - MARGIN_X;
+        const barMidX = W * 0.5;
+        const barBaseY = impactY + 4;
+
+        ctx.globalAlpha = env.alpha;
+        ctx.strokeStyle = PALETTE.accent;
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(barLeft, barBaseY);
+        ctx.quadraticCurveTo(barMidX, barBaseY + barDeflect * 1.6, barRight, barBaseY);
+        ctx.stroke();
+
+        // Anchor end-caps on baseline bar
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.arc(barLeft, barBaseY, 5, 0, Math.PI * 2);
+        ctx.arc(barRight, barBaseY, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Supporting Editorial Statement below baseline
+        const subReveal = easeOutQuintic(clamp((lf - 18) / 24, 0, 1));
+        ctx.globalAlpha = env.alpha * subReveal;
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText('MASS IS FELT AT THE MOMENT OF SETTLE', W * 0.5, barBaseY + 46);
+
+        // Bottom Safe Zone Label
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('IMPULSE · DEFLECTION · EQUILIBRIUM', MARGIN_X, SAFE_BOTTOM);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 5 (50–60s, frames 1200–1440): CLOSING — "MOTION WITH INTENT"
+      // =========================================================================
+      function drawScene5(frame) {
+        if (frame < 1200) return;
+        const env = getSceneEnvelope(frame, 1200, TOTAL_FRAMES, 24, 1);
+        const lf = env.localFrame;
+
+        ctx.save();
+        ctx.globalAlpha = env.alpha;
+
+        // Top Stage Cue
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('05 / RESOLUTION', MARGIN_X, SAFE_TOP);
+
+        // Poised Stacked Closing Typography (Upper-Middle Zone: y = 210..470)
+        const lines = [
+          { text: 'MOTION', color: PALETTE.ink, delay: 4 },
+          { text: 'WITH', color: PALETTE.muted, delay: 12 },
+          { text: 'INTENT', color: PALETTE.accent, delay: 20 }
+        ];
+
+        ctx.font = '800 88px "Helvetica Neue", Inter, Arial, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        for (let i = 0; i < lines.length; i++) {
+          const item = lines[i];
+          const t = easeOutQuintic(clamp((lf - item.delay) / 24, 0, 1));
+          ctx.save();
+          ctx.globalAlpha = env.alpha * t;
+          ctx.fillStyle = item.color;
+          ctx.fillText(item.text, MARGIN_X, 205 + i * 90 + (1 - t) * 22);
+          ctx.restore();
+        }
+
+        // Calm Breathing Dot-Matrix Horizon + Glowing Vermilion Bezier Arc (y = 640..1000)
+        const horizonLeft = MARGIN_X;
+        const horizonRight = W - MARGIN_X;
+        const horizonW = horizonRight - horizonLeft;
+        const horizonY = 890;
+
+        // 5-row calm breathing dot-matrix horizon
+        const hCols = 15;
+        const hRows = 5;
+        const colStep = horizonW / (hCols - 1);
+        const rowStep = 28;
+
+        for (let r = 0; r < hRows; r++) {
+          for (let c = 0; c < hCols; c++) {
+            const dx = horizonLeft + c * colStep;
+            const waveY = Math.sin(c * 0.45 + lf * 0.06 + r * 0.5) * 4.5;
+            const dy = horizonY + r * rowStep + waveY;
+            const distCenter = Math.abs(c - (hCols - 1) * 0.5) / ((hCols - 1) * 0.5);
+            const dotR = lerp(3.4, 1.8, distCenter);
+
+            ctx.globalAlpha = env.alpha * (0.25 + (1 - r / hRows) * 0.45);
+            ctx.fillStyle = r === 0 && c % 2 === 0 ? PALETTE.ink : PALETTE.muted;
+            ctx.beginPath();
+            ctx.arc(dx, dy, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Glowing Vermilion Bezier Arc spanning above the horizon
+        const arcEnter = easeOutQuintic(clamp((lf - 16) / 36, 0, 1));
+        const p0 = { x: horizonLeft, y: horizonY - 14 };
+        const p1 = { x: horizonLeft + horizonW * 0.24, y: 635 };
+        const p2 = { x: horizonLeft + horizonW * 0.76, y: 635 };
+        const p3 = { x: horizonRight, y: horizonY - 14 };
+
+        const arcSteps = 72;
+        const maxArcStep = Math.floor(arcSteps * arcEnter);
+
+        if (maxArcStep >= 1) {
+          // Soft ambient glow along arc
+          ctx.globalAlpha = env.alpha * 0.22;
+          ctx.strokeStyle = PALETTE.accent;
+          ctx.lineWidth = 10;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          for (let s = 0; s <= maxArcStep; s++) {
+            const u = s / arcSteps;
+            const inv = 1 - u;
+            const ax = inv * inv * inv * p0.x + 3 * inv * inv * u * p1.x + 3 * inv * u * u * p2.x + u * u * u * p3.x;
+            const ay = inv * inv * inv * p0.y + 3 * inv * inv * u * p1.y + 3 * inv * u * u * p2.y + u * u * u * p3.y;
+            if (s === 0) ctx.moveTo(ax, ay);
+            else ctx.lineTo(ax, ay);
+          }
+          ctx.stroke();
+
+          // Crisp core vermilion arc
+          ctx.globalAlpha = env.alpha;
+          ctx.strokeStyle = PALETTE.accent;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+
+        // Gentle orbiting beacon dot along the closing arc
+        const beaconU = 0.5 + 0.42 * Math.sin(lf * 0.035);
+        const invB = 1 - beaconU;
+        const bx = invB * invB * invB * p0.x + 3 * invB * invB * beaconU * p1.x + 3 * invB * beaconU * beaconU * p2.x + beaconU * beaconU * beaconU * p3.x;
+        const by = invB * invB * invB * p0.y + 3 * invB * invB * beaconU * p1.y + 3 * invB * beaconU * beaconU * p2.y + beaconU * beaconU * beaconU * p3.y;
+
+        ctx.globalAlpha = env.alpha * 0.28;
+        ctx.fillStyle = PALETTE.accent;
+        ctx.beginPath();
+        ctx.arc(bx, by, 16, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = env.alpha;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.arc(bx, by, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bottom Safe Zone Takeaway
+        ctx.fillStyle = PALETTE.muted;
+        ctx.font = FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('CURVE · RHYTHM · WEIGHT  —  24 FPS', MARGIN_X, SAFE_BOTTOM);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDER PIPELINE
+      // =========================================================================
+      function render(frameIndex) {
+        const f = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        drawBackdrop(f);
+        drawScene1(f);
+        drawScene2(f);
+        drawScene3(f);
+        drawScene4(f);
+        drawScene5(f);
+      }
+
+      // =========================================================================
+      // DETERMINISTIC 24FPS FIXED-TIMESTEP LOOP + INSPECTION HOOK
+      // =========================================================================
+      let currentFrame = 0;
+      let elapsedSeconds = 0;
+      let lastTime = null;
+      let accumulator = 0;
+
+      window.__renderAtFrame = function (frameIndex) {
+        accumulator = 0;
+        currentFrame = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        elapsedSeconds = currentFrame / FPS;
+        render(currentFrame);
+        return currentFrame;
+      };
+
+      function tick(now) {
+        if (lastTime === null) {
+          lastTime = now;
+        }
+        const dt = clamp(now - lastTime, 0, 250);
+        lastTime = now;
+        accumulator += dt;
+
+        let shouldDraw = false;
+        while (accumulator >= FRAME_MS) {
+          accumulator -= FRAME_MS;
+          elapsedSeconds += 1 / FPS;
+          currentFrame = Math.floor(elapsedSeconds * FPS) % TOTAL_FRAMES;
+          shouldDraw = true;
+        }
+
+        if (shouldDraw) {
+          render(currentFrame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately on startup
+      render(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

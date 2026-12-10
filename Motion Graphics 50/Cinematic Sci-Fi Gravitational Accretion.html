@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cinematic Sci-Fi Gravitational Accretion</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #040406;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="accretionCanvas"></canvas>
+
+  <script>
+    /**
+     * Cinematic Sci-Fi Gravitational Accretion
+     * Self-contained vanilla HTML5 <canvas> 2D physics & gravitational lensing preview
+     * Logical Resolution: 720x1280 (9:16) | Deterministic 24 FPS | 1440 Frames (60.0s seamless loop)
+     */
+    (function () {
+      const canvas = document.getElementById('accretionCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Logical Dimensions & Deterministic Timing
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60.0 seconds @ 24 FPS
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Exact Color Palette Tokens
+      const PALETTE = {
+        voidDeep: '#040406',
+        voidMid: '#0B0C10',
+        horizonBlack: '#000000',
+        creamGold: '#FCE69B',
+        amberOrange: '#E88F28',
+        deepFiery: '#B85312',
+        white: '#FFFFFF',
+        mutedAmber: '#A88B70',
+        labelText: '#D1C2B5',
+        leaderStroke: 'rgba(255, 255, 255, 0.42)'
+      };
+
+      // High-DPI / Retina Canvas Scaling
+      function setupHiDPI() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = WIDTH * dpr;
+        canvas.height = HEIGHT * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      setupHiDPI();
+      window.addEventListener('resize', setupHiDPI);
+
+      // Deterministic Math & Relativistic Easing Helpers
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // Relativistic fluid easing: cubic-bezier(0.1, 0.8, 0.2, 1)
+      function easeRelativistic(t) {
+        t = clamp(t, 0, 1);
+        const x1 = 0.1, y1 = 0.8, x2 = 0.2, y2 = 1.0;
+        let u = t;
+        for (let i = 0; i < 6; i++) {
+          const cx = 3 * x1 * u * (1 - u) * (1 - u) + 3 * x2 * u * u * (1 - u) + u * u * u - t;
+          const dx = 3 * x1 * (1 - u) * (1 - 3 * u) + 3 * x2 * u * (2 - 3 * u) + 3 * u * u;
+          if (Math.abs(dx) < 1e-6) break;
+          u -= cx / dx;
+        }
+        u = clamp(u, 0, 1);
+        return 3 * y1 * u * (1 - u) * (1 - u) + 3 * y2 * u * u * (1 - u) + u * u * u;
+      }
+
+      function windowEnvelope(frame, start, fadeIn, fadeOut, end) {
+        const a = smoothstep(start, start + fadeIn, frame);
+        const b = 1 - smoothstep(end - fadeOut, end, frame);
+        return a * b;
+      }
+
+      // Deterministic PRNG for starfield & plasma filaments
+      function hash1(n) {
+        const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      // Pre-generate deterministic starfield particles with Einstein-ring gravitational deflection
+      const STARS = (() => {
+        const list = [];
+        const count = 210;
+        for (let i = 0; i < count; i++) {
+          const r1 = hash1(i * 3.17 + 11.0);
+          const r2 = hash1(i * 7.43 + 29.0);
+          const r3 = hash1(i * 13.91 + 53.0);
+          const r4 = hash1(i * 19.37 + 83.0);
+          const tier = i < 125 ? 0 : i < 185 ? 1 : 2;
+          list.push({
+            x0: r1 * WIDTH,
+            y0: r2 * HEIGHT,
+            size: tier === 0 ? 0.8 + r3 * 0.7 : tier === 1 ? 1.3 + r3 * 0.9 : 2.1 + r3 * 1.1,
+            driftCyclesX: tier === 0 ? 1 : tier === 1 ? 2 : 3,
+            driftCyclesY: tier === 0 ? 1 : 2,
+            twinkleCycles: 3 + Math.floor(r4 * 6),
+            phase: r4 * Math.PI * 2,
+            baseAlpha: tier === 0 ? 0.28 + r3 * 0.32 : tier === 1 ? 0.52 + r3 * 0.35 : 0.75 + r3 * 0.25,
+            warmTint: r3 > 0.68
+          });
+        }
+        return list;
+      })();
+
+      // Pre-generate counter-rotating relativistic plasma filaments in the equatorial accretion disk
+      const DISK_FILAMENTS = (() => {
+        const list = [];
+        const count = 46;
+        for (let i = 0; i < count; i++) {
+          const r1 = hash1(i * 5.21 + 101.0);
+          const r2 = hash1(i * 9.83 + 211.0);
+          const r3 = hash1(i * 15.67 + 307.0);
+          const normR = r1; // 0 = inner photon boundary, 1 = outer disk rim
+          const rx = lerp(112, 312, normR);
+          const ry = rx * lerp(0.145, 0.175, normR);
+          // Inner orbits move faster (Keplerian / relativistic orbital shear, integer cycles in 60s)
+          const angularCycles = Math.round(lerp(18, 5, Math.pow(normR, 0.75)));
+          list.push({
+            normR,
+            rx,
+            ry,
+            arcLen: lerp(0.55, 1.85, r2),
+            thickness: lerp(1.6, 5.2, 1 - normR * 0.65) * (0.7 + r3 * 0.6),
+            angularCycles,
+            phase: r3 * Math.PI * 2,
+            hot: normR < 0.38 || r2 > 0.72
+          });
+        }
+        return list;
+      })();
+
+      // Pre-generate upper & lower gravitationally lensed halo filaments
+      const LENSED_HALO_FILAMENTS = (() => {
+        const list = [];
+        const count = 28;
+        for (let i = 0; i < count; i++) {
+          const r1 = hash1(i * 4.79 + 401.0);
+          const r2 = hash1(i * 11.13 + 503.0);
+          const r3 = hash1(i * 17.59 + 607.0);
+          const normR = r1;
+          const radius = lerp(104, 178, normR);
+          const cycles = Math.round(lerp(14, 5, normR));
+          list.push({
+            normR,
+            radius,
+            isUpper: i % 2 === 0,
+            arcSpan: lerp(0.45, 1.35, r2),
+            thickness: lerp(1.4, 4.4, 1 - normR * 0.6),
+            cycles,
+            phase: r3 * Math.PI * 2
+          });
+        }
+        return list;
+      })();
+
+      // Pre-generate inward spiral accretion streams (visible during Deep Dive & Real-World Impact)
+      const SPIRAL_STREAMS = (() => {
+        const list = [];
+        const count = 14;
+        for (let i = 0; i < count; i++) {
+          const r1 = hash1(i * 6.13 + 701.0);
+          const r2 = hash1(i * 12.37 + 809.0);
+          list.push({
+            angleOffset: (i / count) * Math.PI * 2 + r1 * 0.3,
+            cycles: 6 + Math.floor(r2 * 4),
+            phase: r1 * Math.PI * 2,
+            thickness: 1.5 + r2 * 2.0
+          });
+        }
+        return list;
+      })();
+
+      /**
+       * Renders deep obsidian void background, ambient nebula dust & Einstein-ring lensed starfield
+       */
+      function drawCosmicVoidAndStars(cx, cy, lensStrength, tau) {
+        // 1. Deep Obsidian Interstellar Void Gradient (#040406 -> #0B0C10 -> #040406)
+        const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, 780);
+        bgGrad.addColorStop(0.0, PALETTE.voidMid);
+        bgGrad.addColorStop(0.55, '#07080B');
+        bgGrad.addColorStop(1.0, PALETTE.voidDeep);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle warm interstellar dust glow along the equatorial inclination plane
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.12);
+        const dustGrad = ctx.createRadialGradient(0, 0, 60, 0, 0, 420);
+        dustGrad.addColorStop(0.0, `rgba(232, 143, 40, ${0.12 * lensStrength})`);
+        dustGrad.addColorStop(0.48, `rgba(168, 139, 112, ${0.05 * lensStrength})`);
+        dustGrad.addColorStop(1.0, 'rgba(4, 4, 6, 0)');
+        ctx.fillStyle = dustGrad;
+        ctx.scale(1.35, 0.48);
+        ctx.beginPath();
+        ctx.arc(0, 0, 420, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Drifting Starfield with Relativistic Gravitational Light Deflection (Einstein Ring)
+        const progress = tau / (Math.PI * 2);
+        const einsteinR = 136 * lensStrength;
+
+        ctx.save();
+        for (let i = 0; i < STARS.length; i++) {
+          const st = STARS[i];
+          const rawX = (st.x0 + progress * WIDTH * 0.25 * st.driftCyclesX) % WIDTH;
+          const rawY = (st.y0 + progress * HEIGHT * 0.18 * st.driftCyclesY) % HEIGHT;
+
+          const dx = rawX - cx;
+          const dy = rawY - cy;
+          const dist = Math.hypot(dx, dy);
+
+          // Gravitational lensing pushes apparent star positions radially outward around the Einstein radius
+          let drawX = rawX;
+          let drawY = rawY;
+          let lensBoost = 1.0;
+
+          if (lensStrength > 0.01 && dist > 1) {
+            const rEff = Math.sqrt(dist * dist + einsteinR * einsteinR * 1.15);
+            const scaleFactor = rEff / dist;
+            drawX = cx + dx * scaleFactor;
+            drawY = cy + dy * scaleFactor;
+
+            // Magnification near the Einstein ring boundary
+            const ringProximity = Math.exp(-Math.pow((rEff - einsteinR * 1.35) / 55, 2));
+            lensBoost = 1 + ringProximity * 0.75 * lensStrength;
+          }
+
+          const twinkle = 0.72 + 0.28 * Math.sin(tau * st.twinkleCycles + st.phase);
+          ctx.globalAlpha = clamp(st.baseAlpha * twinkle * lensBoost, 0, 1);
+          ctx.fillStyle = st.warmTint ? PALETTE.creamGold : PALETTE.white;
+
+          ctx.beginPath();
+          ctx.arc(drawX, drawY, st.size * Math.min(1.45, lensBoost), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Draws upper & lower gravitationally lensed halo arches (light bent from behind the event horizon)
+       */
+      function drawGravitationallyLensedHalo(cx, cy, horizonR, ignition, beamingBoost, tau) {
+        if (ignition <= 0.01) return;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.12); // Subtle cinematic relativistic inclination tilt
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = ignition;
+
+        const rInner = horizonR * 1.03;
+        const rOuter = horizonR * 1.92 * lerp(0.55, 1.0, ignition);
+
+        // 1. Soft diffuse lensed upper arch glow (light from far side of disk bent over the top)
+        const upperGrad = ctx.createRadialGradient(0, -horizonR * 0.08, rInner, 0, -horizonR * 0.08, rOuter * 1.12);
+        upperGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+        upperGrad.addColorStop(0.22, 'rgba(252, 230, 155, 0.78)');
+        upperGrad.addColorStop(0.58, 'rgba(232, 143, 40, 0.36)');
+        upperGrad.addColorStop(1.0, 'rgba(184, 83, 18, 0)');
+
+        ctx.fillStyle = upperGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rOuter * 1.04, rOuter * 1.02, 0, Math.PI * 1.02, Math.PI * 1.98);
+        ctx.lineTo(0, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Secondary inverted under-arch glow (light bent underneath the event horizon shadow)
+        const lowerR = rOuter * 0.86;
+        const lowerGrad = ctx.createRadialGradient(0, horizonR * 0.06, rInner, 0, horizonR * 0.06, lowerR);
+        lowerGrad.addColorStop(0.0, 'rgba(252, 230, 155, 0.72)');
+        lowerGrad.addColorStop(0.32, 'rgba(232, 143, 40, 0.42)');
+        lowerGrad.addColorStop(0.75, 'rgba(168, 139, 112, 0.14)');
+        lowerGrad.addColorStop(1.0, 'rgba(4, 4, 6, 0)');
+
+        ctx.fillStyle = lowerGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, lowerR * 1.02, lowerR * 0.94, 0, Math.PI * 0.04, Math.PI * 0.96);
+        ctx.lineTo(0, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Relativistic Doppler Beaming asymmetry on the lensed arch (approaching left side brighter)
+        const dopplerShift = ctx.createRadialGradient(
+          -horizonR * 1.15, -horizonR * 0.25, 8,
+          -horizonR * 1.05, -horizonR * 0.20, horizonR * 1.15
+        );
+        dopplerShift.addColorStop(0.0, `rgba(255, 255, 255, ${0.42 + beamingBoost * 0.34})`);
+        dopplerShift.addColorStop(0.5, `rgba(252, 230, 155, ${0.22 + beamingBoost * 0.18})`);
+        dopplerShift.addColorStop(1.0, 'rgba(252, 230, 155, 0)');
+        ctx.fillStyle = dopplerShift;
+        ctx.beginPath();
+        ctx.arc(-horizonR * 1.05, -horizonR * 0.20, horizonR * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 4. Orbital sheared plasma filaments arcing over & under the shadow
+        ctx.lineCap = 'round';
+        for (let i = 0; i < LENSED_HALO_FILAMENTS.length; i++) {
+          const fil = LENSED_HALO_FILAMENTS[i];
+          const rad = lerp(horizonR * 1.05, rOuter * 0.94, fil.normR) * (fil.isUpper ? 1.0 : 0.85);
+          const orbitPos = (tau * fil.cycles + fil.phase) % (Math.PI * 2);
+
+          if (fil.isUpper) {
+            const startA = Math.PI + (orbitPos % Math.PI) * 0.65;
+            const endA = Math.min(Math.PI * 1.97, startA + fil.arcSpan * 0.65);
+            if (endA > startA + 0.05) {
+              const leftFactor = clamp(1 - (startA - Math.PI) / Math.PI, 0, 1);
+              ctx.strokeStyle =
+                leftFactor > 0.55
+                  ? `rgba(255, 255, 255, ${(0.34 + beamingBoost * 0.22) * (1 - fil.normR * 0.5)})`
+                  : `rgba(252, 230, 155, ${0.32 * (1 - fil.normR * 0.45)})`;
+              ctx.lineWidth = fil.thickness;
+              ctx.beginPath();
+              ctx.ellipse(0, 0, rad * 1.03, rad, 0, startA, endA);
+              ctx.stroke();
+            }
+          } else {
+            const startA = 0.05 + (orbitPos % Math.PI) * 0.65;
+            const endA = Math.min(Math.PI * 0.95, startA + fil.arcSpan * 0.58);
+            if (endA > startA + 0.05) {
+              ctx.strokeStyle = `rgba(232, 143, 40, ${0.28 * (1 - fil.normR * 0.45)})`;
+              ctx.lineWidth = fil.thickness * 0.85;
+              ctx.beginPath();
+              ctx.ellipse(0, 0, rad * 1.02, rad * 0.92, 0, startA, endA);
+              ctx.stroke();
+            }
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws the foreground sweeping equatorial accretion disk with Doppler beaming & plasma filaments
+       */
+      function drawEquatorialAccretionDisk(cx, cy, horizonR, ignition, beamingBoost, surgeBoost, tau, passMode) {
+        // passMode: 'back' (upper rear half behind horizon) or 'front' (lower sweeping foreground arc)
+        if (ignition <= 0.01) return;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.12);
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = ignition;
+
+        const diskRx = 318 * lerp(0.45, 1.0, ignition) * (1 + surgeBoost * 0.04);
+        const diskRy = 52 * lerp(0.45, 1.0, ignition);
+
+        // Clip strictly to back half (y <= 2) or front half (y >= -2) of the equatorial plane
+        ctx.beginPath();
+        if (passMode === 'back') {
+          ctx.rect(-380, -140, 760, 142);
+        } else {
+          ctx.rect(-380, -2, 760, 145);
+        }
+        ctx.clip();
+
+        // 1. Broad incandescent amber-orange outer plasma envelope
+        const outerDiskGrad = ctx.createLinearGradient(-diskRx, 0, diskRx, 0);
+        outerDiskGrad.addColorStop(0.0, 'rgba(232, 143, 40, 0)');
+        outerDiskGrad.addColorStop(0.16, `rgba(252, 230, 155, ${0.68 + beamingBoost * 0.25})`);
+        outerDiskGrad.addColorStop(0.34, 'rgba(255, 255, 255, 0.95)');
+        outerDiskGrad.addColorStop(0.50, 'rgba(252, 230, 155, 0.92)');
+        outerDiskGrad.addColorStop(0.72, 'rgba(232, 143, 40, 0.72)');
+        outerDiskGrad.addColorStop(0.90, 'rgba(184, 83, 18, 0.26)');
+        outerDiskGrad.addColorStop(1.0, 'rgba(184, 83, 18, 0)');
+
+        ctx.fillStyle = outerDiskGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, diskRx, diskRy * 1.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2. High-intensity white-gold inner core band
+        const innerDiskGrad = ctx.createLinearGradient(-diskRx * 0.78, 0, diskRx * 0.78, 0);
+        innerDiskGrad.addColorStop(0.0, 'rgba(252, 230, 155, 0)');
+        innerDiskGrad.addColorStop(0.24, 'rgba(255, 255, 255, 0.96)');
+        innerDiskGrad.addColorStop(0.50, 'rgba(252, 230, 155, 0.88)');
+        innerDiskGrad.addColorStop(0.80, 'rgba(232, 143, 40, 0.52)');
+        innerDiskGrad.addColorStop(1.0, 'rgba(232, 143, 40, 0)');
+
+        ctx.fillStyle = innerDiskGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, diskRx * 0.78, diskRy * 0.68, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Relativistic Doppler Beaming hotspot on the approaching left wing
+        const dopplerWing = ctx.createRadialGradient(
+          -horizonR * 1.52, 0, 6,
+          -horizonR * 1.45, 0, horizonR * 1.35
+        );
+        dopplerWing.addColorStop(0.0, `rgba(255, 255, 255, ${0.65 + beamingBoost * 0.35})`);
+        dopplerWing.addColorStop(0.45, `rgba(252, 230, 155, ${0.34 + beamingBoost * 0.24})`);
+        dopplerWing.addColorStop(1.0, 'rgba(252, 230, 155, 0)');
+
+        ctx.fillStyle = dopplerWing;
+        ctx.beginPath();
+        ctx.ellipse(-horizonR * 1.45, 0, horizonR * 1.35, diskRy * 1.15, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 4. Multi-layered counter-rotating plasma filaments
+        ctx.lineCap = 'round';
+        const scaleFactor = lerp(0.45, 1.0, ignition);
+        for (let i = 0; i < DISK_FILAMENTS.length; i++) {
+          const fil = DISK_FILAMENTS[i];
+          const rx = fil.rx * scaleFactor;
+          const ry = fil.ry * scaleFactor;
+          const theta = tau * fil.angularCycles + fil.phase;
+
+          // Brighter when on approaching left side (cos(theta) < 0)
+          const approachFactor = 0.5 - 0.5 * Math.cos(theta);
+          const alpha = (0.22 + approachFactor * (0.42 + beamingBoost * 0.24)) * (1 - fil.normR * 0.35);
+
+          ctx.strokeStyle = fil.hot
+            ? `rgba(255, 252, 235, ${alpha.toFixed(3)})`
+            : `rgba(232, 143, 40, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = fil.thickness;
+
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx, ry, 0, theta, theta + fil.arcLen);
+          ctx.stroke();
+        }
+
+        // 5. Inward spiral accretion streams (intensified in Deep Dive & Impact acts)
+        if (surgeBoost > 0.02) {
+          ctx.lineWidth = 1.8;
+          for (let i = 0; i < SPIRAL_STREAMS.length; i++) {
+            const sp = SPIRAL_STREAMS[i];
+            const baseTheta = tau * sp.cycles + sp.phase;
+            ctx.strokeStyle = `rgba(255, 244, 204, ${(0.38 * surgeBoost).toFixed(3)})`;
+            ctx.beginPath();
+            const steps = 14;
+            for (let s = 0; s <= steps; s++) {
+              const frac = s / steps;
+              const rCur = lerp(diskRx * 0.92, horizonR * 1.04, frac);
+              const ang = baseTheta + frac * 1.85;
+              const px = Math.cos(ang) * rCur;
+              const py = Math.sin(ang) * rCur * 0.165;
+              if (s === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws the absolute #000000 circular Event Horizon shadow & razor-sharp incandescent Photon Ring
+       */
+      function drawEventHorizonAndPhotonRing(cx, cy, horizonR, ignition, photonShimmer, surgeBoost, tau) {
+        if (ignition <= 0.01) return;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.12);
+
+        // 1. Absolute #000000 Event Horizon Shadow Void
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = PALETTE.horizonBlack;
+        ctx.beginPath();
+        ctx.arc(0, 0, horizonR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2. Razor-Sharp Incandescent Photon Ring (n=1 & n=2 relativistic photon sphere)
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = ignition;
+
+        // Soft outer photon bloom
+        const ringBloom = ctx.createRadialGradient(0, 0, horizonR * 0.96, 0, 0, horizonR * 1.18);
+        ringBloom.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
+        ringBloom.addColorStop(0.24, `rgba(255, 255, 255, ${0.88 + photonShimmer * 0.12})`);
+        ringBloom.addColorStop(0.55, `rgba(252, 230, 155, ${0.52 + surgeBoost * 0.25})`);
+        ringBloom.addColorStop(1.0, 'rgba(232, 143, 40, 0)');
+
+        ctx.fillStyle = ringBloom;
+        ctx.beginPath();
+        ctx.arc(0, 0, horizonR * 1.18, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp 1.8px #FFFFFF photon capture threshold ring with Doppler left-side flare
+        const ringGrad = ctx.createLinearGradient(-horizonR, 0, horizonR, 0);
+        ringGrad.addColorStop(0.0, '#FFFFFF');
+        ringGrad.addColorStop(0.45, '#FCE69B');
+        ringGrad.addColorStop(1.0, '#E88F28');
+
+        ctx.strokeStyle = ringGrad;
+        ctx.lineWidth = 2.1 + photonShimmer * 0.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, horizonR * 1.008, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Orbiting relativistic hot-spot glint along the photon sphere
+        const glintAngle = -tau * 12 + 2.4;
+        const gx = Math.cos(glintAngle) * horizonR * 1.008;
+        const gy = Math.sin(glintAngle) * horizonR * 1.008;
+        const glintGrad = ctx.createRadialGradient(gx, gy, 0.5, gx, gy, 18 + surgeBoost * 10);
+        glintGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+        glintGrad.addColorStop(0.4, 'rgba(252, 230, 155, 0.45)');
+        glintGrad.addColorStop(1.0, 'rgba(252, 230, 155, 0)');
+        ctx.fillStyle = glintGrad;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 18 + surgeBoost * 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws subtle twin polar light-echo flares along the magnetic axis (35-50s Real-World Impact)
+       */
+      function drawPolarRelativisticFlares(cx, cy, horizonR, flareIntensity, tau) {
+        if (flareIntensity <= 0.01) return;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.12); // Perpendicular to equatorial accretion plane
+        ctx.globalCompositeOperation = 'screen';
+
+        const pulse = 0.85 + 0.15 * Math.sin(tau * 18);
+        const jetLength = (190 + flareIntensity * 145) * pulse;
+
+        [-1, 1].forEach((dir) => {
+          const startY = dir * horizonR * 1.04;
+          const endY = dir * (horizonR + jetLength);
+
+          const jetGrad = ctx.createLinearGradient(0, startY, 0, endY);
+          jetGrad.addColorStop(0.0, `rgba(255, 255, 255, ${(0.58 * flareIntensity).toFixed(3)})`);
+          jetGrad.addColorStop(0.28, `rgba(252, 230, 155, ${(0.34 * flareIntensity).toFixed(3)})`);
+          jetGrad.addColorStop(0.72, `rgba(232, 143, 40, ${(0.12 * flareIntensity).toFixed(3)})`);
+          jetGrad.addColorStop(1.0, 'rgba(232, 143, 40, 0)');
+
+          ctx.fillStyle = jetGrad;
+          ctx.beginPath();
+          ctx.moveTo(-7, startY);
+          ctx.lineTo(7, startY);
+          ctx.lineTo(24, endY);
+          ctx.lineTo(-24, endY);
+          ctx.closePath();
+          ctx.fill();
+
+          // Fine central collimated beam core
+          ctx.strokeStyle = `rgba(255, 255, 255, ${(0.45 * flareIntensity).toFixed(3)})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(0, startY);
+          ctx.lineTo(0, endY * 0.85);
+          ctx.stroke();
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws borderless cinematic geometric sans-serif title & subtitle at top safe zone
+       */
+      function drawCinematicTopTypography(titleAlpha, subText, subAlpha) {
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        const maxSafeWidth = WIDTH - 96; // >= 48px left/right margins
+
+        if (titleAlpha > 0.01) {
+          ctx.globalAlpha = titleAlpha;
+          ctx.font = '800 32px "Plus Jakarta Sans", "Inter", "Helvetica Neue", Arial, sans-serif';
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '4px';
+          }
+          // Subtle luminous white glow
+          ctx.shadowColor = 'rgba(252, 230, 155, 0.35)';
+          ctx.shadowBlur = 16;
+          ctx.fillStyle = PALETTE.white;
+          ctx.fillText('GRAVITATIONAL ACCRETION', WIDTH * 0.5, 132, maxSafeWidth);
+          ctx.shadowBlur = 0;
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '0px';
+          }
+        }
+
+        if (subText && subAlpha > 0.01) {
+          ctx.globalAlpha = subAlpha;
+          ctx.font = '400 16px "JetBrains Mono", "SFMono-Regular", Consolas, monospace';
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '2px';
+          }
+          ctx.fillStyle = PALETTE.labelText;
+          ctx.fillText(subText, WIDTH * 0.5, 168, maxSafeWidth);
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '0px';
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Traces a hair-thin 1px technical leader line ending in a 1.5px circular node
+       * with borderless monospace annotation strictly outside the glowing disk
+       */
+      function drawTechnicalCallout(opts) {
+        const {
+          targetX,
+          targetY,
+          elbowX,
+          elbowY,
+          endX,
+          label,
+          sublabel = '',
+          align = 'left', // 'left' means text extends left from endX; 'right' means text extends right
+          traceProgress = 1,
+          alpha = 1
+        } = opts;
+
+        const p = clamp(traceProgress, 0, 1);
+        if (p <= 0.01 || alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Segment 1: target -> elbow (0.0 .. 0.55), Segment 2: elbow -> endX (0.55 .. 1.0)
+        const seg1T = clamp(p / 0.55, 0, 1);
+        const seg2T = clamp((p - 0.55) / 0.45, 0, 1);
+
+        const curElbowX = lerp(targetX, elbowX, seg1T);
+        const curElbowY = lerp(targetY, elbowY, seg1T);
+
+        // Hair-thin 1px rgba(255, 255, 255, 0.42) leader line
+        ctx.strokeStyle = PALETTE.leaderStroke;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(targetX, targetY);
+        ctx.lineTo(curElbowX, curElbowY);
+        if (seg2T > 0) {
+          const curEndX = lerp(elbowX, endX, seg2T);
+          ctx.lineTo(curEndX, elbowY);
+        }
+        ctx.stroke();
+
+        // 1.5px circular node at target anchor
+        ctx.fillStyle = PALETTE.white;
+        ctx.beginPath();
+        ctx.arc(targetX, targetY, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Terminal 1.5px node & crisp borderless label once leader trace nears completion
+        if (seg2T > 0.25) {
+          const textAlpha = clamp((seg2T - 0.25) / 0.75, 0, 1) * alpha;
+          ctx.globalAlpha = textAlpha;
+
+          ctx.beginPath();
+          ctx.arc(endX, elbowY, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = '500 15px "JetBrains Mono", "SFMono-Regular", Consolas, monospace';
+          ctx.fillStyle = PALETTE.labelText;
+          ctx.textBaseline = 'alphabetic';
+
+          if (align === 'left') {
+            ctx.textAlign = 'right';
+            const maxW = endX - 48;
+            ctx.fillText(label, endX - 10, elbowY - 6, maxW);
+            if (sublabel) {
+              ctx.font = '400 12px "JetBrains Mono", "SFMono-Regular", Consolas, monospace';
+              ctx.fillStyle = PALETTE.mutedAmber;
+              ctx.fillText(sublabel, endX - 10, elbowY + 13, maxW);
+            }
+          } else {
+            ctx.textAlign = 'left';
+            const maxW = WIDTH - 48 - endX;
+            ctx.fillText(label, endX + 10, elbowY - 6, maxW);
+            if (sublabel) {
+              ctx.font = '400 12px "JetBrains Mono", "SFMono-Regular", Consolas, monospace';
+              ctx.fillStyle = PALETTE.mutedAmber;
+              ctx.fillText(sublabel, endX + 10, elbowY + 13, maxW);
+            }
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN 1440-FRAME (60s @ 24fps) DETERMINISTIC RENDERER
+      // =========================================================================
+      function renderFrame(rawFrame) {
+        const f = ((rawFrame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const progress = f / TOTAL_FRAMES; // 0.0 -> 1.0
+        const tau = progress * Math.PI * 2; // Seamless 60s angular phase
+
+        // Center of the black hole positioned cleanly in mid-frame with generous top/bottom safe zones
+        const cx = WIDTH * 0.5;
+        const cy = 650;
+        const baseHorizonR = 96;
+
+        // -----------------------------------------------------------------------
+        // Scene-by-Scene Relativistic State Choreography (0..1440 frames)
+        // -----------------------------------------------------------------------
+        // 0–8s (Frames 0–192) Hook: Gravitational lens curves stars inward & disk ignites
+        const igniteEase = easeRelativistic(clamp(f / 132, 0, 1));
+        // Seamless loop closure in final 48 frames (1392..1440)
+        const loopReset = smoothstep(1392, 1440, f);
+
+        const lensStrength = lerp(0.18, 1.0, igniteEase) * (1 - loopReset * 0.82) + loopReset * 0.18;
+        const diskIgnition = lerp(0.12, 1.0, easeRelativistic(clamp((f - 18) / 138, 0, 1))) * (1 - loopReset * 0.88) + loopReset * 0.12;
+        const horizonR = baseHorizonR * lerp(0.72, 1.0, igniteEase) * (1 - loopReset * 0.28) + baseHorizonR * 0.72 * loopReset;
+
+        // 20–35s (Frames 480–840) Deep Dive: Intensify Doppler beaming & inward spiral streams
+        const deepDiveEnv = windowEnvelope(f, 480, 60, 60, 840);
+
+        // 35–50s (Frames 840–1200) Real-World Impact: Energetic plasma surge & twin polar flares
+        const impactEnv = windowEnvelope(f, 840, 60, 60, 1200);
+
+        const beamingBoost = deepDiveEnv * 0.85 + impactEnv * 0.45 + 0.1 * Math.sin(tau * 10);
+        const surgeBoost = deepDiveEnv * 0.75 + impactEnv * 1.0;
+        const photonShimmer = 0.5 + 0.5 * Math.sin(tau * 22) + deepDiveEnv * 0.35;
+
+        // 1. Deep Obsidian Void & Einstein-Ring Lensed Starfield
+        drawCosmicVoidAndStars(cx, cy, lensStrength, tau);
+
+        // 2. Twin Polar Light-Echo Flares (active in 35-50s Real-World Impact)
+        drawPolarRelativisticFlares(cx, cy, horizonR, impactEnv, tau);
+
+        // 3. Upper & Lower Gravitationally Lensed Halo Arches
+        drawGravitationallyLensedHalo(cx, cy, horizonR, diskIgnition, beamingBoost, tau);
+
+        // 4. Rear Half of Equatorial Accretion Disk (behind Event Horizon)
+        drawEquatorialAccretionDisk(cx, cy, horizonR, diskIgnition, beamingBoost, surgeBoost, tau, 'back');
+
+        // 5. Absolute #000000 Event Horizon Void & Razor-Sharp Photon Ring
+        drawEventHorizonAndPhotonRing(cx, cy, horizonR, diskIgnition, photonShimmer, surgeBoost, tau);
+
+        // 6. Front Sweeping Half of Equatorial Accretion Disk (in front of Event Horizon)
+        drawEquatorialAccretionDisk(cx, cy, horizonR, diskIgnition, beamingBoost, surgeBoost, tau, 'front');
+
+        // -----------------------------------------------------------------------
+        // 7. Borderless Top Title & Act Subtitles (Strict Safe Zones >=48px / >=90px)
+        // -----------------------------------------------------------------------
+        const titleAlpha = smoothstep(24, 78, f) * (1 - smoothstep(1386, 1436, f));
+        let subText = '';
+        let subAlpha = 0;
+
+        if (f < 192) {
+          subText = 'RELATIVISTIC SINGULARITY & LENSING';
+          subAlpha = windowEnvelope(f, 52, 24, 24, 188);
+        } else if (f < 480) {
+          subText = 'SPACETIME CURVATURE & PHOTON CAPTURE';
+          subAlpha = windowEnvelope(f, 200, 24, 24, 474);
+        } else if (f < 840) {
+          subText = 'DOPPLER BEAMING & SPIRAL INFALL';
+          subAlpha = windowEnvelope(f, 490, 24, 24, 834);
+        } else if (f < 1200) {
+          subText = 'MAGNETIC POLAR RELATIVISTIC SURGE';
+          subAlpha = windowEnvelope(f, 850, 24, 24, 1194);
+        } else {
+          subText = 'EQUILIBRIUM IN ORBITAL SHEAR';
+          subAlpha = windowEnvelope(f, 1210, 24, 24, 1432);
+        }
+
+        drawCinematicTopTypography(titleAlpha, subText, subAlpha);
+
+        // -----------------------------------------------------------------------
+        // 8. Hair-Thin Technical Leader Lines & Borderless Annotations
+        //    (Positioned cleanly outside the glowing disk in upper & lower sky)
+        // -----------------------------------------------------------------------
+        const calloutsMasterAlpha = smoothstep(192, 224, f) * (1 - smoothstep(1375, 1425, f));
+
+        if (calloutsMasterAlpha > 0.01) {
+          // Callout 1: Lensed light (Upper-left lensed arch -> top-left clean space)
+          drawTechnicalCallout({
+            targetX: cx - 102,
+            targetY: cy - 118,
+            elbowX: 215,
+            elbowY: 365,
+            endX: 185,
+            label: 'Lensed light',
+            sublabel: 'Einstein deflection',
+            align: 'left',
+            traceProgress: easeRelativistic(clamp((f - 196) / 48, 0, 1)),
+            alpha: calloutsMasterAlpha
+          });
+
+          // Callout 2: Photon ring (Upper-right photon sphere -> top-right clean space)
+          drawTechnicalCallout({
+            targetX: cx + 76,
+            targetY: cy - 64,
+            elbowX: 495,
+            elbowY: 395,
+            endX: 525,
+            label: 'Photon ring',
+            sublabel: 'r = 1.5 Rs capture',
+            align: 'right',
+            traceProgress: easeRelativistic(clamp((f - 232) / 48, 0, 1)),
+            alpha: calloutsMasterAlpha
+          });
+
+          // Callout 3: Event horizon (Lower-left shadow threshold -> bottom-left clean space)
+          drawTechnicalCallout({
+            targetX: cx - 54,
+            targetY: cy + 78,
+            elbowX: 225,
+            elbowY: 940,
+            endX: 195,
+            label: 'Event horizon',
+            sublabel: 'Schwarzschild limit',
+            align: 'left',
+            traceProgress: easeRelativistic(clamp((f - 268) / 48, 0, 1)),
+            alpha: calloutsMasterAlpha
+          });
+
+          // Callout 4: Accretion disk (Right equatorial plasma plane -> bottom-right clean space)
+          drawTechnicalCallout({
+            targetX: cx + 224,
+            targetY: cy - 14,
+            elbowX: 515,
+            elbowY: 910,
+            endX: 545,
+            label: 'Accretion disk',
+            sublabel: 'Keplerian shear',
+            align: 'right',
+            traceProgress: easeRelativistic(clamp((f - 304) / 48, 0, 1)),
+            alpha: calloutsMasterAlpha
+          });
+
+          // Callout 5: Relativistic beaming (Appears in Deep Dive 20-35s on approaching left wing)
+          const beamingLabelAlpha = windowEnvelope(f, 495, 32, 36, 1365);
+          if (beamingLabelAlpha > 0.01) {
+            drawTechnicalCallout({
+              targetX: cx - 188,
+              targetY: cy + 24,
+              elbowX: 195,
+              elbowY: 845,
+              endX: 175,
+              label: 'Relativistic beaming',
+              sublabel: 'Approaching blueshift',
+              align: 'left',
+              traceProgress: easeRelativistic(clamp((f - 495) / 46, 0, 1)),
+              alpha: beamingLabelAlpha
+            });
+          }
+        }
+      }
+
+      // Deterministic 24 FPS Loop Driver (1440 Frames = 60.0 Seconds Seamless Loop)
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function tick(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+        const elapsed = timestamp - startTimestamp;
+        const currentFrame = Math.floor(elapsed / FRAME_INTERVAL) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately on load, then launch deterministic 24 FPS loop
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

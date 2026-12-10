@@ -1,0 +1,1552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pastel Origami Forest</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F3D3C9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 15;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="forestCanvas"></canvas>
+
+  <script>
+    /**
+     * Pastel Origami Forest
+     * Standalone HTML5 <canvas> Motion Graphics Preview
+     * Logical Resolution: 720 x 1200 (9:15) | Deterministic 24 FPS | 1440 Frames (60.0s)
+     */
+    (function () {
+      const canvas = document.getElementById('forestCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Logical Dimensions & Deterministic Timing
+      const WIDTH = 720;
+      const HEIGHT = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds * 24 fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Exact Color Palette Tokens
+      const PALETTE = {
+        skyTop: '#F3D3C9',
+        skyMid: '#F5DDD4',
+        skyHorizon: '#F7EAE1',
+        inkDark: '#2B211E',
+        inkMuted: '#6E5852',
+        progressTrack: 'rgba(110, 88, 82, 0.16)',
+        shadowAmbient: 'rgba(140, 110, 100, 0.14)',
+        islandLit: '#F8F5F2',
+        islandMid: '#ECE5E0',
+        islandShade: '#DFD7D2',
+        islandDeep: '#CFC5BE',
+        crimson: {
+          lit: '#E56B5C',
+          main: '#C9382B',
+          mid: '#AE2B1F',
+          deep: '#8E2018'
+        },
+        sage: {
+          lit: '#8EC7A4',
+          main: '#68A682',
+          mid: '#528C6B',
+          deep: '#3D7355'
+        },
+        lilac: {
+          lit: '#B99ED1',
+          main: '#9A7BB5',
+          mid: '#82649D',
+          deep: '#6B4F85'
+        },
+        trunk: {
+          lit: '#A38980',
+          main: '#7F665E',
+          mid: '#69524B',
+          deep: '#523E38'
+        },
+        stream: {
+          lit: '#FFFFFF',
+          main: '#DDF0F5',
+          mid: '#BCE0EB',
+          deep: '#96C9D9'
+        },
+        cream: {
+          lit: '#FFFFFF',
+          main: '#F8F5F2',
+          mid: '#ECE5E0',
+          deep: '#DFD7D2'
+        }
+      };
+
+      // High-DPI Retina Scaling Setup
+      function setupHiDPI() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = WIDTH * dpr;
+        canvas.height = HEIGHT * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      setupHiDPI();
+      window.addEventListener('resize', setupHiDPI);
+
+      // Easing & Interpolation Functions
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(e0, e1, x) {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutExpo(t) {
+        t = clamp(t, 0, 1);
+        return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      // 3D Vector Math & Perspective Projection
+      function rotate3D(v, rx, ry, rz) {
+        let [x, y, z] = v;
+        if (rx !== 0) {
+          const c = Math.cos(rx), s = Math.sin(rx);
+          const y1 = y * c - z * s;
+          const z1 = y * s + z * c;
+          y = y1;
+          z = z1;
+        }
+        if (ry !== 0) {
+          const c = Math.cos(ry), s = Math.sin(ry);
+          const x1 = x * c + z * s;
+          const z1 = -x * s + z * c;
+          x = x1;
+          z = z1;
+        }
+        if (rz !== 0) {
+          const c = Math.cos(rz), s = Math.sin(rz);
+          const x1 = x * c - y * s;
+          const y1 = x * s + y * c;
+          x = x1;
+          y = y1;
+        }
+        return [x, y, z];
+      }
+
+      function project3D(v, cx, cy, scale, focal = 980) {
+        const zOffset = focal + v[2] * scale;
+        const factor = focal / Math.max(240, zOffset);
+        return [
+          cx + v[0] * scale * factor,
+          cy + v[1] * scale * factor,
+          v[2]
+        ];
+      }
+
+      function computeNormal(p0, p1, p2) {
+        const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+        const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+        const nx = uy * vz - uz * vy;
+        const ny = uz * vx - ux * vz;
+        const nz = ux * vy - uy * vx;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        return [nx / len, ny / len, nz / len];
+      }
+
+      /**
+       * Flat-shaded 3D polygonal origami renderer (0px sharp vertices, zero dark outlines)
+       */
+      function renderFacetedMesh(faces, transform, palette, alpha = 1) {
+        if (alpha <= 0.005) return;
+        const { cx, cy, scale, rx = 0, ry = 0, rz = 0 } = transform;
+        const lightDir = [-0.45, -0.78, -0.43];
+        const lLen = Math.hypot(...lightDir);
+        const lx = lightDir[0] / lLen, ly = lightDir[1] / lLen, lz = lightDir[2] / lLen;
+
+        const projected = [];
+
+        for (let i = 0; i < faces.length; i++) {
+          const f = faces[i];
+          const rotVerts = f.verts.map(v => rotate3D(v, rx, ry, rz));
+          const n = computeNormal(rotVerts[0], rotVerts[1], rotVerts[2]);
+          const ndotl = n[0] * lx + n[1] * ly + n[2] * lz;
+          const score = ndotl + (f.bias || 0);
+
+          let fill = palette.main;
+          if (f.tone === 'lit' || score > 0.30) {
+            fill = palette.lit;
+          } else if (f.tone === 'deep' || score < -0.26) {
+            fill = palette.deep;
+          } else if (f.tone === 'mid' || score < 0.04) {
+            fill = palette.mid;
+          }
+
+          const pts2D = rotVerts.map(v => project3D(v, cx, cy, scale));
+          const avgZ = rotVerts.reduce((s, v) => s + v[2], 0) / rotVerts.length;
+          projected.push({ pts2D, avgZ, fill });
+        }
+
+        projected.sort((a, b) => b.avgZ - a.avgZ);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.lineJoin = 'miter';
+        ctx.miterLimit = 10;
+
+        for (let i = 0; i < projected.length; i++) {
+          const { pts2D, fill } = projected[i];
+          ctx.beginPath();
+          ctx.moveTo(pts2D[0][0], pts2D[0][1]);
+          for (let j = 1; j < pts2D.length; j++) {
+            ctx.lineTo(pts2D[j][0], pts2D[j][1]);
+          }
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ORIGAMI 3D GEOMETRY CONSTRUCTORS
+      // =========================================================================
+
+      // Multi-tiered faceted origami pine tree (unfolds upward from flat triangles)
+      function buildOrigamiPineFaces(unfold = 1, windSway = 0) {
+        const u = clamp(unfold, 0.04, 1);
+        const faces = [];
+        const tiers = 3;
+
+        for (let t = 0; t < tiers; t++) {
+          const tierScale = 1 - t * 0.23;
+          const baseY = lerp(0.0, -0.34 - t * 0.43, u);
+          const tipY = lerp(-0.05, -0.94 - t * 0.43, u);
+          const radius = lerp(0.88, 0.70 * tierScale, u);
+          const swayX = windSway * (0.04 + t * 0.042) * u;
+
+          const apex = [swayX, tipY, 0];
+          const midY = lerp(baseY, tipY, 0.34);
+          const corners = 5;
+
+          for (let c = 0; c < corners; c++) {
+            const a0 = (c / corners) * Math.PI * 2 - Math.PI * 0.5;
+            const a1 = ((c + 1) / corners) * Math.PI * 2 - Math.PI * 0.5;
+            const aMid = (a0 + a1) * 0.5;
+
+            const p0 = [Math.cos(a0) * radius + swayX * 0.35, baseY, Math.sin(a0) * radius];
+            const p1 = [Math.cos(a1) * radius + swayX * 0.35, baseY, Math.sin(a1) * radius];
+            const crease = [
+              Math.cos(aMid) * radius * 0.72 + swayX * 0.55,
+              midY,
+              Math.sin(aMid) * radius * 0.72
+            ];
+
+            const biasShift = Math.cos(aMid + 0.75) * 0.32;
+            faces.push({ verts: [apex, p0, crease], bias: biasShift + 0.14 });
+            faces.push({ verts: [apex, crease, p1], bias: biasShift - 0.16 });
+            faces.push({ verts: [p0, p1, crease], bias: -0.36 });
+          }
+        }
+        return faces;
+      }
+
+      // Faceted polyhedral origami deciduous tree crown
+      function buildOrigamiCrownFaces(unfold = 1, windSway = 0) {
+        const u = clamp(unfold, 0.05, 1);
+        const sx = windSway * 0.08 * u;
+        const r = lerp(0.16, 0.80, u);
+        const topY = lerp(-0.18, -1.78, u);
+        const upperY = lerp(-0.14, -1.42, u);
+        const lowerY = lerp(-0.08, -0.88, u);
+        const baseY = lerp(0.0, -0.56, u);
+
+        const apex = [sx * 1.2, topY, 0];
+        const nadir = [sx * 0.4, baseY, 0];
+
+        const uL = [-r * 0.76 + sx, upperY, -r * 0.32];
+        const uR = [r * 0.76 + sx, upperY, -r * 0.32];
+        const uF = [sx, upperY - 0.08 * u, -r * 0.82];
+        const uB = [sx, upperY, r * 0.78];
+
+        const lL = [-r * 0.92 + sx * 0.7, lowerY, 0.06 * r];
+        const lR = [r * 0.92 + sx * 0.7, lowerY, 0.06 * r];
+        const lF = [sx * 0.7, lowerY + 0.06 * u, -r * 0.88];
+        const lB = [sx * 0.7, lowerY, r * 0.84];
+
+        return [
+          { verts: [apex, uL, uF], bias: 0.36 },
+          { verts: [apex, uF, uR], bias: 0.08 },
+          { verts: [apex, uB, uL], bias: 0.22 },
+          { verts: [apex, uR, uB], bias: -0.18 },
+
+          { verts: [uF, uL, lF], bias: 0.30 },
+          { verts: [uL, lL, lF], bias: 0.24 },
+          { verts: [uF, lF, uR], bias: 0.04 },
+          { verts: [uR, lF, lR], bias: -0.12 },
+          { verts: [uL, uB, lL], bias: 0.14 },
+          { verts: [uB, lB, lL], bias: -0.05 },
+          { verts: [uB, uR, lR], bias: -0.22 },
+          { verts: [uB, lR, lB], bias: -0.32 },
+
+          { verts: [nadir, lF, lL], bias: -0.28 },
+          { verts: [nadir, lR, lF], bias: -0.38 },
+          { verts: [nadir, lL, lB], bias: -0.34 },
+          { verts: [nadir, lB, lR], bias: -0.46 }
+        ];
+      }
+
+      // Faceted origami tree trunk
+      function buildOrigamiTrunkFaces(unfold = 1, windSway = 0, height = 0.65) {
+        const u = clamp(unfold, 0.05, 1);
+        const topY = -height * u;
+        const sx = windSway * 0.04 * u;
+        const wb = 0.16;
+        const wt = 0.10;
+
+        const bFL = [-wb, 0, -wb], bFR = [wb, 0, -wb];
+        const bBL = [-wb, 0, wb], bBR = [wb, 0, wb];
+        const tFL = [-wt + sx, topY, -wt], tFR = [wt + sx, topY, -wt];
+        const tBL = [-wt + sx, topY, wt], tBR = [wt + sx, topY, wt];
+
+        return [
+          { verts: [tFL, bFL, bFR], bias: 0.24 },
+          { verts: [tFL, bFR, tFR], bias: 0.16 },
+          { verts: [tFR, bFR, bBR], bias: -0.24 },
+          { verts: [tFR, bBR, tBR], bias: -0.30 },
+          { verts: [tBL, bBL, bFL], bias: 0.12 },
+          { verts: [tBL, bFL, tFL], bias: 0.06 }
+        ];
+      }
+
+      // Unfurling faceted origami fern fronds
+      function buildOrigamiFernFaces(unfold = 1, windSway = 0, fronds = 5) {
+        const u = clamp(unfold, 0.04, 1);
+        const faces = [];
+
+        for (let i = 0; i < fronds; i++) {
+          const angle = ((i / fronds) - 0.5) * Math.PI * 0.94 + windSway * 0.08;
+          const tilt = lerp(0.14, 0.72 + (i % 2) * 0.16, u);
+          const len = lerp(0.10, 0.70 - Math.abs(i - (fronds - 1) / 2) * 0.07, u);
+          const width = 0.17 * u;
+
+          const dirX = Math.sin(angle) * Math.sin(tilt);
+          const dirY = -Math.cos(tilt);
+          const dirZ = Math.cos(angle) * Math.sin(tilt) * 0.45;
+
+          const root = [0, 0, 0];
+          const mid = [dirX * len * 0.54, dirY * len * 0.58, dirZ * len * 0.54 - 0.06];
+          const tip = [dirX * len, dirY * len * 0.94, dirZ * len];
+
+          const perpX = Math.cos(angle) * width;
+          const perpZ = -Math.sin(angle) * width * 0.5;
+
+          const leftWing = [mid[0] - perpX, mid[1] + 0.04 * u, mid[2] - perpZ];
+          const rightWing = [mid[0] + perpX, mid[1] + 0.04 * u, mid[2] + perpZ];
+
+          const biasBase = (i % 2 === 0 ? 0.18 : -0.06) - Math.sin(angle) * 0.14;
+          faces.push({ verts: [root, leftWing, mid], bias: biasBase + 0.16 });
+          faces.push({ verts: [root, mid, rightWing], bias: biasBase - 0.14 });
+          faces.push({ verts: [mid, leftWing, tip], bias: biasBase + 0.22 });
+          faces.push({ verts: [mid, tip, rightWing], bias: biasBase - 0.18 });
+        }
+
+        return faces;
+      }
+
+      // Geometric origami wildflower blossom
+      function buildOrigamiFlowerFaces(unfold = 1, windSway = 0) {
+        const u = clamp(unfold, 0.05, 1);
+        const headX = windSway * 0.09 * u;
+        const headY = -0.58 * u;
+        const r = lerp(0.04, 0.24, u);
+        const cupDepth = 0.13 * u;
+
+        const base = [headX, headY + cupDepth, 0];
+        const center = [headX, headY + cupDepth * 0.35, -0.02];
+
+        const pTop = [headX, headY - r, -0.05];
+        const pLeft = [headX - r * 0.95, headY - r * 0.2, -0.04];
+        const pRight = [headX + r * 0.95, headY - r * 0.2, -0.04];
+        const pBotL = [headX - r * 0.62, headY + r * 0.78, -0.05];
+        const pBotR = [headX + r * 0.62, headY + r * 0.78, -0.05];
+
+        return [
+          { verts: [center, pLeft, pTop], bias: 0.34 },
+          { verts: [center, pTop, pRight], bias: 0.12 },
+          { verts: [center, pBotL, pLeft], bias: 0.24 },
+          { verts: [center, pRight, pBotR], bias: -0.10 },
+          { verts: [center, pBotR, pBotL], bias: -0.22 },
+          { verts: [base, pTop, pLeft], bias: -0.28 },
+          { verts: [base, pRight, pTop], bias: -0.36 }
+        ];
+      }
+
+      // Faceted Crimson Origami Fox with articulated trotting gait, tail swish & head turn
+      function buildOrigamiFoxFaces(gaitPhase = 0, tailSwish = 0, headTurn = 0, earTwitch = 0) {
+        const bodyBob = Math.abs(Math.sin(gaitPhase)) * 0.036;
+
+        const chest = [-0.56, -0.14 - bodyBob, 0];
+        const shoulderTop = [-0.36, -0.34 - bodyBob, 0];
+        const backMid = [0.06, -0.30 - bodyBob, 0];
+        const hipTop = [0.46, -0.32 - bodyBob, 0];
+        const rump = [0.62, -0.16 - bodyBob, 0];
+        const belly = [0.02, 0.06 - bodyBob, 0];
+
+        const chestL = [-0.42, -0.16 - bodyBob, -0.22];
+        const chestR = [-0.42, -0.16 - bodyBob, 0.22];
+        const hipL = [0.44, -0.15 - bodyBob, -0.20];
+        const hipR = [0.44, -0.15 - bodyBob, 0.20];
+
+        const hz = Math.sin(headTurn) * 0.14;
+        const hy = Math.cos(headTurn) * 0.02;
+        const headCrown = [-0.66, -0.62 - bodyBob + hy, hz * 0.5];
+        const snoutTip = [-1.14, -0.36 - bodyBob + hy, hz * 1.4];
+        const jawBase = [-0.74, -0.24 - bodyBob + hy, hz * 0.6];
+        const cheekL = [-0.74, -0.44 - bodyBob + hy, -0.25 + hz * 0.8];
+        const cheekR = [-0.74, -0.44 - bodyBob + hy, 0.25 + hz * 0.8];
+
+        const earTipL = [-0.56, -0.94 - bodyBob + earTwitch * 0.04, -0.22 + hz * 0.4];
+        const earTipR = [-0.56, -0.94 - bodyBob - earTwitch * 0.04, 0.22 + hz * 0.4];
+        const earBaseL = [-0.56, -0.60 - bodyBob, -0.16 + hz * 0.4];
+        const earBaseR = [-0.56, -0.60 - bodyBob, 0.16 + hz * 0.4];
+
+        const tailZ = Math.sin(tailSwish) * 0.26;
+        const tailMidTop = [0.96, -0.46 - bodyBob * 0.5, tailZ * 0.6];
+        const tailMidBot = [0.94, -0.14 - bodyBob * 0.5, tailZ * 0.6];
+        const tailMidL = [0.95, -0.30 - bodyBob * 0.5, -0.18 + tailZ * 0.6];
+        const tailMidR = [0.95, -0.30 - bodyBob * 0.5, 0.18 + tailZ * 0.6];
+        const tailTip = [1.38, -0.52 - bodyBob * 0.3, tailZ * 1.35];
+
+        function makeLeg(hipX, hipZ, phase) {
+          const swing = Math.sin(phase) * 0.19;
+          const lift = Math.max(0, -Math.cos(phase)) * 0.12;
+          const top = [hipX, -0.06 - bodyBob, hipZ];
+          const knee = [hipX + swing * 0.6, 0.24 - lift * 0.6, hipZ * 1.05];
+          const foot = [hipX + swing, 0.54 - lift, hipZ * 1.05];
+          const backHip = [hipX + 0.13, -0.06 - bodyBob, hipZ];
+          return [
+            { verts: [top, knee, backHip], bias: hipZ < 0 ? 0.14 : -0.32 },
+            { verts: [backHip, knee, foot], bias: hipZ < 0 ? -0.04 : -0.42 }
+          ];
+        }
+
+        const faces = [
+          { verts: [chest, shoulderTop, chestL], bias: 0.34 },
+          { verts: [chest, chestR, shoulderTop], bias: -0.06 },
+          { verts: [shoulderTop, backMid, chestL], bias: 0.28 },
+          { verts: [shoulderTop, chestR, backMid], bias: -0.12 },
+          { verts: [backMid, hipTop, hipL], bias: 0.24 },
+          { verts: [backMid, hipR, hipTop], bias: -0.16 },
+          { verts: [backMid, hipL, chestL], bias: 0.18 },
+          { verts: [backMid, chestR, hipR], bias: -0.22 },
+          { verts: [hipTop, rump, hipL], bias: 0.16 },
+          { verts: [hipTop, hipR, rump], bias: -0.26 },
+
+          { verts: [chest, chestL, belly], bias: -0.28 },
+          { verts: [chest, belly, chestR], bias: -0.42 },
+          { verts: [chestL, hipL, belly], bias: -0.24 },
+          { verts: [chestR, belly, hipR], bias: -0.40 },
+          { verts: [hipL, rump, belly], bias: -0.32 },
+          { verts: [hipR, belly, rump], bias: -0.46 },
+
+          { verts: [headCrown, cheekL, snoutTip], bias: 0.38 },
+          { verts: [headCrown, snoutTip, cheekR], bias: 0.08 },
+          { verts: [headCrown, shoulderTop, cheekL], bias: 0.28 },
+          { verts: [headCrown, cheekR, shoulderTop], bias: -0.08 },
+          { verts: [cheekL, jawBase, snoutTip], bias: 0.12 },
+          { verts: [cheekR, snoutTip, jawBase], bias: -0.28 },
+          { verts: [cheekL, chest, jawBase], bias: -0.18 },
+          { verts: [cheekR, jawBase, chest], bias: -0.38 },
+
+          { verts: [headCrown, earTipL, cheekL], bias: 0.36 },
+          { verts: [earBaseL, earTipL, headCrown], bias: -0.26 },
+          { verts: [headCrown, cheekR, earTipR], bias: 0.14 },
+          { verts: [earBaseR, headCrown, earTipR], bias: -0.34 },
+
+          { verts: [rump, tailMidTop, tailMidL], bias: 0.34 },
+          { verts: [rump, tailMidR, tailMidTop], bias: -0.04 },
+          { verts: [rump, tailMidL, tailMidBot], bias: 0.06 },
+          { verts: [rump, tailMidBot, tailMidR], bias: -0.34 },
+          { verts: [tailMidTop, tailTip, tailMidL], bias: 0.38 },
+          { verts: [tailMidTop, tailMidR, tailTip], bias: 0.02 },
+          { verts: [tailMidL, tailTip, tailMidBot], bias: 0.10 },
+          { verts: [tailMidBot, tailMidR, tailTip], bias: -0.32 }
+        ];
+
+        faces.push(...makeLeg(-0.38, -0.14, gaitPhase));
+        faces.push(...makeLeg(-0.38, 0.14, gaitPhase + Math.PI));
+        faces.push(...makeLeg(0.36, -0.13, gaitPhase + Math.PI));
+        faces.push(...makeLeg(0.36, 0.13, gaitPhase));
+
+        return faces;
+      }
+
+      // Sage-Mint Origami Stag raising geometric antlers beside crystalline stream
+      function buildOrigamiStagFaces(gaitPhase = 0, antlerLift = 0, earFlick = 0) {
+        const bodyBob = Math.abs(Math.sin(gaitPhase)) * 0.026;
+        const lift = clamp(antlerLift, 0, 1);
+
+        const chest = [-0.46, -0.18 - bodyBob, 0];
+        const withers = [-0.30, -0.38 - bodyBob, 0];
+        const backMid = [0.06, -0.34 - bodyBob, 0];
+        const hipTop = [0.42, -0.36 - bodyBob, 0];
+        const rump = [0.54, -0.20 - bodyBob, 0];
+        const belly = [0.04, -0.02 - bodyBob, 0];
+
+        const chestL = [-0.34, -0.20 - bodyBob, -0.17];
+        const chestR = [-0.34, -0.20 - bodyBob, 0.17];
+        const hipL = [0.40, -0.18 - bodyBob, -0.16];
+        const hipR = [0.40, -0.18 - bodyBob, 0.16];
+
+        // Proud head & neck raise
+        const neckRaise = lerp(0.14, -0.08, lift);
+        const neckTop = [-0.58 + lift * 0.04, -0.82 - bodyBob + neckRaise, 0];
+        const muzzle = [-0.88 + lift * 0.06, -0.66 - bodyBob + neckRaise * 1.3, 0];
+        const chin = [-0.66 + lift * 0.04, -0.62 - bodyBob + neckRaise, 0];
+        const headL = [-0.62 + lift * 0.04, -0.74 - bodyBob + neckRaise, -0.13];
+        const headR = [-0.62 + lift * 0.04, -0.74 - bodyBob + neckRaise, 0.13];
+
+        // Geometric branched origami antlers
+        const antBaseL = [-0.54 + lift * 0.04, -0.83 - bodyBob + neckRaise, -0.08];
+        const antMidL = [-0.48 + lift * 0.05, -1.12 - bodyBob + neckRaise, -0.18];
+        const antTipL1 = [-0.56 + lift * 0.06, -1.34 - bodyBob + neckRaise, -0.25];
+        const antTipL2 = [-0.35 + lift * 0.05, -1.28 - bodyBob + neckRaise, -0.16];
+
+        const antBaseR = [-0.54 + lift * 0.04, -0.83 - bodyBob + neckRaise, 0.08];
+        const antMidR = [-0.48 + lift * 0.05, -1.12 - bodyBob + neckRaise, 0.18];
+        const antTipR1 = [-0.56 + lift * 0.06, -1.34 - bodyBob + neckRaise, 0.25];
+        const antTipR2 = [-0.35 + lift * 0.05, -1.28 - bodyBob + neckRaise, 0.16];
+
+        const earL = [-0.44 + lift * 0.04, -0.94 - bodyBob + neckRaise + earFlick * 0.03, -0.22];
+        const earR = [-0.44 + lift * 0.04, -0.94 - bodyBob + neckRaise - earFlick * 0.03, 0.22];
+        const tailTip = [0.68, -0.44 - bodyBob, 0];
+
+        function makeSlenderLeg(hipX, hipZ, phase) {
+          const swing = Math.sin(phase) * 0.13;
+          const stepLift = Math.max(0, -Math.cos(phase)) * 0.08;
+          const top = [hipX, -0.12 - bodyBob, hipZ];
+          const knee = [hipX + swing * 0.55, 0.28 - stepLift * 0.5, hipZ];
+          const hoof = [hipX + swing, 0.68 - stepLift, hipZ];
+          const backHip = [hipX + 0.09, -0.12 - bodyBob, hipZ];
+          return [
+            { verts: [top, knee, backHip], bias: hipZ < 0 ? 0.18 : -0.30 },
+            { verts: [backHip, knee, hoof], bias: hipZ < 0 ? 0.02 : -0.40 }
+          ];
+        }
+
+        const faces = [
+          { verts: [chest, withers, chestL], bias: 0.32 },
+          { verts: [chest, chestR, withers], bias: -0.06 },
+          { verts: [withers, backMid, chestL], bias: 0.28 },
+          { verts: [withers, chestR, backMid], bias: -0.12 },
+          { verts: [backMid, hipTop, hipL], bias: 0.24 },
+          { verts: [backMid, hipR, hipTop], bias: -0.16 },
+          { verts: [backMid, hipL, chestL], bias: 0.20 },
+          { verts: [backMid, chestR, hipR], bias: -0.20 },
+          { verts: [hipTop, rump, hipL], bias: 0.16 },
+          { verts: [hipTop, hipR, rump], bias: -0.26 },
+          { verts: [chest, chestL, belly], bias: -0.26 },
+          { verts: [chest, belly, chestR], bias: -0.40 },
+          { verts: [chestL, hipL, belly], bias: -0.24 },
+          { verts: [chestR, belly, hipR], bias: -0.38 },
+          { verts: [hipL, rump, belly], bias: -0.30 },
+          { verts: [hipR, belly, rump], bias: -0.44 },
+
+          { verts: [withers, neckTop, chestL], bias: 0.34 },
+          { verts: [withers, chestR, neckTop], bias: -0.08 },
+          { verts: [chestL, neckTop, chin], bias: 0.22 },
+          { verts: [chestR, chin, neckTop], bias: -0.22 },
+          { verts: [neckTop, headL, muzzle], bias: 0.38 },
+          { verts: [neckTop, muzzle, headR], bias: 0.06 },
+          { verts: [headL, chin, muzzle], bias: 0.14 },
+          { verts: [headR, muzzle, chin], bias: -0.28 },
+
+          { verts: [neckTop, earL, headL], bias: 0.32 },
+          { verts: [neckTop, headR, earR], bias: -0.18 },
+
+          { verts: [antBaseL, antMidL, [antMidL[0] + 0.05, antMidL[1], antMidL[2]]], bias: 0.42 },
+          { verts: [antMidL, antTipL1, [antMidL[0] + 0.04, antMidL[1] - 0.03, antMidL[2]]], bias: 0.44 },
+          { verts: [antMidL, antTipL2, [antMidL[0] + 0.04, antMidL[1] - 0.02, antMidL[2]]], bias: 0.32 },
+
+          { verts: [antBaseR, [antMidR[0] + 0.05, antMidR[1], antMidR[2]], antMidR], bias: 0.22 },
+          { verts: [antMidR, [antMidR[0] + 0.04, antMidR[1] - 0.03, antMidR[2]], antTipR1], bias: 0.26 },
+          { verts: [antMidR, [antMidR[0] + 0.04, antMidR[1] - 0.02, antMidR[2]], antTipR2], bias: 0.14 },
+
+          { verts: [hipTop, tailTip, rump], bias: 0.36 }
+        ];
+
+        faces.push(...makeSlenderLeg(-0.32, -0.11, gaitPhase));
+        faces.push(...makeSlenderLeg(-0.32, 0.11, gaitPhase + Math.PI));
+        faces.push(...makeSlenderLeg(0.36, -0.10, gaitPhase + Math.PI));
+        faces.push(...makeSlenderLeg(0.36, 0.10, gaitPhase));
+
+        return faces;
+      }
+
+      // Lilac Origami Songbird banking in formation
+      function buildOrigamiBirdFaces(wingFlap = 0, unfold = 1) {
+        const u = clamp(unfold, 0.05, 1);
+        const flap = wingFlap * u;
+
+        const nose = [0, -0.04 * u, -0.75];
+        const tailBase = [0, -0.02 * u, 0.68];
+        const spineTop = [0, -0.38 * u, -0.04];
+        const keelBottom = [0, 0.30 * u, 0.02];
+        const leftShoulder = [-0.22 * u, -0.12 * u, -0.05];
+        const rightShoulder = [0.22 * u, -0.12 * u, -0.05];
+
+        const neckTip = [0, lerp(-0.10, -0.88, u), -0.88];
+        const beakTip = [0, lerp(-0.08, -0.68, u), -1.24];
+        const neckFront = [0, -0.15 * u, -0.70];
+        const neckBack = [0, -0.30 * u, -0.42];
+
+        const tailTip = [0, lerp(-0.08, -0.86, u), 1.16];
+        const tailBack = [0, -0.28 * u, 0.42];
+
+        const innerSpan = lerp(0.62, 0.82, u);
+        const outerSpan = lerp(1.26, 1.72, u);
+        const innerY = -0.20 * u - Math.sin(flap) * 0.26 * u;
+        const outerY = -0.28 * u - Math.sin(flap * 1.15) * 0.64 * u;
+
+        const leftWingMid = [-innerSpan, innerY, -0.02];
+        const leftWingTip = [-outerSpan, outerY, 0.16];
+        const leftWingRear = [-innerSpan * 0.72, innerY * 0.7, 0.38];
+
+        const rightWingMid = [innerSpan, innerY, -0.02];
+        const rightWingTip = [outerSpan, outerY, 0.16];
+        const rightWingRear = [innerSpan * 0.72, innerY * 0.7, 0.38];
+
+        return [
+          { verts: [nose, spineTop, leftShoulder], bias: 0.14 },
+          { verts: [nose, rightShoulder, spineTop], bias: -0.08 },
+          { verts: [spineTop, tailBase, leftShoulder], bias: 0.18 },
+          { verts: [spineTop, rightShoulder, tailBase], bias: -0.06 },
+          { verts: [nose, leftShoulder, keelBottom], bias: -0.32 },
+          { verts: [nose, keelBottom, rightShoulder], bias: -0.44 },
+          { verts: [leftShoulder, tailBase, keelBottom], bias: -0.28 },
+          { verts: [rightShoulder, keelBottom, tailBase], bias: -0.40 },
+
+          { verts: [neckFront, neckTip, leftShoulder], bias: 0.24 },
+          { verts: [neckFront, rightShoulder, neckTip], bias: -0.10 },
+          { verts: [neckBack, neckTip, spineTop], bias: 0.28 },
+          { verts: [neckFront, beakTip, neckTip], bias: 0.36 },
+          { verts: [neckTip, beakTip, [0, neckTip[1] + 0.10 * u, neckTip[2] - 0.11]], bias: -0.36 },
+
+          { verts: [tailBase, tailTip, leftShoulder], bias: 0.16 },
+          { verts: [tailBase, rightShoulder, tailTip], bias: -0.20 },
+          { verts: [tailBack, tailTip, spineTop], bias: 0.24 },
+
+          { verts: [leftShoulder, leftWingMid, spineTop], bias: 0.34 },
+          { verts: [leftWingMid, leftWingRear, spineTop], bias: 0.16 },
+          { verts: [leftWingMid, leftWingTip, leftWingRear], bias: 0.38 },
+          { verts: [leftShoulder, leftWingTip, leftWingMid], bias: 0.22 },
+
+          { verts: [rightShoulder, spineTop, rightWingMid], bias: 0.06 },
+          { verts: [rightWingMid, spineTop, rightWingRear], bias: -0.16 },
+          { verts: [rightWingMid, rightWingRear, rightWingTip], bias: 0.10 },
+          { verts: [rightShoulder, rightWingMid, rightWingTip], bias: -0.04 }
+        ];
+      }
+
+      // Tiny faceted 4-wing origami paper butterfly
+      function buildOrigamiButterflyFaces(flapAngle = 0) {
+        const lift = Math.sin(flapAngle);
+        const cosA = Math.cos(lift * 0.85);
+        const sinA = Math.sin(lift * 0.85);
+
+        const bodyFront = [0, 0, -0.45];
+        const bodyMid = [0, 0.04, 0.05];
+        const bodyRear = [0, 0, 0.52];
+
+        const fwSpan = 0.95 * cosA;
+        const fwY = -0.95 * sinA;
+        const hwSpan = 0.68 * cosA;
+        const hwY = -0.68 * sinA;
+
+        const lForeTip = [-fwSpan, fwY - 0.06, -0.58];
+        const lForeMid = [-fwSpan * 0.82, fwY * 0.82, 0.02];
+        const lHindTip = [-hwSpan, hwY, 0.64];
+
+        const rForeTip = [fwSpan, fwY - 0.06, -0.58];
+        const rForeMid = [fwSpan * 0.82, fwY * 0.82, 0.02];
+        const rHindTip = [hwSpan, hwY, 0.64];
+
+        return [
+          { verts: [bodyFront, lForeTip, lForeMid], bias: 0.36 },
+          { verts: [bodyFront, lForeMid, bodyMid], bias: 0.22 },
+          { verts: [bodyMid, lForeMid, lHindTip], bias: 0.28 },
+          { verts: [bodyMid, lHindTip, bodyRear], bias: 0.12 },
+
+          { verts: [bodyFront, rForeMid, rForeTip], bias: 0.08 },
+          { verts: [bodyFront, bodyMid, rForeMid], bias: -0.08 },
+          { verts: [bodyMid, rHindTip, rForeMid], bias: 0.02 },
+          { verts: [bodyMid, bodyRear, rHindTip], bias: -0.18 }
+        ];
+      }
+
+      // =========================================================================
+      // LOW-POLY PAPER TERRAIN ISLANDS & CRYSTALLINE FOLDED STREAM
+      // =========================================================================
+
+      const BG_ISLANDS = [
+        { baseX: -110, y: 890, w: 320, h: 112, speed: 1.0, layer: 0 },
+        { baseX: 310, y: 876, w: 370, h: 126, speed: 1.0, layer: 0 },
+        { baseX: 760, y: 894, w: 330, h: 115, speed: 1.0, layer: 0 },
+
+        { baseX: -50, y: 965, w: 410, h: 135, speed: 2.0, layer: 1 },
+        { baseX: 430, y: 952, w: 440, h: 145, speed: 2.0, layer: 1 },
+        { baseX: 900, y: 968, w: 400, h: 130, speed: 2.0, layer: 1 }
+      ];
+
+      function drawPaperIsland(x, y, w, h, layer) {
+        const hw = w * 0.5;
+        const peakY = y - h * 0.50;
+        const ridgeLeftX = x - hw * 0.28;
+        const ridgeRightX = x + hw * 0.24;
+        const ridgeY = y - h * 0.20;
+        const baseY = y + h * 0.46;
+
+        ctx.beginPath();
+        ctx.moveTo(x - hw * 0.94, y + 6);
+        ctx.lineTo(x, baseY + 14);
+        ctx.lineTo(x + hw * 0.94, y + 6);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.shadowAmbient;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(x - hw, y);
+        ctx.lineTo(x, peakY);
+        ctx.lineTo(ridgeLeftX, ridgeY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandLit;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(x, peakY);
+        ctx.lineTo(ridgeRightX, ridgeY);
+        ctx.lineTo(ridgeLeftX, ridgeY);
+        ctx.closePath();
+        ctx.fillStyle = layer === 1 ? '#FFFFFF' : PALETTE.islandLit;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(x, peakY);
+        ctx.lineTo(x + hw, y);
+        ctx.lineTo(ridgeRightX, ridgeY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandMid;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(x - hw, y);
+        ctx.lineTo(ridgeLeftX, ridgeY);
+        ctx.lineTo(x, baseY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandMid;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(ridgeLeftX, ridgeY);
+        ctx.lineTo(ridgeRightX, ridgeY);
+        ctx.lineTo(x, baseY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandShade;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(ridgeRightX, ridgeY);
+        ctx.lineTo(x + hw, y);
+        ctx.lineTo(x, baseY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandDeep;
+        ctx.fill();
+      }
+
+      /**
+       * Foreground Floating Low-Poly Paper Forest Island with Crystalline Folded Stream
+       */
+      function drawForegroundForestIsland(bobY, tau, streamAlpha) {
+        const topY = 865 + bobY;
+        const leftEdge = 28;
+        const rightEdge = 692;
+        const midLeft = 235;
+        const midRight = 485;
+        const frontY = 975 + bobY;
+        const keelY = 1152 + bobY;
+
+        // Soft ambient drop shadow beneath main floating island
+        ctx.beginPath();
+        ctx.moveTo(leftEdge + 18, frontY + 12);
+        ctx.lineTo(360, keelY + 18);
+        ctx.lineTo(rightEdge - 18, frontY + 12);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.shadowAmbient;
+        ctx.fill();
+
+        // Top sunlit off-white paper terrace facets
+        ctx.beginPath();
+        ctx.moveTo(leftEdge, frontY - 22);
+        ctx.lineTo(185, topY);
+        ctx.lineTo(midLeft, frontY - 8);
+        ctx.closePath();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(185, topY);
+        ctx.lineTo(535, topY);
+        ctx.lineTo(midRight, frontY - 8);
+        ctx.lineTo(midLeft, frontY - 8);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandLit;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(535, topY);
+        ctx.lineTo(rightEdge, frontY - 22);
+        ctx.lineTo(midRight, frontY - 8);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandMid;
+        ctx.fill();
+
+        // Crystalline folded paper stream winding diagonally across the island & cascading down front facet
+        if (streamAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = streamAlpha;
+          const shimmer = 0.5 + 0.5 * Math.sin(tau * 18);
+
+          // Upper stream segment (left bank facet)
+          ctx.beginPath();
+          ctx.moveTo(318, topY);
+          ctx.lineTo(364, topY);
+          ctx.lineTo(418, topY + 56);
+          ctx.lineTo(372, topY + 56);
+          ctx.closePath();
+          ctx.fillStyle = shimmer > 0.5 ? PALETTE.stream.lit : PALETTE.stream.main;
+          ctx.fill();
+
+          // Upper stream segment (right bank facet)
+          ctx.beginPath();
+          ctx.moveTo(364, topY);
+          ctx.lineTo(392, topY);
+          ctx.lineTo(444, topY + 56);
+          ctx.lineTo(418, topY + 56);
+          ctx.closePath();
+          ctx.fillStyle = PALETTE.stream.mid;
+          ctx.fill();
+
+          // Mid stream bend toward front terrace edge
+          ctx.beginPath();
+          ctx.moveTo(372, topY + 56);
+          ctx.lineTo(418, topY + 56);
+          ctx.lineTo(404, frontY - 8);
+          ctx.lineTo(356, frontY - 8);
+          ctx.closePath();
+          ctx.fillStyle = PALETTE.stream.main;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.moveTo(418, topY + 56);
+          ctx.lineTo(444, topY + 56);
+          ctx.lineTo(428, frontY - 8);
+          ctx.lineTo(404, frontY - 8);
+          ctx.closePath();
+          ctx.fillStyle = shimmer <= 0.5 ? PALETTE.stream.lit : PALETTE.stream.mid;
+          ctx.fill();
+
+          // Crystalline waterfall cascade down front escarpment
+          ctx.beginPath();
+          ctx.moveTo(356, frontY - 8);
+          ctx.lineTo(404, frontY - 8);
+          ctx.lineTo(386, keelY - 22);
+          ctx.lineTo(364, keelY - 34);
+          ctx.closePath();
+          ctx.fillStyle = PALETTE.stream.lit;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.moveTo(404, frontY - 8);
+          ctx.lineTo(428, frontY - 8);
+          ctx.lineTo(402, keelY - 28);
+          ctx.lineTo(386, keelY - 22);
+          ctx.closePath();
+          ctx.fillStyle = PALETTE.stream.deep;
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        // Lower faceted escarpment planes (left, center, right)
+        ctx.beginPath();
+        ctx.moveTo(leftEdge, frontY - 22);
+        ctx.lineTo(midLeft, frontY - 8);
+        ctx.lineTo(210, 1068 + bobY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandMid;
+        ctx.fill();
+
+        // Split lower center facet around waterfall so stream stays crisp
+        ctx.beginPath();
+        ctx.moveTo(midLeft, frontY - 8);
+        ctx.lineTo(356, frontY - 8);
+        ctx.lineTo(360, keelY);
+        ctx.lineTo(210, 1068 + bobY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandShade;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(428, frontY - 8);
+        ctx.lineTo(midRight, frontY - 8);
+        ctx.lineTo(360, keelY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandShade;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(midRight, frontY - 8);
+        ctx.lineTo(rightEdge, frontY - 22);
+        ctx.lineTo(510, 1068 + bobY);
+        ctx.lineTo(360, keelY);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.islandDeep;
+        ctx.fill();
+      }
+
+      function drawGroundShadow(x, y, rx, ry, alpha = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.shadowAmbient;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MINIMAL TOP CANVAS UI & KARAOKE-STYLE KINETIC TYPOGRAPHY
+      // =========================================================================
+
+      const KINETIC_SCENES = [
+        {
+          startFrame: 0,
+          endFrame: 192,
+          lines: [
+            ['A', 'LIVING', 'PAPER', 'WOODLAND'],
+            ['UNFOLDS', 'FROM', 'CRISP', 'TRIANGLES']
+          ]
+        },
+        {
+          startFrame: 192,
+          endFrame: 480,
+          lines: [
+            ['MULTI-TIERED', 'SAGE', 'CANOPIES'],
+            ['AND', 'GEOMETRIC', 'WILDFLOWERS'],
+            ['BLOOM', 'WITH', 'HINGE', 'PRECISION']
+          ]
+        },
+        {
+          startFrame: 480,
+          endFrame: 840,
+          lines: [
+            ['A', 'CRIMSON', 'FOX', 'TROTS', 'FREE'],
+            ['BESIDE', 'A', 'SAGE-MINT', 'STAG'],
+            ['AND', 'CRYSTALLINE', 'PAPER', 'STREAM']
+          ]
+        },
+        {
+          startFrame: 840,
+          endFrame: 1200,
+          lines: [
+            ['LILAC', 'SONGBIRDS', 'BANK', 'HIGH'],
+            ['WHILE', 'PAPER', 'BUTTERFLIES'],
+            ['DRIFT', 'ON', 'WARM', 'CURRENTS']
+          ]
+        },
+        {
+          startFrame: 1200,
+          endFrame: 1440,
+          lines: [
+            ['HARMONY', 'IN', 'EVERY', 'FOLD'],
+            ['A', 'TIMELESS', 'PASTEL', 'SANCTUARY']
+          ]
+        }
+      ];
+
+      function formatTimeMMSS(totalSeconds) {
+        const mins = Math.floor(totalSeconds / 60);
+        const secs = Math.floor(totalSeconds % 60);
+        return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+      }
+
+      /**
+       * Renders strictly the requested minimal top UI:
+       * - 4px progress bar at very top edge (frame / 1440)
+       * - Elapsed / total time ("00:00 / 01:00")
+       * - Clean bold topic title "PASTEL ORIGAMI FOREST"
+       * - Top-positioned 2-3 line karaoke kinetic typography with ctx.measureText() clamping
+       */
+      function drawMinimalTopUI(frame) {
+        const progress = clamp(frame / TOTAL_FRAMES, 0, 1);
+
+        // 1. Top 4px progress bar
+        ctx.fillStyle = PALETTE.progressTrack;
+        ctx.fillRect(0, 0, WIDTH, 4);
+
+        ctx.fillStyle = PALETTE.crimson.main;
+        ctx.fillRect(0, 0, WIDTH * progress, 4);
+
+        // 2. Minimal elapsed / total time ("00:00 / 01:00") in top-right safe zone
+        const elapsedSec = Math.floor(frame / FPS);
+        const timeStr = `${formatTimeMMSS(elapsedSec)} / 01:00`;
+
+        ctx.save();
+        ctx.font = '600 15px "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PALETTE.inkMuted;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(timeStr, WIDTH - 48, 38);
+
+        // 3. Clean bold topic title fixed at top safe zone
+        ctx.font = '700 22px "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PALETTE.inkDark;
+        ctx.textAlign = 'left';
+        const titleText = 'PASTEL ORIGAMI FOREST';
+        const maxTitleW = WIDTH - 96 - ctx.measureText(timeStr).width - 16;
+        ctx.fillText(titleText, 48, 40, maxTitleW);
+        ctx.restore();
+
+        // 4. Top-positioned karaoke-style kinetic typography (2-3 lines max, zero boxes/borders)
+        const scene = KINETIC_SCENES.find(s => frame >= s.startFrame && frame < s.endFrame) || KINETIC_SCENES[KINETIC_SCENES.length - 1];
+        const sceneLen = scene.endFrame - scene.startFrame;
+        const localFrame = frame - scene.startFrame;
+
+        // Smooth fade-in and fade-out envelope for scene lines
+        const fadeIn = smoothstep(0, 14, localFrame);
+        const fadeOut = 1 - smoothstep(sceneLen - 14, sceneLen, localFrame);
+        const blockAlpha = fadeIn * fadeOut;
+
+        if (blockAlpha <= 0.01) return;
+
+        // Flatten words to compute smooth karaoke highlight progression
+        const allWords = [];
+        for (let r = 0; r < scene.lines.length; r++) {
+          for (let c = 0; c < scene.lines[r].length; c++) {
+            allWords.push({ row: r, col: c, word: scene.lines[r][c] });
+          }
+        }
+
+        const activeSpanStart = 10;
+        const activeSpanEnd = sceneLen - 14;
+        const karaokeT = clamp((localFrame - activeSpanStart) / Math.max(1, activeSpanEnd - activeSpanStart), 0, 1);
+        const exactWordPos = karaokeT * allWords.length;
+
+        ctx.save();
+        ctx.globalAlpha = blockAlpha;
+        ctx.textBaseline = 'alphabetic';
+
+        const maxSafeWidth = WIDTH - 96; // >= 48px left/right margins
+        const baseFontSize = 31;
+        const lineHeight = 40;
+        const startY = 98;
+
+        let globalWordIdx = 0;
+
+        for (let r = 0; r < scene.lines.length; r++) {
+          const words = scene.lines[r];
+          const fullLine = words.join(' ');
+
+          // Measure full line and scale font down slightly if needed to strictly respect >= 48px margins
+          let fontSize = baseFontSize;
+          ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          const measuredFull = ctx.measureText(fullLine).width;
+          if (measuredFull > maxSafeWidth) {
+            fontSize = Math.floor(fontSize * (maxSafeWidth / measuredFull));
+            ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+          }
+
+          const spaceW = ctx.measureText(' ').width;
+          const wordWidths = words.map(w => ctx.measureText(w).width);
+          const totalLineW = wordWidths.reduce((a, b) => a + b, 0) + spaceW * (words.length - 1);
+
+          let cursorX = (WIDTH - totalLineW) * 0.5;
+          const lineY = startY + r * lineHeight;
+
+          for (let c = 0; c < words.length; c++) {
+            const w = words[c];
+            const wWidth = wordWidths[c];
+
+            // Smooth word-by-word karaoke activation
+            const wordStart = globalWordIdx;
+            const activation = smoothstep(wordStart - 0.35, wordStart + 0.35, exactWordPos);
+            const isPast = exactWordPos > wordStart + 1.0;
+
+            // Active word pops subtly upward (0..3px) and highlights in crisp crimson #C9382B
+            const popLift = Math.sin(clamp(exactWordPos - wordStart, 0, 1) * Math.PI) * 3.0;
+
+            if (activation > 0.05 && !isPast) {
+              ctx.fillStyle = PALETTE.crimson.main;
+            } else if (isPast) {
+              ctx.fillStyle = PALETTE.inkDark;
+            } else {
+              ctx.fillStyle = PALETTE.inkMuted;
+            }
+
+            ctx.fillText(w, cursorX, lineY - popLift);
+
+            cursorX += wWidth + spaceW;
+            globalWordIdx++;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN DETERMINISTIC 24FPS SCENE CHOREOGRAPHY (FRAMES 0 .. 1439)
+      // =========================================================================
+
+      function renderFrame(rawFrame) {
+        const f = ((rawFrame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const progress = f / TOTAL_FRAMES; // 0.0 -> 1.0
+        const tau = progress * Math.PI * 2; // Seamless 60s angular cycle
+
+        // -----------------------------------------------------------------------
+        // 1. Camera Choreography (Zoom/Pan in 8-20s, Upward Tilt in 35-50s, Pull-Back in 50-60s)
+        // -----------------------------------------------------------------------
+        let camScale = 1.0;
+        let camPanX = 0;
+        let camPanY = 0;
+
+        // 8-20s (Frames 192-480): Smooth camera zoom/pan across multi-tiered canopies & wildflowers
+        if (f >= 192 && f < 480) {
+          const t = (f - 192) / 288;
+          const zoomEnv = easeInOutCubic(Math.sin(t * Math.PI));
+          camScale = 1.0 + zoomEnv * 0.14;
+          camPanX = Math.sin(t * Math.PI * 2) * 38;
+          camPanY = -zoomEnv * 42;
+        }
+        // 20-35s (Frames 480-840): Gentle focus framing on the forest clearing & crystalline stream
+        else if (f >= 480 && f < 840) {
+          const t = (f - 480) / 360;
+          const focusEnv = easeInOutCubic(Math.sin(t * Math.PI));
+          camScale = 1.0 + focusEnv * 0.08;
+          camPanX = -Math.sin(t * Math.PI) * 18;
+          camPanY = -focusEnv * 54;
+        }
+        // 35-50s (Frames 840-1200): Smooth upward tilt toward sunlit tree crowns & songbird flight
+        else if (f >= 840 && f < 1200) {
+          const t = (f - 840) / 360;
+          const tiltEnv = easeInOutCubic(Math.sin(t * Math.PI));
+          camScale = 1.0 + tiltEnv * 0.06;
+          camPanY = tiltEnv * 115; // Shifts world downward to tilt camera gaze upward into sky canopy
+        }
+        // 50-60s (Frames 1200-1440): Pull back to reveal complete harmonious floating forest island
+        else if (f >= 1200) {
+          const t = (f - 1200) / 240;
+          const settle = easeInOutCubic(t);
+          camScale = lerp(1.01, 1.0, settle);
+          camPanY = lerp(8, 0, settle);
+        }
+
+        // -----------------------------------------------------------------------
+        // 2. Warm Pastel Blush-Peach to Warm Ivory-Cream Sky Gradient
+        // -----------------------------------------------------------------------
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        skyGrad.addColorStop(0.0, PALETTE.skyTop);
+        skyGrad.addColorStop(0.45, PALETTE.skyMid);
+        skyGrad.addColorStop(1.0, PALETTE.skyHorizon);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Soft sunlit atmospheric radiance behind canopy
+        const sunGlow = ctx.createRadialGradient(360, 460 + camPanY * 0.4, 30, 360, 480 + camPanY * 0.4, 480);
+        sunGlow.addColorStop(0, 'rgba(255, 249, 244, 0.38)');
+        sunGlow.addColorStop(1, 'rgba(247, 234, 225, 0)');
+        ctx.fillStyle = sunGlow;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Apply World Camera Transform (anchored around mid-canopy focal point)
+        ctx.save();
+        ctx.translate(WIDTH * 0.5 + camPanX, HEIGHT * 0.56 + camPanY);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-WIDTH * 0.5, -HEIGHT * 0.56);
+
+        // -----------------------------------------------------------------------
+        // 3. Drifting Background Low-Poly White Paper Islands (Seamless Parallax)
+        // -----------------------------------------------------------------------
+        const wrapSpan = 1360;
+        for (let i = 0; i < BG_ISLANDS.length; i++) {
+          const isl = BG_ISLANDS[i];
+          const bob = Math.sin(tau * (2 + isl.layer) + i * 1.35) * (2.5 + isl.layer * 1.1);
+          const rawX = isl.baseX - progress * wrapSpan * isl.speed;
+          const wrappedX = (((rawX + 260) % wrapSpan) + wrapSpan) % wrapSpan - 260;
+          drawPaperIsland(wrappedX, isl.y + bob, isl.w, isl.h, isl.layer);
+        }
+
+        // -----------------------------------------------------------------------
+        // 4. Foreground Floating Low-Poly Paper Forest Island & Crystalline Stream
+        // -----------------------------------------------------------------------
+        const islandBob = Math.sin(tau * 8) * 4.0;
+        const streamAlpha = smoothstep(450, 510, f) * (1 - smoothstep(1380, 1438, f) * 0.4);
+        drawForegroundForestIsland(islandBob, tau, 0.35 + streamAlpha * 0.65);
+
+        // Seamless loop fold/unfold envelopes:
+        // Trees unfold upward from flat geometric triangles during 0-8s (frames 0-160)
+        // and gently fold back down during final 3 seconds (frames 1368-1440) so frame 1440 === frame 0
+        const loopEndFold = smoothstep(1368, 1440, f);
+        const pineUnfoldA = easeOutBack(clamp(f / 96, 0, 1)) * (1 - loopEndFold * 0.94) + loopEndFold * 0.06;
+        const pineUnfoldB = easeOutBack(clamp((f - 28) / 100, 0, 1)) * (1 - loopEndFold * 0.94) + loopEndFold * 0.06;
+        const crownUnfold = easeOutExpo(clamp((f - 48) / 108, 0, 1)) * (1 - loopEndFold * 0.94) + loopEndFold * 0.06;
+
+        // Flora (ferns & wildflowers) unfurls during 8-20s (frames 192-320)
+        const floraUnfold = easeOutBack(clamp((f - 192) / 96, 0, 1)) * (1 - loopEndFold * 0.95) + loopEndFold * 0.05;
+        const flowerUnfold = easeOutBack(clamp((f - 236) / 88, 0, 1)) * (1 - loopEndFold * 0.95) + loopEndFold * 0.05;
+
+        const windSway = Math.sin(tau * 10) * 0.55 + Math.sin(tau * 16 + 0.9) * 0.25;
+
+        // -----------------------------------------------------------------------
+        // 5. Layered Origami Trees (Sage-Mint Pines, Polyhedral Canopy & Crimson Accents)
+        // -----------------------------------------------------------------------
+        // Back-left Tall Sage-Mint Origami Pine (x = 136, y = 878)
+        const pLeftY = 878 + islandBob;
+        drawGroundShadow(136, pLeftY + 4, 62 * clamp(pineUnfoldA, 0, 1), 11 * clamp(pineUnfoldA, 0, 1), 0.8);
+        renderFacetedMesh(
+          buildOrigamiTrunkFaces(pineUnfoldA, windSway * 0.8, 0.56),
+          { cx: 136, cy: pLeftY, scale: 134, ry: 0.24 },
+          PALETTE.trunk
+        );
+        renderFacetedMesh(
+          buildOrigamiPineFaces(pineUnfoldA, windSway * 0.9),
+          { cx: 136, cy: pLeftY - 54 * pineUnfoldA, scale: 146, ry: 0.28 + Math.sin(tau * 4) * 0.04 },
+          PALETTE.sage
+        );
+
+        // Back-right Multi-Tiered Lavender-Lilac Polyhedral Tree (x = 584, y = 876)
+        const tRightY = 876 + islandBob;
+        drawGroundShadow(584, tRightY + 4, 64 * clamp(crownUnfold, 0, 1), 11 * clamp(crownUnfold, 0, 1), 0.8);
+        renderFacetedMesh(
+          buildOrigamiTrunkFaces(crownUnfold, windSway * 0.8, 0.62),
+          { cx: 584, cy: tRightY, scale: 138, ry: -0.32 },
+          PALETTE.trunk
+        );
+        renderFacetedMesh(
+          buildOrigamiCrownFaces(crownUnfold, windSway * 1.0),
+          { cx: 584, cy: tRightY - 40 * crownUnfold, scale: 144, ry: -0.35 + Math.cos(tau * 4) * 0.05 },
+          PALETTE.lilac
+        );
+
+        // Mid-left Crisp Crimson-Vermilion Origami Pine (x = 248, y = 865)
+        const pMidY = 865 + islandBob;
+        drawGroundShadow(248, pMidY + 3, 46 * clamp(pineUnfoldB, 0, 1), 9 * clamp(pineUnfoldB, 0, 1), 0.72);
+        renderFacetedMesh(
+          buildOrigamiTrunkFaces(pineUnfoldB, windSway * 0.7, 0.48),
+          { cx: 248, cy: pMidY, scale: 110, ry: 0.16 },
+          PALETTE.trunk
+        );
+        renderFacetedMesh(
+          buildOrigamiPineFaces(pineUnfoldB, windSway * 0.85),
+          { cx: 248, cy: pMidY - 40 * pineUnfoldB, scale: 114, ry: 0.42 },
+          PALETTE.crimson
+        );
+
+        // Mid-right Sage-Mint Polyhedral Tree (x = 482, y = 864)
+        const tMidRightY = 864 + islandBob;
+        drawGroundShadow(482, tMidRightY + 3, 44 * clamp(crownUnfold, 0, 1), 9 * clamp(crownUnfold, 0, 1), 0.72);
+        renderFacetedMesh(
+          buildOrigamiTrunkFaces(crownUnfold, windSway * 0.7, 0.50),
+          { cx: 482, cy: tMidRightY, scale: 108, ry: -0.20 },
+          PALETTE.trunk
+        );
+        renderFacetedMesh(
+          buildOrigamiCrownFaces(crownUnfold, windSway * 0.9),
+          { cx: 482, cy: tMidRightY - 30 * crownUnfold, scale: 112, ry: 0.55 },
+          PALETTE.sage
+        );
+
+        // -----------------------------------------------------------------------
+        // 6. Unfurling Faceted Fern Fronds & Blooming Geometric Wildflowers (8-20s+)
+        // -----------------------------------------------------------------------
+        if (floraUnfold > 0.04) {
+          renderFacetedMesh(
+            buildOrigamiFernFaces(floraUnfold, windSway * 1.1, 5),
+            { cx: 92, cy: 896 + islandBob, scale: 94, ry: 0.18 },
+            PALETTE.sage
+          );
+
+          renderFacetedMesh(
+            buildOrigamiFernFaces(floraUnfold, windSway * 0.95, 4),
+            { cx: 208, cy: 892 + islandBob, scale: 74, ry: -0.22 },
+            PALETTE.lilac
+          );
+
+          renderFacetedMesh(
+            buildOrigamiFernFaces(floraUnfold, windSway * 1.15, 5),
+            { cx: 626, cy: 895 + islandBob, scale: 96, ry: -0.20 },
+            PALETTE.sage
+          );
+
+          renderFacetedMesh(
+            buildOrigamiFernFaces(floraUnfold, windSway * 0.9, 4),
+            { cx: 526, cy: 894 + islandBob, scale: 76, ry: 0.24 },
+            PALETTE.crimson
+          );
+        }
+
+        if (flowerUnfold > 0.04) {
+          const flowers = [
+            { x: 162, y: 904, pal: PALETTE.crimson, s: 54, ph: 0.2 },
+            { x: 184, y: 908, pal: PALETTE.lilac, s: 44, ph: 1.1 },
+            { x: 554, y: 906, pal: PALETTE.crimson, s: 52, ph: 2.0 },
+            { x: 576, y: 902, pal: PALETTE.sage, s: 46, ph: 2.8 }
+          ];
+          for (let i = 0; i < flowers.length; i++) {
+            const fl = flowers[i];
+            const sway = Math.sin(tau * 12 + fl.ph) * 0.6;
+            renderFacetedMesh(
+              buildOrigamiTrunkFaces(flowerUnfold, sway, 0.56),
+              { cx: fl.x, cy: fl.y + islandBob, scale: fl.s, ry: 0 },
+              PALETTE.sage
+            );
+            renderFacetedMesh(
+              buildOrigamiFlowerFaces(flowerUnfold, sway),
+              { cx: fl.x, cy: fl.y + islandBob, scale: fl.s, rx: 0.22, ry: Math.sin(tau * 6 + fl.ph) * 0.25 },
+              fl.pal
+            );
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // 7. Forest Fauna in Motion (20-35s+): Crimson Fox & Sage-Mint Stag
+        // -----------------------------------------------------------------------
+        // Sage-Mint Origami Stag beside the crystalline folded stream
+        const stagEnter = easeOutExpo(clamp((f - 480) / 84, 0, 1));
+        const stagExit = 1 - smoothstep(1355, 1435, f);
+        const stagAlpha = stagEnter * stagExit;
+
+        if (stagAlpha > 0.01) {
+          const walkT = clamp((f - 480) / 132, 0, 1);
+          const walkEase = easeInOutCubic(walkT);
+          const stagX = lerp(558, 466, walkEase);
+          const stagY = 838 + islandBob;
+          const stagGait = (1 - walkEase) * f * 0.34;
+          // Raises geometric antlers proudly starting at frame 560
+          const antlerLift = easeInOutCubic(clamp((f - 560) / 96, 0, 1)) * (0.75 + 0.25 * Math.sin(tau * 8));
+          const earFlick = Math.sin(tau * 24) * 0.5;
+
+          drawGroundShadow(stagX, 898 + islandBob, 54 * stagAlpha, 10 * stagAlpha, 0.85 * stagAlpha);
+          renderFacetedMesh(
+            buildOrigamiStagFaces(stagGait, antlerLift, earFlick),
+            {
+              cx: stagX,
+              cy: stagY,
+              scale: 88,
+              rx: 0.08,
+              ry: 0.28 + Math.sin(tau * 6) * 0.04,
+              rz: 0
+            },
+            PALETTE.sage,
+            stagAlpha
+          );
+        }
+
+        // Faceted Crimson Origami Fox trotting across the low-poly paper island
+        const foxEnter = easeOutExpo(clamp((f - 468) / 84, 0, 1));
+        const foxExit = 1 - smoothstep(1355, 1435, f);
+        const foxAlpha = foxEnter * foxExit;
+
+        if (foxAlpha > 0.01) {
+          const trotT = clamp((f - 468) / 180, 0, 1);
+          const trotEase = easeInOutCubic(trotT);
+          const foxX = lerp(112, 294, trotEase);
+          const foxY = 848 + islandBob;
+          const foxGait = (1 - trotEase) * f * 0.42;
+          const tailSwish = tau * 14;
+          const headTurn = Math.sin(tau * 8) * 0.46 + (f > 720 ? 0.22 : 0);
+          const earTwitch = Math.sin(tau * 26) * 0.6;
+
+          drawGroundShadow(foxX, 902 + islandBob, 62 * foxAlpha, 11 * foxAlpha, 0.90 * foxAlpha);
+          renderFacetedMesh(
+            buildOrigamiFoxFaces(foxGait, tailSwish, headTurn, earTwitch),
+            {
+              cx: foxX,
+              cy: foxY,
+              scale: 94,
+              rx: 0.10,
+              ry: 2.78 + Math.sin(tau * 6) * 0.05,
+              rz: 0
+            },
+            PALETTE.crimson,
+            foxAlpha
+          );
+        }
+
+        // -----------------------------------------------------------------------
+        // 8. Canopy Flight & Ecosystem Harmony (35-50s+): Lilac Songbirds & Paper Butterflies
+        // -----------------------------------------------------------------------
+        // Formation of Lilac Origami Songbirds banking across upper tree crowns
+        const birdsEnter = easeOutExpo(clamp((f - 820) / 72, 0, 1));
+        const birdsExit = 1 - smoothstep(1360, 1436, f);
+        const birdsAlpha = birdsEnter * birdsExit;
+
+        if (birdsAlpha > 0.01) {
+          const flightT = clamp((f - 820) / 560, 0, 1);
+          const bankAngle = flightT * Math.PI * 2;
+
+          // Lead Lilac Songbird
+          const b1X = 355 + Math.sin(bankAngle) * 145;
+          const b1Y = 445 - Math.cos(bankAngle) * 52 + Math.sin(tau * 16) * 4;
+          drawGroundShadow(b1X, 886 + islandBob, 34, 6, 0.36 * birdsAlpha);
+          renderFacetedMesh(
+            buildOrigamiBirdFaces(Math.sin(tau * 24) * 0.48, 1),
+            {
+              cx: b1X,
+              cy: b1Y,
+              scale: 74,
+              rx: 0.24,
+              ry: -0.45 + Math.cos(bankAngle) * 0.65,
+              rz: -Math.cos(bankAngle) * 0.18
+            },
+            PALETTE.lilac,
+            birdsAlpha * 0.98
+          );
+
+          // Wingman 2 (Crimson-Vermilion Songbird)
+          const b2Angle = bankAngle - 0.45;
+          const b2X = 340 + Math.sin(b2Angle) * 168;
+          const b2Y = 378 - Math.cos(b2Angle) * 44 + Math.cos(tau * 16) * 4;
+          renderFacetedMesh(
+            buildOrigamiBirdFaces(Math.sin(tau * 24 + 0.9) * 0.48, 1),
+            {
+              cx: b2X,
+              cy: b2Y,
+              scale: 54,
+              rx: 0.22,
+              ry: -0.45 + Math.cos(b2Angle) * 0.65,
+              rz: -Math.cos(b2Angle) * 0.16
+            },
+            PALETTE.crimson,
+            birdsAlpha * 0.94
+          );
+
+          // Wingman 3 (Distant Lilac Songbird with subtle parallax depth)
+          const b3Angle = bankAngle - 0.85;
+          const b3X = 375 + Math.sin(b3Angle) * 185;
+          const b3Y = 505 - Math.cos(b3Angle) * 38 + Math.sin(tau * 16 + 1.4) * 3.5;
+          renderFacetedMesh(
+            buildOrigamiBirdFaces(Math.sin(tau * 24 + 1.8) * 0.48, 1),
+            {
+              cx: b3X,
+              cy: b3Y,
+              scale: 44,
+              rx: 0.20,
+              ry: -0.45 + Math.cos(b3Angle) * 0.65,
+              rz: -Math.cos(b3Angle) * 0.15
+            },
+            PALETTE.lilac,
+            birdsAlpha * 0.86
+          );
+        }
+
+        // Tiny Faceted Paper Butterflies fluttering around sunlit tree crowns
+        const butterflyAlpha = smoothstep(835, 895, f) * (1 - smoothstep(1365, 1436, f));
+        if (butterflyAlpha > 0.01) {
+          const butterflies = [
+            { bx: 215, by: 615, ax: 68, ay: 32, cx: 4, cy: 6, ph: 0.2, s: 25, pal: PALETTE.crimson },
+            { bx: 495, by: 585, ax: 74, ay: 36, cx: 4, cy: 5, ph: 1.4, s: 23, pal: PALETTE.lilac },
+            { bx: 365, by: 665, ax: 86, ay: 28, cx: 3, cy: 6, ph: 2.5, s: 21, pal: PALETTE.sage },
+            { bx: 145, by: 685, ax: 52, ay: 24, cx: 5, cy: 7, ph: 3.3, s: 20, pal: PALETTE.cream }
+          ];
+
+          for (let i = 0; i < butterflies.length; i++) {
+            const b = butterflies[i];
+            const x = b.bx + Math.sin(tau * b.cx + b.ph) * b.ax;
+            const y = b.by + Math.cos(tau * b.cy + b.ph) * b.ay;
+            renderFacetedMesh(
+              buildOrigamiButterflyFaces(tau * 44 + b.ph),
+              {
+                cx: x,
+                cy: y,
+                scale: b.s,
+                rx: 0.48,
+                ry: Math.cos(tau * b.cx + b.ph) * 0.85,
+                rz: Math.sin(tau * b.cx) * 0.18
+              },
+              b.pal,
+              butterflyAlpha * 0.94
+            );
+          }
+        }
+
+        // Restore Camera Transform before drawing screen-locked Top Canvas UI
+        ctx.restore();
+
+        // -----------------------------------------------------------------------
+        // 9. Minimal Top Progress Bar, Time Readout, Title & Kinetic Karaoke Subtitles
+        // -----------------------------------------------------------------------
+        drawMinimalTopUI(f);
+      }
+
+      // Deterministic 24 FPS Frame Loop (1440 frames = 60.0 seconds seamless loop)
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function tick(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+        const elapsed = timestamp - startTimestamp;
+        const currentFrame = Math.floor(elapsed / FRAME_INTERVAL) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately on load, then start deterministic 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

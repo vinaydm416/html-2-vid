@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>High-Contrast Motion Graphics Studio — Kinetic Physics</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0A0B0E;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas#studioCanvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: auto;
+      background-color: #0A0B0E;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="studioCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // REUSABLE TOPIC & FORMULA CONFIGURATION BLOCK
+      // Swap any text, flow words, metric, or formula here without touching engine
+      // =========================================================================
+      const CONFIG = {
+        TITLE: "Kinetic Physics",
+        SUBTAG: "spring · morph · ease",
+        FLOW_WORDS: ["IMPULSE", "DAMPING", "HARMONIC", "SETTLE"],
+        METRIC_TARGET: 99.6,
+        METRIC_DECIMALS: 1,
+        METRIC_SUFFIX: "%",
+        FORMULA_TEXT: "x(t) = A · e^(-ζωt) · cos(ω_d t)",
+        OUTRO_TEXT: "Pure Motion. Zero Friction."
+      };
+
+      // =========================================================================
+      // 1. CANVAS & HIGH-DPI VECTOR SETUP (720x1280 LOGICAL PORTRAIT)
+      // =========================================================================
+      const canvas = document.getElementById("studioCanvas");
+      const ctx = canvas.getContext("2d");
+
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const SAFE_MARGIN = 48;
+      const MAX_TEXT_W = WIDTH - SAFE_MARGIN * 2; // 624px strict horizontal safe width
+      const MIN_VERTICAL_GAP = 32; // >= 32px vertical clearance between text layers
+
+      // Deterministic 24fps fixed-timestep parameters (14.0s = 336 frames: 0..335)
+      const FPS = 24;
+      const DT = 1 / FPS;
+      const TOTAL_FRAMES = 336;
+      const FRAME_MS = 1000 / FPS;
+
+      // Exact Color Palette
+      const PALETTE = {
+        bg: "#0A0B0E",
+        ambientGlow: "#171923",
+        ink: "#F5F6F8",
+        slate: "#8E93A4",
+        lime: "#0AE448",
+        cobalt: "#2952FF",
+        coral: "#FF5A4E",
+        emeraldTop: "#1FD655",
+        emeraldBottom: "#0B3B1E"
+      };
+
+      // System Font Stacks (zero external dependencies)
+      const FONTS = {
+        display: '"Inter", "Helvetica Neue", Arial, sans-serif',
+        numeric: '"Trebuchet MS", "Helvetica Neue", Arial, sans-serif',
+        mono: '"Courier New", Courier, monospace'
+      };
+
+      // Sharp retina/DPR scaling while preserving logical 720x1280 coordinate space
+      function syncDevicePixelRatio() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const targetW = Math.round(WIDTH * dpr);
+        const targetH = Math.round(HEIGHT * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+      }
+      syncDevicePixelRatio();
+      window.addEventListener("resize", syncDevicePixelRatio);
+
+      // =========================================================================
+      // 2. ANALYTICAL UNDERDAMPED SPRING & EASING MATH
+      // =========================================================================
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      // Analytical underdamped harmonic spring:
+      // s(t) = 1 - e^(-zeta * omega * t) * (cos(omega_d * t) + (zeta / sqrt(1 - zeta^2)) * sin(omega_d * t))
+      function springEval(tSec, zeta = 0.56, omega = 13.5) {
+        if (tSec <= 0) return 0;
+        if (tSec > 2.4) return 1;
+        const wd = omega * Math.sqrt(Math.max(0.0001, 1 - zeta * zeta));
+        const decay = Math.exp(-zeta * omega * tSec);
+        const coeff = zeta / Math.sqrt(1 - zeta * zeta);
+        const val = 1 - decay * (Math.cos(wd * tSec) + coeff * Math.sin(wd * tSec));
+        return val;
+      }
+
+      function easeInExpo(t) {
+        const u = clamp(t, 0, 1);
+        return u === 0 ? 0 : Math.pow(2, 10 * (u - 1));
+      }
+
+      function easeOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - u, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      }
+
+      // =========================================================================
+      // 3. DYNAMIC TEXT AUTO-FITTING & SAFE-ZONE LAYOUT MEASUREMENT
+      // =========================================================================
+      function fitFontSize(text, weight, family, desiredPx, maxW) {
+        let size = desiredPx;
+        ctx.font = `${weight} ${size}px ${family}`;
+        let measured = ctx.measureText(text).width;
+        if (measured > maxW && measured > 0) {
+          size = Math.floor(size * (maxW / measured));
+          ctx.font = `${weight} ${size}px ${family}`;
+          measured = ctx.measureText(text).width;
+        }
+        return { size, width: measured };
+      }
+
+      // Precompute clean non-overlapping text metrics from CONFIG
+      const LAYOUT = (function computeLayout() {
+        const titleWords = CONFIG.TITLE.trim().split(/\s+/);
+        // Auto-fit hero headline words so widest word fits cleanly within 624px
+        let heroSize = 76;
+        titleWords.forEach(w => {
+          const fit = fitFontSize(w, "800", FONTS.display, heroSize, MAX_TEXT_W - 24);
+          heroSize = Math.min(heroSize, fit.size);
+        });
+
+        const subFit = fitFontSize(CONFIG.SUBTAG, "400", FONTS.mono, 21, MAX_TEXT_W - 64);
+
+        // Flow words inside liquid cobalt wave column (max wave inner width ~310px)
+        let flowSize = 48;
+        CONFIG.FLOW_WORDS.forEach(w => {
+          const fit = fitFontSize(w.toUpperCase(), "800", FONTS.display, flowSize, 300);
+          flowSize = Math.min(flowSize, fit.size);
+        });
+
+        // Metric readout (e.g., "99.6%")
+        const fullMetricStr = CONFIG.METRIC_TARGET.toFixed(CONFIG.METRIC_DECIMALS) + CONFIG.METRIC_SUFFIX;
+        const metricFit = fitFontSize(fullMetricStr, "700", FONTS.numeric, 86, MAX_TEXT_W - 40);
+
+        // Formula annotation
+        const formulaFit = fitFontSize(CONFIG.FORMULA_TEXT, "400", FONTS.mono, 21, MAX_TEXT_W - 24);
+
+        // Outro takeaway
+        const outroFit = fitFontSize(CONFIG.OUTRO_TEXT, "800", FONTS.display, 34, MAX_TEXT_W - 32);
+
+        return {
+          titleWords,
+          heroSize,
+          subSize: subFit.size,
+          subWidth: subFit.width,
+          flowSize,
+          metricSize: metricFit.size,
+          formulaSize: formulaFit.size,
+          outroSize: outroFit.size
+        };
+      })();
+
+      // =========================================================================
+      // 4. VECTOR PRIMITIVE HELPERS (STARBURSTS, CURLY BRACES, SPARKS)
+      // =========================================================================
+      function drawBackdrop(ctx, frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle breathing radial ambient depth glow (#171923)
+        const pulse = 1.0 + Math.sin(frame * 0.05) * 0.06;
+        const grad = ctx.createRadialGradient(
+          WIDTH / 2,
+          HEIGHT * 0.48,
+          20,
+          WIDTH / 2,
+          HEIGHT * 0.48,
+          440 * pulse
+        );
+        grad.addColorStop(0.0, PALETTE.ambientGlow);
+        grad.addColorStop(0.65, "rgba(23, 25, 35, 0.35)");
+        grad.addColorStop(1.0, "rgba(10, 11, 14, 0.0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      }
+
+      // Crisp 12-spoke vector starburst (#FF5A4E, 4px stroke width)
+      function drawStarburst(ctx, cx, cy, outerR, innerR, rotRad, scale, alpha, color = PALETTE.coral) {
+        if (alpha <= 0.01 || scale <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.rotate(rotRad);
+        ctx.scale(scale, scale);
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 4.0;
+        const spokes = 12;
+        ctx.beginPath();
+        for (let i = 0; i < spokes; i++) {
+          const a = (i / spokes) * Math.PI * 2;
+          ctx.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+          ctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Minimalist vector curly-brace { ... } callout brackets (#8E93A4, 2px stroke)
+      function drawCurlyBraces(ctx, cx, cy, halfSpanW, halfH, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = PALETTE.slate;
+        ctx.lineWidth = 2.0;
+
+        [-1, 1].forEach(side => {
+          const x0 = cx + side * halfSpanW;
+          const tipX = x0 + side * 10;
+          const curveW = side * 7;
+
+          ctx.beginPath();
+          ctx.moveTo(x0, cy - halfH);
+          ctx.quadraticCurveTo(x0 + curveW, cy - halfH, x0 + curveW, cy - halfH * 0.35);
+          ctx.quadraticCurveTo(x0 + curveW, cy, tipX, cy);
+          ctx.quadraticCurveTo(x0 + curveW, cy, x0 + curveW, cy + halfH * 0.35);
+          ctx.quadraticCurveTo(x0 + curveW, cy + halfH, x0, cy + halfH);
+          ctx.stroke();
+        });
+
+        ctx.restore();
+      }
+
+      // Orbiting geometric sparks (#0AE448 & #FF5A4E)
+      function drawAmbientSparks(ctx, cx, cy, radiusX, radiusY, frame, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const count = 8;
+        for (let i = 0; i < count; i++) {
+          const angle = frame * 0.045 + (i / count) * Math.PI * 2;
+          const sx = cx + Math.cos(angle) * (radiusX + Math.sin(frame * 0.09 + i) * 14);
+          const sy = cy + Math.sin(angle) * (radiusY + Math.cos(frame * 0.07 + i) * 14);
+          const r = i % 2 === 0 ? 4.2 : 3.2;
+
+          ctx.fillStyle = i % 2 === 0 ? PALETTE.lime : PALETTE.coral;
+          ctx.beginPath();
+          if (i % 3 === 0) {
+            // Tiny diamond spark
+            ctx.moveTo(sx, sy - r * 1.4);
+            ctx.lineTo(sx + r * 1.4, sy);
+            ctx.lineTo(sx, sy + r * 1.4);
+            ctx.lineTo(sx - r * 1.4, sy);
+            ctx.closePath();
+          } else {
+            ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          }
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. SCENE 1 — KINETIC HEADLINE & SPRING HOOK (FRAMES 0 – 71 / 0.0s–3.0s)
+      // =========================================================================
+      function renderScene1(ctx, frame) {
+        // Exit collapse between frames 60..71 into Scene 2's central spine
+        const exitT = frame >= 60 ? easeInExpo((frame - 60) / 11) : 0;
+        const sceneAlpha = 1 - exitT;
+        if (sceneAlpha <= 0.005) return;
+
+        // Loop birth pulse expansion on frames 0..8
+        const introPulse = easeOutCubic(frame / 8);
+
+        // 1. Orbiting 12-spoke #FF5A4E vector starbursts
+        const burstSpring = springEval(frame / FPS, 0.52, 12.0);
+        const burstScale = burstSpring * (1 - exitT * 0.85);
+        const burstRot = frame * 0.035;
+
+        drawStarburst(ctx, 566, 355, 34, 13, burstRot, burstScale, 0.92 * sceneAlpha, PALETTE.coral);
+        drawStarburst(ctx, 152, 728, 22, 8, -burstRot * 1.3, burstScale * 0.9, 0.78 * sceneAlpha, PALETTE.lime);
+
+        // Orbiting geometric sparks
+        drawAmbientSparks(ctx, WIDTH / 2, 515, 255, 195, frame, 0.85 * sceneAlpha);
+
+        // 2. Staggered Hero Headline Words (y centered around 480, >= 32px clearance above subtag)
+        const words = LAYOUT.titleWords;
+        const lineStep = Math.round(LAYOUT.heroSize * 1.12);
+        const blockH = (words.length - 1) * lineStep;
+        const baseCenterY = 468 - blockH / 2;
+
+        ctx.save();
+        ctx.font = `800 ${LAYOUT.heroSize}px ${FONTS.display}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        words.forEach((word, idx) => {
+          const staggerFrame = idx * 3; // 3 frames stagger (0.125s at 24fps)
+          const localTime = Math.max(0, (frame - staggerFrame) / FPS);
+          const sp = springEval(localTime, 0.54, 14.2);
+          const wordAlpha = clamp((frame - staggerFrame) / 7, 0, 1) * sceneAlpha;
+
+          if (wordAlpha <= 0.005) return;
+
+          const slideY = (1 - sp) * 40;
+          const scaleX = lerp(0.86, 1.0, sp) * (1 - exitT * 0.45);
+          const scaleY = lerp(1.12, 1.0, sp) * (1 - exitT * 0.45);
+          const wy = baseCenterY + idx * lineStep + slideY + exitT * 60;
+
+          ctx.save();
+          ctx.globalAlpha = wordAlpha;
+          ctx.translate(WIDTH / 2, wy);
+          ctx.scale(scaleX, scaleY);
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(word, 0, 0);
+          ctx.restore();
+        });
+        ctx.restore();
+
+        // 3. #0AE448 Curly-Brace Sub-Tagline { spring · morph · ease } at y = 635
+        // Ensures >= 75px clearance below lowest headline word
+        const subDelay = words.length * 3 + 5;
+        const subSp = springEval(Math.max(0, (frame - subDelay) / FPS), 0.62, 13.0);
+        const subAlpha = clamp((frame - subDelay) / 8, 0, 1) * sceneAlpha;
+
+        if (subAlpha > 0.005) {
+          const subY = 636 + (1 - subSp) * 24 - exitT * 30;
+          const halfBraceW = (LAYOUT.subWidth / 2 + 18) * subSp;
+
+          drawCurlyBraces(ctx, WIDTH / 2, subY, halfBraceW, 18, subAlpha);
+
+          ctx.save();
+          ctx.globalAlpha = subAlpha;
+          ctx.font = `400 ${LAYOUT.subSize}px ${FONTS.mono}`;
+          ctx.fillStyle = PALETTE.lime;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(CONFIG.SUBTAG, WIDTH / 2, subY);
+          ctx.restore();
+        }
+
+        // Initial seed dot flash on frame 0..6 for seamless loop continuity
+        if (frame < 7) {
+          ctx.save();
+          ctx.globalAlpha = (1 - introPulse) * 0.9;
+          ctx.fillStyle = PALETTE.lime;
+          ctx.beginPath();
+          ctx.arc(WIDTH / 2, HEIGHT / 2, lerp(8, 36, introPulse), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 6. SCENE 2 — LIQUID BLOB & KINETIC FLOW (FRAMES 72 – 155 / 3.0s–6.5s)
+      // =========================================================================
+      function renderScene2(ctx, frame) {
+        const localFrame = frame - 72;
+        const sceneLen = 155 - 72; // 83 frames
+        const enterT = springEval(localFrame / FPS, 0.64, 11.5);
+        const exitT = localFrame > sceneLen - 12
+          ? easeInExpo((localFrame - (sceneLen - 12)) / 12)
+          : 0;
+
+        const alpha = clamp(localFrame / 8, 0, 1) * (1 - exitT);
+        if (alpha <= 0.005) return;
+
+        // Vertical undulating #2952FF liquid wave down center spine (x = 360, y = 260..1020)
+        const topY = lerp(520, 250, clamp(enterT, 0, 1.05)) + exitT * 260;
+        const botY = lerp(760, 1030, clamp(enterT, 0, 1.05)) - exitT * 260;
+        const baseHalfW = lerp(48, 198, clamp(enterT, 0, 1.04)) * (1 - exitT * 0.72);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Draw smooth closed harmonic Bezier liquid wave contour in #2952FF
+        const samples = 44;
+        const leftPts = [];
+        const rightPts = [];
+
+        for (let i = 0; i <= samples; i++) {
+          const u = i / samples; // 0 (top) -> 1 (bottom)
+          const y = lerp(topY, botY, u);
+          // Taper ends into smooth organic lobes
+          const envelope = Math.sin(u * Math.PI);
+          const taper = Math.pow(envelope, 0.42);
+
+          // Layered trigonometric harmonics at 24fps
+          const wave1 = Math.sin(frame * 0.11 + u * 6.2) * 34 * taper;
+          const wave2 = Math.cos(frame * 0.08 - u * 9.5) * 16 * taper;
+          const centerSpineX = WIDTH / 2 + wave1 + wave2;
+
+          const widthMod = 1.0 + 0.16 * Math.sin(frame * 0.13 + u * 8.0);
+          const hw = Math.max(8, baseHalfW * taper * widthMod);
+
+          leftPts.push({ x: centerSpineX - hw, y });
+          rightPts.push({ x: centerSpineX + hw, y });
+        }
+
+        ctx.fillStyle = PALETTE.cobalt;
+        ctx.beginPath();
+        ctx.moveTo(leftPts[0].x, leftPts[0].y);
+        for (let i = 1; i < leftPts.length; i++) {
+          const prev = leftPts[i - 1];
+          const curr = leftPts[i];
+          ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
+        }
+        ctx.lineTo(rightPts[rightPts.length - 1].x, rightPts[rightPts.length - 1].y);
+        for (let i = rightPts.length - 2; i >= 0; i--) {
+          const prev = rightPts[i + 1];
+          const curr = rightPts[i];
+          ctx.quadraticCurveTo(prev.x, prev.y, (prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle #0AE448 harmonic spine highlight ribbon running along the cobalt wave
+        ctx.strokeStyle = PALETTE.lime;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        for (let i = 2; i <= samples - 2; i++) {
+          const u = i / samples;
+          const y = lerp(topY, botY, u);
+          const taper = Math.pow(Math.sin(u * Math.PI), 0.42);
+          const sx = WIDTH / 2 + Math.sin(frame * 0.11 + u * 6.2) * 34 * taper + Math.cos(frame * 0.08 - u * 9.5) * 16 * taper;
+          if (i === 2) ctx.moveTo(sx, y);
+          else ctx.lineTo(sx, y);
+        }
+        ctx.stroke();
+
+        // Stacked uppercase kinetic words rippling rhythmically inside the blue wave
+        const words = CONFIG.FLOW_WORDS;
+        const count = words.length;
+        const spanY = Math.max(120, (botY - topY) * 0.64);
+        const startWordY = (topY + botY) / 2 - spanY / 2;
+
+        ctx.font = `800 ${LAYOUT.flowSize}px ${FONTS.display}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        words.forEach((rawWord, idx) => {
+          const word = rawWord.toUpperCase();
+          const stagger = 5 + idx * 3;
+          const wSpring = springEval(Math.max(0, (localFrame - stagger) / FPS), 0.58, 13.5);
+          const wAlpha = clamp((localFrame - stagger) / 7, 0, 1) * (1 - exitT);
+          if (wAlpha <= 0.005) return;
+
+          const u = count === 1 ? 0.5 : idx / (count - 1);
+          const wy = startWordY + u * spanY + (1 - wSpring) * 28;
+          const rippleX = Math.sin(frame * 0.11 + (0.18 + u * 0.64) * 6.2) * 22;
+          const rippleScale = (0.94 + 0.08 * Math.sin(frame * 0.14 - idx * 1.1)) * (1 - exitT * 0.5);
+
+          ctx.save();
+          ctx.globalAlpha = wAlpha;
+          ctx.translate(WIDTH / 2 + rippleX, wy);
+          ctx.scale(rippleScale, rippleScale);
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(word, 0, 0);
+          ctx.restore();
+        });
+
+        ctx.restore();
+
+        // Flanking coral starburst accent reacting to wave oscillation
+        drawStarburst(
+          ctx,
+          582,
+          310,
+          24,
+          9,
+          frame * 0.04,
+          clamp(enterT, 0, 1) * (1 - exitT),
+          0.85 * alpha,
+          PALETTE.coral
+        );
+      }
+
+      // =========================================================================
+      // 7. SCENE 3 — ANIMATED METRIC & FORMULA VISUALIZATION (FRAMES 156 – 263)
+      // =========================================================================
+      function renderScene3(ctx, frame) {
+        const localFrame = frame - 156;
+        const sceneLen = 263 - 156; // 107 frames
+        const enterT = springEval(localFrame / FPS, 0.60, 12.0);
+        const exitT = localFrame > sceneLen - 12
+          ? easeInExpo((localFrame - (sceneLen - 12)) / 12)
+          : 0;
+
+        const alpha = clamp(localFrame / 8, 0, 1) * (1 - exitT);
+        if (alpha <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // 1. Rising Smooth Emerald Gradient Wave & Vertical Metric Columns (#1FD655 -> #0B3B1E)
+        const waveProgress = easeOutCubic(clamp(localFrame / 42, 0, 1));
+        const baseFloorY = 820;
+        const peakLift = 190 * waveProgress * (1 - exitT * 0.7);
+
+        // Minimalist vertical emerald gradient columns (autoae.online / swishy.ai style)
+        const barCount = 7;
+        const barW = 46;
+        const barGap = 24;
+        const totalBarsW = barCount * barW + (barCount - 1) * barGap;
+        const startBarX = (WIDTH - totalBarsW) / 2;
+
+        for (let b = 0; b < barCount; b++) {
+          const barStagger = b * 2;
+          const bProg = easeOutCubic(clamp((localFrame - barStagger) / 28, 0, 1));
+          const profile = 0.42 + 0.58 * Math.sin(((b + 0.5) / barCount) * Math.PI);
+          const harmonic = 1 + 0.06 * Math.sin(frame * 0.12 + b * 0.9);
+          const barH = Math.max(12, peakLift * profile * bProg * harmonic);
+          const bx = startBarX + b * (barW + barGap);
+          const by = baseFloorY - barH;
+
+          const colGrad = ctx.createLinearGradient(0, by, 0, baseFloorY);
+          colGrad.addColorStop(0.0, PALETTE.emeraldTop);
+          colGrad.addColorStop(1.0, PALETTE.emeraldBottom);
+
+          ctx.fillStyle = colGrad;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, barW, barH, [12, 12, 4, 4]);
+          ctx.fill();
+        }
+
+        // Smooth translucent emerald wave crest sweeping across the columns
+        const waveGrad = ctx.createLinearGradient(0, baseFloorY - peakLift - 25, 0, baseFloorY);
+        waveGrad.addColorStop(0.0, "rgba(31, 214, 85, 0.34)");
+        waveGrad.addColorStop(1.0, "rgba(11, 59, 30, 0.0)");
+
+        ctx.fillStyle = waveGrad;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_MARGIN, baseFloorY);
+        for (let x = SAFE_MARGIN; x <= WIDTH - SAFE_MARGIN; x += 12) {
+          const u = (x - SAFE_MARGIN) / MAX_TEXT_W;
+          const arch = Math.sin(u * Math.PI);
+          const ripple = Math.sin(u * 7.5 - frame * 0.14) * 14 * arch;
+          const wy = baseFloorY - peakLift * 0.88 * arch + ripple;
+          ctx.lineTo(x, wy);
+        }
+        ctx.lineTo(WIDTH - SAFE_MARGIN, baseFloorY);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Concentric Radial Ring Gauges (#FF5A4E & #0AE448) framing the upper counter
+        const gaugeCenterY = 472;
+        const countProgress = easeOutCubic(clamp(localFrame / 54, 0, 1));
+        const scaleGauge = clamp(enterT, 0, 1.04) * (1 - exitT * 0.65);
+
+        ctx.save();
+        ctx.translate(WIDTH / 2, gaugeCenterY);
+        ctx.scale(scaleGauge, scaleGauge);
+
+        // Outer Coral Burst Radial Progress Arc (#FF5A4E)
+        const outerR = 166;
+        ctx.strokeStyle = "rgba(255, 90, 78, 0.16)";
+        ctx.lineWidth = 6.0;
+        ctx.beginPath();
+        ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 6.0;
+        ctx.beginPath();
+        ctx.arc(
+          0,
+          0,
+          outerR,
+          -Math.PI * 0.5,
+          -Math.PI * 0.5 + Math.PI * 2 * (CONFIG.METRIC_TARGET / 100) * countProgress
+        );
+        ctx.stroke();
+
+        // Inner Electric Lime Counter-Arc (#0AE448)
+        const innerR = 144;
+        ctx.strokeStyle = PALETTE.lime;
+        ctx.lineWidth = 3.0;
+        const rotOffset = frame * 0.03;
+        ctx.beginPath();
+        ctx.arc(0, 0, innerR, rotOffset, rotOffset + Math.PI * 1.25 * countProgress);
+        ctx.stroke();
+
+        ctx.restore();
+
+        // 3. Large Animated Numeric Counter in #0AE448 (84px bold) at y = 472
+        const currentVal = CONFIG.METRIC_TARGET * countProgress;
+        const displayNum = currentVal.toFixed(CONFIG.METRIC_DECIMALS) + CONFIG.METRIC_SUFFIX;
+
+        ctx.save();
+        ctx.translate(WIDTH / 2, gaugeCenterY);
+        ctx.scale(scaleGauge, scaleGauge);
+        ctx.font = `700 ${LAYOUT.metricSize}px ${FONTS.numeric}`;
+        ctx.fillStyle = PALETTE.lime;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(displayNum, 0, 2);
+        ctx.restore();
+
+        // 4. Floating Monospace Formula / Governing Mechanism at y = 892
+        // (>= 72px vertical clearance below baseFloorY = 820)
+        const formulaDelay = 16;
+        const fSpring = springEval(Math.max(0, (localFrame - formulaDelay) / FPS), 0.65, 12.5);
+        const fAlpha = clamp((localFrame - formulaDelay) / 10, 0, 1) * (1 - exitT);
+
+        if (fAlpha > 0.005) {
+          const fy = 892 + (1 - fSpring) * 24 + exitT * 30;
+          ctx.save();
+          ctx.globalAlpha = fAlpha;
+          ctx.font = `400 ${LAYOUT.formulaSize}px ${FONTS.mono}`;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(CONFIG.FORMULA_TEXT, WIDTH / 2, fy);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. SCENE 4 — 3D PARALLAX FINALE & SEAMLESS LOOP (FRAMES 264 – 335)
+      // =========================================================================
+      function renderScene4(ctx, frame) {
+        const localFrame = frame - 264;
+        const sceneLen = 335 - 264; // 71 frames (264..335)
+
+        // Camera pull-back entrance (0..28 frames) & smooth collapse to single #0AE448 pulse point (54..71 frames)
+        const pullBackT = springEval(localFrame / FPS, 0.68, 10.5);
+        const collapseT = localFrame >= 53
+          ? easeInOutCubic((localFrame - 53) / (sceneLen - 53))
+          : 0;
+
+        const baseScale = lerp(1.24, 1.0, clamp(pullBackT, 0, 1.03)) * (1 - collapseT * 0.94);
+        const sceneAlpha = clamp(localFrame / 8, 0, 1);
+
+        // 3D Perspective-Foreshortened Parallax Layers (raylight.app / animos.app depth feel)
+        const parallaxShiftY = Math.sin(localFrame * 0.06) * 8 * (1 - collapseT);
+
+        // Layer 1 (Deep Background): Tilted 3D Orbital Accent Ring in #0AE448 & #2952FF
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha * (1 - collapseT * 0.4);
+        ctx.translate(WIDTH / 2, 560 + parallaxShiftY * 0.45);
+        // Perspective-foreshortened elliptical ring via ctx.transform()
+        ctx.transform(1, -0.08 * (1 - collapseT), 0.14 * (1 - collapseT), 0.52 + 0.48 * collapseT, 0, 0);
+        ctx.scale(baseScale, baseScale);
+
+        ctx.strokeStyle = PALETTE.cobalt;
+        ctx.lineWidth = 4.0;
+        ctx.beginPath();
+        ctx.arc(0, 0, 268, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.lime;
+        ctx.lineWidth = 5.0;
+        const ringSpin = localFrame * 0.055;
+        ctx.beginPath();
+        ctx.arc(0, 0, 240, ringSpin, ringSpin + Math.PI * 1.45);
+        ctx.stroke();
+        ctx.restore();
+
+        // Layer 2 (Midground): Orbiting Starburst & Ambient Sparks
+        drawStarburst(
+          ctx,
+          WIDTH / 2 + 195 * (1 - collapseT),
+          395 + parallaxShiftY * 0.75,
+          26,
+          10,
+          localFrame * 0.04,
+          baseScale,
+          0.9 * sceneAlpha * (1 - collapseT),
+          PALETTE.coral
+        );
+        drawAmbientSparks(
+          ctx,
+          WIDTH / 2,
+          560,
+          230 * (1 - collapseT),
+          165 * (1 - collapseT),
+          frame,
+          0.8 * sceneAlpha * (1 - collapseT)
+        );
+
+        // Layer 3 (Foreground Typography): Balanced Title + Closing Takeaway
+        const textAlpha = sceneAlpha * (1 - easeInExpo(clamp((localFrame - 48) / 14, 0, 1)));
+        if (textAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = textAlpha;
+
+          // Title anchor at y = 515
+          const titleScale = baseScale * 0.92;
+          ctx.save();
+          ctx.translate(WIDTH / 2, 515 + parallaxShiftY * 1.15);
+          ctx.scale(titleScale, titleScale);
+          ctx.font = `800 ${LAYOUT.heroSize}px ${FONTS.display}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(CONFIG.TITLE, 0, 0);
+          ctx.restore();
+
+          // Closing Takeaway / CTA at y = 612 (>= 42px vertical clearance below title)
+          const outroSpring = springEval(Math.max(0, (localFrame - 10) / FPS), 0.62, 12.5);
+          const outroY = 612 + (1 - outroSpring) * 22 + parallaxShiftY * 1.3;
+
+          ctx.save();
+          ctx.translate(WIDTH / 2, outroY);
+          ctx.scale(baseScale, baseScale);
+          ctx.font = `800 ${LAYOUT.outroSize}px ${FONTS.display}`;
+          ctx.fillStyle = PALETTE.lime;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(CONFIG.OUTRO_TEXT, 0, 0);
+          ctx.restore();
+
+          ctx.restore();
+        }
+
+        // Seamless Loop Anchor: Collapse to a single #0AE448 pulse point at center (360, 640) at frame 335
+        if (collapseT > 0.01) {
+          const pulseY = lerp(560, HEIGHT / 2, collapseT);
+          const coreR = lerp(22, 8, collapseT);
+          const haloR = lerp(48, 18, collapseT);
+
+          ctx.save();
+          ctx.globalAlpha = collapseT * 0.35;
+          ctx.fillStyle = PALETTE.lime;
+          ctx.beginPath();
+          ctx.arc(WIDTH / 2, pulseY, haloR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.globalAlpha = collapseT;
+          ctx.fillStyle = PALETTE.lime;
+          ctx.beginPath();
+          ctx.arc(WIDTH / 2, pulseY, coreR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 9. MASTER DETERMINISTIC FRAME COMPOSITOR & FIXED-TIMESTEP LOOP
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const f = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+
+        // 1. Deep Obsidian Studio Backdrop & Ambient Radial Depth Glow
+        drawBackdrop(ctx, f);
+
+        // 2. Deterministic 4-Scene Choreography (Frames 0..335)
+        if (f <= 71) {
+          renderScene1(ctx, f);
+        } else if (f <= 155) {
+          renderScene2(ctx, f);
+        } else if (f <= 263) {
+          renderScene3(ctx, f);
+        } else {
+          renderScene4(ctx, f);
+        }
+      }
+
+      // Fixed-timestep 24fps loop driven strictly by integer frame++
+      let frame = 0;
+      let accumulator = 0;
+      let lastTime = null;
+
+      function loop(timestamp) {
+        if (lastTime === null) {
+          lastTime = timestamp;
+        }
+        const elapsed = Math.min(timestamp - lastTime, 120);
+        lastTime = timestamp;
+        accumulator += elapsed;
+
+        let updated = false;
+        while (accumulator >= FRAME_MS) {
+          accumulator -= FRAME_MS;
+          frame = (frame + 1) % TOTAL_FRAMES;
+          updated = true;
+        }
+
+        if (updated) {
+          renderFrame(frame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately on load and start deterministic 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

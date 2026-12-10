@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Minimalist Blueprint Avatar Motion</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F7F6F2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="blueprintCanvas"></canvas>
+
+  <script>
+    /**
+     * Minimalist Blueprint Avatar Motion
+     * Self-contained vanilla HTML5 <canvas> 2D animation preview
+     * Logical Resolution: 720x1280 (9:16) | Deterministic 24 FPS | 1440 Frames (60.0s seamless loop)
+     */
+    (function () {
+      const canvas = document.getElementById('blueprintCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Logical Dimensions & Deterministic Timing
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds * 24 fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Exact Color Palette Tokens
+      const PALETTE = {
+        bgCanvas: '#F7F6F2',
+        gridLine: '#ECEAE4',
+        gridTick: '#DFDDD5',
+        auraBlueRgb: '155, 185, 235',
+        auraSoft: '#B8CEF0',
+        inkPrimary: '#16181D',
+        accentTerracotta: '#D96B43',
+        accentCobalt: '#2563EB',
+        mutedSlate: '#8A8F98',
+        labelSecondary: '#4B5058'
+      };
+
+      // Retina / High-DPI Canvas Scaling
+      function setupHiDPI() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = WIDTH * dpr;
+        canvas.height = HEIGHT * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      setupHiDPI();
+      window.addEventListener('resize', setupHiDPI);
+
+      // Deterministic Math & Easing Helpers
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // Smooth minimalist ease-out: cubic-bezier(0.22, 1, 0.36, 1)
+      function easeMinimalOut(t) {
+        t = clamp(t, 0, 1);
+        const x1 = 0.22, y1 = 1.0, x2 = 0.36, y2 = 1.0;
+        let u = t;
+        for (let i = 0; i < 6; i++) {
+          const cx = 3 * x1 * u * (1 - u) * (1 - u) + 3 * x2 * u * u * (1 - u) + u * u * u - t;
+          const dx = 3 * x1 * (1 - u) * (1 - 3 * u) + 3 * x2 * u * (2 - 3 * u) + 3 * u * u;
+          if (Math.abs(dx) < 1e-6) break;
+          u -= cx / dx;
+        }
+        u = clamp(u, 0, 1);
+        return 3 * y1 * u * (1 - u) * (1 - u) + 3 * y2 * u * u * (1 - u) + u * u * u;
+      }
+
+      function windowEnvelope(frame, start, fadeIn, fadeOut, end) {
+        const a = smoothstep(start, start + fadeIn, frame);
+        const b = 1 - smoothstep(end - fadeOut, end, frame);
+        return a * b;
+      }
+
+      // Deterministic natural blink curve
+      function computeBlink(frame) {
+        const cycle = 86;
+        const local = frame % cycle;
+        if (local < 6) {
+          return Math.sin((local / 6) * Math.PI);
+        }
+        if (Math.floor(frame / cycle) % 3 === 2 && local >= 11 && local < 17) {
+          return Math.sin(((local - 11) / 6) * Math.PI);
+        }
+        return 0;
+      }
+
+      /**
+       * 1. Crisp Architectural Drafting Grid (#F7F6F2 + 40px #ECEAE4 grid + subtle crosshairs)
+       */
+      function drawDraftingGrid(tau) {
+        ctx.fillStyle = PALETTE.bgCanvas;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        const step = 40;
+        ctx.save();
+        ctx.strokeStyle = PALETTE.gridLine;
+        ctx.lineWidth = 1;
+
+        // Vertical 40px drafting lines
+        for (let x = 0; x <= WIDTH; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, 0);
+          ctx.lineTo(x + 0.5, HEIGHT);
+          ctx.stroke();
+        }
+
+        // Horizontal 40px drafting lines
+        for (let y = 0; y <= HEIGHT; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(0, y + 0.5);
+          ctx.lineTo(WIDTH, y + 0.5);
+          ctx.stroke();
+        }
+
+        // Subtle micro-tick crosshairs at every 160px major architectural intersection
+        const majorStep = 160;
+        const tickLen = 4;
+        const pulse = 0.72 + 0.28 * Math.sin(tau * 4);
+        ctx.strokeStyle = PALETTE.gridTick;
+        ctx.globalAlpha = pulse;
+
+        for (let x = majorStep; x < WIDTH; x += majorStep) {
+          for (let y = majorStep; y < HEIGHT; y += majorStep) {
+            ctx.beginPath();
+            ctx.moveTo(x - tickLen + 0.5, y + 0.5);
+            ctx.lineTo(x + tickLen + 0.5, y + 0.5);
+            ctx.moveTo(x + 0.5, y - tickLen + 0.5);
+            ctx.lineTo(x + 0.5, y + tickLen + 0.5);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      /**
+       * 2. Soft Cool-Blue Atmospheric Radial Aura behind the central character
+       */
+      function drawBlueRadialAura(cx, cy, radius, intensity) {
+        if (intensity <= 0.01) return;
+        ctx.save();
+        const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, radius);
+        grad.addColorStop(0.0, `rgba(${PALETTE.auraBlueRgb}, ${(0.28 * intensity).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(${PALETTE.auraBlueRgb}, ${(0.15 * intensity).toFixed(3)})`);
+        grad.addColorStop(1.0, `rgba(${PALETTE.auraBlueRgb}, 0)`);
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle thin drafting circle framing the aura
+        ctx.strokeStyle = `rgba(184, 206, 240, ${(0.55 * intensity).toFixed(3)})`;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * 0.68, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      /**
+       * 3. Minimalist Line-Art Head & Bust Narrator Avatar (#16181D, 2.5px-3px strokes)
+       */
+      function drawBlueprintAvatar(opts) {
+        const {
+          cx,
+          cy,
+          breathY = 0,
+          headTilt = 0,
+          headNodY = 0,
+          gazeX = 0,
+          gazeY = 0,
+          blink = 0,
+          browLift = 0,
+          smile = 0.25,
+          glintProgress = 0,
+          alpha = 1
+        } = opts;
+
+        if (alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = PALETTE.inkPrimary;
+
+        // Subtle registration crosshair behind avatar shoulders
+        ctx.save();
+        ctx.strokeStyle = PALETTE.mutedSlate;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = alpha * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(cx - 190, cy + 125);
+        ctx.lineTo(cx - 172, cy + 125);
+        ctx.moveTo(cx + 172, cy + 125);
+        ctx.lineTo(cx + 190, cy + 125);
+        ctx.stroke();
+        ctx.restore();
+
+        // --- A. Clean Collared Bust Silhouette (gentle breathing motion) ---
+        const bustY = cy + breathY * 0.45;
+        ctx.fillStyle = PALETTE.bgCanvas;
+        ctx.lineWidth = 2.75;
+
+        // Torso & shoulders outer path
+        ctx.beginPath();
+        ctx.moveTo(cx - 134, bustY + 215);
+        ctx.bezierCurveTo(
+          cx - 130, bustY + 150,
+          cx - 86, bustY + 132,
+          cx - 34, bustY + 122
+        );
+        ctx.lineTo(cx + 34, bustY + 122);
+        ctx.bezierCurveTo(
+          cx + 86, bustY + 132,
+          cx + 130, bustY + 150,
+          cx + 134, bustY + 215
+        );
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Clean Neck Column
+        ctx.beginPath();
+        ctx.moveTo(cx - 24, bustY + 72);
+        ctx.lineTo(cx - 26, bustY + 126);
+        ctx.lineTo(cx + 26, bustY + 126);
+        ctx.lineTo(cx + 24, bustY + 72);
+        ctx.fill();
+        ctx.stroke();
+
+        // Minimalist Architectural V-Collar & Lapel Lines
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx - 38, bustY + 123);
+        ctx.lineTo(cx, bustY + 178);
+        ctx.lineTo(cx + 38, bustY + 123);
+        ctx.stroke();
+
+        // Outer collar fold ticks
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(cx - 26, bustY + 123);
+        ctx.lineTo(cx - 50, bustY + 146);
+        ctx.lineTo(cx - 19, bustY + 152);
+        ctx.moveTo(cx + 26, bustY + 123);
+        ctx.lineTo(cx + 50, bustY + 146);
+        ctx.lineTo(cx + 19, bustY + 152);
+        ctx.stroke();
+
+        // --- B. Articulated Head & Facial Features ---
+        ctx.save();
+        ctx.translate(cx + gazeX * 3.5, cy + breathY + headNodY);
+        ctx.rotate(headTilt);
+
+        // Minimalist Ears
+        ctx.fillStyle = PALETTE.bgCanvas;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(-68, -2, 13, Math.PI * 0.55, Math.PI * 1.48);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(68, -2, 13, -Math.PI * 0.48, Math.PI * 0.45);
+        ctx.fill();
+        ctx.stroke();
+
+        // Clean Face Contour
+        ctx.fillStyle = PALETTE.bgCanvas;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(-66, -24);
+        ctx.bezierCurveTo(-68, 36, -42, 78, 0, 82);
+        ctx.bezierCurveTo(42, 78, 68, 36, 66, -24);
+        ctx.bezierCurveTo(64, -74, 36, -94, 0, -94);
+        ctx.bezierCurveTo(-36, -94, -64, -74, -66, -24);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Textured Architectural Hair Strokes
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.beginPath();
+        ctx.moveTo(-68, -22);
+        ctx.bezierCurveTo(-74, -66, -46, -104, 2, -104);
+        ctx.bezierCurveTo(48, -104, 74, -72, 68, -22);
+        ctx.bezierCurveTo(62, -46, 46, -64, 22, -68);
+        ctx.bezierCurveTo(4, -56, -18, -56, -38, -66);
+        ctx.bezierCurveTo(-54, -60, -62, -44, -68, -22);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp hairline accent strokes
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-26, -98);
+        ctx.quadraticCurveTo(-8, -110, 16, -102);
+        ctx.moveTo(-44, -88);
+        ctx.quadraticCurveTo(-24, -96, -6, -90);
+        ctx.stroke();
+
+        // Facial Feature Parallax Offset
+        const fx = gazeX * 6.5;
+        const fy = gazeY * 4.5;
+
+        // Expressive Minimalist Brows
+        ctx.lineWidth = 2.5;
+        const browY = -28 - browLift * 4;
+        ctx.beginPath();
+        ctx.moveTo(fx - 42, browY + 2);
+        ctx.quadraticCurveTo(fx - 26, browY - 4, fx - 12, browY);
+        ctx.moveTo(fx + 12, browY);
+        ctx.quadraticCurveTo(fx + 26, browY - 4, fx + 42, browY + 2);
+        ctx.stroke();
+
+        // Minimalist Eyes (Track gazeX/gazeY and blink smoothly)
+        const eyeY = -8;
+        const openAmt = 1 - clamp(blink, 0, 1);
+        [-26, 26].forEach((exBase) => {
+          const ex = fx + exBase;
+          if (openAmt > 0.25) {
+            ctx.fillStyle = PALETTE.inkPrimary;
+            ctx.beginPath();
+            ctx.ellipse(ex, eyeY, 4.2, 4.6 * openAmt, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.lineWidth = 2.3;
+            ctx.beginPath();
+            ctx.moveTo(ex - 6, eyeY + 1);
+            ctx.quadraticCurveTo(ex, eyeY + 3.5, ex + 6, eyeY + 1);
+            ctx.stroke();
+          }
+        });
+
+        // Clean Architectural Glasses Frames (#16181D, 2.6px strokes)
+        const gx = fx * 0.65;
+        const gy = fy * 0.55 - 8;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 2.6;
+
+        // Left lens frame
+        ctx.beginPath();
+        ctx.roundRect(gx - 50, gy - 16, 42, 30, 7);
+        ctx.stroke();
+
+        // Right lens frame
+        ctx.beginPath();
+        ctx.roundRect(gx + 8, gy - 16, 42, 30, 7);
+        ctx.stroke();
+
+        // Bridge & temple arms
+        ctx.beginPath();
+        ctx.moveTo(gx - 8, gy - 3);
+        ctx.quadraticCurveTo(gx, gy - 6, gx + 8, gy - 3);
+        ctx.moveTo(gx - 50, gy - 6);
+        ctx.lineTo(gx - 65, gy - 9);
+        ctx.moveTo(gx + 50, gy - 6);
+        ctx.lineTo(gx + 65, gy - 9);
+        ctx.stroke();
+
+        // Subtle animated diagonal glasses glint (active during Core Mechanism & transitions)
+        if (glintProgress > 0.01 && glintProgress < 0.99) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(gx - 50, gy - 16, 42, 30, 7);
+          ctx.roundRect(gx + 8, gy - 16, 42, 30, 7);
+          ctx.clip();
+
+          const streakX = lerp(gx - 62, gx + 62, glintProgress);
+          ctx.strokeStyle = 'rgba(37, 99, 235, 0.42)';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(streakX - 8, gy - 20);
+          ctx.lineTo(streakX + 6, gy + 18);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Subtle Nose Contour
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(fx + 1, 2);
+        ctx.quadraticCurveTo(fx + 5, 19, fx - 2, 23);
+        ctx.stroke();
+
+        // Calm Mouth Expression
+        const mouthY = 44;
+        const mouthW = 15 + smile * 4;
+        const curveDepth = smile * 7;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(fx - mouthW, mouthY);
+        ctx.quadraticCurveTo(fx, mouthY + curveDepth, fx + mouthW, mouthY);
+        ctx.stroke();
+
+        ctx.restore(); // End head transform
+        ctx.restore(); // End avatar transform
+      }
+
+      /**
+       * 4. Borderless Floating Typography (Strict Safe Zones: >=48px left/right, >=90px top/bottom)
+       */
+      function drawFloatingTypography(headline, sublabel, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        const maxSafeWidth = WIDTH - 96; // >= 48px margins on both sides
+
+        if (headline) {
+          ctx.font = '700 42px "Plus Jakarta Sans", "Inter", "Helvetica Neue", Arial, sans-serif';
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '-0.8px';
+          }
+          ctx.fillStyle = PALETTE.inkPrimary;
+          ctx.fillText(headline, WIDTH * 0.5, 152, maxSafeWidth);
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '0px';
+          }
+        }
+
+        if (sublabel) {
+          ctx.font = '500 19px "Plus Jakarta Sans", "Inter", "Helvetica Neue", Arial, sans-serif';
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '1.4px';
+          }
+          ctx.fillStyle = PALETTE.labelSecondary;
+          ctx.fillText(sublabel, WIDTH * 0.5, 190, maxSafeWidth);
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '0px';
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * 5. Minimalist Visual Cues per Act (Zero boxed cards, zero clutter)
+       */
+
+      // Act 1 (0-8s) & Act 5 (50-60s): Clean #D96B43 Terracotta Spark / Focal Emblem
+      function drawTerracottaSparkMark(x, y, scale, rotation, alpha) {
+        if (alpha <= 0.01 || scale <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.rotate(rotation);
+        ctx.scale(scale, scale);
+
+        // Crisp 4-point architectural spark emblem
+        ctx.fillStyle = PALETTE.accentTerracotta;
+        ctx.beginPath();
+        ctx.moveTo(0, -16);
+        ctx.quadraticCurveTo(2.5, -2.5, 16, 0);
+        ctx.quadraticCurveTo(2.5, 2.5, 0, 16);
+        ctx.quadraticCurveTo(-2.5, 2.5, -16, 0);
+        ctx.quadraticCurveTo(-2.5, -2.5, 0, -16);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle outer drafting ring
+        ctx.strokeStyle = 'rgba(217, 107, 67, 0.38)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(0, 0, 24, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Act 2 (8-20s): 4-Step #2563EB Royal-Cobalt Indicator Dot Sequence & Directional Blueprint Arc
+      function drawProgressiveFocusCue(localFrame, totalActFrames, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const centerY = 935;
+        const startX = 210;
+        const gap = 100;
+        const activeProgress = clamp((localFrame - 16) / (totalActFrames - 44), 0, 1) * 4;
+
+        // Thin baseline connector
+        ctx.strokeStyle = PALETTE.mutedSlate;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([3, 5]);
+        ctx.beginPath();
+        ctx.moveTo(startX, centerY);
+        ctx.lineTo(startX + gap * 3, centerY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Progressive #2563EB royal-cobalt active track
+        const fillSpan = clamp(activeProgress / 3, 0, 1) * gap * 3;
+        ctx.strokeStyle = PALETTE.accentCobalt;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(startX, centerY);
+        ctx.lineTo(startX + fillSpan, centerY);
+        ctx.stroke();
+
+        // 4 Progressive Indicator Nodes
+        const stepLabels = ['01', '02', '03', '04'];
+        for (let i = 0; i < 4; i++) {
+          const nx = startX + i * gap;
+          const nodeEase = easeMinimalOut(clamp(activeProgress - i * 0.85, 0, 1));
+          const isCurrent = Math.floor(activeProgress) === i;
+
+          // Outer halo ring on active step
+          if (nodeEase > 0.1) {
+            ctx.strokeStyle = isCurrent ? PALETTE.accentTerracotta : PALETTE.accentCobalt;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(nx, centerY, 13 * nodeEase, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // Core indicator dot
+          ctx.fillStyle = nodeEase > 0.4 ? (isCurrent ? PALETTE.accentTerracotta : PALETTE.accentCobalt) : PALETTE.mutedSlate;
+          ctx.beginPath();
+          ctx.arc(nx, centerY, lerp(4, 6.5, nodeEase), 0, Math.PI * 2);
+          ctx.fill();
+
+          // Minimal numeric index beneath dot (borderless)
+          ctx.font = '600 13px "Plus Jakarta Sans", "Inter", monospace';
+          ctx.fillStyle = nodeEase > 0.4 ? PALETTE.inkPrimary : PALETTE.mutedSlate;
+          ctx.textAlign = 'center';
+          ctx.fillText(stepLabels[i], nx, centerY + 28);
+        }
+
+        // Sleek directional blueprint arc sweeping gently beneath the bust
+        const arcSweep = easeMinimalOut(clamp(localFrame / 72, 0, 1));
+        ctx.strokeStyle = 'rgba(37, 99, 235, 0.35)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(360, 560, 235, Math.PI * 0.22, Math.PI * (0.22 + 0.56 * arcSweep));
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Act 3 (20-35s): "SIGNAL OVER NOISE" — #D96B43 Terracotta Focal Burst & #2563EB Precision Vectors
+      function drawSignalOverNoiseCue(localFrame, tau, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const reveal = easeMinimalOut(clamp(localFrame / 42, 0, 1));
+        const pulse = 0.5 + 0.5 * Math.sin(tau * 18);
+
+        // Left & Right symmetric precision alignment vectors (#2563EB)
+        const leftX = 165;
+        const rightX = 555;
+        const midY = 540;
+
+        ctx.strokeStyle = PALETTE.accentCobalt;
+        ctx.lineWidth = 1.6;
+
+        // Left alignment bracket & vector tick
+        ctx.beginPath();
+        ctx.moveTo(leftX + 18, midY - 75 * reveal);
+        ctx.lineTo(leftX, midY - 75 * reveal);
+        ctx.lineTo(leftX, midY + 75 * reveal);
+        ctx.lineTo(leftX + 18, midY + 75 * reveal);
+        ctx.stroke();
+
+        // Right alignment bracket & vector tick
+        ctx.beginPath();
+        ctx.moveTo(rightX - 18, midY - 75 * reveal);
+        ctx.lineTo(rightX, midY - 75 * reveal);
+        ctx.lineTo(rightX, midY + 75 * reveal);
+        ctx.lineTo(rightX - 18, midY + 75 * reveal);
+        ctx.stroke();
+
+        // Lower-center #D96B43 Terracotta Focal Burst Emblem flanked by #2563EB signal vectors
+        const burstX = 360;
+        const burstY = 935;
+
+        // Flanking muted noise marks vs central terracotta signal
+        ctx.fillStyle = PALETTE.mutedSlate;
+        [-130, -92, 92, 130].forEach((dx) => {
+          ctx.beginPath();
+          ctx.arc(burstX + dx * reveal, burstY, 3, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Concentric signal rings around terracotta focal burst
+        ctx.strokeStyle = 'rgba(217, 107, 67, 0.36)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(burstX, burstY, (24 + pulse * 6) * reveal, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(37, 99, 235, 0.30)';
+        ctx.beginPath();
+        ctx.arc(burstX, burstY, 42 * reveal, 0, Math.PI * 2);
+        ctx.stroke();
+
+        drawTerracottaSparkMark(burstX, burstY, 1.15 * reveal, tau * 4, alpha);
+
+        // Concise borderless callout label below burst
+        ctx.font = '600 14px "Plus Jakarta Sans", "Inter", sans-serif';
+        ctx.fillStyle = PALETTE.labelSecondary;
+        ctx.textAlign = 'center';
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
+        ctx.fillText('PRIMARY SIGNAL ISOLATED', burstX, burstY + 64);
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+
+        ctx.restore();
+      }
+
+      // Act 4 (35-50s): "SYSTEMS IN MOTION" — Connected Orbital Blueprint Nodes & Directional Flow
+      function drawSystemsInMotionCue(localFrame, tau, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const reveal = easeMinimalOut(clamp(localFrame / 44, 0, 1));
+        const cx = 360;
+        const cy = 560;
+        const orbitR = 232 * reveal;
+
+        // Fine dashed blueprint orbit circle
+        ctx.strokeStyle = 'rgba(37, 99, 235, 0.34)';
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([5, 7]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, orbitR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 3 Synchronized Orbital Nodes (1 Terracotta primary node + 2 Cobalt system nodes)
+        const baseAngle = tau * 4;
+        const nodes = [
+          { angle: baseAngle - Math.PI * 0.25, color: PALETTE.accentTerracotta, r: 7.5 },
+          { angle: baseAngle + Math.PI * 0.42, color: PALETTE.accentCobalt, r: 6.0 },
+          { angle: baseAngle + Math.PI * 1.08, color: PALETTE.accentCobalt, r: 6.0 }
+        ];
+
+        // Directional flow arcs connecting the orbital nodes
+        ctx.strokeStyle = PALETTE.accentCobalt;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(cx, cy, orbitR, nodes[0].angle + 0.08, nodes[1].angle - 0.08);
+        ctx.stroke();
+
+        nodes.forEach((n, idx) => {
+          const nx = cx + Math.cos(n.angle) * orbitR;
+          const ny = cy + Math.sin(n.angle) * orbitR;
+
+          // Node outer halo
+          ctx.strokeStyle = n.color;
+          ctx.lineWidth = 1.3;
+          ctx.globalAlpha = alpha * 0.42;
+          ctx.beginPath();
+          ctx.arc(nx, ny, n.r + 6, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Node core
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = n.color;
+          ctx.beginPath();
+          ctx.arc(nx, ny, n.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Tiny registration tick on primary terracotta node
+          if (idx === 0) {
+            ctx.strokeStyle = PALETTE.inkPrimary;
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(nx + 12, ny - 12);
+            ctx.lineTo(nx + 22, ny - 22);
+            ctx.stroke();
+          }
+        });
+
+        // Bottom clean status label
+        ctx.font = '600 14px "Plus Jakarta Sans", "Inter", sans-serif';
+        ctx.fillStyle = PALETTE.labelSecondary;
+        ctx.textAlign = 'center';
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
+        ctx.fillText('SYNCHRONIZED ORBITAL FLOW', 360, 945);
+        if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN 1440-FRAME (60s @ 24fps) DETERMINISTIC RENDERER
+      // =========================================================================
+      function renderFrame(rawFrame) {
+        const f = ((rawFrame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const progress = f / TOTAL_FRAMES; // 0.0 .. 1.0
+        const tau = progress * Math.PI * 2; // Seamless 60s angular cycle
+
+        // 1. Crisp Architectural Drafting Grid (#F7F6F2 + #ECEAE4)
+        drawDraftingGrid(tau);
+
+        // Central avatar coordinates
+        const avatarCx = WIDTH * 0.5;
+        const avatarCy = 555;
+
+        // Ambient breathing & blink state (continuous seamless harmonics)
+        const breathY = Math.sin(tau * 12) * 3.2;
+        const blink = computeBlink(f);
+
+        // Soft cool-blue radial aura intensity (blooms in 0-8s, pulses gently, settles at 1440)
+        const hookBloom = easeMinimalOut(clamp(f / 54, 0, 1));
+        const auraPulse = 1 + Math.sin(tau * 8) * 0.05;
+        const auraIntensity = lerp(0.55, 1.0, hookBloom) * auraPulse;
+        drawBlueRadialAura(avatarCx, avatarCy - 10, 295 * auraPulse, auraIntensity);
+
+        // =======================================================================
+        // AVATAR EXPRESSION & MICRO-MOTION ACROSS 5 ACTS (SEAMLESS LOOP)
+        // =======================================================================
+        let headTilt = Math.sin(tau * 4) * 0.018;
+        let headNodY = 0;
+        let gazeX = 0;
+        let gazeY = 0;
+        let browLift = 0.1;
+        let smile = 0.28;
+        let glintProgress = 0;
+
+        // 0–8s (Frames 0–191) Hook: "CLARITY BY DESIGN"
+        if (f < 192) {
+          const t = f / 192;
+          gazeY = -0.15 * Math.sin(t * Math.PI);
+          browLift = 0.25 * Math.sin(t * Math.PI);
+          if (f >= 72 && f < 108) {
+            glintProgress = (f - 72) / 36;
+          }
+        }
+        // 8–20s (Frames 192–479) Core Mechanism: "PROGRESSIVE FOCUS"
+        else if (f < 480) {
+          const local = f - 192;
+          const t = local / 288;
+          // Thoughtful head-nod & subtle downward eye tracking toward the 4-step indicator row
+          headNodY = Math.sin(t * Math.PI * 4) * 4.5;
+          headTilt = Math.sin(t * Math.PI * 2) * 0.045;
+          gazeX = lerp(-0.35, 0.35, smoothstep(0.1, 0.85, t));
+          gazeY = 0.38 * Math.sin(t * Math.PI);
+          browLift = 0.22;
+          if (local >= 48 && local < 86) {
+            glintProgress = (local - 48) / 38;
+          }
+        }
+        // 20–35s (Frames 480–839) Deep Dive: "SIGNAL OVER NOISE"
+        else if (f < 840) {
+          const local = f - 480;
+          const t = local / 360;
+          headTilt = -0.04 * Math.sin(t * Math.PI * 2);
+          gazeX = Math.sin(t * Math.PI * 2) * 0.22;
+          gazeY = 0.18 * Math.sin(t * Math.PI);
+          browLift = 0.35 * Math.sin(t * Math.PI);
+          smile = 0.34;
+          if (local >= 140 && local < 178) {
+            glintProgress = (local - 140) / 38;
+          }
+        }
+        // 35–50s (Frames 840–1199) Real-World Impact: "SYSTEMS IN MOTION"
+        else if (f < 1200) {
+          const local = f - 840;
+          const orbitAngle = tau * 4 - Math.PI * 0.25;
+          // Attentive gaze smoothly tracks the primary terracotta orbital node
+          gazeX = Math.cos(orbitAngle) * 0.42;
+          gazeY = Math.sin(orbitAngle) * 0.35;
+          headTilt = gazeX * 0.08;
+          smile = 0.36;
+          if (local >= 96 && local < 134) {
+            glintProgress = (local - 96) / 38;
+          }
+        }
+        // 50–60s (Frames 1200–1439) Closing Takeaway: "PRECISION AT REST"
+        else {
+          const local = f - 1200;
+          const settle = easeMinimalOut(clamp(local / 72, 0, 1));
+          gazeX = lerp(0.15, 0, settle);
+          gazeY = lerp(0.1, 0, settle);
+          headTilt = Math.sin(tau * 4) * 0.018;
+          smile = 0.32;
+        }
+
+        // 3. Draw Central Minimalist Line-Art Avatar
+        drawBlueprintAvatar({
+          cx: avatarCx,
+          cy: avatarCy,
+          breathY,
+          headTilt,
+          headNodY,
+          gazeX,
+          gazeY,
+          blink,
+          browLift,
+          smile,
+          glintProgress,
+          alpha: 1
+        });
+
+        // =======================================================================
+        // SCENE-BY-SCENE FLOATING TYPOGRAPHY & MINIMAL BLUEPRINT CUES
+        // =======================================================================
+        if (f < 192) {
+          // 0–8s Hook: "CLARITY BY DESIGN" + subtle #D96B43 terracotta spark mark
+          const alpha = windowEnvelope(f, 10, 22, 24, 188);
+          drawFloatingTypography('CLARITY BY DESIGN', 'ARCHITECTURAL MOTION SYSTEM', alpha);
+
+          const sparkScale = easeMinimalOut(clamp((f - 24) / 36, 0, 1));
+          drawTerracottaSparkMark(360, 935, sparkScale, tau * 3, alpha);
+        } else if (f < 480) {
+          // 8–20s Core Mechanism: "PROGRESSIVE FOCUS" + 4-step #2563EB indicator dot sequence
+          const alpha = windowEnvelope(f, 198, 22, 24, 474);
+          drawFloatingTypography('PROGRESSIVE FOCUS', 'SEQUENTIAL ATTENTION ARCHITECTURE', alpha);
+          drawProgressiveFocusCue(f - 192, 288, alpha);
+        } else if (f < 840) {
+          // 20–35s Deep Dive: "SIGNAL OVER NOISE" + #D96B43 burst & #2563EB precision vectors
+          const alpha = windowEnvelope(f, 486, 22, 24, 834);
+          drawFloatingTypography('SIGNAL OVER NOISE', 'CONTRAST & STRUCTURAL ALIGNMENT', alpha);
+          drawSignalOverNoiseCue(f - 480, tau, alpha);
+        } else if (f < 1200) {
+          // 35–50s Real-World Impact: "SYSTEMS IN MOTION" + orbital blueprint nodes
+          const alpha = windowEnvelope(f, 846, 22, 24, 1194);
+          drawFloatingTypography('SYSTEMS IN MOTION', 'CONNECTED WORKFLOWS AT SCALE', alpha);
+          drawSystemsInMotionCue(f - 840, tau, alpha);
+        } else {
+          // 50–60s Closing Takeaway: "PRECISION AT REST"
+          const alpha = windowEnvelope(f, 1206, 22, 24, 1434);
+          drawFloatingTypography('PRECISION AT REST', 'MINIMALIST BLUEPRINT AVATAR MOTION', alpha);
+          drawTerracottaSparkMark(360, 935, 0.92, tau * 3, alpha);
+        }
+      }
+
+      // Deterministic 24 FPS Loop Driver (1440 Frames = 60.0 Seconds Seamless Loop)
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function tick(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+        const elapsed = timestamp - startTimestamp;
+        const currentFrame = Math.floor(elapsed / FRAME_INTERVAL) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately on load, then launch deterministic 24 FPS loop
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

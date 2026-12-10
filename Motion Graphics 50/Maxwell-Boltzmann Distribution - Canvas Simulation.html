@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Maxwell-Boltzmann Distribution</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #EAE9E4;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    canvas#sim {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      max-width: calc(100vh * 9 / 16);
+      max-height: calc(100vw * 16 / 9);
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sim" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // TOP-LEVEL MODULAR CONFIGURATION (SWAP ANY DISTRIBUTION HERE)
+      // =========================================================================
+      const TITLE = 'Maxwell-Boltzmann Distribution';
+
+      const FORMULA_PARTS = {
+        lhs: 'f(v) =',
+        coefNum: '4π',
+        coefDen: '√π',
+        massNum: 'm',
+        massDen: '2πkT',
+        expPow: '3/2',
+        varPow: 'v²',
+        expBase: 'e',
+        expSign: '−',
+        expFracNum: 'mv²',
+        expFracDen: '2kT'
+      };
+
+      const EXAMPLE_PARAMS = {
+        temperatureK: 300,
+        gasName: 'N₂',
+        vp: 422,
+        paramLine: 'T = 300 K  (N₂ gas)',
+        peakLine: 'Peak vₚ = 427 m/s'
+      };
+
+      const X_LABEL = 'Molecular Speed v (m/s)';
+      const Y_LABEL = 'Probability Density f(v)';
+
+      const X_DOMAIN = {
+        min: 0,
+        max: 1200,
+        ticks: [0, 200, 427, 600, 800, 1000, 1200]
+      };
+
+      // Most probable speed a = sqrt(2kT/m) = 427 m/s -> Maxwell-Boltzmann speed PDF
+      function PDF_FUNCTION(v) {
+        if (v <= 0) return 0;
+        const a = 427;
+        const a2 = a * a;
+        const norm = 4 / (Math.sqrt(Math.PI) * a * a2);
+        return norm * (v * v) * Math.exp(-(v * v) / a2);
+      }
+
+      // =========================================================================
+      // CANVAS, TIMING & PALETTE CONSTANTS
+      // =========================================================================
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_DT = 1 / FPS;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 432; // 18.0 seconds @ 24fps (0..431)
+      const TARGET_SAMPLES = 800;
+      const NUM_BINS = 12;
+
+      const PALETTE = {
+        bg: '#EAE9E4',
+        ink: '#4A4A48',
+        muted: '#7A7A76',
+        divider: '#9B9A94',
+        curveHalo: 'rgba(155, 154, 148, 0.28)',
+        binColors: [
+          '#3B82B6', // Bin 0 (0-100 m/s): Cerulean blue
+          '#37B36B', // Bin 1 (100-200 m/s): Emerald green
+          '#E6DF44', // Bin 2 (200-300 m/s): Bright lemon yellow
+          '#E28B32', // Bin 3 (300-400 m/s): Warm amber orange
+          '#D83A2E', // Bin 4 (400-500 m/s, Peak 427 m/s): Vibrant crimson red
+          '#E28B32', // Bin 5 (500-600 m/s): Warm amber orange
+          '#E6DF44', // Bin 6 (600-700 m/s): Bright lemon yellow
+          '#37B36B', // Bin 7 (700-800 m/s): Emerald green
+          '#3B82B6', // Bin 8 (800-900 m/s): Cerulean blue
+          '#4A6FE3', // Bin 9 (900-1000 m/s): Cobalt blue
+          '#6B46C1', // Bin 10 (1000-1100 m/s): Deep violet
+          '#6B46C1'  // Bin 11 (1100-1200 m/s): Deep violet
+        ]
+      };
+
+      // =========================================================================
+      // DETERMINISTIC PRNG & EASING HELPERS
+      // =========================================================================
+      function createRng(seed) {
+        let s = seed >>> 0;
+        return function next() {
+          s = (s + 0x6D2B79F5) >>> 0;
+          let t = Math.imul(s ^ (s >>> 15), 1 | s);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        const inv = 1 - u;
+        return 1 - inv * inv * inv;
+      }
+
+      function easeInOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      }
+
+      function speedToBin(v) {
+        const norm = (v - X_DOMAIN.min) / (X_DOMAIN.max - X_DOMAIN.min);
+        return clamp(Math.floor(norm * NUM_BINS), 0, NUM_BINS - 1);
+      }
+
+      // =========================================================================
+      // GEOMETRY LAYOUT METRICS
+      // =========================================================================
+      const TOP_CHAMBER = {
+        left: 60,
+        right: 240,
+        top: 225,
+        bottom: 615,
+        gateLeft: 122,
+        gateRight: 178
+      };
+
+      const SORT_COLUMNS = {
+        left: 250,
+        right: 660,
+        top: 265,
+        bottom: 615,
+        count: NUM_BINS
+      };
+      SORT_COLUMNS.colWidth = (SORT_COLUMNS.right - SORT_COLUMNS.left) / SORT_COLUMNS.count;
+
+      const HISTOGRAM = {
+        barWidth: 36,
+        barGap: 4,
+        baselineY: 1060,
+        topY: 775,
+        count: NUM_BINS
+      };
+      HISTOGRAM.totalWidth =
+        HISTOGRAM.count * HISTOGRAM.barWidth + (HISTOGRAM.count - 1) * HISTOGRAM.barGap;
+      HISTOGRAM.left = Math.round((LOGICAL_W - HISTOGRAM.totalWidth) / 2); // 122px
+      HISTOGRAM.right = HISTOGRAM.left + HISTOGRAM.totalWidth;            // 598px
+      HISTOGRAM.maxBarHeight = HISTOGRAM.baselineY - HISTOGRAM.topY;      // 285px
+
+      // =========================================================================
+      // DETERMINISTIC IDEAL GAS & MAXWELL-BOLTZMANN TIMELINE (FRAMES 0..431)
+      // =========================================================================
+      const rng = createRng(42730024);
+
+      // Initialize 60 ideal gas molecules inside the left chamber (x = 60..240)
+      // undergoing true elastic 2D hard-sphere collisions so speeds thermalize into
+      // a genuine Maxwell-Boltzmann speed spectrum in real time.
+      const NUM_CHAMBER_PARTICLES = 60;
+      const chamberParticles = [];
+      const sigma1D = 128; // px/s thermal velocity scale
+
+      function sampleStandardNormal() {
+        const u1 = Math.max(1e-7, rng());
+        const u2 = rng();
+        return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+      }
+
+      for (let i = 0; i < NUM_CHAMBER_PARTICLES; i++) {
+        const col = i % 6;
+        const row = Math.floor(i / 6);
+        const px = lerp(TOP_CHAMBER.left + 16, TOP_CHAMBER.right - 16, (col + 0.5) / 6);
+        const py = lerp(TOP_CHAMBER.top + 26, TOP_CHAMBER.bottom - 20, (row + 0.5) / 10);
+        const vx = sampleStandardNormal() * sigma1D;
+        const vy = sampleStandardNormal() * sigma1D;
+        chamberParticles.push({
+          x: px,
+          y: py,
+          vx: vx,
+          vy: vy,
+          r: 6
+        });
+      }
+
+      function simSpeedToPhysicalMs(pxPerSec) {
+        // Map simulation thermal speed scale so v_rms (~221 px/s) corresponds to ~517 m/s
+        return clamp(pxPerSec * 2.34, 15, X_DOMAIN.max - 5);
+      }
+
+      // Precompute all 432 frames of deterministic 2D elastic gas collisions
+      const CHAMBER_HISTORY = new Array(TOTAL_FRAMES);
+      const pRadius = 6;
+      const minX = TOP_CHAMBER.left + pRadius + 2;
+      const maxX = TOP_CHAMBER.right - pRadius - 2;
+      const minY = TOP_CHAMBER.top + pRadius + 2;
+      const maxY = TOP_CHAMBER.bottom - pRadius - 2;
+
+      for (let f = 0; f < TOTAL_FRAMES; f++) {
+        const snap = new Array(NUM_CHAMBER_PARTICLES);
+        for (let i = 0; i < NUM_CHAMBER_PARTICLES; i++) {
+          const p = chamberParticles[i];
+          const spd = Math.hypot(p.vx, p.vy);
+          const physV = simSpeedToPhysicalMs(spd);
+          snap[i] = {
+            x: p.x,
+            y: p.y,
+            physV: physV,
+            bin: speedToBin(physV)
+          };
+        }
+        CHAMBER_HISTORY[f] = snap;
+
+        // 5 physics substeps per 24fps frame for crisp elastic pair collisions
+        const subSteps = 5;
+        const subDt = FRAME_DT / subSteps;
+        for (let s = 0; s < subSteps; s++) {
+          for (let i = 0; i < NUM_CHAMBER_PARTICLES; i++) {
+            const p = chamberParticles[i];
+            p.x += p.vx * subDt;
+            p.y += p.vy * subDt;
+
+            if (p.x < minX) {
+              p.x = minX;
+              p.vx = Math.abs(p.vx);
+            } else if (p.x > maxX) {
+              p.x = maxX;
+              p.vx = -Math.abs(p.vx);
+            }
+
+            if (p.y < minY) {
+              p.y = minY;
+              p.vy = Math.abs(p.vy);
+            } else if (p.y > maxY) {
+              p.y = maxY;
+              p.vy = -Math.abs(p.vy);
+            }
+          }
+
+          // Equal-mass elastic particle-particle collisions (conserves kinetic energy & exchanges speeds)
+          const minDist = pRadius * 2;
+          const minDistSq = minDist * minDist;
+          for (let i = 0; i < NUM_CHAMBER_PARTICLES; i++) {
+            const a = chamberParticles[i];
+            for (let j = i + 1; j < NUM_CHAMBER_PARTICLES; j++) {
+              const b = chamberParticles[j];
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const dSq = dx * dx + dy * dy;
+              if (dSq < minDistSq && dSq > 1e-6) {
+                const d = Math.sqrt(dSq);
+                const nx = dx / d;
+                const ny = dy / d;
+                const overlap = (minDist - d) * 0.5;
+                a.x -= nx * overlap;
+                a.y -= ny * overlap;
+                b.x += nx * overlap;
+                b.y += ny * overlap;
+
+                const rvx = b.vx - a.vx;
+                const rvy = b.vy - a.vy;
+                const velAlongNormal = rvx * nx + rvy * ny;
+                if (velAlongNormal < 0) {
+                  a.vx += velAlongNormal * nx;
+                  a.vy += velAlongNormal * ny;
+                  b.vx -= velAlongNormal * nx;
+                  b.vy -= velAlongNormal * ny;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Generate 800 exact Maxwell-Boltzmann speed samples (3D speed = sqrt(vx^2 + vy^2 + vz^2))
+      // paired with live gas chamber particle positions at each sample's launch frame.
+      const SAMPLES = [];
+      const finalBinCounts = new Array(NUM_BINS).fill(0);
+      const mbScale = 427 / Math.SQRT2; // so mode v_p = sqrt(2)*mbScale = 427 m/s
+
+      for (let i = 0; i < TARGET_SAMPLES; i++) {
+        const vx = sampleStandardNormal() * mbScale;
+        const vy = sampleStandardNormal() * mbScale;
+        const vz = sampleStandardNormal() * mbScale;
+        const speedMs = clamp(Math.hypot(vx, vy, vz), 12, X_DOMAIN.max - 6);
+        const bin = speedToBin(speedMs);
+
+        // Spread launches smoothly across Scene 2 (Frames 48..227) so all 800 land by Frame 239
+        const progress = i / (TARGET_SAMPLES - 1);
+        const easedProgress = lerp(progress, easeInOutCubic(progress), 0.35);
+        const launchFrame = Math.round(48 + easedProgress * 179);
+        const flightFrames = 12;
+        const landFrame = launchFrame + flightFrames;
+
+        const stackIndex = finalBinCounts[bin];
+        finalBinCounts[bin]++;
+
+        // Launch point at top narrow gate of the gas chamber
+        const startX = lerp(TOP_CHAMBER.gateLeft + 10, TOP_CHAMBER.gateRight - 10, rng());
+        const startY = TOP_CHAMBER.top + 8;
+
+        // Stacked dot-plot target coordinate in the right sorting channel
+        const colLeft = SORT_COLUMNS.left + bin * SORT_COLUMNS.colWidth;
+        const colCenterX = colLeft + SORT_COLUMNS.colWidth * 0.5;
+        const subCol = stackIndex % 2 === 0 ? -6.5 : 6.5;
+        const stackRow = Math.floor(stackIndex / 2);
+        const targetX = colCenterX + subCol;
+        const targetY = SORT_COLUMNS.bottom - 8 - Math.min(stackRow, 56) * 5.8;
+
+        const apexX = lerp(startX, targetX, 0.44);
+        const apexY = Math.min(startY, targetY) - (46 + (bin % 4) * 11 + rng() * 16);
+
+        SAMPLES.push({
+          id: i,
+          speedMs: speedMs,
+          bin: bin,
+          color: PALETTE.binColors[bin],
+          launchFrame: launchFrame,
+          flightFrames: flightFrames,
+          landFrame: landFrame,
+          stackIndex: stackIndex,
+          startX: startX,
+          startY: startY,
+          apexX: apexX,
+          apexY: apexY,
+          targetX: targetX,
+          targetY: targetY
+        });
+      }
+
+      const MAX_BIN_COUNT = Math.max.apply(null, finalBinCounts);
+      const PEAK_VISUAL_H = 248;
+      const PDF_PEAK = PDF_FUNCTION(427);
+
+      // =========================================================================
+      // QUADRATIC BEZIER ARC HELPER FOR FLYING SAMPLES
+      // =========================================================================
+      function evalArcPosition(sample, t) {
+        const u = easeOutCubic(clamp(t, 0, 1));
+        const inv = 1 - u;
+        const x = inv * inv * sample.startX + 2 * inv * u * sample.apexX + u * u * sample.targetX;
+        const y = inv * inv * sample.startY + 2 * inv * u * sample.apexY + u * u * sample.targetY;
+        return { x, y };
+      }
+
+      // =========================================================================
+      // RENDERING SECTIONS
+      // =========================================================================
+      function drawHeaderAndFormula(ctx, f) {
+        // Scene 1 (0..47): Title fades in cleanly at y = 140 with >= 60px side margin
+        const titleAlpha = easeOutCubic(f / 22);
+        ctx.save();
+        ctx.globalAlpha = titleAlpha;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = '700 42px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(TITLE, LOGICAL_W * 0.5, 140, LOGICAL_W - 120);
+        ctx.restore();
+
+        // Floating Maxwell-Boltzmann Formula in upper-right negative space (x = 460, y = 760)
+        // Clear of the curve peak (which sits at Bin 4, x ~ 292) and >= 28px from right edge
+        const formulaAlpha = easeOutCubic((f - 16) / 24);
+        if (formulaAlpha > 0) {
+          ctx.save();
+          ctx.globalAlpha = formulaAlpha;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineCap = 'round';
+
+          const baseX = 434;
+          const baseY = 760;
+
+          // "f(v) ="
+          ctx.font = 'italic 26px Georgia, "Times New Roman", serif';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(FORMULA_PARTS.lhs, baseX - 8, baseY);
+
+          // Fraction 4π / √π
+          const frac1X = baseX + 18;
+          ctx.font = 'italic 21px Georgia, "Times New Roman", serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(FORMULA_PARTS.coefNum, frac1X, baseY - 3);
+
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(frac1X - 18, baseY);
+          ctx.lineTo(frac1X + 18, baseY);
+          ctx.stroke();
+
+          ctx.textBaseline = 'top';
+          ctx.fillText(FORMULA_PARTS.coefDen, frac1X, baseY + 3);
+
+          // Parentheses & mass-temperature fraction (m / 2πkT)^(3/2)
+          const parenLeftX = frac1X + 26;
+          ctx.font = '400 38px Georgia, "Times New Roman", serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('(', parenLeftX, baseY + 1);
+
+          const frac2X = parenLeftX + 34;
+          ctx.font = 'italic 20px Georgia, "Times New Roman", serif';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(FORMULA_PARTS.massNum, frac2X, baseY - 3);
+
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(frac2X - 26, baseY);
+          ctx.lineTo(frac2X + 26, baseY);
+          ctx.stroke();
+
+          ctx.textBaseline = 'top';
+          ctx.fillText(FORMULA_PARTS.massDen, frac2X, baseY + 3);
+
+          const parenRightX = frac2X + 34;
+          ctx.font = '400 38px Georgia, "Times New Roman", serif';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(')', parenRightX, baseY + 1);
+
+          // Superscript 3/2
+          ctx.font = 'italic 15px Georgia, "Times New Roman", serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(FORMULA_PARTS.expPow, parenRightX + 7, baseY - 16);
+
+          // "v² e"
+          const vSqX = parenRightX + 34;
+          ctx.font = 'italic 26px Georgia, "Times New Roman", serif';
+          ctx.fillText(FORMULA_PARTS.varPow + ' ' + FORMULA_PARTS.expBase, vSqX, baseY + 1);
+
+          // Exponent superscript: − mv² / 2kT
+          const supX = vSqX + 46;
+          const supY = baseY - 14;
+          ctx.font = 'italic 16px Georgia, "Times New Roman", serif';
+          ctx.fillText(FORMULA_PARTS.expSign, supX, supY);
+
+          const expFracX = supX + 28;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(FORMULA_PARTS.expFracNum, expFracX, supY - 2);
+
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(expFracX - 18, supY);
+          ctx.lineTo(expFracX + 18, supY);
+          ctx.stroke();
+
+          ctx.textBaseline = 'top';
+          ctx.fillText(FORMULA_PARTS.expFracDen, expFracX, supY + 2);
+
+          // Scene 3 Concrete Worked Example Callout (Frames 240..431)
+          if (f >= 240) {
+            const exAlpha = easeOutCubic((f - 240) / 22);
+            ctx.globalAlpha = formulaAlpha * exAlpha;
+            ctx.fillStyle = PALETTE.muted;
+            ctx.font = '600 18px "Trebuchet MS", "Helvetica Neue", sans-serif';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(EXAMPLE_PARAMS.paramLine, baseX - 24, baseY + 46);
+
+            ctx.fillStyle = PALETTE.binColors[4]; // Crimson peak accent (#D83A2E)
+            ctx.fillText(EXAMPLE_PARAMS.peakLine, baseX - 24, baseY + 72);
+          }
+
+          ctx.restore();
+        }
+      }
+
+      function drawTopSimulationZone(ctx, f) {
+        const structureReveal = easeOutCubic(f / 32);
+        if (structureReveal <= 0) return;
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // 1. Left Gas Particle Chamber (x = 60 to 240, open-top narrow gate)
+        ctx.strokeStyle = PALETTE.divider;
+        ctx.lineWidth = 2.4;
+
+        const ch = TOP_CHAMBER;
+        const wallH = (ch.bottom - ch.top) * structureReveal;
+
+        ctx.beginPath();
+        ctx.moveTo(ch.left, ch.bottom - wallH);
+        ctx.lineTo(ch.left, ch.bottom);
+        ctx.lineTo(ch.left + (ch.right - ch.left) * structureReveal, ch.bottom);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(ch.right, ch.bottom - wallH);
+        ctx.lineTo(ch.right, ch.bottom);
+        ctx.stroke();
+
+        // Top narrow exit gate shoulders
+        if (structureReveal > 0.6) {
+          const topGateT = easeOutCubic((structureReveal - 0.6) / 0.4);
+          ctx.beginPath();
+          ctx.moveTo(ch.left, ch.top);
+          ctx.lineTo(lerp(ch.left, ch.gateLeft, topGateT), ch.top);
+          ctx.moveTo(ch.right, ch.top);
+          ctx.lineTo(lerp(ch.right, ch.gateRight, topGateT), ch.top);
+          ctx.stroke();
+        }
+
+        // 2. Right Sorting Columns (13 vertical divider lines forming 12 channels)
+        const colH = (SORT_COLUMNS.bottom - SORT_COLUMNS.top) * structureReveal;
+        ctx.strokeStyle = PALETTE.divider;
+        ctx.lineWidth = 2;
+        for (let c = 0; c <= SORT_COLUMNS.count; c++) {
+          const x = SORT_COLUMNS.left + c * SORT_COLUMNS.colWidth;
+          ctx.beginPath();
+          ctx.moveTo(x, SORT_COLUMNS.bottom - colH);
+          ctx.lineTo(x, SORT_COLUMNS.bottom);
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(SORT_COLUMNS.left, SORT_COLUMNS.bottom);
+        ctx.lineTo(
+          SORT_COLUMNS.left + (SORT_COLUMNS.right - SORT_COLUMNS.left) * structureReveal,
+          SORT_COLUMNS.bottom
+        );
+        ctx.stroke();
+
+        // 3. Bottom Axis Pointer below sorting columns (y = 645)
+        if (f >= 18) {
+          const axisAlpha = easeOutCubic((f - 18) / 22);
+          ctx.save();
+          ctx.globalAlpha = axisAlpha;
+          const ptrY = 636;
+          const ptrLeft = SORT_COLUMNS.left + 16;
+          const ptrRight = SORT_COLUMNS.right - 16;
+
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(ptrLeft, ptrY);
+          ctx.lineTo(ptrRight, ptrY);
+          // Subtle directional tips
+          ctx.moveTo(ptrLeft + 7, ptrY - 4);
+          ctx.lineTo(ptrLeft, ptrY);
+          ctx.lineTo(ptrLeft + 7, ptrY + 4);
+          ctx.moveTo(ptrRight - 7, ptrY - 4);
+          ctx.lineTo(ptrRight, ptrY);
+          ctx.lineTo(ptrRight - 7, ptrY + 4);
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = '600 18px "Trebuchet MS", "Helvetica Neue", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(X_LABEL, (SORT_COLUMNS.left + SORT_COLUMNS.right) * 0.5, 654);
+          ctx.restore();
+        }
+
+        // 4. Live Colliding Ideal Gas Particles (continuous across all 432 frames)
+        const chamberAlpha = easeOutCubic(f / 20);
+        const snap = CHAMBER_HISTORY[f];
+        ctx.save();
+        ctx.globalAlpha = chamberAlpha;
+        for (let i = 0; i < snap.length; i++) {
+          const p = snap[i];
+          ctx.fillStyle = PALETTE.binColors[p.bin];
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 5. Landed Dot-Plot Particles Stacked in Right Sorting Columns & Flying Arcs
+        for (let i = 0; i < SAMPLES.length; i++) {
+          const s = SAMPLES[i];
+          if (f < s.launchFrame) break;
+
+          if (f >= s.landFrame) {
+            ctx.fillStyle = s.color;
+            ctx.beginPath();
+            ctx.arc(s.targetX, s.targetY, 5.2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            const t = (f - s.launchFrame) / s.flightFrames;
+            const pos = evalArcPosition(s, t);
+
+            ctx.save();
+            ctx.fillStyle = s.color;
+            const trailSteps = 3;
+            for (let tr = trailSteps; tr >= 1; tr--) {
+              const prevT = Math.max(0, t - tr * 0.085);
+              const prevPos = evalArcPosition(s, prevT);
+              ctx.globalAlpha = 0.25 * (1 - (tr - 1) / trailSteps);
+              ctx.beginPath();
+              ctx.arc(prevPos.x, prevPos.y, 5.0 - tr * 0.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      function drawBottomHistogramAndCurve(ctx, f) {
+        const baseReveal = easeOutCubic((f - 10) / 26);
+        if (baseReveal <= 0) return;
+
+        // Compute live bin counts strictly coupled 1:1 with landed particles
+        const liveCounts = new Array(NUM_BINS).fill(0);
+        let landedTotal = 0;
+        for (let i = 0; i < SAMPLES.length; i++) {
+          const s = SAMPLES[i];
+          if (f >= s.landFrame) {
+            liveCounts[s.bin]++;
+            landedTotal++;
+          }
+        }
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // 1. Sample Counter (● n = [COUNT]) cleanly at top-left (x = 85, y = 735)
+        ctx.globalAlpha = baseReveal;
+        ctx.fillStyle = PALETTE.binColors[4]; // Crimson peak accent dot
+        ctx.beginPath();
+        ctx.arc(85, 735, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.ink;
+        ctx.font = '600 21px "Trebuchet MS", "Helvetica Neue", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('n = ' + landedTotal, 99, 735);
+
+        // 2. Horizontal Baseline & Speed Axis Ticks (y = 1060)
+        const axisLeft = HISTOGRAM.left - 18;
+        const axisRight = HISTOGRAM.right + 18;
+        ctx.strokeStyle = PALETTE.divider;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(axisLeft, HISTOGRAM.baselineY);
+        ctx.lineTo(lerp(axisLeft, axisRight, baseReveal), HISTOGRAM.baselineY);
+        ctx.stroke();
+
+        // X-axis numeric speed ticks (0 .. 1200 m/s, highlighting Peak 427 m/s in Scene 3)
+        if (f >= 20) {
+          const tickAlpha = easeOutCubic((f - 20) / 20);
+          ctx.save();
+          ctx.globalAlpha = tickAlpha;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+
+          for (let i = 0; i < X_DOMAIN.ticks.length; i++) {
+            const val = X_DOMAIN.ticks[i];
+            const isPeakTick = val === 427;
+            if (isPeakTick && f < 240) continue;
+
+            const u = (val - X_DOMAIN.min) / (X_DOMAIN.max - X_DOMAIN.min);
+            const tx = HISTOGRAM.left + u * HISTOGRAM.totalWidth;
+
+            ctx.strokeStyle = isPeakTick ? PALETTE.binColors[4] : PALETTE.divider;
+            ctx.lineWidth = isPeakTick ? 2.2 : 1.5;
+            ctx.beginPath();
+            ctx.moveTo(tx, HISTOGRAM.baselineY);
+            ctx.lineTo(tx, HISTOGRAM.baselineY + 7);
+            ctx.stroke();
+
+            ctx.fillStyle = isPeakTick ? PALETTE.binColors[4] : PALETTE.muted;
+            ctx.font = (isPeakTick ? '700 ' : '500 ') + '17px "Trebuchet MS", "Helvetica Neue", sans-serif';
+            ctx.fillText(String(val), tx, HISTOGRAM.baselineY + 12);
+          }
+
+          // Bottom axis title cleanly positioned at y = 1114
+          ctx.fillStyle = PALETTE.ink;
+          ctx.font = '600 19px "Trebuchet MS", "Helvetica Neue", sans-serif';
+          ctx.fillText(Y_LABEL + '  vs.  ' + X_LABEL, LOGICAL_W * 0.5, 1114);
+          ctx.restore();
+        }
+
+        // 3. Synchronized Rainbow Histogram Bars (36px width, 4px gap)
+        for (let b = 0; b < NUM_BINS; b++) {
+          const count = liveCounts[b];
+          if (count <= 0) continue;
+
+          const barH = (count / MAX_BIN_COUNT) * PEAK_VISUAL_H;
+          const bx = HISTOGRAM.left + b * (HISTOGRAM.barWidth + HISTOGRAM.barGap);
+          const by = HISTOGRAM.baselineY - barH;
+
+          ctx.fillStyle = PALETTE.binColors[b];
+          ctx.fillRect(bx, by, HISTOGRAM.barWidth, barH);
+        }
+
+        // 4. Analytical Maxwell-Boltzmann Curve Sweep (Scene 3: Frames 240..336, held through 431)
+        if (f >= 240) {
+          const curveProgress = easeInOutCubic((f - 240) / 96);
+          const curveSteps = 160;
+          const maxStep = Math.max(1, Math.floor(curveProgress * curveSteps));
+
+          const pts = [];
+          for (let s = 0; s <= maxStep; s++) {
+            const u = s / curveSteps;
+            const vVal = lerp(X_DOMAIN.min, X_DOMAIN.max, u);
+            const pdf = PDF_FUNCTION(vVal);
+            const px = HISTOGRAM.left + u * HISTOGRAM.totalWidth;
+            const py = HISTOGRAM.baselineY - (pdf / PDF_PEAK) * PEAK_VISUAL_H;
+            pts.push({ x: px, y: py });
+          }
+
+          if (pts.length >= 2) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(pts[0].x, pts[0].y);
+            for (let i = 1; i < pts.length; i++) {
+              ctx.lineTo(pts[i].x, pts[i].y);
+            }
+            // Soft 12px translucent gray ribbon hugging the curve contour
+            ctx.strokeStyle = PALETTE.curveHalo;
+            ctx.lineWidth = 12;
+            ctx.stroke();
+
+            // Crisp 4px #4A4A48 analytical formula curve
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 4;
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Highlight most probable speed peak v_p = 427 m/s on crimson bin (#D83A2E)
+          const peakU = (427 - X_DOMAIN.min) / (X_DOMAIN.max - X_DOMAIN.min);
+          if (curveProgress >= peakU) {
+            const peakPulse = easeOutCubic((curveProgress - peakU) / 0.22);
+            const peakX = HISTOGRAM.left + peakU * HISTOGRAM.totalWidth;
+            const peakY = HISTOGRAM.baselineY - PEAK_VISUAL_H;
+
+            ctx.save();
+            ctx.globalAlpha = peakPulse;
+            ctx.strokeStyle = PALETTE.binColors[4];
+            ctx.lineWidth = 1.6;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(peakX, peakY + 8);
+            ctx.lineTo(peakX, HISTOGRAM.baselineY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.fillStyle = PALETTE.binColors[4];
+            ctx.beginPath();
+            ctx.arc(peakX, peakY, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDERER & DETERMINISTIC 24FPS LOOP
+      // =========================================================================
+      function renderFrame(frame) {
+        const f = ((Math.floor(frame) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+
+        // Scene 1 subtle paper fade-in on frames 0..10
+        const bgAlpha = f < 10 ? easeOutCubic(f / 10) : 1;
+
+        ctx.save();
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        ctx.globalAlpha = bgAlpha;
+        drawHeaderAndFormula(ctx, f);
+        drawTopSimulationZone(ctx, f);
+        drawBottomHistogramAndCurve(ctx, f);
+        ctx.restore();
+      }
+
+      const canvas = document.getElementById('sim');
+      const ctx = canvas.getContext('2d');
+
+      let currentFrame = 0;
+      let elapsedSimTime = 0;
+      let lastWallTime = null;
+      let accumulatorMs = 0;
+
+      function syncCanvasDpr() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        const targetW = Math.round(LOGICAL_W * dpr);
+        const targetH = Math.round(LOGICAL_H * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderFrame(currentFrame);
+      }
+
+      window.__renderAtFrame = function __renderAtFrame(frameIndex) {
+        accumulatorMs = 0;
+        currentFrame = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        elapsedSimTime = currentFrame * FRAME_DT;
+        renderFrame(currentFrame);
+        return currentFrame;
+      };
+
+      function tick(now) {
+        if (lastWallTime === null) {
+          lastWallTime = now;
+        }
+        const deltaMs = clamp(now - lastWallTime, 0, 250);
+        lastWallTime = now;
+        accumulatorMs += deltaMs;
+
+        let stepped = false;
+        while (accumulatorMs >= FRAME_MS) {
+          accumulatorMs -= FRAME_MS;
+          elapsedSimTime += FRAME_DT;
+          currentFrame = Math.floor(elapsedSimTime * FPS) % TOTAL_FRAMES;
+          stepped = true;
+        }
+
+        if (stepped) {
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener('resize', syncCanvasDpr);
+      syncCanvasDpr();
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

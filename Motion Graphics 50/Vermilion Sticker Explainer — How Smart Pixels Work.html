@@ -1,0 +1,1397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vermilion Sticker Explainer — Smart Pixels</title>
+  <style>
+    /* Zero external dependencies, zero UI chrome, pure centered 9:16 canvas viewport */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      background-color: #141414;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      background-color: #EB4A1C;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * VERMILION STICKER EXPLAINER — "How Smart Pixels Work"
+     * Resolution: 720 x 1280 (9:16 vertical)
+     * Duration: 60 seconds @ 24fps = 1440 deterministic frames (0..1439)
+     * Zero external dependencies, zero extra controls, zero overlays.
+     */
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Deterministic timeline configuration
+      const FPS = 24;
+      const FRAME_DURATION_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1440; // 60 seconds * 24fps
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const HORIZON_Y = 964;
+
+      // Exact Color Palette Specification
+      const PALETTE = {
+        bg: '#EB4A1C',           // Primary vermilion-orange canvas
+        horizon: '#B53815',      // Lower-third subtle horizontal divider
+        horizonSub: '#C93F18',   // Secondary subtle floor accent
+        ink: '#111111',          // Primary ink / display / trousers
+        outline: '#141414',      // Crisp 1.5px-2.5px ink stroke
+        white: '#FFFFFF',        // Secondary accent / typography / shirt / sticker border
+        rustShadow: '#8C2A0E',   // Depth / extrusion tone
+        darkBrown: '#261E1B',    // Hair & beard shading / bezel edge
+        warmBrown: '#8B5A3C',    // Hair & beard primary fill
+        skinBase: '#E8A88C',     // Presenter skin tone
+        skinLight: '#F3C2AC'     // Presenter skin highlight
+      };
+
+      const FONT_STACK = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+      // Deterministic math & easing utilities
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function invLerp(a, b, v) {
+        if (a === b) return 0;
+        return clamp((v - a) / (b - a), 0, 1);
+      }
+
+      // Snappy ease-out pop approximating cubic-bezier(0.22, 1, 0.36, 1)
+      function easeOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+
+      // Crisp damped settle with subtle tactile overshoot
+      function easeOutBack(t, overshoot = 1.15) {
+        const c = clamp(t, 0, 1);
+        const s = overshoot;
+        const p = c - 1;
+        return 1 + p * p * ((s + 1) * p + s);
+      }
+
+      // Smooth ease-in-out for transitions
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      // Windowed progress helper [startFrame, endFrame]
+      function windowProgress(frame, startFrame, endFrame, easeFn = easeOutCubic) {
+        const raw = invLerp(startFrame, endFrame, frame);
+        return easeFn ? easeFn(raw) : raw;
+      }
+
+      // Clean rounded rectangle path helper
+      function roundRectPath(c, x, y, w, h, r) {
+        const radius = Math.min(r, w * 0.5, h * 0.5);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.lineTo(x + w - radius, y);
+        c.quadraticCurveTo(x + w, y, x + w, y + radius);
+        c.lineTo(x + w, y + h - radius);
+        c.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        c.lineTo(x + radius, y + h);
+        c.quadraticCurveTo(x, y + h, x, y + h - radius);
+        c.lineTo(x, y + radius);
+        c.quadraticCurveTo(x, y, x + radius, y);
+        c.closePath();
+      }
+
+      // Draw borderless floating headline typography with tight tracking and zero boxes
+      function drawFloatingLines(lines, options) {
+        const {
+          x = 58,
+          y = 112,
+          fontSize = 62,
+          lineHeight = 72,
+          weight = 800,
+          color = PALETTE.white,
+          align = 'left',
+          progress = 1,
+          exitProgress = 0,
+          stagger = 0.14
+        } = options;
+
+        if (progress <= 0.001 || exitProgress >= 0.999) return;
+
+        ctx.save();
+        ctx.font = `${weight} ${fontSize}px ${FONT_STACK}`;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'top';
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '-0.02em';
+        }
+
+        for (let i = 0; i < lines.length; i++) {
+          const lineIn = clamp((progress - i * stagger) / (1 - stagger * Math.max(1, lines.length - 1) * 0.5), 0, 1);
+          const easedIn = easeOutCubic(lineIn);
+          const easedOut = easeInOutCubic(exitProgress);
+          const alpha = easedIn * (1 - easedOut);
+
+          if (alpha > 0.01) {
+            const offsetY = (1 - easedIn) * 26 - easedOut * 22;
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = color;
+            ctx.fillText(lines[i], x, y + i * lineHeight + offsetY);
+          }
+        }
+        ctx.restore();
+      }
+
+      // Draw subtle flat background & lower-third horizon line
+      function drawStageBackground() {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Crisp 2.5px horizontal horizon line dividing the lower third
+        ctx.fillStyle = PALETTE.horizon;
+        ctx.fillRect(0, HORIZON_Y, WIDTH, 3);
+
+        // Subtle second architectural line slightly below for clean depth without gradients
+        ctx.fillStyle = PALETTE.horizonSub;
+        ctx.fillRect(0, HORIZON_Y + 3, WIDTH, 2);
+      }
+
+      /**
+       * DIE-CUT STICKER DISPLAY SCREEN + STAND
+       * Draws a flat charcoal-black display screen (#111111) with 12px rounded corners,
+       * subtle #261E1B bezel edge, sturdy stand resting on HORIZON_Y, and continuous
+       * 4.5px solid #FFFFFF outer sticker contour.
+       */
+      function drawDisplayScreenSticker(opts) {
+        const {
+          centerX = 248,
+          bottomY = HORIZON_Y,
+          screenW = 336,
+          screenH = 242,
+          scale = 1,
+          offsetX = 0,
+          offsetY = 0,
+          renderContent = null
+        } = opts;
+
+        if (scale <= 0.01) return;
+
+        const standBaseW = 148;
+        const standBaseH = 14;
+        const neckW = 36;
+        const neckH = 74;
+        const bezelPad = 14;
+
+        const screenBottomY = bottomY - standBaseH - neckH + 6;
+        const screenTopY = screenBottomY - screenH;
+        const screenLeftX = centerX - screenW * 0.5;
+        const neckLeftX = centerX - neckW * 0.5;
+        const neckTopY = screenBottomY - 6;
+        const baseLeftX = centerX - standBaseW * 0.5;
+        const baseTopY = bottomY - standBaseH;
+
+        ctx.save();
+        ctx.translate(centerX + offsetX, bottomY + offsetY);
+        ctx.scale(scale, scale);
+        ctx.translate(-centerX, -bottomY);
+
+        // Helper to trace the combined silhouette of monitor + neck + base
+        function traceMonitorPaths() {
+          roundRectPath(ctx, screenLeftX, screenTopY, screenW, screenH, 12);
+          ctx.rect(neckLeftX, neckTopY, neckW, neckH);
+          roundRectPath(ctx, baseLeftX, baseTopY, standBaseW, standBaseH, 7);
+        }
+
+        // 1. Continuous 4.5px solid #FFFFFF outer die-cut sticker border
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = PALETTE.white;
+        ctx.fillStyle = PALETTE.white;
+        ctx.lineWidth = 11; // 5.5px outside the edge -> crisp 4.5px+ white sticker rim
+
+        roundRectPath(ctx, screenLeftX, screenTopY, screenW, screenH, 12);
+        ctx.stroke();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.rect(neckLeftX, neckTopY, neckW, neckH);
+        ctx.stroke();
+        ctx.fill();
+
+        roundRectPath(ctx, baseLeftX, baseTopY, standBaseW, standBaseH, 7);
+        ctx.stroke();
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Crisp #141414 ink outline & #111111 main subject fill
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        // Stand Base
+        roundRectPath(ctx, baseLeftX, baseTopY, standBaseW, standBaseH, 7);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = PALETTE.outline;
+        ctx.stroke();
+
+        // Stand Neck with subtle #261E1B side shadow
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillRect(neckLeftX, neckTopY, neckW, neckH);
+        ctx.fillStyle = PALETTE.darkBrown;
+        ctx.fillRect(neckLeftX + neckW - 8, neckTopY, 8, neckH);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = PALETTE.outline;
+        ctx.strokeRect(neckLeftX, neckTopY, neckW, neckH);
+
+        // Main Outer Monitor Bezel
+        roundRectPath(ctx, screenLeftX, screenTopY, screenW, screenH, 12);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = PALETTE.outline;
+        ctx.stroke();
+
+        // Subtle #261E1B inner bezel rim
+        const innerX = screenLeftX + bezelPad;
+        const innerY = screenTopY + bezelPad;
+        const innerW = screenW - bezelPad * 2;
+        const innerH = screenH - bezelPad * 2 - 6;
+
+        roundRectPath(ctx, innerX, innerY, innerW, innerH, 7);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = PALETTE.darkBrown;
+        ctx.stroke();
+
+        // Small status indicator dot on bottom bezel center
+        ctx.beginPath();
+        ctx.arc(centerX, screenBottomY - 9, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.white;
+        ctx.fill();
+
+        // Clip to active display viewport & render scene-specific screen graphics
+        if (typeof renderContent === 'function') {
+          ctx.save();
+          roundRectPath(ctx, innerX + 2, innerY + 2, innerW - 4, innerH - 4, 5);
+          ctx.clip();
+          renderContent(ctx, innerX + 2, innerY + 2, innerW - 4, innerH - 4);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * DIE-CUT ZOOMED PIXEL-CELL DIAGRAM STICKER (Scene 3: 20s-35s)
+       * Shows two side-by-side enlarged micro-capsule pixel cells:
+       * Left Cell: "VOLTAGE ON" -> White pigment rises, light reflects (#FFFFFF)
+       * Right Cell: "INK STATE" -> Black pigment rises, absorbs light (#111111)
+       */
+      function drawPixelCrossSectionSticker(opts) {
+        const {
+          x = 64,
+          y = 330,
+          w = 368,
+          h = 286,
+          scale = 1,
+          flipProgress = 0, // 0..1 animation of capsules flipping
+          pulse = 0
+        } = opts;
+
+        if (scale <= 0.01) return;
+
+        const cx = x + w * 0.5;
+        const cy = y + h * 0.5;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+        ctx.translate(-cx, -cy);
+
+        // 1. Continuous 4.5px solid #FFFFFF outer sticker border
+        ctx.save();
+        roundRectPath(ctx, x, y, w, h, 14);
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = PALETTE.white;
+        ctx.fillStyle = PALETTE.white;
+        ctx.stroke();
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Main charcoal panel container
+        roundRectPath(ctx, x, y, w, h, 14);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = PALETTE.outline;
+        ctx.stroke();
+
+        // Top Electrode Layer ("TOP CLEAR ELECTRODE")
+        const pad = 18;
+        const innerX = x + pad;
+        const innerY = y + pad;
+        const innerW = w - pad * 2;
+        const innerH = h - pad * 2;
+
+        // Top glass electrode bar
+        roundRectPath(ctx, innerX, innerY, innerW, 24, 6);
+        ctx.fillStyle = PALETTE.skinLight;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = PALETTE.outline;
+        ctx.stroke();
+
+        // Bottom electrode bar
+        roundRectPath(ctx, innerX, innerY + innerH - 24, innerW, 24, 6);
+        ctx.fillStyle = PALETTE.warmBrown;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = PALETTE.outline;
+        ctx.stroke();
+
+        // Middle dielectric cavity
+        const cavityY = innerY + 32;
+        const cavityH = innerH - 64;
+        const cellGap = 16;
+        const cellW = (innerW - cellGap) * 0.5;
+
+        // Left Cell: Reflective White State (#FFFFFF)
+        const leftCellX = innerX;
+        roundRectPath(ctx, leftCellX, cavityY, cellW, cavityH, 10);
+        ctx.fillStyle = PALETTE.darkBrown;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = PALETTE.white;
+        ctx.stroke();
+
+        // Right Cell: Absorptive Dark Ink State (#111111)
+        const rightCellX = innerX + cellW + cellGap;
+        roundRectPath(ctx, rightCellX, cavityY, cellW, cavityH, 10);
+        ctx.fillStyle = PALETTE.darkBrown;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = PALETTE.white;
+        ctx.stroke();
+
+        // Draw micro-capsules inside Left Cell (White particles pushed to top)
+        const particleRows = 3;
+        const particleCols = 4;
+        for (let r = 0; r < particleRows; r++) {
+          for (let c = 0; c < particleCols; c++) {
+            const px = leftCellX + 22 + c * 34;
+            const travel = easeOutCubic(flipProgress);
+            const startPy = cavityY + cavityH - 24 - r * 24;
+            const endPy = cavityY + 24 + r * 24 + Math.sin(pulse + c) * 2;
+            const py = lerp(startPy, endPy, travel);
+
+            ctx.beginPath();
+            ctx.arc(px, py, 10.5, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.white;
+            ctx.fill();
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = PALETTE.outline;
+            ctx.stroke();
+          }
+        }
+
+        // Draw micro-capsules inside Right Cell (Black particles pushed to top)
+        for (let r = 0; r < particleRows; r++) {
+          for (let c = 0; c < particleCols; c++) {
+            const px = rightCellX + 22 + c * 34;
+            const travel = easeOutCubic(flipProgress);
+            const startPy = cavityY + cavityH - 24 - r * 24;
+            const endPy = cavityY + 24 + r * 24 + Math.cos(pulse + c) * 2;
+            const py = lerp(startPy, endPy, travel);
+
+            ctx.beginPath();
+            ctx.arc(px, py, 10.5, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fill();
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = PALETTE.white;
+            ctx.stroke();
+          }
+        }
+
+        // Voltage polarity indicators (+ / -) on top & bottom bars
+        ctx.font = `800 15px ${FONT_STACK}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText('+ VOLTAGE', leftCellX + cellW * 0.5, innerY + 12);
+        ctx.fillText('− VOLTAGE', rightCellX + cellW * 0.5, innerY + 12);
+
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText('REFLECTS', leftCellX + cellW * 0.5, innerY + innerH - 12);
+        ctx.fillText('ABSORBS', rightCellX + cellW * 0.5, innerY + innerH - 12);
+
+        ctx.restore();
+      }
+
+      /**
+       * DIE-CUT WHITE-STICKER PRESENTER CHARACTER
+       * Charismatic bearded presenter grounded on HORIZON_Y on the right side.
+       * Features:
+       * - Continuous 4.5px solid #FFFFFF outer sticker contour around the ENTIRE figure silhouette
+       * - Crisp 2px #141414 inner ink outlines
+       * - #E8A88C skin with #F3C2AC highlight
+       * - #8B5A3C hair & beard with #261E1B depth
+       * - #FFFFFF crisp collared shirt
+       * - #111111 tailored trousers & shoes
+       * - Sleek #111111 clicker remote with active LED indicator dot
+       */
+      function drawPresenterSticker(opts) {
+        const {
+          anchorX = 548,
+          anchorY = HORIZON_Y,
+          slideX = 0,
+          scale = 1,
+          breath = 0,          // -1..1 subtle breathing cycle
+          headTilt = 0,        // radians subtle head nod/tilt
+          armPoint = 0,        // 0..1 raising clicker / pointing toward screen
+          clickPulse = 0,      // 0..1 LED flash on remote clicker
+          lookDirection = -1   // -1 looking left toward screen/diagram
+        } = opts;
+
+        if (scale <= 0.01) return;
+
+        ctx.save();
+        ctx.translate(anchorX + slideX, anchorY);
+        ctx.scale(scale, scale);
+
+        // Subtle grounded micro-motion offsets
+        const torsoBobY = breath * -3.5;
+        const shoulderAngle = breath * 0.015;
+        const headAngle = headTilt + breath * 0.025;
+        const armAngle = lerp(-0.18, -0.78, easeOutCubic(armPoint)) + breath * 0.02;
+
+        // Inner helper that renders the presenter in two passes:
+        // Pass 1 ('sticker'): thick white stroke + white fill to form a seamless die-cut sticker rim
+        // Pass 2 ('ink'): full colored vector illustration with crisp 2px #141414 outlines
+        function renderFigurePass(mode) {
+          const isSticker = mode === 'sticker';
+
+          function applyStroke(width = 2) {
+            if (isSticker) {
+              ctx.lineJoin = 'round';
+              ctx.lineCap = 'round';
+              ctx.lineWidth = width + 9.5; // Produces clean ~4.75px outer white sticker border
+              ctx.strokeStyle = PALETTE.white;
+              ctx.fillStyle = PALETTE.white;
+              ctx.stroke();
+              ctx.fill();
+            } else {
+              ctx.lineJoin = 'round';
+              ctx.lineCap = 'round';
+              ctx.lineWidth = width;
+              ctx.strokeStyle = PALETTE.outline;
+              ctx.stroke();
+            }
+          }
+
+          // --- 1. SHOES & TAILORED TROUSERS (#111111) ---
+          // Left Leg (slightly forward stance)
+          ctx.beginPath();
+          ctx.moveTo(-42, -238 + torsoBobY);
+          ctx.lineTo(-10, -238 + torsoBobY);
+          ctx.lineTo(-16, -22);
+          ctx.lineTo(-48, -22);
+          ctx.closePath();
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          // Left Shoe
+          roundRectPath(ctx, -64, -24, 52, 24, 10);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          // Right Leg
+          ctx.beginPath();
+          ctx.moveTo(-6, -238 + torsoBobY);
+          ctx.lineTo(36, -238 + torsoBobY);
+          ctx.lineTo(38, -22);
+          ctx.lineTo(4, -22);
+          ctx.closePath();
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          // Right Shoe
+          roundRectPath(ctx, 2, -24, 50, 24, 10);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          // Subtle trouser crease / depth highlight in ink mode
+          if (!isSticker) {
+            ctx.beginPath();
+            ctx.moveTo(-28, -210 + torsoBobY);
+            ctx.lineTo(-32, -42);
+            ctx.moveTo(20, -210 + torsoBobY);
+            ctx.lineTo(22, -42);
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = PALETTE.darkBrown;
+            ctx.stroke();
+          }
+
+          // --- 2. BACK ARM (Relaxed right arm at side) ---
+          ctx.save();
+          ctx.translate(34, -392 + torsoBobY);
+          ctx.rotate(-0.08 - breath * 0.02);
+
+          // Sleeve + forearm
+          roundRectPath(ctx, -12, 0, 28, 128, 13);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.white;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          // Back Hand
+          ctx.beginPath();
+          ctx.arc(2, 136, 13, 0, Math.PI * 2);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.skinBase;
+            ctx.fill();
+          }
+          applyStroke(2);
+          ctx.restore();
+
+          // --- 3. TORSO: CRISP WHITE COLLARED SHIRT (#FFFFFF) ---
+          ctx.save();
+          ctx.translate(0, -236 + torsoBobY);
+          ctx.rotate(shoulderAngle);
+
+          ctx.beginPath();
+          ctx.moveTo(-46, 0);
+          ctx.lineTo(-52, -148);
+          ctx.quadraticCurveTo(-50, -172, -22, -176);
+          ctx.lineTo(24, -176);
+          ctx.quadraticCurveTo(50, -172, 48, -148);
+          ctx.lineTo(40, 0);
+          ctx.closePath();
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.white;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          if (!isSticker) {
+            // Subtle shirt fold line & belt waist
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillRect(-44, -10, 84, 12);
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = PALETTE.outline;
+            ctx.strokeRect(-44, -10, 84, 12);
+
+            // Belt buckle
+            roundRectPath(ctx, -18, -11, 14, 14, 3);
+            ctx.fillStyle = PALETTE.skinLight;
+            ctx.fill();
+            ctx.stroke();
+
+            // Shirt placket & collar V-detail
+            ctx.beginPath();
+            ctx.moveTo(-10, -175);
+            ctx.lineTo(-10, -10);
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = '#D8D8D8';
+            ctx.stroke();
+
+            // Crisp Folded Collar
+            ctx.beginPath();
+            ctx.moveTo(-24, -176);
+            ctx.lineTo(-10, -150);
+            ctx.lineTo(0, -166);
+            ctx.lineTo(12, -150);
+            ctx.lineTo(24, -176);
+            ctx.fillStyle = PALETTE.white;
+            ctx.fill();
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = PALETTE.outline;
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // --- 4. NECK & HEAD WITH BEARD + HAIR ---
+          ctx.save();
+          ctx.translate(-2, -412 + torsoBobY);
+          ctx.rotate(headAngle);
+
+          // Neck
+          roundRectPath(ctx, -15, -18, 30, 32, 8);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.skinBase;
+            ctx.fill();
+          }
+          applyStroke(2);
+
+          // Head Base Shape
+          roundRectPath(ctx, -36, -106, 72, 92, 34);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.skinBase;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          if (!isSticker) {
+            // Warm skin highlight on forehead & cheek (#F3C2AC)
+            roundRectPath(ctx, -28, -94, 42, 38, 18);
+            ctx.fillStyle = PALETTE.skinLight;
+            ctx.fill();
+          }
+
+          // Hair Cap (#8B5A3C with #261E1B depth)
+          ctx.beginPath();
+          ctx.moveTo(-38, -68);
+          ctx.quadraticCurveTo(-44, -114, -4, -118);
+          ctx.quadraticCurveTo(42, -120, 42, -74);
+          ctx.quadraticCurveTo(42, -52, 30, -48);
+          ctx.lineTo(26, -74);
+          ctx.quadraticCurveTo(4, -84, -26, -76);
+          ctx.quadraticCurveTo(-34, -74, -38, -68);
+          ctx.closePath();
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.warmBrown;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          if (!isSticker) {
+            // Hair top volume highlight/shadow
+            ctx.beginPath();
+            ctx.moveTo(10, -115);
+            ctx.quadraticCurveTo(38, -112, 38, -74);
+            ctx.lineTo(28, -74);
+            ctx.quadraticCurveTo(26, -98, 6, -104);
+            ctx.closePath();
+            ctx.fillStyle = PALETTE.darkBrown;
+            ctx.fill();
+          }
+
+          // Ear (Right side of head)
+          ctx.beginPath();
+          ctx.arc(33, -58, 10, -Math.PI * 0.5, Math.PI * 0.5);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.skinBase;
+            ctx.fill();
+          }
+          applyStroke(2);
+
+          // Full Groomed Beard & Mustache (#8B5A3C with #261E1B shading)
+          ctx.beginPath();
+          ctx.moveTo(-36, -54);
+          ctx.quadraticCurveTo(-38, -12, -4, -10);
+          ctx.quadraticCurveTo(34, -10, 34, -48);
+          ctx.lineTo(24, -48);
+          ctx.quadraticCurveTo(18, -34, -4, -36);
+          ctx.quadraticCurveTo(-24, -36, -28, -54);
+          ctx.closePath();
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.warmBrown;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          if (!isSticker) {
+            // Beard lower shadow (#261E1B)
+            ctx.beginPath();
+            ctx.moveTo(-30, -28);
+            ctx.quadraticCurveTo(-18, -12, 6, -12);
+            ctx.quadraticCurveTo(26, -14, 30, -32);
+            ctx.quadraticCurveTo(14, -22, -6, -22);
+            ctx.quadraticCurveTo(-22, -22, -30, -28);
+            ctx.closePath();
+            ctx.fillStyle = PALETTE.darkBrown;
+            ctx.fill();
+
+            // Mustache
+            roundRectPath(ctx, -28, -44, 36, 11, 5);
+            ctx.fillStyle = PALETTE.warmBrown;
+            ctx.fill();
+            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = PALETTE.outline;
+            ctx.stroke();
+
+            // Friendly Smile / Mouth
+            ctx.beginPath();
+            ctx.arc(-10, -28, 8, 0.1 * Math.PI, 0.9 * Math.PI);
+            ctx.fillStyle = PALETTE.white;
+            ctx.fill();
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = PALETTE.outline;
+            ctx.stroke();
+
+            // Expressive Eyebrows & Eyes (facing left toward display)
+            const eyeShiftX = lookDirection * 4;
+            // Left Eye
+            ctx.beginPath();
+            ctx.arc(-18 + eyeShiftX, -66, 3.6, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fill();
+
+            // Right Eye
+            ctx.beginPath();
+            ctx.arc(4 + eyeShiftX, -66, 3.6, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fill();
+
+            // Eyebrows
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = PALETTE.darkBrown;
+            ctx.beginPath();
+            ctx.moveTo(-25 + eyeShiftX, -75);
+            ctx.lineTo(-12 + eyeShiftX, -76);
+            ctx.moveTo(-3 + eyeShiftX, -76);
+            ctx.lineTo(10 + eyeShiftX, -75);
+            ctx.stroke();
+
+            // Simple clean nose profile
+            ctx.beginPath();
+            ctx.moveTo(-10, -64);
+            ctx.lineTo(-15, -51);
+            ctx.lineTo(-8, -49);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = PALETTE.outline;
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // --- 5. FRONT ARM + SLEEK REMOTE CLICKER ---
+          ctx.save();
+          ctx.translate(-34, -384 + torsoBobY);
+          ctx.rotate(armAngle);
+
+          // Upper + Forearm sleeve (#FFFFFF)
+          roundRectPath(ctx, -14, -8, 28, 114, 14);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.white;
+            ctx.fill();
+          }
+          applyStroke(2.2);
+
+          // Hand holding sleek clicker
+          ctx.beginPath();
+          ctx.arc(0, 112, 14, 0, Math.PI * 2);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.skinBase;
+            ctx.fill();
+          }
+          applyStroke(2);
+
+          // Sleek #111111 Clicker / Remote
+          ctx.save();
+          ctx.translate(-4, 118);
+          ctx.rotate(0.45);
+          roundRectPath(ctx, -9, -24, 18, 42, 7);
+          if (!isSticker) {
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fill();
+          }
+          applyStroke(2);
+
+          if (!isSticker) {
+            // Tactile clicker button & indicator dot
+            ctx.beginPath();
+            ctx.arc(0, -12, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = clickPulse > 0.1 ? PALETTE.white : PALETTE.bg;
+            ctx.fill();
+
+            // Signal arcs when clicking
+            if (clickPulse > 0.05) {
+              ctx.strokeStyle = PALETTE.white;
+              ctx.lineWidth = 2.2;
+              ctx.globalAlpha = 1 - clickPulse;
+              ctx.beginPath();
+              ctx.arc(0, -28, 8 + clickPulse * 14, -Math.PI * 0.8, -Math.PI * 0.2);
+              ctx.stroke();
+              ctx.globalAlpha = 1;
+            }
+          }
+          ctx.restore();
+          ctx.restore();
+        }
+
+        // Execute Sticker Contour Pass first, then Colored Ink Pass on top
+        renderFigurePass('sticker');
+        renderFigurePass('ink');
+
+        ctx.restore();
+      }
+
+      /**
+       * SMALL GEOMETRIC STICKER BADGES (Sun & Eye icons for Scene 4)
+       */
+      function drawStickerBadge(type, cx, cy, scale) {
+        if (scale <= 0.01) return;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        const r = 34;
+        // White sticker rim
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.white;
+        ctx.fill();
+
+        // Dark charcoal badge body
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = PALETTE.outline;
+        ctx.stroke();
+
+        if (type === 'sun') {
+          // Crisp geometric sun icon in #FFFFFF / #EB4A1C
+          ctx.beginPath();
+          ctx.arc(0, 0, 11, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.white;
+          ctx.fill();
+
+          ctx.strokeStyle = PALETTE.white;
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          for (let i = 0; i < 8; i++) {
+            const a = (i * Math.PI) / 4;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(a) * 16, Math.sin(a) * 16);
+            ctx.lineTo(Math.cos(a) * 22, Math.sin(a) * 22);
+            ctx.stroke();
+          }
+        } else if (type === 'eye') {
+          // Crisp geometric eye icon in #FFFFFF
+          ctx.beginPath();
+          ctx.moveTo(-21, 0);
+          ctx.quadraticCurveTo(0, -17, 21, 0);
+          ctx.quadraticCurveTo(0, 17, -21, 0);
+          ctx.closePath();
+          ctx.fillStyle = PALETTE.white;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(0, 0, 7, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(-2.5, -2.5, 2.3, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.white;
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * MAIN FRAME RENDERER (Deterministic across all 1440 frames)
+       */
+      function renderFrame(frame) {
+        const f = ((frame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const timeSec = f / FPS;
+
+        // 1. Flat Vermilion Background + Lower-Third Horizon Line
+        drawStageBackground();
+
+        // Ambient micro-motion signals (deterministic sine waves)
+        const breath = Math.sin(timeSec * Math.PI * 0.85);
+        const subtleTilt = Math.sin(timeSec * Math.PI * 0.45) * 0.035;
+
+        // =====================================================================
+        // SCENE 1: 0–8s (Frames 0–191) — HOOK
+        // "ONE SCREEN. / MILLIONS OF PIXELS." + Presenter slides in + Screen pops in
+        // =====================================================================
+        if (f < 192) {
+          const hookTextIn = windowProgress(f, 6, 28, easeOutCubic);
+          const hookTextOut = windowProgress(f, 174, 191, easeInOutCubic);
+
+          const presenterIn = windowProgress(f, 4, 24, easeOutBack);
+          const screenIn = windowProgress(f, 14, 34, easeOutBack);
+
+          // Upper-left bold floating hook
+          drawFloatingLines(['ONE SCREEN.', 'MILLIONS OF', 'PIXELS.'], {
+            x: 58,
+            y: 112,
+            fontSize: 64,
+            lineHeight: 74,
+            color: PALETTE.white,
+            progress: hookTextIn,
+            exitProgress: hookTextOut
+          });
+
+          // Display screen on left grounded on horizon line
+          drawDisplayScreenSticker({
+            centerX: 232,
+            bottomY: HORIZON_Y,
+            screenW: 320,
+            screenH: 230,
+            scale: screenIn,
+            renderContent: function (c, sx, sy, sw, sh) {
+              // Subtle sleeping screen with clean pulsing standby pixel dot
+              const pulse = 0.5 + 0.5 * Math.sin(f * 0.25);
+              const dotSize = 18 + pulse * 6;
+              roundRectPath(
+                c,
+                sx + sw * 0.5 - dotSize * 0.5,
+                sy + sh * 0.5 - dotSize * 0.5,
+                dotSize,
+                dotSize,
+                5
+              );
+              c.fillStyle = PALETTE.white;
+              c.fill();
+            }
+          });
+
+          // Presenter slides in from right with clicker gesture
+          const armRaise = windowProgress(f, 145, 172, easeOutCubic);
+          const clickFlash = f >= 172 ? invLerp(172, 188, f) : 0;
+
+          drawPresenterSticker({
+            anchorX: 554,
+            anchorY: HORIZON_Y,
+            slideX: (1 - presenterIn) * 210,
+            scale: 1,
+            breath,
+            headTilt: subtleTilt,
+            armPoint: armRaise * 0.85,
+            clickPulse: clickFlash,
+            lookDirection: -1
+          });
+        }
+
+        // =====================================================================
+        // SCENE 2: 8–20s (Frames 192–479) — CORE MECHANISM
+        // "EACH PIXEL / SWITCHES IN / MILLISECONDS."
+        // Display screen lights up row by row with geometric sub-pixel blocks
+        // =====================================================================
+        else if (f < 480) {
+          const textIn = windowProgress(f, 198, 222, easeOutCubic);
+          const textOut = windowProgress(f, 462, 479, easeInOutCubic);
+          const exitShiftX = windowProgress(f, 460, 479, easeInOutCubic) * -460;
+
+          drawFloatingLines(['EACH PIXEL', 'SWITCHES IN', 'MILLISECONDS.'], {
+            x: 58,
+            y: 112,
+            fontSize: 60,
+            lineHeight: 70,
+            color: PALETTE.white,
+            progress: textIn,
+            exitProgress: textOut
+          });
+
+          // Secondary metric label cleanly positioned below headline, well above monitor
+          const subLabelIn = windowProgress(f, 220, 240, easeOutCubic);
+          drawFloatingLines(['SUB-PIXEL GRID MATRIX'], {
+            x: 60,
+            y: 344,
+            fontSize: 24,
+            lineHeight: 30,
+            weight: 700,
+            color: PALETTE.ink,
+            progress: subLabelIn,
+            exitProgress: textOut
+          });
+
+          // Active pixel grid reveal inside display screen
+          const gridReveal = windowProgress(f, 206, 350, easeOutCubic);
+          const wavePhase = (f - 206) * 0.14;
+
+          drawDisplayScreenSticker({
+            centerX: 232,
+            bottomY: HORIZON_Y,
+            screenW: 320,
+            screenH: 230,
+            scale: 1,
+            offsetX: exitShiftX,
+            renderContent: function (c, sx, sy, sw, sh) {
+              const cols = 10;
+              const rows = 7;
+              const gap = 6;
+              const cellW = (sw - gap * (cols + 1)) / cols;
+              const cellH = (sh - gap * (rows + 1)) / rows;
+              const totalCells = cols * rows;
+              const activeLimit = Math.floor(gridReveal * totalCells);
+
+              const cellColors = [PALETTE.white, PALETTE.bg, PALETTE.skinLight, PALETTE.white];
+
+              for (let r = 0; r < rows; r++) {
+                for (let col = 0; col < cols; col++) {
+                  const idx = r * cols + col;
+                  const cx = sx + gap + col * (cellW + gap);
+                  const cy = sy + gap + r * (cellH + gap);
+
+                  if (idx <= activeLimit) {
+                    const colorIdx = (r + col + Math.floor(wavePhase * 0.5)) % cellColors.length;
+                    roundRectPath(c, cx, cy, cellW, cellH, 4);
+                    c.fillStyle = cellColors[colorIdx];
+                    c.fill();
+                  } else {
+                    roundRectPath(c, cx, cy, cellW, cellH, 4);
+                    c.fillStyle = PALETTE.darkBrown;
+                    c.fill();
+                  }
+                }
+              }
+            }
+          });
+
+          // Presenter gesturing toward the active pixel grid
+          const clickLoop = ((f - 192) % 96) / 96;
+          const pulse = clickLoop < 0.2 ? clickLoop / 0.2 : 0;
+
+          drawPresenterSticker({
+            anchorX: 554,
+            anchorY: HORIZON_Y,
+            slideX: 0,
+            scale: 1,
+            breath,
+            headTilt: subtleTilt - 0.03,
+            armPoint: 0.78 + Math.sin(f * 0.08) * 0.08,
+            clickPulse: pulse,
+            lookDirection: -1
+          });
+        }
+
+        // =====================================================================
+        // SCENE 3: 20–35s (Frames 480–839) — DEEP DIVE / VISUAL PROOF
+        // Zoomed-in die-cut pixel-cell cross-section diagram showing voltage flipping
+        // micro-capsules between #111111 ink and #FFFFFF light reflection.
+        // =====================================================================
+        else if (f < 840) {
+          const textIn = windowProgress(f, 486, 510, easeOutCubic);
+          const textOut = windowProgress(f, 820, 839, easeInOutCubic);
+
+          const diagramIn = windowProgress(f, 490, 516, easeOutBack);
+          const diagramOut = windowProgress(f, 820, 839, easeInOutCubic);
+          const diagramScale = diagramIn * (1 - diagramOut);
+
+          // Upper-left headline
+          drawFloatingLines(['VOLTAGE FLIPS', 'LIGHT & INK.'], {
+            x: 58,
+            y: 112,
+            fontSize: 62,
+            lineHeight: 72,
+            color: PALETTE.white,
+            progress: textIn,
+            exitProgress: textOut
+          });
+
+          // Concise floating labels directly on the canvas (zero boxes)
+          const labelsIn = windowProgress(f, 524, 546, easeOutCubic);
+          drawFloatingLines(['VOLTAGE ON', 'LIGHT REFLECTS'], {
+            x: 64,
+            y: 646,
+            fontSize: 32,
+            lineHeight: 40,
+            weight: 800,
+            color: PALETTE.white,
+            progress: labelsIn,
+            exitProgress: textOut
+          });
+
+          drawFloatingLines(['MICRO-CAPSULE CROSS-SECTION'], {
+            x: 64,
+            y: 742,
+            fontSize: 22,
+            lineHeight: 28,
+            weight: 700,
+            color: PALETTE.ink,
+            progress: labelsIn,
+            exitProgress: textOut
+          });
+
+          // Oscillating voltage flip cycle inside the diagram
+          const cycle = ((f - 510) % 140) / 140;
+          const flipState = cycle < 0.5 ? invLerp(0, 0.25, cycle) : 1 - invLerp(0.5, 0.75, cycle);
+
+          drawPixelCrossSectionSticker({
+            x: 62,
+            y: 324,
+            w: 364,
+            h: 288,
+            scale: diagramScale,
+            flipProgress: flipState,
+            pulse: f * 0.15
+          });
+
+          // Presenter gesturing toward the cross-section diagram
+          drawPresenterSticker({
+            anchorX: 558,
+            anchorY: HORIZON_Y,
+            slideX: 0,
+            scale: 1,
+            breath,
+            headTilt: subtleTilt - 0.04,
+            armPoint: 0.92,
+            clickPulse: cycle < 0.12 ? cycle / 0.12 : 0,
+            lookDirection: -1
+          });
+        }
+
+        // =====================================================================
+        // SCENE 4: 35–50s (Frames 840–1199) — REAL-WORLD IMPACT
+        // Dual-state comparison on the display screen:
+        // "BRIGHT SUNLIGHT" vs "ZERO GLARE" + "CLEAR READABILITY / IN ANY LIGHT."
+        // =====================================================================
+        else if (f < 1200) {
+          const textIn = windowProgress(f, 846, 870, easeOutCubic);
+          const textOut = windowProgress(f, 1180, 1199, easeInOutCubic);
+
+          const screenEnter = windowProgress(f, 848, 872, easeOutBack);
+          const splitSweep = windowProgress(f, 890, 940, easeInOutCubic);
+          const badgeScale = windowProgress(f, 920, 944, easeOutBack) * (1 - textOut);
+
+          // Upper-left bold statement
+          drawFloatingLines(['CLEAR', 'READABILITY', 'IN ANY LIGHT.'], {
+            x: 58,
+            y: 112,
+            fontSize: 60,
+            lineHeight: 70,
+            color: PALETTE.white,
+            progress: textIn,
+            exitProgress: textOut
+          });
+
+          // Secondary floating comparison callout above monitor
+          drawFloatingLines(['BRIGHT SUNLIGHT  •  ZERO GLARE'], {
+            x: 58,
+            y: 348,
+            fontSize: 22,
+            lineHeight: 28,
+            weight: 700,
+            color: PALETTE.ink,
+            progress: windowProgress(f, 875, 898, easeOutCubic),
+            exitProgress: textOut
+          });
+
+          // Display screen showing crisp split-view comparison
+          drawDisplayScreenSticker({
+            centerX: 232,
+            bottomY: HORIZON_Y,
+            screenW: 320,
+            screenH: 230,
+            scale: screenEnter,
+            renderContent: function (c, sx, sy, sw, sh) {
+              const splitX = sx + sw * lerp(0.15, 0.5, splitSweep);
+
+              // Left half: High-contrast paper-white reflective mode (#FFFFFF)
+              c.fillStyle = PALETTE.white;
+              c.fillRect(sx, sy, splitX - sx, sh);
+
+              // Simulated crisp editorial lines on left reflective half
+              c.fillStyle = PALETTE.ink;
+              roundRectPath(c, sx + 16, sy + 24, 92, 14, 4);
+              c.fill();
+              roundRectPath(c, sx + 16, sy + 50, 112, 10, 4);
+              c.fill();
+              roundRectPath(c, sx + 16, sy + 70, 84, 10, 4);
+              c.fill();
+
+              c.font = `800 15px ${FONT_STACK}`;
+              c.textAlign = 'left';
+              c.textBaseline = 'bottom';
+              c.fillStyle = PALETTE.bg;
+              c.fillText('SUNLIGHT', sx + 16, sy + sh - 16);
+
+              // Right half: Zero-glare dark mode (#111111)
+              c.fillStyle = PALETTE.ink;
+              c.fillRect(splitX, sy, sx + sw - splitX, sh);
+
+              c.fillStyle = PALETTE.white;
+              roundRectPath(c, splitX + 16, sy + 24, 92, 14, 4);
+              c.fill();
+              roundRectPath(c, splitX + 16, sy + 50, 112, 10, 4);
+              c.fill();
+              roundRectPath(c, splitX + 16, sy + 70, 84, 10, 4);
+              c.fill();
+
+              c.fillStyle = PALETTE.skinLight;
+              c.fillText('ZERO GLARE', splitX + 16, sy + sh - 16);
+
+              // Crisp vertical divider line between modes
+              c.fillStyle = PALETTE.bg;
+              c.fillRect(splitX - 2, sy, 4, sh);
+            }
+          });
+
+          // Sun & Eye die-cut sticker icons positioned cleanly above the monitor corners
+          drawStickerBadge('sun', 132, 578, badgeScale);
+          drawStickerBadge('eye', 332, 578, badgeScale);
+
+          // Presenter nodding approvingly
+          drawPresenterSticker({
+            anchorX: 554,
+            anchorY: HORIZON_Y,
+            slideX: 0,
+            scale: 1,
+            breath,
+            headTilt: subtleTilt,
+            armPoint: 0.55 + Math.sin(f * 0.06) * 0.06,
+            clickPulse: 0,
+            lookDirection: -1
+          });
+        }
+
+        // =====================================================================
+        // SCENE 5: 50–60s (Frames 1200–1439) — CLOSING TAKEAWAY
+        // "SMART PIXELS. / BUILT FOR CLARITY."
+        // Balanced concluding frame with geometric checkmark/waveform icon & calm idle motion.
+        // =====================================================================
+        else {
+          const textIn = windowProgress(f, 1208, 1234, easeOutCubic);
+          const iconPop = windowProgress(f, 1222, 1248, easeOutBack);
+          const armSettle = lerp(0.55, 0.25, windowProgress(f, 1200, 1240, easeInOutCubic));
+
+          // Concluding bold floating statement
+          drawFloatingLines(['SMART PIXELS.', 'BUILT FOR', 'CLARITY.'], {
+            x: 58,
+            y: 112,
+            fontSize: 64,
+            lineHeight: 74,
+            color: PALETTE.white,
+            progress: textIn,
+            exitProgress: 0
+          });
+
+          // Illuminated display screen with crisp geometric checkmark & waveform
+          drawDisplayScreenSticker({
+            centerX: 232,
+            bottomY: HORIZON_Y,
+            screenW: 320,
+            screenH: 230,
+            scale: 1,
+            renderContent: function (c, sx, sy, sw, sh) {
+              const midX = sx + sw * 0.5;
+              const midY = sy + sh * 0.5;
+
+              // Subtle calm waveform bars across bottom of screen
+              const barCount = 11;
+              const barW = 12;
+              const barGap = 10;
+              const startX = midX - ((barCount * barW + (barCount - 1) * barGap) * 0.5);
+
+              for (let i = 0; i < barCount; i++) {
+                const wave = 0.5 + 0.5 * Math.sin(f * 0.1 + i * 0.7);
+                const bh = 14 + wave * 24;
+                const bx = startX + i * (barW + barGap);
+                const by = sy + sh - 22 - bh;
+                roundRectPath(c, bx, by, barW, bh, 4);
+                c.fillStyle = i % 2 === 0 ? PALETTE.bg : PALETTE.darkBrown;
+                c.fill();
+              }
+
+              // Crisp white geometric circular badge + checkmark in center-top
+              c.save();
+              c.translate(midX, midY - 22);
+              c.scale(iconPop, iconPop);
+
+              c.beginPath();
+              c.arc(0, 0, 42, 0, Math.PI * 2);
+              c.fillStyle = PALETTE.white;
+              c.fill();
+
+              // Checkmark stroke
+              c.beginPath();
+              c.moveTo(-18, 2);
+              c.lineTo(-5, 15);
+              c.lineTo(20, -13);
+              c.lineWidth = 7;
+              c.lineCap = 'round';
+              c.lineJoin = 'round';
+              c.strokeStyle = PALETTE.ink;
+              c.stroke();
+
+              c.restore();
+            }
+          });
+
+          // Presenter standing calmly beside display with gentle idle breathing through frame 1439
+          drawPresenterSticker({
+            anchorX: 554,
+            anchorY: HORIZON_Y,
+            slideX: 0,
+            scale: 1,
+            breath,
+            headTilt: subtleTilt * 0.8,
+            armPoint: armSettle,
+            clickPulse: 0,
+            lookDirection: -1
+          });
+        }
+      }
+
+      // Deterministic 24fps animation clock (no frame drift)
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+        const elapsed = now - startTime;
+        const currentFrame = Math.floor(elapsed / FRAME_DURATION_MS) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately and start deterministic 24fps loop
+      renderFrame(0);
+      lastRenderedFrame = 0;
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

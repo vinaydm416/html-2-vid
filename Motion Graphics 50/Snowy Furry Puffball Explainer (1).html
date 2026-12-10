@@ -1,0 +1,1089 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Snowy Furry Puffball Explainer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #CED7E6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="puffballCanvas"></canvas>
+
+  <script>
+    /**
+     * Snowy Furry Puffball Explainer
+     * Self-contained vanilla HTML5 <canvas> 2D animation
+     * Resolution: 720x1280 (9:16) | Deterministic 24 FPS | 1440 Frames (60.0s seamless loop)
+     */
+    (function () {
+      const canvas = document.getElementById('puffballCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Logical Dimensions & Deterministic Timing
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds * 24 fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Exact Color Palette Tokens
+      const PALETTE = {
+        skyTop: '#C8D3E3',
+        skyMid: '#CED7E6',
+        skyHorizon: '#E6ECF3',
+        snowFar: '#DDE5F0',
+        snowMid: '#E6ECF3',
+        snowNear: '#F2F6FB',
+        snowHighlight: '#FFFFFF',
+        furBase: '#462269',
+        furShadow: '#25103B',
+        furHighlight: '#64388F',
+        furTipSoft: '#7848A6',
+        accentRose: '#E29B9E',
+        accentRoseDark: '#C97B7F',
+        accentRoseLight: '#F4C6C8',
+        textTitleMuted: '#C7A8A6',
+        textInkPlum: '#25103B',
+        white: '#FFFFFF'
+      };
+
+      // Retina / High-DPI Canvas Scaling
+      function configureHiDPI() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = WIDTH * dpr;
+        canvas.height = HEIGHT * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      configureHiDPI();
+      window.addEventListener('resize', configureHiDPI);
+
+      // Deterministic Math & Easing Helpers
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // Smooth damped spring / buoyant curve: cubic-bezier(0.22, 1, 0.36, 1)
+      function easeOutQuinticSpring(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 4.2);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function windowEnvelope(frame, start, fadeIn, fadeOut, end) {
+        const a = smoothstep(start, start + fadeIn, frame);
+        const b = 1 - smoothstep(end - fadeOut, end, frame);
+        return a * b;
+      }
+
+      // Deterministic PRNG for procedural fur strands & snowflakes
+      function hash1(n) {
+        const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      // Pre-generate deterministic radial fur layers (outer perimeter + interior coat)
+      const OUTER_FUR_STRANDS = (() => {
+        const strands = [];
+        const count = 230;
+        for (let i = 0; i < count; i++) {
+          const r1 = hash1(i * 3.1 + 1.0);
+          const r2 = hash1(i * 7.3 + 2.0);
+          const r3 = hash1(i * 11.7 + 5.0);
+          const angle = (i / count) * Math.PI * 2 + (r1 - 0.5) * 0.04;
+          strands.push({
+            angle,
+            baseRadiusRatio: 0.86 + r2 * 0.14,
+            length: 22 + r3 * 24,
+            thickness: 2.2 + r1 * 2.6,
+            curve: (r2 - 0.5) * 0.36,
+            phase: r3 * Math.PI * 2,
+            freq: 2 + Math.floor(r1 * 4),
+            shimmerSeed: r1
+          });
+        }
+        return strands;
+      })();
+
+      const INNER_FUR_TUFTS = (() => {
+        const tufts = [];
+        const count = 175;
+        for (let i = 0; i < count; i++) {
+          const r1 = hash1(i * 5.7 + 19.0);
+          const r2 = hash1(i * 9.1 + 31.0);
+          const r3 = hash1(i * 13.9 + 47.0);
+          // Distribute across body disk, leaving central eye/snout zone cleaner
+          const theta = r1 * Math.PI * 2;
+          const rad = 0.24 + Math.sqrt(r2) * 0.68;
+          tufts.push({
+            nx: Math.cos(theta) * rad,
+            ny: Math.sin(theta) * rad,
+            length: 13 + r3 * 16,
+            thickness: 1.8 + r1 * 1.9,
+            tilt: (r2 - 0.5) * 0.45,
+            phase: r3 * Math.PI * 2
+          });
+        }
+        return tufts;
+      })();
+
+      // Pre-generate deterministic multi-depth snow particles (seamless 60s wrap)
+      const SNOW_FLAKES = (() => {
+        const flakes = [];
+        const count = 135;
+        for (let i = 0; i < count; i++) {
+          const r1 = hash1(i * 4.3 + 101.0);
+          const r2 = hash1(i * 8.9 + 203.0);
+          const r3 = hash1(i * 15.1 + 307.0);
+          const r4 = hash1(i * 19.7 + 409.0);
+          const layer = i < 48 ? 0 : i < 105 ? 1 : 2; // 0: distant mist, 1: mid, 2: foreground bokeh
+          flakes.push({
+            x0: r1 * WIDTH,
+            y0: r2 * HEIGHT,
+            radius: layer === 0 ? 1.4 + r3 * 1.4 : layer === 1 ? 2.4 + r3 * 2.2 : 4.2 + r3 * 3.4,
+            fallCycles: layer === 0 ? 2 : layer === 1 ? 3 : 4, // integer cycles in 60s for seamless loop
+            swayCycles: 3 + Math.floor(r4 * 4),
+            swayAmp: (layer + 1) * (12 + r3 * 18),
+            phase: r4 * Math.PI * 2,
+            alpha: layer === 0 ? 0.45 + r3 * 0.25 : layer === 1 ? 0.65 + r3 * 0.28 : 0.55 + r3 * 0.35,
+            layer
+          });
+        }
+        return flakes;
+      })();
+
+      // Luminous inquisitive snow motes for Act 2 tracking
+      const LUMINOUS_MOTES = [
+        { baseX: 225, baseY: 575, rx: 32, ry: 22, phase: 0.2 },
+        { baseX: 495, baseY: 550, rx: 36, ry: 25, phase: 2.1 },
+        { baseX: 365, baseY: 515, rx: 28, ry: 18, phase: 4.0 }
+      ];
+
+      /**
+       * Renders layered winter snow drift terrain
+       */
+      function drawWinterTerrain(tau, flurryIntensity = 0) {
+        // 1. Sky Vertical Gradient (#C8D3E3 -> #CED7E6 -> #E6ECF3)
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        skyGrad.addColorStop(0.0, PALETTE.skyTop);
+        skyGrad.addColorStop(0.42, PALETTE.skyMid);
+        skyGrad.addColorStop(0.78, PALETTE.skyHorizon);
+        skyGrad.addColorStop(1.0, PALETTE.snowNear);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Soft winter daylight radiance behind central horizon
+        const sunHaze = ctx.createRadialGradient(360, 620, 40, 360, 660, 540);
+        sunHaze.addColorStop(0, `rgba(255, 255, 255, ${0.42 + flurryIntensity * 0.1})`);
+        sunHaze.addColorStop(1, 'rgba(230, 236, 243, 0)');
+        ctx.fillStyle = sunHaze;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // 2. Distant Soft Frosted Snow Ridge
+        const driftShift = Math.sin(tau * 2) * 8;
+        ctx.beginPath();
+        ctx.moveTo(-40, HEIGHT);
+        ctx.lineTo(-40, 865);
+        ctx.bezierCurveTo(
+          160 + driftShift, 815,
+          310 - driftShift, 885,
+          490 + driftShift, 835
+        );
+        ctx.bezierCurveTo(
+          610, 805,
+          690, 845,
+          WIDTH + 40, 855
+        );
+        ctx.lineTo(WIDTH + 40, HEIGHT);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.snowFar;
+        ctx.fill();
+
+        // 3. Midground Frosted Snow Meadow (Main Puffball Stage)
+        const midGrad = ctx.createLinearGradient(0, 860, 0, HEIGHT);
+        midGrad.addColorStop(0, '#EDF2F8');
+        midGrad.addColorStop(0.45, PALETTE.snowMid);
+        midGrad.addColorStop(1, '#DCE4EF');
+
+        ctx.beginPath();
+        ctx.moveTo(-40, HEIGHT);
+        ctx.lineTo(-40, 915);
+        ctx.bezierCurveTo(
+          140, 945,
+          295, 882,
+          475, 906
+        );
+        ctx.bezierCurveTo(
+          595, 922,
+          675, 895,
+          WIDTH + 40, 912
+        );
+        ctx.lineTo(WIDTH + 40, HEIGHT);
+        ctx.closePath();
+        ctx.fillStyle = midGrad;
+        ctx.fill();
+
+        // Crisp sunlit snow rim highlight along midground crest
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-40, 915);
+        ctx.bezierCurveTo(140, 945, 295, 882, 475, 906);
+        ctx.bezierCurveTo(595, 922, 675, 895, WIDTH + 40, 912);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Renders foreground snow bank (used for peeking entrance & depth framing)
+       */
+      function drawForegroundSnowBank(tau) {
+        const fgGrad = ctx.createLinearGradient(0, 995, 0, HEIGHT);
+        fgGrad.addColorStop(0, PALETTE.snowNear);
+        fgGrad.addColorStop(0.4, '#E8EEF5');
+        fgGrad.addColorStop(1, '#D6E0EC');
+
+        ctx.beginPath();
+        ctx.moveTo(-40, HEIGHT);
+        ctx.lineTo(-40, 1038);
+        ctx.bezierCurveTo(
+          190, 992 + Math.sin(tau * 2) * 3,
+          465, 1068 - Math.sin(tau * 2) * 3,
+          WIDTH + 40, 1018
+        );
+        ctx.lineTo(WIDTH + 40, HEIGHT);
+        ctx.closePath();
+        ctx.fillStyle = fgGrad;
+        ctx.fill();
+
+        // Soft frost crest highlight
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-40, 1038);
+        ctx.bezierCurveTo(
+          190, 992 + Math.sin(tau * 2) * 3,
+          465, 1068 - Math.sin(tau * 2) * 3,
+          WIDTH + 40, 1018
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Renders multi-depth drifting snow particles
+       */
+      function drawSnowParticles(tau, targetLayer, extraSwirl = 0) {
+        ctx.save();
+        for (let i = 0; i < SNOW_FLAKES.length; i++) {
+          const fl = SNOW_FLAKES[i];
+          if (fl.layer !== targetLayer) continue;
+
+          const fallProgress = (tau / (Math.PI * 2)) * fl.fallCycles + fl.phase / (Math.PI * 2);
+          const y = ((fl.y0 + fallProgress * (HEIGHT + 60)) % (HEIGHT + 60)) - 30;
+          const swirlOffset = extraSwirl * Math.sin(tau * 6 + fl.phase) * 28;
+          const x =
+            ((fl.x0 +
+              Math.sin(tau * fl.swayCycles + fl.phase) * fl.swayAmp +
+              swirlOffset +
+              WIDTH +
+              40) %
+              (WIDTH + 40)) -
+            20;
+
+          ctx.globalAlpha = fl.alpha;
+          ctx.fillStyle = PALETTE.white;
+          ctx.beginPath();
+          ctx.arc(x, y, fl.radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Draws soft snowy ground contact shadow under a puffball character
+       */
+      function drawGroundContactShadow(x, y, radiusX, radiusY, hopHeight = 0, alpha = 1) {
+        if (alpha <= 0.01) return;
+        const heightFactor = clamp(1 - hopHeight / 170, 0.42, 1);
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.24 * heightFactor;
+        ctx.fillStyle = PALETTE.furShadow;
+        ctx.beginPath();
+        ctx.ellipse(x, y, radiusX * heightFactor, radiusY * heightFactor, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = alpha * 0.14 * heightFactor;
+        ctx.beginPath();
+        ctx.ellipse(x, y, radiusX * 1.28 * heightFactor, radiusY * 1.28 * heightFactor, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      /**
+       * Procedural Textured Furry Puffball Character Renderer
+       * Multi-layered radial fur strands (#462269 / #25103B / #64388F),
+       * expressive oversized eyes with specular catchlights, and #E29B9E rosy snout
+       */
+      function drawFurryPuffball(opts) {
+        const {
+          x,
+          y,
+          radius = 128,
+          scaleX = 1,
+          scaleY = 1,
+          tilt = 0,
+          lookX = 0,
+          lookY = 0,
+          blink = 0, // 0 = wide open, 1 = fully closed
+          browTilt = 0, // -1 = curious/worried, 0 = neutral, 1 = happy/perky
+          fluff = 0, // 0..1 fur expansion
+          breeze = 0,
+          tau = 0,
+          alpha = 1
+        } = opts;
+
+        if (alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.rotate(tilt);
+        ctx.scale(scaleX, scaleY);
+
+        const r = radius * (1 + fluff * 0.07);
+
+        // 1. Deep Indigo-Plum Under-Coat Fur Halo (#25103B)
+        ctx.lineCap = 'round';
+        for (let i = 0; i < OUTER_FUR_STRANDS.length; i += 2) {
+          const st = OUTER_FUR_STRANDS[i];
+          const a = st.angle + Math.sin(tau * st.freq + st.phase) * 0.045 + breeze * 0.06 * Math.sin(st.angle);
+          const startR = r * (st.baseRadiusRatio - 0.04);
+          const len = (st.length * (r / 128)) * (1 + fluff * 0.24) * 1.06;
+          const endR = startR + len;
+
+          const sx = Math.cos(a) * startR;
+          const sy = Math.sin(a) * startR;
+          const cx = Math.cos(a + st.curve * 0.5) * (startR + len * 0.55);
+          const cy = Math.sin(a + st.curve * 0.5) * (startR + len * 0.55);
+          const ex = Math.cos(a + st.curve) * endR;
+          const ey = Math.sin(a + st.curve) * endR;
+
+          ctx.strokeStyle = PALETTE.furShadow;
+          ctx.lineWidth = st.thickness * (r / 128) * 1.25;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(cx, cy, ex, ey);
+          ctx.stroke();
+        }
+
+        // 2. Soft Shaded Core Body Silhouette (#462269 with upper #64388F & lower #25103B volume)
+        const bodyGrad = ctx.createRadialGradient(
+          -r * 0.22, -r * 0.34, r * 0.12,
+          0, r * 0.08, r * 1.04
+        );
+        bodyGrad.addColorStop(0.0, PALETTE.furHighlight);
+        bodyGrad.addColorStop(0.52, PALETTE.furBase);
+        bodyGrad.addColorStop(1.0, PALETTE.furShadow);
+
+        ctx.fillStyle = bodyGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.94, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Primary Radial Fur Strands (#462269 & Lit Upper #64388F / #7848A6 Tips)
+        for (let i = 0; i < OUTER_FUR_STRANDS.length; i++) {
+          const st = OUTER_FUR_STRANDS[i];
+          const ripple = Math.sin(tau * st.freq + st.phase) * 0.055;
+          const windPush = breeze * 0.09 * Math.cos(st.angle - 0.4);
+          const a = st.angle + ripple + windPush;
+
+          const startR = r * st.baseRadiusRatio;
+          const len = (st.length * (r / 128)) * (1 + fluff * 0.28);
+          const endR = startR + len;
+
+          const sx = Math.cos(a) * startR;
+          const sy = Math.sin(a) * startR;
+          const cx = Math.cos(a + st.curve * 0.6) * (startR + len * 0.55);
+          const cy = Math.sin(a + st.curve * 0.6) * (startR + len * 0.55);
+          const ex = Math.cos(a + st.curve) * endR;
+          const ey = Math.sin(a + st.curve) * endR;
+
+          // Upper hemisphere receives cool winter daylight highlight; lower hemisphere deepens to #25103B
+          const sinA = Math.sin(a);
+          if (sinA < -0.35 && st.shimmerSeed > 0.32) {
+            ctx.strokeStyle = st.shimmerSeed > 0.72 ? PALETTE.furTipSoft : PALETTE.furHighlight;
+          } else if (sinA > 0.38) {
+            ctx.strokeStyle = st.shimmerSeed > 0.45 ? PALETTE.furShadow : PALETTE.furBase;
+          } else {
+            ctx.strokeStyle = PALETTE.furBase;
+          }
+
+          ctx.lineWidth = st.thickness * (r / 128);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(cx, cy, ex, ey);
+          ctx.stroke();
+        }
+
+        // 4. Layered Interior Fur Tufts for Tactile Plush Depth
+        for (let i = 0; i < INNER_FUR_TUFTS.length; i++) {
+          const tf = INNER_FUR_TUFTS[i];
+          const px = tf.nx * r * 0.92;
+          const py = tf.ny * r * 0.92;
+
+          // Keep immediate eye & snout region cleaner so facial expressions pop crisply
+          const distToFace = Math.hypot(px - lookX * 14, py + r * 0.02 - lookY * 10);
+          if (distToFace < r * 0.46) continue;
+
+          // Direction radiates gently outward and downward like thick winter fur
+          const baseDir = Math.atan2(py + r * 0.15, px) + tf.tilt + Math.sin(tau * 5 + tf.phase) * 0.05;
+          const tLen = tf.length * (r / 128) * (1 + fluff * 0.16);
+          const ex = px + Math.cos(baseDir) * tLen;
+          const ey = py + Math.sin(baseDir) * tLen;
+
+          ctx.strokeStyle = py < -r * 0.22 ? PALETTE.furHighlight : py > r * 0.32 ? PALETTE.furShadow : '#381956';
+          ctx.lineWidth = tf.thickness * (r / 128);
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+        }
+
+        // 5. Facial Features (Subtle parallax shift with lookX / lookY)
+        const faceOffsetX = lookX * r * 0.12;
+        const faceOffsetY = lookY * r * 0.09;
+
+        // Soft warm rosy cheek glow (#E29B9E) beneath outer eyes
+        const cheekLeftGrad = ctx.createRadialGradient(
+          faceOffsetX - r * 0.34, faceOffsetY + r * 0.08, 2,
+          faceOffsetX - r * 0.34, faceOffsetY + r * 0.08, r * 0.16
+        );
+        cheekLeftGrad.addColorStop(0, 'rgba(226, 155, 158, 0.36)');
+        cheekLeftGrad.addColorStop(1, 'rgba(226, 155, 158, 0)');
+        ctx.fillStyle = cheekLeftGrad;
+        ctx.beginPath();
+        ctx.arc(faceOffsetX - r * 0.34, faceOffsetY + r * 0.08, r * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+
+        const cheekRightGrad = ctx.createRadialGradient(
+          faceOffsetX + r * 0.34, faceOffsetY + r * 0.08, 2,
+          faceOffsetX + r * 0.34, faceOffsetY + r * 0.08, r * 0.16
+        );
+        cheekRightGrad.addColorStop(0, 'rgba(226, 155, 158, 0.36)');
+        cheekRightGrad.addColorStop(1, 'rgba(226, 155, 158, 0)');
+        ctx.fillStyle = cheekRightGrad;
+        ctx.beginPath();
+        ctx.arc(faceOffsetX + r * 0.34, faceOffsetY + r * 0.08, r * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Oversized Expressive Eyes
+        const eyeSpacing = r * 0.23;
+        const eyeBaseY = faceOffsetY - r * 0.07;
+        const eyeRadiusX = r * 0.165;
+        const eyeRadiusY = r * 0.195;
+
+        [-1, 1].forEach((side) => {
+          const ex = faceOffsetX + side * eyeSpacing;
+          const ey = eyeBaseY;
+
+          // Deep indigo-plum under-brow socket shadow (#25103B)
+          ctx.fillStyle = PALETTE.furShadow;
+          ctx.beginPath();
+          ctx.ellipse(ex, ey - r * 0.015, eyeRadiusX * 1.14, eyeRadiusY * 1.12, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Crisp Snow-White Sclera (#FFFFFF)
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(ex, ey, eyeRadiusX, eyeRadiusY, 0, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.white;
+          ctx.fill();
+          ctx.clip();
+
+          // Pupil & Iris tracking inside sclera
+          const pupilX = ex + lookX * r * 0.065;
+          const pupilY = ey + lookY * r * 0.065;
+          const pupilR = eyeRadiusX * 0.68;
+
+          const irisGrad = ctx.createRadialGradient(
+            pupilX, pupilY - pupilR * 0.2, pupilR * 0.15,
+            pupilX, pupilY, pupilR
+          );
+          irisGrad.addColorStop(0.0, '#160826');
+          irisGrad.addColorStop(0.68, PALETTE.furShadow);
+          irisGrad.addColorStop(1.0, PALETTE.furBase);
+
+          ctx.fillStyle = irisGrad;
+          ctx.beginPath();
+          ctx.arc(pupilX, pupilY, pupilR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Primary bright snow-white specular catchlight (#FFFFFF)
+          ctx.fillStyle = PALETTE.white;
+          ctx.beginPath();
+          ctx.arc(pupilX - pupilR * 0.34, pupilY - pupilR * 0.34, pupilR * 0.31, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Secondary smaller catchlight for luminous depth
+          ctx.beginPath();
+          ctx.arc(pupilX + pupilR * 0.32, pupilY + pupilR * 0.32, pupilR * 0.14, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Animated Upper & Lower Eyelids (Blinking + Brow Expression)
+          const lidAngle = side * browTilt * -0.18;
+          const openAmount = 1 - clamp(blink, 0, 1);
+
+          // Upper lid
+          const upperLidBottom = ey - eyeRadiusY * openAmount;
+          ctx.save();
+          ctx.translate(ex, ey);
+          ctx.rotate(lidAngle);
+          ctx.fillStyle = PALETTE.furBase;
+          ctx.fillRect(-eyeRadiusX * 1.4, -eyeRadiusY * 1.5, eyeRadiusX * 2.8, eyeRadiusY * 1.5 * (1 - openAmount * 0.88));
+          // Subtle rose-plum eyelid rim
+          ctx.fillStyle = PALETTE.accentRoseDark;
+          ctx.fillRect(-eyeRadiusX * 1.4, -eyeRadiusY * (openAmount * 0.88) - 2, eyeRadiusX * 2.8, 3.2);
+          ctx.restore();
+
+          // Lower lid (rises when blinking or smiling warmly)
+          const lowerLidHeight = eyeRadiusY * (1 - openAmount) * 0.72 + Math.max(0, browTilt) * eyeRadiusY * 0.18;
+          if (lowerLidHeight > 0.5) {
+            ctx.fillStyle = PALETTE.furBase;
+            ctx.fillRect(ex - eyeRadiusX * 1.3, ey + eyeRadiusY - lowerLidHeight, eyeRadiusX * 2.6, lowerLidHeight + 6);
+          }
+
+          ctx.restore(); // End eye sclera clip
+        });
+
+        // 6. Rounded Pastel Rose-Pink Nose / Snout (#E29B9E)
+        const noseX = faceOffsetX * 1.15;
+        const noseY = faceOffsetY + r * 0.145;
+        const noseRx = r * 0.135;
+        const noseRy = r * 0.095;
+
+        // Subtle shadow under nose
+        ctx.fillStyle = PALETTE.furShadow;
+        ctx.beginPath();
+        ctx.ellipse(noseX, noseY + r * 0.025, noseRx * 1.04, noseRy * 0.96, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main rounded rose-pink snout gradient
+        const noseGrad = ctx.createRadialGradient(
+          noseX - noseRx * 0.25, noseY - noseRy * 0.32, noseRx * 0.1,
+          noseX, noseY, noseRx * 1.08
+        );
+        noseGrad.addColorStop(0.0, PALETTE.accentRoseLight);
+        noseGrad.addColorStop(0.55, PALETTE.accentRose);
+        noseGrad.addColorStop(1.0, PALETTE.accentRoseDark);
+
+        ctx.fillStyle = noseGrad;
+        ctx.beginPath();
+        ctx.ellipse(noseX, noseY, noseRx, noseRy, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Soft specular highlight on upper-left nose bridge
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+        ctx.beginPath();
+        ctx.ellipse(noseX - noseRx * 0.30, noseY - noseRy * 0.28, noseRx * 0.34, noseRy * 0.22, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders subtle luminous snow motes in Act 2 for eye-tracking demonstration
+       */
+      function drawLuminousMotes(tau, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        for (let i = 0; i < LUMINOUS_MOTES.length; i++) {
+          const m = LUMINOUS_MOTES[i];
+          const mx = m.baseX + Math.sin(tau * 10 + m.phase) * m.rx;
+          const my = m.baseY + Math.cos(tau * 12 + m.phase) * m.ry;
+          const pulse = 0.65 + 0.35 * Math.sin(tau * 24 + m.phase);
+
+          const glow = ctx.createRadialGradient(mx, my, 1, mx, my, 20 * pulse);
+          glow.addColorStop(0, `rgba(255, 255, 255, ${0.95 * alpha})`);
+          glow.addColorStop(0.45, `rgba(226, 155, 158, ${0.42 * alpha})`);
+          glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(mx, my, 20 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Borderless Floating Sky Typography (Strict Safe Zones: >=48px X, >=90px Y, zero boxes)
+       */
+      function drawFloatingSkyTypography(primaryText, secondaryText, alpha, primaryColor = PALETTE.textInkPlum) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+
+        const maxSafeWidth = WIDTH - 96; // >= 48px left/right margins
+
+        if (primaryText) {
+          ctx.font = '800 44px "Arial Narrow", "Helvetica Neue", "Impact", sans-serif';
+          ctx.fillStyle = primaryColor;
+          // Letter spacing approximation via spaced characters or canvas letterSpacing
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '3px';
+          }
+          ctx.fillText(primaryText, WIDTH * 0.5, 154, maxSafeWidth);
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '0px';
+          }
+        }
+
+        if (secondaryText) {
+          ctx.font = '600 22px Georgia, "Times New Roman", serif';
+          ctx.fillStyle = PALETTE.textInkPlum;
+          ctx.fillText(secondaryText, WIDTH * 0.5, 198, maxSafeWidth);
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Computes natural blink value (0..1) from deterministic frame intervals
+       */
+      function computeBlink(frame) {
+        // Periodic blinks every ~82 frames (3.4s) + occasional double-blink
+        const period = 84;
+        const local = frame % period;
+        if (local < 6) {
+          return Math.sin((local / 6) * Math.PI);
+        }
+        // Double blink on every 3rd cycle
+        if (Math.floor(frame / period) % 3 === 1 && local >= 11 && local < 17) {
+          return Math.sin(((local - 11) / 6) * Math.PI);
+        }
+        return 0;
+      }
+
+      /**
+       * Computes buoyant hop height & squash-and-stretch deformation over a normalized hop phase [0..1]
+       */
+      function computeBuoyantHop(t, maxHeight = 96) {
+        t = clamp(t, 0, 1);
+        // 0.00 - 0.16: anticipation squash
+        if (t < 0.16) {
+          const p = t / 0.16;
+          const sq = Math.sin(p * Math.PI * 0.5);
+          return { hopY: 0, sx: 1 + sq * 0.14, sy: 1 - sq * 0.13 };
+        }
+        // 0.16 - 0.74: parabolic airborne arc with stretch
+        if (t < 0.74) {
+          const p = (t - 0.16) / 0.58;
+          const arc = Math.sin(p * Math.PI);
+          const stretch = Math.sin(p * Math.PI * 2) * 0.09;
+          return { hopY: arc * maxHeight, sx: 1 - stretch * 0.85, sy: 1 + stretch };
+        }
+        // 0.74 - 1.00: landing squash & damped spring settle
+        const p = (t - 0.74) / 0.26;
+        const damp = Math.exp(-p * 4.5) * Math.sin(p * Math.PI * 2.5);
+        return { hopY: 0, sx: 1 + damp * 0.16, sy: 1 - damp * 0.15 };
+      }
+
+      // =========================================================================
+      // MAIN 1440-FRAME (60s @ 24fps) DETERMINISTIC RENDERER
+      // =========================================================================
+      function renderFrame(rawFrame) {
+        const f = ((rawFrame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const progress = f / TOTAL_FRAMES; // 0.0 .. 1.0
+        const tau = progress * Math.PI * 2; // Seamless 60s angular cycle
+
+        // Ambient breathing, fur breeze & blinking
+        const idleBreath = Math.sin(tau * 15) * 0.022;
+        const breezeWave = Math.sin(tau * 10) * 0.65 + Math.cos(tau * 17) * 0.35;
+        const mainBlink = computeBlink(f);
+        const companionBlink = computeBlink(f + 37);
+
+        // Camera framing state (zooms in smoothly during Act 3: Frames 480-840)
+        let camScale = 1.0;
+        let camOffsetX = 0;
+        let camOffsetY = 0;
+
+        if (f >= 460 && f < 860) {
+          const zoomIn = easeInOutCubic(clamp((f - 460) / 72, 0, 1));
+          const zoomOut = 1 - easeInOutCubic(clamp((f - 788) / 72, 0, 1));
+          const zEnv = zoomIn * zoomOut;
+          camScale = 1.0 + zEnv * 0.24;
+          camOffsetX = -zEnv * 18;
+          camOffsetY = -zEnv * 128;
+        }
+
+        // Extra snow flurry intensity during Act 4 (35-50s / Frames 840-1200)
+        const flurryEnv = windowEnvelope(f, 840, 48, 48, 1200);
+
+        // Apply World Camera Transform
+        ctx.save();
+        ctx.translate(WIDTH * 0.5 + camOffsetX, HEIGHT * 0.65 + camOffsetY);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-WIDTH * 0.5, -HEIGHT * 0.65);
+
+        // 1. Winter Sky & Layered Snow Terrain
+        drawWinterTerrain(tau, flurryEnv);
+
+        // 2. Distant & Midground Snowfall Layers
+        drawSnowParticles(tau, 0, flurryEnv);
+        drawSnowParticles(tau, 1, flurryEnv);
+
+        // Ground baseline on midground snow meadow
+        const groundY = 895;
+
+        // =======================================================================
+        // CHARACTER STATE MACHINE ACROSS 5 ACTS (SEAMLESS 0 -> 1440 LOOP)
+        // =======================================================================
+        let mainX = 360;
+        let mainY = groundY - 122;
+        let mainRadius = 132;
+        let mainSx = 1 + idleBreath;
+        let mainSy = 1 - idleBreath * 0.85;
+        let mainTilt = Math.sin(tau * 6) * 0.035;
+        let mainLookX = 0;
+        let mainLookY = 0;
+        let mainBrow = 0.1;
+        let mainFluff = 0.08 + 0.05 * Math.sin(tau * 12);
+        let mainHopY = 0;
+        let behindForegroundBank = false;
+
+        // Companion puffball state (appears in Act 3 & Act 4, tucks back smoothly before frame 1440)
+        let compAlpha = 0;
+        let compX = 535;
+        let compY = groundY - 68;
+        let compSx = 1;
+        let compSy = 1;
+        let compTilt = -0.06;
+        let compLookX = -0.35;
+        let compLookY = -0.1;
+        let compHopY = 0;
+
+        // -----------------------------------------------------------------------
+        // ACT 1: 0–8s (Frames 0–192) — HOOK
+        // -----------------------------------------------------------------------
+        if (f < 192) {
+          if (f < 64) {
+            // Peeks up from behind the foreground snow ridge
+            const peekT = easeOutQuinticSpring(f / 64);
+            mainY = lerp(1075, 975, peekT);
+            mainLookX = Math.sin((f / 64) * Math.PI) * 0.35;
+            mainLookY = -0.25;
+            mainBrow = -0.25;
+            behindForegroundBank = true;
+          } else if (f < 118) {
+            // Buoyant hop up onto the center snow meadow
+            const hopT = (f - 64) / 54;
+            const hop = computeBuoyantHop(hopT, 165);
+            mainY = lerp(975, groundY - 122, smoothstep(0.12, 0.76, hopT)) - hop.hopY;
+            mainHopY = hop.hopY;
+            mainSx = hop.sx;
+            mainSy = hop.sy;
+            mainLookY = -0.15 * (1 - hopT);
+            mainBrow = 0.25;
+            behindForegroundBank = hopT < 0.34;
+          } else {
+            // Settles in center snow terrain, blinks, and tilts head inquisitively at viewer
+            const settleT = (f - 118) / 74;
+            mainTilt = Math.sin(settleT * Math.PI * 2) * 0.11;
+            mainLookX = Math.sin(settleT * Math.PI * 2) * 0.18;
+            mainLookY = -0.06;
+            mainBrow = 0.22;
+          }
+        }
+        // -----------------------------------------------------------------------
+        // ACT 2: 8–20s (Frames 192–480) — CORE MECHANISM
+        // -----------------------------------------------------------------------
+        else if (f < 480) {
+          const actT = (f - 192) / 288;
+          // Tracks luminous floating snow motes with expressive eyes & head tilt
+          const trackPhase = tau * 10 + 0.2;
+          mainLookX = Math.sin(trackPhase) * 0.58;
+          mainLookY = -0.28 + Math.cos(tau * 12) * 0.24;
+          mainTilt = mainLookX * 0.24;
+          mainBrow = 0.28;
+
+          // Two buoyant demonstration hops with squash-and-stretch
+          if (f >= 270 && f < 326) {
+            const hop = computeBuoyantHop((f - 270) / 56, 105);
+            mainHopY = hop.hopY;
+            mainSx = hop.sx;
+            mainSy = hop.sy;
+            mainY = groundY - 122 - hop.hopY;
+          } else if (f >= 382 && f < 438) {
+            const hop = computeBuoyantHop((f - 382) / 56, 118);
+            mainHopY = hop.hopY;
+            mainSx = hop.sx;
+            mainSy = hop.sy;
+            mainY = groundY - 122 - hop.hopY;
+            mainX = 360 + Math.sin(actT * Math.PI) * 14;
+          }
+        }
+        // -----------------------------------------------------------------------
+        // ACT 3: 20–35s (Frames 480–840) — DEEP DIVE / VISUAL PROOF
+        // -----------------------------------------------------------------------
+        else if (f < 840) {
+          const actT = (f - 480) / 360;
+          // Angled closer portrait of main puffball showing dense plum-violet fur & rosy snout
+          const shiftT = easeInOutCubic(clamp((f - 480) / 60, 0, 1)) * (1 - easeInOutCubic(clamp((f - 780) / 60, 0, 1)));
+          mainX = lerp(360, 315, shiftT);
+          mainTilt = -0.09 * shiftT + Math.sin(actT * Math.PI * 2) * 0.06;
+          mainLookX = 0.34 * shiftT;
+          mainLookY = 0.04;
+          mainBrow = 0.32;
+          mainFluff = 0.24 + 0.08 * Math.sin(actT * Math.PI * 4);
+
+          // Smaller companion puffball peeks up from secondary snow mound on right
+          const compPeek = easeOutQuinticSpring(clamp((f - 515) / 68, 0, 1));
+          compAlpha = compPeek;
+          compX = 532;
+          compY = lerp(965, groundY - 70, compPeek);
+          compLookX = -0.45;
+          compLookY = -0.12 + Math.sin(actT * Math.PI * 3) * 0.08;
+          compTilt = -0.10 + Math.cos(actT * Math.PI * 2) * 0.06;
+        }
+        // -----------------------------------------------------------------------
+        // ACT 4: 35–50s (Frames 840–1200) — REAL-WORLD IMPACT
+        // -----------------------------------------------------------------------
+        else if (f < 1200) {
+          const actT = (f - 840) / 360;
+          mainX = lerp(315, 310, smoothstep(840, 890, f));
+          compAlpha = 1;
+          compX = 528;
+
+          // Joyful fur fluffing against the swirling winter flurry
+          const fluffBurst = Math.sin(clamp((f - 870) / 90, 0, 1) * Math.PI);
+          mainFluff = 0.22 + fluffBurst * 0.42;
+          mainBrow = 0.42;
+
+          // Harmonious rhythmic hops together across the snow drift
+          const cycleLen = 64;
+          const hopStart = 965;
+          if (f >= hopStart && f < hopStart + cycleLen * 3) {
+            const localMain = ((f - hopStart) % cycleLen) / cycleLen;
+            const hopMain = computeBuoyantHop(localMain, 92);
+            mainHopY = hopMain.hopY;
+            mainSx = hopMain.sx;
+            mainSy = hopMain.sy;
+            mainY = groundY - 122 - hopMain.hopY;
+            mainTilt = Math.sin(localMain * Math.PI * 2) * 0.09;
+
+            // Companion hops slightly staggered for playful rhythm
+            const compFrame = f - hopStart - 12;
+            if (compFrame >= 0 && compFrame < cycleLen * 3) {
+              const localComp = (compFrame % cycleLen) / cycleLen;
+              const hopComp = computeBuoyantHop(localComp, 76);
+              compHopY = hopComp.hopY;
+              compSx = hopComp.sx;
+              compSy = hopComp.sy;
+              compY = groundY - 70 - hopComp.hopY;
+            }
+          } else {
+            mainY = groundY - 122;
+            compY = groundY - 70;
+          }
+
+          mainLookX = Math.sin(actT * Math.PI * 2) * 0.22;
+          mainLookY = -0.10;
+          compLookX = -0.38;
+        }
+        // -----------------------------------------------------------------------
+        // ACT 5: 50–60s (Frames 1200–1440) — CLOSING TAKEAWAY & SEAMLESS LOOP RESET
+        // -----------------------------------------------------------------------
+        else {
+          const actT = (f - 1200) / 240;
+          const centerEase = easeInOutCubic(clamp((f - 1200) / 72, 0, 1));
+          mainX = lerp(310, 360, centerEase);
+          mainY = groundY - 122;
+          mainLookX = Math.sin(actT * Math.PI) * 0.12;
+          mainLookY = -0.04;
+          mainBrow = 0.26;
+          mainFluff = lerp(0.18, 0.08, centerEase);
+
+          // Companion puffball tucks peacefully back behind the right snow drift before frame 1440
+          const compTuck = easeInOutCubic(clamp((f - 1220) / 84, 0, 1));
+          compAlpha = 1 - compTuck;
+          compY = lerp(groundY - 70, 975, compTuck);
+
+          // In the final 56 frames (1384..1440), main puffball hops gently behind the foreground snow ridge
+          // so frame 1440 seamlessly matches frame 0's peeking entrance
+          if (f >= 1384) {
+            const loopHopT = (f - 1384) / 56;
+            const hop = computeBuoyantHop(loopHopT, 95);
+            mainY = lerp(groundY - 122, 1075, smoothstep(0.28, 0.96, loopHopT)) - hop.hopY;
+            mainHopY = hop.hopY;
+            mainSx = hop.sx;
+            mainSy = hop.sy;
+            behindForegroundBank = loopHopT > 0.56;
+          }
+        }
+
+        // Draw Luminous Motes in Act 2 (Frames 192-480)
+        if (f >= 184 && f < 492) {
+          const moteAlpha = windowEnvelope(f, 184, 24, 24, 492);
+          drawLuminousMotes(tau, moteAlpha);
+        }
+
+        // Draw Companion Puffball (when visible in Acts 3-5)
+        if (compAlpha > 0.01) {
+          drawGroundContactShadow(compX, groundY + 12, 54, 11, compHopY, compAlpha);
+          drawFurryPuffball({
+            x: compX,
+            y: compY,
+            radius: 76,
+            scaleX: compSx * (1 + idleBreath * 0.9),
+            scaleY: compSy * (1 - idleBreath * 0.8),
+            tilt: compTilt,
+            lookX: compLookX,
+            lookY: compLookY,
+            blink: companionBlink,
+            browTilt: 0.28,
+            fluff: 0.14,
+            breeze: breezeWave,
+            tau,
+            alpha: compAlpha
+          });
+        }
+
+        // Draw Primary Plum-Violet Puffball Character
+        if (!behindForegroundBank) {
+          drawGroundContactShadow(mainX, groundY + 16, 98, 18, mainHopY, 1);
+          drawFurryPuffball({
+            x: mainX,
+            y: mainY,
+            radius: mainRadius,
+            scaleX: mainSx,
+            scaleY: mainSy,
+            tilt: mainTilt,
+            lookX: mainLookX,
+            lookY: mainLookY,
+            blink: mainBlink,
+            browTilt: mainBrow,
+            fluff: mainFluff,
+            breeze: breezeWave,
+            tau,
+            alpha: 1
+          });
+          drawForegroundSnowBank(tau);
+        } else {
+          // Character is peeking from behind the foreground snow bank
+          drawFurryPuffball({
+            x: mainX,
+            y: mainY,
+            radius: mainRadius,
+            scaleX: mainSx,
+            scaleY: mainSy,
+            tilt: mainTilt,
+            lookX: mainLookX,
+            lookY: mainLookY,
+            blink: mainBlink,
+            browTilt: mainBrow,
+            fluff: mainFluff,
+            breeze: breezeWave,
+            tau,
+            alpha: 1
+          });
+          drawForegroundSnowBank(tau);
+        }
+
+        // 3. Foreground Bokeh Snow Particles
+        drawSnowParticles(tau, 2, flurryEnv);
+
+        // Restore Camera Transform before drawing screen-space safe-zone typography
+        ctx.restore();
+
+        // =======================================================================
+        // BORDERLESS FLOATING SKY TYPOGRAPHY (5-ACT TIMELINE, SAFE ZONES ONLY)
+        // =======================================================================
+        if (f < 192) {
+          const alpha = windowEnvelope(f, 10, 22, 24, 188);
+          drawFloatingSkyTypography('SNOWY FURRY PUFFBALL', 'A quiet winter discovery', alpha, PALETTE.textInkPlum);
+        } else if (f < 480) {
+          const alpha = windowEnvelope(f, 200, 22, 24, 474);
+          drawFloatingSkyTypography('CURIOUS OBSERVATION', 'Tracking every drifting snowflake', alpha, PALETTE.textTitleMuted);
+        } else if (f < 840) {
+          const alpha = windowEnvelope(f, 492, 24, 24, 834);
+          drawFloatingSkyTypography('LAYERED WINTER WARMTH', 'Dense plum-violet fur coat', alpha, PALETTE.textInkPlum);
+        } else if (f < 1200) {
+          const alpha = windowEnvelope(f, 852, 24, 24, 1194);
+          drawFloatingSkyTypography('ADAPTIVE RESILIENCE', 'Buoyant rhythm in the snow flurry', alpha, PALETTE.textTitleMuted);
+        } else {
+          const alpha = windowEnvelope(f, 1212, 24, 24, 1434);
+          drawFloatingSkyTypography('STAY CURIOUS IN WINTER', 'Softness endures the frost', alpha, PALETTE.textInkPlum);
+        }
+      }
+
+      // Deterministic 24 FPS Loop Driver (1440 Frames = 60.0 Seconds)
+      let startTimestamp = null;
+      let lastFrame = -1;
+
+      function animate(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+        const elapsedSeconds = (timestamp - startTimestamp) / 1000;
+        const currentFrame = Math.floor(elapsedSeconds * FPS) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastFrame) {
+          renderFrame(currentFrame);
+          lastFrame = currentFrame;
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      // Render frame 0 immediately on load, then launch deterministic 24 FPS loop
+      renderFrame(0);
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

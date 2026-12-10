@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Skewed Grid Matrix Brackets — 4 Cognitive Traps</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background: #F7F8FC;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      overflow: hidden;
+    }
+    canvas#stage {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: auto;
+      background: #F7F8FC;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d");
+
+      // =========================================================================
+      // 1. DETERMINISTIC TIMING & EXACT COLOR PALETTE
+      // =========================================================================
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60;
+      const TOTAL_FRAMES = FPS * DURATION; // 1440 frames
+      const DT = 1000 / FPS; // 41.6667 ms per frame
+
+      const PALETTE = {
+        bg: "#F7F8FC",
+        gridMinor: "#E4E7EE",
+        gridMajor: "#D5DAE6",
+        tickMuted: "rgba(123, 129, 144, 0.18)",
+        ink: "#16181F",
+        cobalt: "#2558E8",
+        crimson: "#E03A52",
+        white: "#FFFFFF",
+        highlighter: "#F6E95A"
+      };
+
+      // System condensed & geometric sans-serif stacks (zero external dependencies)
+      const FONT_STACK_DISPLAY = '"Arial Narrow", "Impact", "Helvetica Neue", "Inter", system-ui, sans-serif';
+      const FONT_STACK_BODY = '"Helvetica Neue", "Inter", system-ui, sans-serif';
+
+      // Safe zone & layout constraints
+      const MARGIN_X = 48;
+      const SAFE_TOP = 96;
+      const SAFE_BOTTOM = 96;
+      const MAX_CONTENT_W = WIDTH - MARGIN_X * 2; // 624px
+      const MAX_BRACKET_INNER_W = 472; // Guarantees generous breathing room inside [ ... ]
+
+      // =========================================================================
+      // 2. CUBIC-BEZIER(0.22, 1, 0.36, 1) & DETERMINISTIC EASING ENGINE
+      // =========================================================================
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      // Exact Newton-Raphson solver for cubic-bezier(0.22, 1, 0.36, 1)
+      const cubicEaseOutQuint = (function () {
+        const x1 = 0.22, y1 = 1.0, x2 = 0.36, y2 = 1.0;
+        const cx = 3 * x1;
+        const bx = 3 * (x2 - x1) - cx;
+        const ax = 1 - cx - bx;
+
+        const cy = 3 * y1;
+        const by = 3 * (y2 - y1) - cy;
+        const ay = 1 - cy - by;
+
+        function sampleX(t) {
+          return ((ax * t + bx) * t + cx) * t;
+        }
+        function sampleDX(t) {
+          return (3 * ax * t + 2 * bx) * t + cx;
+        }
+        function sampleY(t) {
+          return ((ay * t + by) * t + cy) * t;
+        }
+
+        return function (x) {
+          const u = clamp(x, 0, 1);
+          if (u <= 0) return 0;
+          if (u >= 1) return 1;
+          let t = u;
+          for (let i = 0; i < 6; i++) {
+            const err = sampleX(t) - u;
+            const d = sampleDX(t);
+            if (Math.abs(d) < 1e-6) break;
+            t -= err / d;
+          }
+          t = clamp(t, 0, 1);
+          return sampleY(t);
+        };
+      })();
+
+      function easeInOutQuad(t) {
+        const u = clamp(t, 0, 1);
+        return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+      }
+
+      // =========================================================================
+      // 3. FIVE-BEAT CONTENT & CHOREOGRAPHY SPECIFICATION (0..1440 FRAMES)
+      // =========================================================================
+      const BEATS = [
+        {
+          id: 1,
+          startFrame: 0,
+          endFrame: 192, // 0–8s: Hook
+          lines: [
+            { text: "FOUR", color: PALETTE.ink, highlight: false },
+            { text: "COGNITIVE", color: PALETTE.cobalt, highlight: false },
+            { text: "TRAPS", color: PALETTE.ink, highlight: true }
+          ],
+          ribbonText: "HOW YOUR BRAIN MISJUDGES",
+          sublines: [
+            [
+              { text: "First impressions, past effort, and ", color: PALETTE.ink },
+              { text: "vivid stories", color: PALETTE.cobalt }
+            ],
+            [
+              { text: "quietly skew everyday choices.", color: PALETTE.ink }
+            ]
+          ]
+        },
+        {
+          id: 2,
+          startFrame: 192,
+          endFrame: 480, // 8–20s: Core Mechanism (Trap 01)
+          lines: [
+            { text: "FIRST", color: PALETTE.ink, highlight: false },
+            { text: "NUMBER", color: PALETTE.cobalt, highlight: false },
+            { text: "ANCHOR", color: PALETTE.ink, highlight: true }
+          ],
+          ribbonText: "TRAP 01 • ANCHORING BIAS",
+          sublines: [
+            [
+              { text: "An arbitrary ", color: PALETTE.ink },
+              { text: "initial price or estimate", color: PALETTE.cobalt },
+              { text: " pulls", color: PALETTE.ink }
+            ],
+            [
+              { text: "every later judgment toward itself.", color: PALETTE.ink }
+            ]
+          ]
+        },
+        {
+          id: 3,
+          startFrame: 480,
+          endFrame: 840, // 20–35s: Deep Dive / Visual Proof (Trap 02)
+          lines: [
+            { text: "CHASING", color: PALETTE.ink, highlight: false },
+            { text: "SUNK", color: PALETTE.cobalt, highlight: false },
+            { text: "COSTS", color: PALETTE.ink, highlight: true }
+          ],
+          ribbonText: "TRAP 02 • PAST EFFORT FALLACY",
+          sublines: [
+            [
+              { text: "Time already spent cannot be recovered—", color: PALETTE.ink }
+            ],
+            [
+              { text: "judge options strictly by ", color: PALETTE.ink },
+              { text: "future value.", color: PALETTE.cobalt }
+            ]
+          ]
+        },
+        {
+          id: 4,
+          startFrame: 840,
+          endFrame: 1200, // 35–50s: Real-World Impact (High-Leverage Fix)
+          lines: [
+            { text: "DEFINE", color: PALETTE.ink, highlight: false },
+            { text: "EXIT RULES", color: PALETTE.cobalt, highlight: false },
+            { text: "EARLY", color: PALETTE.ink, highlight: true }
+          ],
+          ribbonText: "HIGH-LEVERAGE FIX • PRE-COMMIT",
+          sublines: [
+            [
+              { text: "Set ", color: PALETTE.ink },
+              { text: "clear numeric thresholds", color: PALETTE.cobalt },
+              { text: " before starting", color: PALETTE.ink }
+            ],
+            [
+              { text: "so emotion never overrides logic.", color: PALETTE.ink }
+            ]
+          ]
+        },
+        {
+          id: 5,
+          startFrame: 1200,
+          endFrame: 1440, // 50–60s: Closing Takeaway
+          lines: [
+            { text: "QUESTION", color: PALETTE.ink, highlight: false },
+            { text: "THE FIRST", color: PALETTE.cobalt, highlight: false },
+            { text: "IMPULSE", color: PALETTE.ink, highlight: true }
+          ],
+          ribbonText: "MASTER CLEAR DECISIONS",
+          sublines: [
+            [
+              { text: "Pause, strip away sunk costs and anchors,", color: PALETTE.ink }
+            ],
+            [
+              { text: "and choose from a ", color: PALETTE.ink },
+              { text: "clean slate.", color: PALETTE.cobalt }
+            ]
+          ]
+        }
+      ];
+
+      // =========================================================================
+      // 4. SKEWED COORDINATE GRID & DRAFTING AXIS RENDERER
+      // =========================================================================
+      function renderSkewedGrid(ctx, frame) {
+        const t = frame / FPS; // seconds 0..60
+
+        // Crisp pale drafting-paper base
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        ctx.save();
+
+        // Rotate coordinate plane by -5 degrees around canvas center
+        const skewRad = (-5 * Math.PI) / 180;
+        ctx.translate(WIDTH / 2, HEIGHT / 2);
+        ctx.rotate(skewRad);
+
+        // Oversized bounding extent so rotated & drifting grid covers all 4 corners cleanly
+        const spanW = 1160;
+        const spanH = 1680;
+        const cellSize = 48;
+        const majorStep = cellSize * 4; // 192px
+
+        // Gentle continuous diagonal drift across all 1440 frames
+        const driftX = (t * 9.5) % majorStep;
+        const driftY = (t * -5.5) % majorStep;
+
+        const startX = -spanW / 2 - majorStep + driftX;
+        const endX = spanW / 2 + majorStep;
+        const startY = -spanH / 2 - majorStep + driftY;
+        const endY = spanH / 2 + majorStep;
+
+        // 1. Minor 48px coordinate grid lines (#E4E7EE)
+        ctx.strokeStyle = PALETTE.gridMinor;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        for (let x = startX; x <= endX; x += cellSize) {
+          ctx.moveTo(x, -spanH / 2);
+          ctx.lineTo(x, spanH / 2);
+        }
+        for (let y = startY; y <= endY; y += cellSize) {
+          ctx.moveTo(-spanW / 2, y);
+          ctx.lineTo(spanW / 2, y);
+        }
+        ctx.stroke();
+
+        // 2. Major 192px coordinate lines (#D5DAE6)
+        ctx.strokeStyle = PALETTE.gridMajor;
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        for (let x = startX; x <= endX; x += majorStep) {
+          ctx.moveTo(x, -spanH / 2);
+          ctx.lineTo(x, spanH / 2);
+        }
+        for (let y = startY; y <= endY; y += majorStep) {
+          ctx.moveTo(-spanW / 2, y);
+          ctx.lineTo(spanW / 2, y);
+        }
+        ctx.stroke();
+
+        // 3. Minimal mathematical corner crosshairs (+) at major intersections
+        ctx.strokeStyle = PALETTE.tickMuted;
+        ctx.lineWidth = 1.1;
+        const tickArm = 5;
+        ctx.beginPath();
+        for (let x = startX; x <= endX; x += majorStep) {
+          for (let y = startY; y <= endY; y += majorStep) {
+            ctx.moveTo(x - tickArm, y);
+            ctx.lineTo(x + tickArm, y);
+            ctx.moveTo(x, y - tickArm);
+            ctx.lineTo(x, y + tickArm);
+          }
+        }
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. DYNAMIC TEXT MEASUREMENT & NON-OVERLAPPING GEOMETRY ENGINE
+      // =========================================================================
+      function measureBeatGeometry(ctx, beat) {
+        // Dynamically size display font so widest line fits inside MAX_BRACKET_INNER_W (472px)
+        const baseDisplaySize = 114;
+        ctx.font = `900 ${baseDisplaySize}px ${FONT_STACK_DISPLAY}`;
+
+        let maxRawW = 0;
+        beat.lines.forEach(line => {
+          const w = ctx.measureText(line.text).width;
+          if (w > maxRawW) maxRawW = w;
+        });
+
+        const scaleFactor = maxRawW > MAX_BRACKET_INNER_W
+          ? MAX_BRACKET_INNER_W / maxRawW
+          : 1.0;
+
+        const displayFontSize = Math.floor(baseDisplaySize * scaleFactor);
+        const lineHeight = Math.round(displayFontSize * 0.92);
+
+        // Re-measure exact widths at final fitted font size
+        ctx.font = `900 ${displayFontSize}px ${FONT_STACK_DISPLAY}`;
+        const measuredLines = beat.lines.map(line => {
+          const w = ctx.measureText(line.text).width;
+          return {
+            text: line.text,
+            color: line.color,
+            highlight: line.highlight,
+            width: w
+          };
+        });
+
+        const widestLineW = measuredLines.reduce((acc, l) => Math.max(acc, l.width), 0);
+
+        // Matrix bracket inner box dimensions (strictly >= 26px padding around measured text)
+        const bracketPadX = 32;
+        const bracketPadY = 26;
+        const bracketInnerW = Math.min(MAX_CONTENT_W - 28, Math.max(300, widestLineW + bracketPadX * 2));
+        const textBlockH = measuredLines.length * lineHeight;
+        const bracketHeight = textBlockH + bracketPadY * 2;
+
+        // Measure Tilted Crimson-Rose Ribbon
+        const ribbonFontSize = 27;
+        ctx.font = `italic 800 ${ribbonFontSize}px ${FONT_STACK_BODY}`;
+        const ribbonTextW = ctx.measureText(beat.ribbonText).width;
+        const ribbonPadX = 30;
+        const ribbonW = Math.min(MAX_CONTENT_W - 20, ribbonTextW + ribbonPadX * 2);
+        const ribbonH = 54;
+
+        // Measure Supporting Explanation Lines (auto-fitted to MAX_CONTENT_W = 624px)
+        const baseSubFontSize = 27;
+        let subFontSize = baseSubFontSize;
+        ctx.font = `600 ${subFontSize}px ${FONT_STACK_BODY}`;
+
+        let maxSubW = 0;
+        beat.sublines.forEach(segments => {
+          let lineW = 0;
+          segments.forEach(seg => {
+            lineW += ctx.measureText(seg.text).width;
+          });
+          if (lineW > maxSubW) maxSubW = lineW;
+        });
+
+        if (maxSubW > MAX_CONTENT_W) {
+          subFontSize = Math.floor(baseSubFontSize * (MAX_CONTENT_W / maxSubW));
+        }
+
+        const subLineHeight = Math.round(subFontSize * 1.38);
+        const subBlockH = beat.sublines.length * subLineHeight;
+
+        // Vertical stack assembly with strict non-overlapping gaps
+        const gapBracketToRibbon = 46;
+        const gapRibbonToSub = 50;
+        const totalStackH = bracketHeight + gapBracketToRibbon + ribbonH + gapRibbonToSub + subBlockH;
+
+        // Center vertically within safe zones (SAFE_TOP = 96, SAFE_BOTTOM = 96)
+        const stackTopY = Math.max(SAFE_TOP, Math.round((HEIGHT - totalStackH) / 2) - 12);
+        const bracketCenterY = stackTopY + bracketHeight / 2;
+        const ribbonCenterY = stackTopY + bracketHeight + gapBracketToRibbon + ribbonH / 2;
+        const subStartY = stackTopY + bracketHeight + gapBracketToRibbon + ribbonH + gapRibbonToSub;
+
+        return {
+          displayFontSize,
+          lineHeight,
+          measuredLines,
+          bracketInnerW,
+          bracketHeight,
+          bracketCenterY,
+          ribbonFontSize,
+          ribbonW,
+          ribbonH,
+          ribbonCenterY,
+          subFontSize,
+          subLineHeight,
+          subStartY
+        };
+      }
+
+      // =========================================================================
+      // 6. PROCEDURAL MATRIX BRACKETS, HIGHLIGHTER & RIBBON DRAWING
+      // =========================================================================
+      function drawMatrixBrackets(ctx, cx, cy, halfW, halfH, strokeAlpha, breatheOffset) {
+        if (strokeAlpha <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = strokeAlpha;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = "square";
+        ctx.lineJoin = "miter";
+
+        const serifArm = 26;
+        const leftX = cx - halfW - breatheOffset;
+        const rightX = cx + halfW + breatheOffset;
+        const topY = cy - halfH;
+        const botY = cy + halfH;
+
+        // Left Matrix Bracket [
+        ctx.beginPath();
+        ctx.moveTo(leftX + serifArm, topY);
+        ctx.lineTo(leftX, topY);
+        ctx.lineTo(leftX, botY);
+        ctx.lineTo(leftX + serifArm, botY);
+        ctx.stroke();
+
+        // Right Matrix Bracket ]
+        ctx.beginPath();
+        ctx.moveTo(rightX - serifArm, topY);
+        ctx.lineTo(rightX, topY);
+        ctx.lineTo(rightX, botY);
+        ctx.lineTo(rightX - serifArm, botY);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      // =========================================================================
+      // 7. BEAT CONTENT COMPOSITOR (WITH SMOOTH SNAP-IN & EXIT MORPH)
+      // =========================================================================
+      function renderBeat(ctx, beat, geom, prevGeom, frame) {
+        const localFrame = frame - beat.startFrame;
+        const beatDuration = beat.endFrame - beat.startFrame;
+        const framesRemaining = beat.endFrame - frame;
+        const isLastBeat = beat.id === 5;
+
+        // Exit transition over final 12 frames of Beats 1..4 (smooth damped fade/compress)
+        let exitProgress = 0;
+        if (!isLastBeat && framesRemaining <= 12) {
+          exitProgress = easeInOutQuad(1 - framesRemaining / 12);
+        }
+        const contentAlpha = 1 - exitProgress;
+
+        // 1. Matrix Brackets geometry interpolation & snap-in
+        let targetHalfW = geom.bracketInnerW / 2;
+        let targetHalfH = geom.bracketHeight / 2;
+        let targetCenterY = geom.bracketCenterY;
+        let bracketAlpha = 1;
+
+        if (beat.id === 1 && localFrame < 18) {
+          // Beat 1 opening snap from center
+          const openT = cubicEaseOutQuint(localFrame / 18);
+          targetHalfW = lerp(42, geom.bracketInnerW / 2, openT);
+          targetHalfH = lerp(24, geom.bracketHeight / 2, openT);
+          bracketAlpha = clamp(localFrame / 8, 0, 1);
+        } else if (prevGeom && localFrame < 16) {
+          // Beats 2..5 smoothly morph bracket bounds from previous beat's dimensions
+          const morphT = cubicEaseOutQuint(localFrame / 16);
+          targetHalfW = lerp(prevGeom.bracketInnerW / 2, geom.bracketInnerW / 2, morphT);
+          targetHalfH = lerp(prevGeom.bracketHeight / 2, geom.bracketHeight / 2, morphT);
+          targetCenterY = lerp(prevGeom.bracketCenterY, geom.bracketCenterY, morphT);
+        }
+
+        // Gentle calm breathing micro-motion (max ±1.8px)
+        const tSec = frame / FPS;
+        const breatheOffset = Math.sin(tSec * 1.4) * 1.6;
+
+        drawMatrixBrackets(
+          ctx,
+          WIDTH / 2,
+          targetCenterY,
+          targetHalfW,
+          targetHalfH,
+          bracketAlpha,
+          breatheOffset
+        );
+
+        // 2. Stacked Heavy Condensed Lines Inside Brackets
+        ctx.save();
+        ctx.font = `900 ${geom.displayFontSize}px ${FONT_STACK_DISPLAY}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const totalLinesH = geom.measuredLines.length * geom.lineHeight;
+        const firstLineCenterY = geom.bracketCenterY - totalLinesH / 2 + geom.lineHeight / 2;
+
+        geom.measuredLines.forEach((line, idx) => {
+          const lineDelay = 4 + idx * 4;
+          const lineEnterT = cubicEaseOutQuint((localFrame - lineDelay) / 14);
+          const lineAlpha = clamp(lineEnterT, 0, 1) * contentAlpha;
+
+          if (lineAlpha <= 0.005) return;
+
+          const slideY = (1 - lineEnterT) * 20 - exitProgress * 12;
+          const drawY = firstLineCenterY + idx * geom.lineHeight + slideY;
+
+          // Warm highlighter-yellow accent strip (#F6E95A) behind focal word
+          if (line.highlight) {
+            const hlEnterT = cubicEaseOutQuint((localFrame - (lineDelay + 3)) / 14);
+            if (hlEnterT > 0.01) {
+              ctx.save();
+              ctx.globalAlpha = lineAlpha;
+              const padX = 12;
+              const padY = 6;
+              const fullW = line.width + padX * 2;
+              const fullH = geom.displayFontSize * 0.84 + padY * 2;
+              const sweepW = fullW * hlEnterT;
+
+              ctx.translate(WIDTH / 2, drawY + 2);
+              ctx.rotate((-1.4 * Math.PI) / 180);
+              ctx.fillStyle = PALETTE.highlighter;
+              ctx.fillRect(-fullW / 2, -fullH / 2, sweepW, fullH);
+              ctx.restore();
+            }
+          }
+
+          ctx.save();
+          ctx.globalAlpha = lineAlpha;
+          ctx.fillStyle = line.color;
+          ctx.fillText(line.text, WIDTH / 2, drawY);
+          ctx.restore();
+        });
+
+        ctx.restore();
+
+        // 3. Tilted Crimson-Rose Ribbon Bar (-5deg) with Bold Italic White Text
+        const ribbonDelay = 14;
+        const ribbonEnterT = cubicEaseOutQuint((localFrame - ribbonDelay) / 15);
+        const ribbonAlpha = clamp(ribbonEnterT, 0, 1) * contentAlpha;
+
+        if (ribbonAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = ribbonAlpha;
+
+          const slideY = (1 - ribbonEnterT) * 16 - exitProgress * 10;
+          const scalePulse = lerp(0.92, 1.0, ribbonEnterT);
+          const tiltRad = (-5 * Math.PI) / 180;
+
+          ctx.translate(WIDTH / 2, geom.ribbonCenterY + slideY);
+          ctx.rotate(tiltRad);
+          ctx.scale(scalePulse, scalePulse);
+
+          // Crisp flat #E03A52 pill-rectangle with subtle 6px rounded corners
+          ctx.fillStyle = PALETTE.crimson;
+          drawRoundedRect(ctx, -geom.ribbonW / 2, -geom.ribbonH / 2, geom.ribbonW, geom.ribbonH, 6);
+          ctx.fill();
+
+          // Bold italic #FFFFFF callout figure/label centered inside ribbon
+          ctx.font = `italic 800 ${geom.ribbonFontSize}px ${FONT_STACK_BODY}`;
+          ctx.fillStyle = PALETTE.white;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(beat.ribbonText, 0, 1);
+
+          ctx.restore();
+        }
+
+        // 4. Concise Supporting Explanation Lines Below Ribbon
+        const subDelay = 19;
+        const subEnterT = cubicEaseOutQuint((localFrame - subDelay) / 16);
+        const subAlpha = clamp(subEnterT, 0, 1) * contentAlpha;
+
+        if (subAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = subAlpha;
+          ctx.font = `600 ${geom.subFontSize}px ${FONT_STACK_BODY}`;
+          ctx.textBaseline = "top";
+
+          const subSlideY = (1 - subEnterT) * 16 - exitProgress * 10;
+
+          beat.sublines.forEach((segments, sIdx) => {
+            let lineWidth = 0;
+            const widths = segments.map(seg => {
+              const w = ctx.measureText(seg.text).width;
+              lineWidth += w;
+              return w;
+            });
+
+            let cursorX = WIDTH / 2 - lineWidth / 2;
+            const lineY = geom.subStartY + sIdx * geom.subLineHeight + subSlideY;
+
+            ctx.textAlign = "left";
+            segments.forEach((seg, segIdx) => {
+              ctx.fillStyle = seg.color;
+              ctx.fillText(seg.text, cursorX, lineY);
+              cursorX += widths[segIdx];
+            });
+          });
+
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 8. PRECOMPUTE ALL BEAT GEOMETRIES & RENDER DETERMINISTIC FRAME
+      // =========================================================================
+      const BEAT_GEOMETRIES = BEATS.map(beat => measureBeatGeometry(ctx, beat));
+
+      function renderFrame(frameIndex) {
+        const frame = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+
+        // 1. Render continuous drifting skewed coordinate grid background
+        renderSkewedGrid(ctx, frame);
+
+        // 2. Determine active beat for current deterministic frame (0..1439)
+        let activeIdx = 0;
+        for (let i = 0; i < BEATS.length; i++) {
+          if (frame >= BEATS[i].startFrame && frame < BEATS[i].endFrame) {
+            activeIdx = i;
+            break;
+          }
+        }
+
+        const activeBeat = BEATS[activeIdx];
+        const activeGeom = BEAT_GEOMETRIES[activeIdx];
+        const prevGeom = activeIdx > 0 ? BEAT_GEOMETRIES[activeIdx - 1] : null;
+
+        // 3. Render active typographic matrix stack, brackets, tilted ribbon & sublines
+        renderBeat(ctx, activeBeat, activeGeom, prevGeom, frame);
+      }
+
+      // =========================================================================
+      // 9. DETERMINISTIC 24FPS FIXED-TIMESTEP ACCUMULATOR LOOP (0..1439)
+      // =========================================================================
+      let currentFrame = 0;
+      let accumulatorMs = 0;
+      let lastTimestamp = null;
+
+      function tick(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+        }
+
+        const deltaMs = Math.min(timestamp - lastTimestamp, 100); // guard against tab-switch jumps
+        lastTimestamp = timestamp;
+        accumulatorMs += deltaMs;
+
+        let needsRender = false;
+        while (accumulatorMs >= DT && currentFrame < TOTAL_FRAMES - 1) {
+          accumulatorMs -= DT;
+          currentFrame++;
+          needsRender = true;
+        }
+
+        if (needsRender) {
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Render Frame 0 immediately and start deterministic 24fps animation
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
