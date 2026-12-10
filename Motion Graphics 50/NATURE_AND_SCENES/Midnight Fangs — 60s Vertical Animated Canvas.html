@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Midnight Fangs — 60s 9:16 Animated Canvas Video</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      background-color: #111111;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * (720 / 1280)));
+      height: min(100vh, calc(100vw * (1280 / 720)));
+      aspect-ratio: 720 / 1280;
+      background-color: #0A84FF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="videoCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * Midnight Fangs — Continuous 60-Second 9:16 Vertical Animated Canvas Video
+     * Resolution: 720 x 1280 (720p Vertical)
+     * Frame Rate: 24 FPS (1,440 total frames, 60.0s exact loop)
+     */
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("videoCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Video specification constants
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60;
+      const TOTAL_FRAMES = FPS * DURATION; // 1440 frames
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      // Deterministic PRNG for atmospheric particles & grain
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rand = mulberry32(9021042);
+
+      // Subtle film/paper grain texture for high-craft vector polish
+      const grainCanvas = document.createElement("canvas");
+      grainCanvas.width = 160;
+      grainCanvas.height = 160;
+      const grainCtx = grainCanvas.getContext("2d");
+      const grainData = grainCtx.createImageData(160, 160);
+      for (let i = 0; i < grainData.data.length; i += 4) {
+        const v = Math.floor(rand() * 255);
+        grainData.data[i] = v;
+        grainData.data[i + 1] = v;
+        grainData.data[i + 2] = v;
+        grainData.data[i + 3] = 8;
+      }
+      grainCtx.putImageData(grainData, 0, 0);
+      const grainPattern = ctx.createPattern(grainCanvas, "repeat");
+
+      // Minimal pop-art floating background motes/rings within safe margins
+      const popAccents = Array.from({ length: 28 }, (_, i) => ({
+        x: 70 + rand() * (WIDTH - 140),
+        y: 130 + rand() * (HEIGHT - 220),
+        size: 4 + rand() * 14,
+        speedY: 12 + rand() * 22,
+        driftAmp: 12 + rand() * 24,
+        driftFreq: 0.4 + rand() * 0.7,
+        phase: rand() * Math.PI * 2,
+        type: i % 3, // 0: soft dot, 1: crisp ring, 2: tiny 4-point sparkle
+        alpha: 0.08 + rand() * 0.14
+      }));
+
+      // Math & easing helpers
+      function clamp01(v) {
+        return Math.max(0, Math.min(1, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp01(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeInOutSine(t) {
+        t = clamp01(t);
+        return -(Math.cos(Math.PI * t) - 1) / 2;
+      }
+
+      function hexToRgb(hex) {
+        const clean = hex.replace("#", "");
+        const num = parseInt(clean, 16);
+        return {
+          r: (num >> 16) & 255,
+          g: (num >> 8) & 255,
+          b: num & 255
+        };
+      }
+
+      function lerpHexColor(hexA, hexB, t) {
+        const a = hexToRgb(hexA);
+        const b = hexToRgb(hexB);
+        const r = Math.round(lerp(a.r, b.r, t));
+        const g = Math.round(lerp(a.g, b.g, t));
+        const bl = Math.round(lerp(a.b, b.b, t));
+        return `rgb(${r}, ${g}, ${bl})`;
+      }
+
+      /**
+       * Six choreographed moods matching the user's supplied character sheet:
+       * Act 1 (00-10s): Royal Blue (#0A84FF) — Cool confident side-glance smirk, single right fang
+       * Act 2 (10-20s): Vivid Yellow (#F5C700) — Playful open-mouth meow/blep, pink tongue, single right fang
+       * Act 3 (20-30s): Emerald Green (#00D964) — Mischievous narrowed white eyes (no pupils), prominent single fang, leaning forward
+       * Act 4 (30-40s): Bright Orange (#F26400) — Alert wide-eyed stare, centered pupils, single fang, curious head tilt
+       * Act 5 (40-50s): Warm Gold Yellow (#EBB800) — Cheeky tilted head, open smiling mouth, pink tongue, double fangs
+       * Act 6 (50-60s): Vibrant Green (#00D65B) — Classic double-fang smug grin with half-lidded eyes, returning to Act 1 at 60.0s
+       */
+      const ACTS = [
+        {
+          // 0s - 10s: Royal Blue
+          bg: "#0A84FF",
+          wipeStyle: "radial",
+          camX: -12,
+          camY: 16,
+          camZoom: 1.04,
+          camRot: -0.025,
+          bodyLeanX: -28,
+          bodyScale: 1.04,
+          headX: 16,
+          headY: -8,
+          headRot: 0.085,
+          headScaleX: 1.03,
+          headScaleY: 0.99,
+          earPerkL: 0.0,
+          earPerkR: 0.04,
+          eyeOpen: 0.62,       // Half-lidded cool squint
+          eyeSlant: 0.22,      // Angled inner brow
+          eyeWide: 1.0,
+          pupilSize: 1.0,      // Full black pupils visible
+          pupilX: -0.34,       // Cool side-glance left
+          pupilY: 0.08,
+          mouthOpen: 0.0,      // Closed :3 smirk
+          smileCurve: 1.0,
+          leftFang: 0.0,
+          rightFang: 1.0,
+          fangScale: 1.0,
+          whiskerSpread: 0.0,
+          whiskerDroop: 0.12
+        },
+        {
+          // 10s - 20s: Vivid Yellow
+          bg: "#F5C700",
+          wipeStyle: "diagonal",
+          camX: 18,
+          camY: -10,
+          camZoom: 1.01,
+          camRot: 0.02,
+          bodyLeanX: 22,
+          bodyScale: 0.98,
+          headX: -12,
+          headY: -22,
+          headRot: -0.06,
+          headScaleX: 0.99,
+          headScaleY: 1.02,
+          earPerkL: 0.08,
+          earPerkR: 0.06,
+          eyeOpen: 0.72,
+          eyeSlant: 0.16,
+          eyeWide: 1.02,
+          pupilSize: 1.0,
+          pupilX: -0.22,
+          pupilY: -0.05,
+          mouthOpen: 1.0,      // Open mouth with pink tongue
+          smileCurve: 0.65,
+          leftFang: 0.0,
+          rightFang: 1.0,
+          fangScale: 1.02,
+          whiskerSpread: 0.16,
+          whiskerDroop: -0.05
+        },
+        {
+          // 20s - 30s: Emerald Green
+          bg: "#00D964",
+          wipeStyle: "sweepRight",
+          camX: -16,
+          camY: 28,
+          camZoom: 1.11,       // Dynamic forward zoom
+          camRot: -0.035,
+          bodyLeanX: 24,
+          bodyScale: 1.08,
+          headX: -16,
+          headY: 14,
+          headRot: -0.14,      // Sharp mischievous tilt
+          headScaleX: 1.05,
+          headScaleY: 0.97,
+          earPerkL: 0.12,
+          earPerkR: 0.14,
+          eyeOpen: 0.56,       // Narrowed mischievous eyes
+          eyeSlant: 0.34,
+          eyeWide: 1.08,
+          pupilSize: 0.0,      // Pure glowing white mischievous eyes (no pupils)
+          pupilX: 0.0,
+          pupilY: 0.0,
+          mouthOpen: 0.0,      // Sleek minimal smirk with prominent single fang
+          smileCurve: 0.35,
+          leftFang: 0.0,
+          rightFang: 1.0,
+          fangScale: 1.26,     // Prominent fang
+          whiskerSpread: 0.22,
+          whiskerDroop: -0.08
+        },
+        {
+          // 30s - 40s: Bright Orange
+          bg: "#F26400",
+          wipeStyle: "vertical",
+          camX: 22,
+          camY: -6,
+          camZoom: 1.03,
+          camRot: 0.025,
+          bodyLeanX: 28,
+          bodyScale: 1.0,
+          headX: -20,
+          headY: -12,
+          headRot: 0.045,
+          headScaleX: 1.01,
+          headScaleY: 1.01,
+          earPerkL: 0.16,      // Alert perked ears
+          earPerkR: 0.16,
+          eyeOpen: 0.88,       // Alert wide-eyed stare
+          eyeSlant: 0.12,
+          eyeWide: 1.05,
+          pupilSize: 1.08,     // Centered alert pupils
+          pupilX: -0.04,
+          pupilY: -0.04,
+          mouthOpen: 0.0,
+          smileCurve: 0.48,
+          leftFang: 0.0,
+          rightFang: 1.0,
+          fangScale: 1.04,
+          whiskerSpread: 0.14,
+          whiskerDroop: 0.0
+        },
+        {
+          // 40s - 50s: Warm Gold Yellow
+          bg: "#EBB800",
+          wipeStyle: "radial",
+          camX: -14,
+          camY: -14,
+          camZoom: 1.05,
+          camRot: -0.03,
+          bodyLeanX: 20,
+          bodyScale: 1.01,
+          headX: -14,
+          headY: -18,
+          headRot: -0.17,      // Cheeky tilted head
+          headScaleX: 1.02,
+          headScaleY: 0.99,
+          earPerkL: 0.05,
+          earPerkR: 0.09,
+          eyeOpen: 0.58,
+          eyeSlant: 0.24,
+          eyeWide: 1.0,
+          pupilSize: 1.0,
+          pupilX: -0.26,
+          pupilY: 0.1,
+          mouthOpen: 0.96,     // Open smiling mouth with pink tongue
+          smileCurve: 0.95,
+          leftFang: 1.0,       // Double fangs!
+          rightFang: 1.0,
+          fangScale: 1.08,
+          whiskerSpread: 0.1,
+          whiskerDroop: 0.06
+        },
+        {
+          // 50s - 60s: Vibrant Green
+          bg: "#00D65B",
+          wipeStyle: "diagonal",
+          camX: 0,
+          camY: 10,
+          camZoom: 1.02,
+          camRot: 0.015,
+          bodyLeanX: 0,
+          bodyScale: 1.03,
+          headX: 0,
+          headY: -4,
+          headRot: 0.06,
+          headScaleX: 1.04,
+          headScaleY: 0.98,
+          earPerkL: 0.02,
+          earPerkR: 0.05,
+          eyeOpen: 0.56,       // Classic half-lidded smug eyes
+          eyeSlant: 0.24,
+          eyeWide: 1.02,
+          pupilSize: 1.0,
+          pupilX: 0.28,        // Smug glance right
+          pupilY: 0.08,
+          mouthOpen: 0.0,      // Classic :3 double-fang smug grin
+          smileCurve: 1.12,
+          leftFang: 1.0,
+          rightFang: 1.0,
+          fangScale: 1.12,
+          whiskerSpread: 0.18,
+          whiskerDroop: 0.14
+        }
+      ];
+
+      /**
+       * Interpolates continuous pose, camera, and backdrop transition state at time `t` (0..60s)
+       * Every act lasts 10.0s, with a silky 2.2s overlapping morph into the next act.
+       * Act 6 seamlessly transitions back into Act 1 at 60.0s for a flawless infinite loop.
+       */
+      function getTimelineState(t) {
+        const actDuration = 10.0;
+        const transitionDuration = 2.2;
+        const rawIndex = Math.floor(t / actDuration) % ACTS.length;
+        const nextIndex = (rawIndex + 1) % ACTS.length;
+        const localT = t % actDuration;
+
+        const curr = ACTS[rawIndex];
+        const next = ACTS[nextIndex];
+
+        // Transition occurs during the final `transitionDuration` seconds of each 10s act
+        const transStart = actDuration - transitionDuration;
+        const rawBlend = localT > transStart ? (localT - transStart) / transitionDuration : 0;
+        const blend = easeInOutCubic(rawBlend);
+
+        // Interpolate all numeric pose & camera parameters smoothly
+        const state = {
+          currBg: curr.bg,
+          nextBg: next.bg,
+          wipeStyle: next.wipeStyle,
+          bgBlend: blend,
+          camX: lerp(curr.camX, next.camX, blend),
+          camY: lerp(curr.camY, next.camY, blend),
+          camZoom: lerp(curr.camZoom, next.camZoom, blend),
+          camRot: lerp(curr.camRot, next.camRot, blend),
+          bodyLeanX: lerp(curr.bodyLeanX, next.bodyLeanX, blend),
+          bodyScale: lerp(curr.bodyScale, next.bodyScale, blend),
+          headX: lerp(curr.headX, next.headX, blend),
+          headY: lerp(curr.headY, next.headY, blend),
+          headRot: lerp(curr.headRot, next.headRot, blend),
+          headScaleX: lerp(curr.headScaleX, next.headScaleX, blend),
+          headScaleY: lerp(curr.headScaleY, next.headScaleY, blend),
+          earPerkL: lerp(curr.earPerkL, next.earPerkL, blend),
+          earPerkR: lerp(curr.earPerkR, next.earPerkR, blend),
+          eyeOpen: lerp(curr.eyeOpen, next.eyeOpen, blend),
+          eyeSlant: lerp(curr.eyeSlant, next.eyeSlant, blend),
+          eyeWide: lerp(curr.eyeWide, next.eyeWide, blend),
+          pupilSize: lerp(curr.pupilSize, next.pupilSize, blend),
+          pupilX: lerp(curr.pupilX, next.pupilX, blend),
+          pupilY: lerp(curr.pupilY, next.pupilY, blend),
+          mouthOpen: lerp(curr.mouthOpen, next.mouthOpen, blend),
+          smileCurve: lerp(curr.smileCurve, next.smileCurve, blend),
+          leftFang: lerp(curr.leftFang, next.leftFang, blend),
+          rightFang: lerp(curr.rightFang, next.rightFang, blend),
+          fangScale: lerp(curr.fangScale, next.fangScale, blend),
+          whiskerSpread: lerp(curr.whiskerSpread, next.whiskerSpread, blend),
+          whiskerDroop: lerp(curr.whiskerDroop, next.whiskerDroop, blend)
+        };
+
+        // Add continuous organic breathing, bouncy bob, ear twitches, and quick natural blinks
+        const breath = Math.sin(t * 2.1);
+        const secondaryWave = Math.cos(t * 1.35);
+
+        state.camX += Math.sin(t * 0.65) * 8;
+        state.camY += Math.cos(t * 0.52) * 7;
+        state.camRot += Math.sin(t * 0.45) * 0.008;
+
+        state.headY += breath * 7.5;
+        state.headRot += secondaryWave * 0.028;
+        state.bodyScale += breath * 0.008;
+
+        // Periodic quick natural eye blink (every ~4.7s, duration ~0.22s)
+        const blinkCycle = (t + 1.4) % 4.7;
+        if (blinkCycle < 0.22) {
+          const bp = Math.sin((blinkCycle / 0.22) * Math.PI);
+          state.eyeOpen = lerp(state.eyeOpen, 0.04, bp * 0.92);
+        }
+
+        // Occasional playful ear twitch
+        const earCycleL = (t + 0.6) % 5.3;
+        if (earCycleL < 0.28) {
+          state.earPerkL += Math.sin((earCycleL / 0.28) * Math.PI) * 0.14;
+        }
+        const earCycleR = (t + 3.1) % 6.1;
+        if (earCycleR < 0.28) {
+          state.earPerkR += Math.sin((earCycleR / 0.28) * Math.PI) * 0.14;
+        }
+
+        // Subtle reactive whisker sway
+        state.whiskerWave = Math.sin(t * 3.1) * 0.055;
+
+        return state;
+      }
+
+      /**
+       * Renders the vibrant pop-art color-field backdrop with smooth geometric wipes/morphs
+       * and subtle floating pop-art accents within safe margins.
+       */
+      function drawBackdrop(ctx, t, st) {
+        // Base current color-field
+        ctx.fillStyle = st.currBg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Smooth geometric transition into the next pop-art color-field
+        if (st.bgBlend > 0.001) {
+          ctx.save();
+          ctx.fillStyle = st.nextBg;
+          const p = st.bgBlend;
+
+          if (st.wipeStyle === "radial") {
+            const maxR = Math.hypot(WIDTH, HEIGHT) * 0.78;
+            ctx.beginPath();
+            ctx.arc(WIDTH * 0.5, HEIGHT * 0.54, maxR * p, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (st.wipeStyle === "diagonal") {
+            const diagSpan = WIDTH + HEIGHT + 240;
+            const offset = -120 + diagSpan * p;
+            ctx.beginPath();
+            ctx.moveTo(-120, -120);
+            ctx.lineTo(offset, -120);
+            ctx.lineTo(offset - HEIGHT * 0.55, HEIGHT + 120);
+            ctx.lineTo(-120, HEIGHT + 120);
+            ctx.closePath();
+            ctx.fill();
+          } else if (st.wipeStyle === "sweepRight") {
+            const sweepW = (WIDTH + 160) * p;
+            ctx.beginPath();
+            ctx.moveTo(WIDTH + 80, -40);
+            ctx.lineTo(WIDTH + 80 - sweepW, -40);
+            ctx.quadraticCurveTo(
+              WIDTH + 80 - sweepW - 90 * Math.sin(p * Math.PI),
+              HEIGHT * 0.5,
+              WIDTH + 80 - sweepW,
+              HEIGHT + 40
+            );
+            ctx.lineTo(WIDTH + 80, HEIGHT + 40);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            // Vertical rising color wave
+            const waveTop = HEIGHT - (HEIGHT + 140) * p;
+            const amp = 46 * Math.sin(p * Math.PI);
+            ctx.beginPath();
+            ctx.moveTo(0, HEIGHT + 40);
+            ctx.lineTo(0, waveTop);
+            ctx.bezierCurveTo(
+              WIDTH * 0.33,
+              waveTop - amp,
+              WIDTH * 0.66,
+              waveTop + amp,
+              WIDTH,
+              waveTop
+            );
+            ctx.lineTo(WIDTH, HEIGHT + 40);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // Subtle atmospheric radial studio glow behind character (keeps color-field clean & rich)
+        const glowGrad = ctx.createRadialGradient(
+          WIDTH * 0.5 + st.camX * 0.5,
+          HEIGHT * 0.56 + st.camY * 0.5,
+          40,
+          WIDTH * 0.5,
+          HEIGHT * 0.56,
+          540
+        );
+        glowGrad.addColorStop(0, "rgba(255, 255, 255, 0.16)");
+        glowGrad.addColorStop(0.65, "rgba(255, 255, 255, 0.03)");
+        glowGrad.addColorStop(1, "rgba(0, 0, 0, 0.06)");
+        ctx.fillStyle = glowGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Minimal floating pop-art geometric dust & rings (strictly inside safe margins)
+        ctx.save();
+        popAccents.forEach((acc) => {
+          const spanY = HEIGHT - 240;
+          const rawY = (acc.y - t * acc.speedY - 120) % spanY;
+          const py = 120 + (rawY < 0 ? rawY + spanY : rawY);
+          const px = Math.max(
+            48,
+            Math.min(WIDTH - 48, acc.x + Math.sin(t * acc.driftFreq + acc.phase) * acc.driftAmp)
+          );
+          const pulse = 0.72 + 0.28 * Math.sin(t * 2.2 + acc.phase * 1.7);
+
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.globalAlpha = acc.alpha * pulse;
+
+          if (acc.type === 0) {
+            ctx.fillStyle = "#FFFFFF";
+            ctx.beginPath();
+            ctx.arc(0, 0, acc.size * 0.42, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (acc.type === 1) {
+            ctx.strokeStyle = "#FFFFFF";
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(0, 0, acc.size * 0.65, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            // Tiny 4-point pop sparkle
+            const r = acc.size * 0.72;
+            const ir = r * 0.28;
+            ctx.fillStyle = "#FFFFFF";
+            ctx.beginPath();
+            ctx.moveTo(0, -r);
+            ctx.quadraticCurveTo(0, 0, r, 0);
+            ctx.quadraticCurveTo(0, 0, 0, r);
+            ctx.quadraticCurveTo(0, 0, -r, 0);
+            ctx.quadraticCurveTo(0, 0, 0, -r);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        });
+        ctx.restore();
+      }
+
+      /**
+       * Draws one stylized triangular cat ear with charcoal inner ear tuft & subtle fur notches
+       */
+      function drawEar(ctx, side, perk) {
+        // side: -1 for left ear, +1 for right ear
+        ctx.save();
+        ctx.scale(side, 1);
+
+        // Pivot near upper cranium
+        ctx.translate(112, -138);
+        ctx.rotate(perk * 0.45);
+
+        // Outer black ear silhouette
+        ctx.fillStyle = "#08080A";
+        ctx.beginPath();
+        ctx.moveTo(-64, 34);
+        ctx.quadraticCurveTo(-52, -88, -14, -142);
+        ctx.quadraticCurveTo(-2, -156, 12, -140);
+        ctx.quadraticCurveTo(56, -78, 76, 46);
+        ctx.closePath();
+        ctx.fill();
+
+        // Charcoal inner ear triangle (#323136) matching reference artwork
+        ctx.fillStyle = "#333238";
+        ctx.beginPath();
+        ctx.moveTo(-36, 18);
+        ctx.quadraticCurveTo(-28, -68, -2, -108);
+        ctx.quadraticCurveTo(28, -58, 42, 24);
+        // Subtle inner ear fur tuft notches
+        ctx.lineTo(22, 16);
+        ctx.lineTo(14, 24);
+        ctx.lineTo(0, 14);
+        ctx.lineTo(-14, 23);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws one expressive half-lidded vector eye with optional pupil glance & smooth eyelid angle
+       */
+      function drawEye(ctx, side, st) {
+        // side: -1 for viewer's left eye, +1 for viewer's right eye
+        ctx.save();
+        const eyeX = side * 86;
+        const eyeY = -12;
+        ctx.translate(eyeX, eyeY);
+
+        const rx = 56 * st.eyeWide;
+        const ry = 46;
+
+        // Clip to the eye sclera shape so eyelids & pupils stay razor-sharp
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, side * -0.06, 0, Math.PI * 2);
+        ctx.clip();
+
+        // Crisp white sclera
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(-rx - 10, -ry - 10, (rx + 10) * 2, (ry + 10) * 2);
+
+        // Glossy jet-black pupil (fades out cleanly in Act 3 mischievous white-eye pose)
+        if (st.pupilSize > 0.02) {
+          const pRadius = 21.5 * st.pupilSize;
+          const px = st.pupilX * 26;
+          const py = st.pupilY * 22 + (1 - st.eyeOpen) * 6;
+
+          ctx.fillStyle = "#08080A";
+          ctx.beginPath();
+          ctx.arc(px, py, pRadius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Upper angled smug/half-lidded eyelid
+        const lidDrop = lerp(ry * 0.92, -ry * 0.58, st.eyeOpen);
+        const slantOffset = side * st.eyeSlant * 36;
+
+        ctx.fillStyle = "#08080A";
+        ctx.beginPath();
+        ctx.moveTo(-rx - 20, -ry - 30);
+        ctx.lineTo(rx + 20, -ry - 30);
+        ctx.lineTo(rx + 20, lidDrop + slantOffset);
+        ctx.quadraticCurveTo(0, lidDrop + 6, -rx - 20, lidDrop - slantOffset);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws the cute vector snout, :3 / open-mouth pink tongue expression, and white vampire fangs
+       */
+      function drawMouthAndFangs(ctx, st) {
+        ctx.save();
+        ctx.translate(0, 44);
+
+        // Tiny subtle charcoal-black button nose
+        ctx.fillStyle = "#1E1D22";
+        ctx.beginPath();
+        ctx.moveTo(-13, -10);
+        ctx.quadraticCurveTo(0, -14, 13, -10);
+        ctx.quadraticCurveTo(9, 1, 0, 3);
+        ctx.quadraticCurveTo(-9, 1, -13, -10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle philtrum line under nose
+        ctx.strokeStyle = "#2A2930";
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(0, 2);
+        ctx.lineTo(0, 14);
+        ctx.stroke();
+
+        // Open mouth cavity + pink tongue (smoothly morphs open in Acts 2 & 5)
+        if (st.mouthOpen > 0.03) {
+          const openH = 54 * st.mouthOpen;
+          const openW = 54 * (0.75 + 0.25 * st.mouthOpen);
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(-openW, 18);
+          ctx.quadraticCurveTo(0, 12, openW, 18);
+          ctx.bezierCurveTo(
+            openW * 0.95,
+            18 + openH * 1.25,
+            -openW * 0.95,
+            18 + openH * 1.25,
+            -openW,
+            18
+          );
+          ctx.closePath();
+
+          // Deep mouth interior
+          ctx.fillStyle = "#26121A";
+          ctx.fill();
+          ctx.clip();
+
+          // Coral-pink tongue (#F06464) matching the yellow panel expressions
+          ctx.fillStyle = "#F06464";
+          ctx.beginPath();
+          ctx.ellipse(0, 22 + openH * 0.72, openW * 0.78, openH * 0.56, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Subtle tongue crease highlight
+          ctx.strokeStyle = "#D44A4A";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(0, 20 + openH * 0.35);
+          ctx.lineTo(0, 20 + openH * 0.85);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // Upper :3 lip contour
+        const lipLift = 11 * st.smileCurve;
+        ctx.strokeStyle = "#2B2A31";
+        ctx.lineWidth = 4.2;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-54, 15 - lipLift * 0.35);
+        ctx.quadraticCurveTo(-28, 28 + lipLift * 0.45, 0, 14);
+        ctx.quadraticCurveTo(28, 28 + lipLift * 0.45, 54, 15 - lipLift * 0.35);
+        ctx.stroke();
+
+        // Cute white vampire fangs!
+        const drawSingleFang = (fx, fy, presence) => {
+          if (presence <= 0.02) return;
+          ctx.save();
+          ctx.translate(fx, fy);
+          ctx.scale(presence * st.fangScale, presence * st.fangScale);
+
+          ctx.fillStyle = "#FFFFFF";
+          ctx.beginPath();
+          ctx.moveTo(-11, -2);
+          ctx.lineTo(11, -2);
+          ctx.quadraticCurveTo(6, 15, 0, 25);
+          ctx.quadraticCurveTo(-6, 15, -11, -2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        };
+
+        // Left fang (viewer's left, x = -34) & Right fang (viewer's right, x = +34)
+        drawSingleFang(-34, 21, st.leftFang);
+        drawSingleFang(34, 21, st.rightFang);
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws the three sleek charcoal-tipped whiskers on each cheek with organic wind & mood sway
+       */
+      function drawWhiskers(ctx, st) {
+        ctx.save();
+        ctx.strokeStyle = "#232228";
+        ctx.lineWidth = 5.2;
+        ctx.lineCap = "round";
+
+        [-1, 1].forEach((side) => {
+          const angles = [-0.14, 0.04, 0.22];
+          angles.forEach((baseAngle, idx) => {
+            const spread = (idx - 1) * st.whiskerSpread;
+            const wave = st.whiskerWave * (idx % 2 === 0 ? 1 : -0.85);
+            const angle = baseAngle + spread + st.whiskerDroop + wave;
+
+            const startX = side * 144;
+            const startY = 34 + idx * 18;
+            const len = idx === 1 ? 114 : 104;
+
+            const ctrlX = startX + side * len * 0.52;
+            const ctrlY = startY + Math.sin(angle) * len * 0.35 - 6;
+            const endX = startX + side * Math.cos(angle) * len;
+            const endY = startY + Math.sin(angle) * len;
+
+            ctx.beginPath();
+            ctx.moveTo(startX, startY);
+            ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+            ctx.stroke();
+          });
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders the full vector black cat character with neck/torso silhouette, ears,
+       * head, eyes, fangs, and whiskers centered safely within the 720x1280 9:16 frame.
+       */
+      function drawCharacter(ctx, st) {
+        ctx.save();
+
+        // Base anchor in lower-center of 9:16 frame so character stays well clear of top title
+        ctx.translate(WIDTH * 0.5, 760);
+        ctx.scale(st.bodyScale, st.bodyScale);
+
+        // 1. Smooth curved neck & shoulders extending cleanly to bottom edge of canvas
+        ctx.fillStyle = "#08080A";
+        ctx.beginPath();
+        ctx.moveTo(-215, 580);
+        ctx.bezierCurveTo(
+          -195,
+          290,
+          -145 + st.bodyLeanX * 0.6,
+          140,
+          -105 + st.bodyLeanX,
+          40
+        );
+        ctx.lineTo(105 + st.bodyLeanX, 40);
+        ctx.bezierCurveTo(
+          155 + st.bodyLeanX * 0.6,
+          145,
+          210,
+          290,
+          235,
+          580
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Articulated Head Group
+        ctx.save();
+        ctx.translate(st.headX, -55 + st.headY);
+        ctx.rotate(st.headRot);
+        ctx.scale(st.headScaleX, st.headScaleY);
+
+        // Left & right triangular ears behind head contour
+        drawEar(ctx, -1, st.earPerkL);
+        drawEar(ctx, 1, st.earPerkR);
+
+        // Iconic rounded-cheek stylized black cat head silhouette
+        ctx.fillStyle = "#08080A";
+        ctx.beginPath();
+        ctx.moveTo(0, -146);
+        // Right forehead & cheek
+        ctx.bezierCurveTo(132, -146, 206, -68, 202, 26);
+        ctx.bezierCurveTo(198, 114, 116, 152, 0, 152);
+        // Left cheek & forehead
+        ctx.bezierCurveTo(-116, 152, -198, 114, -202, 26);
+        ctx.bezierCurveTo(-206, -68, -132, -146, 0, -146);
+        ctx.closePath();
+        ctx.fill();
+
+        // Facial features
+        drawEye(ctx, -1, st);
+        drawEye(ctx, 1, st);
+        drawMouthAndFangs(ctx, st);
+        drawWhiskers(ctx, st);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      /**
+       * Minimal Top Overlay:
+       * - 6px progress bar along the very top edge (y = 0..6)
+       * - Minimal clean title ("MIDNIGHT FANGS") and elapsed/total timestamp ("00:00 / 01:00")
+       *   at y = 34 within safe top margins, with zero overlap with the character.
+       */
+      function drawMinimalHUD(ctx, elapsedSeconds, progress) {
+        ctx.save();
+
+        // Subtle top legibility gradient so white typography stays crisp on bright yellow/green
+        const topShade = ctx.createLinearGradient(0, 0, 0, 108);
+        topShade.addColorStop(0, "rgba(12, 12, 16, 0.34)");
+        topShade.addColorStop(1, "rgba(12, 12, 16, 0)");
+        ctx.fillStyle = topShade;
+        ctx.fillRect(0, 0, WIDTH, 108);
+
+        // Top progress bar track (y = 0 to y = 6)
+        ctx.fillStyle = "rgba(255, 255, 255, 0.24)";
+        ctx.fillRect(0, 0, WIDTH, 6);
+
+        // Smooth animated progress fill bar
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, WIDTH * clamp01(progress), 6);
+
+        // Format elapsed time MM:SS / 01:00
+        const wholeSec = Math.min(DURATION, Math.floor(elapsedSeconds + 0.0001));
+        const mins = String(Math.floor(wholeSec / 60)).padStart(2, "0");
+        const secs = String(wholeSec % 60).padStart(2, "0");
+        const timerStr = `${mins}:${secs} / 01:00`;
+
+        ctx.textBaseline = "middle";
+        ctx.shadowColor = "rgba(0, 0, 0, 0.38)";
+        ctx.shadowBlur = 8;
+
+        // Clean minimal title on top-left (y = 34)
+        ctx.textAlign = "left";
+        ctx.font = '700 18px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+        ctx.fillText("MIDNIGHT FANGS", 32, 34);
+
+        // Minimal elapsed / total timer on top-right (y = 34)
+        ctx.textAlign = "right";
+        ctx.font = '600 16px "JetBrains Mono", monospace';
+        ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+        ctx.fillText(timerStr, WIDTH - 32, 34);
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a single deterministic frame (0 .. 1440)
+       */
+      function renderFrame(frameIndex) {
+        const clampedFrame = Math.max(0, Math.min(TOTAL_FRAMES, frameIndex));
+        const t = clampedFrame / FPS; // Exact seconds (0.000 -> 60.000)
+        const progress = clampedFrame / TOTAL_FRAMES;
+        const st = getTimelineState(t);
+
+        // 1. Vibrant pop-art color-field backdrop & floating particles
+        drawBackdrop(ctx, t, st);
+
+        // 2. Global cinematic camera transform around character focal center
+        ctx.save();
+        ctx.translate(WIDTH * 0.5 + st.camX, HEIGHT * 0.5 + st.camY);
+        ctx.rotate(st.camRot);
+        ctx.scale(st.camZoom, st.camZoom);
+        ctx.translate(-WIDTH * 0.5, -HEIGHT * 0.5);
+
+        // 3. Vector black cat character with continuous expression & pose morphing
+        drawCharacter(ctx, st);
+        ctx.restore();
+
+        // 4. Subtle tactile paper/film grain overlay
+        if (grainPattern) {
+          ctx.save();
+          ctx.translate((clampedFrame * 23) % 160, (clampedFrame * 37) % 160);
+          ctx.fillStyle = grainPattern;
+          ctx.fillRect(-160, -160, WIDTH + 320, HEIGHT + 320);
+          ctx.restore();
+        }
+
+        // 5. Minimal top progress bar, title, and timestamp
+        drawMinimalHUD(ctx, t, progress);
+      }
+
+      // Exact 24 FPS playback scheduler with seamless 60.0s looping
+      let startTime = null;
+      let lastFrame = -1;
+
+      function animate(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsedMs = now - startTime;
+        const cycleMs = DURATION * 1000;
+
+        if (elapsedMs >= cycleMs) {
+          // Seamless loop back into frame 0 at 60.0s
+          startTime = now - (elapsedMs % cycleMs);
+        }
+
+        const currentFrame = Math.min(
+          TOTAL_FRAMES - 1,
+          Math.floor(((now - startTime) % cycleMs) / FRAME_DURATION_MS)
+        );
+
+        if (currentFrame !== lastFrame) {
+          renderFrame(currentFrame);
+          lastFrame = currentFrame;
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      // Draw frame 0 immediately on load and start 24 FPS loop
+      renderFrame(0);
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

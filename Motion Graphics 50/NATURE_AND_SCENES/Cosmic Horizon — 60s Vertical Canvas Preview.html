@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cosmic Horizon — 60s Vertical Animation</title>
+  <style>
+    /* Full-bleed pure black backdrop with zero borders, scrollbars, or UI chrome */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Strictly maintain 9:16 vertical aspect ratio inside any viewport */
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #0B0714;
+    }
+  </style>
+</head>
+<body>
+  <!-- Exact 720x1280 internal canvas resolution for 720p 9:16 vertical Reel -->
+  <canvas id="reelCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('reelCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Video Specifications: 60 seconds @ 24 FPS = 1,440 deterministic frames
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60;
+      const TOTAL_FRAMES = FPS * DURATION; // 1440 frames
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Exact Color Palette sampled from supplied illustration (1000028793.jpg)
+      const PALETTE = {
+        spaceTop: '#0B0714',
+        spaceMid: '#120B24',
+        horizonTeal: '#13252B',
+        horizonGlow: '#293D32',
+        starWhite: '#FFFFFF',
+        starGold: '#F4D35E',
+        saturnBase: '#F3B364',
+        saturnBand1: '#E08E3C',
+        saturnBand2: '#C86A28',
+        saturnHighlight: '#F7C986',
+        saturnRing: '#E8D2B5',
+        saturnRingInner: '#CBB091',
+        marsBase: '#D85A32',
+        marsDark: '#9E3419',
+        jupiterBase: '#E59A38',
+        jupiterBand1: '#B86420',
+        jupiterHighlight: '#F2B857',
+        jupiterDark: '#8C4718',
+        bluePlanetBase: '#2874E5',
+        bluePlanetDeep: '#184FA8',
+        bluePlanetStreak: '#8EC5FF',
+        sunYellow: '#F7DF2C',
+        limeArc: '#C8E620',
+        cloudWhite: '#FFFFFF',
+        cloudShade: '#D8DCE6',
+        paperCloudLight: '#6258A4',
+        paperCloudMid: '#4E468A',
+        paperCloudDeep: '#3C3570',
+        mountainFar: '#141942',
+        mountainMid: '#0D1130',
+        mountainNear: '#080A1E',
+        hudText: '#F5F6FA',
+        hudTrack: 'rgba(255, 255, 255, 0.22)'
+      };
+
+      const TAU = Math.PI * 2;
+      const clamp01 = (v) => Math.max(0, Math.min(1, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+
+      // Smooth bell curve between tStart and tEnd (0 outside, smooth 1 inside)
+      function windowCurve(t, tStart, tEnd, feather = 0.24) {
+        const span = tEnd - tStart;
+        const f = span * feather;
+        return smoothstep(tStart, tStart + f, t) * (1 - smoothstep(tEnd - f, tEnd, t));
+      }
+
+      // Deterministic starfield matching the exact constellation layout in 1000028793.jpg
+      // plus subtle ambient micro-stars for spatial depth
+      const STARS = [
+        // Prominent hero stars matching reference coordinates
+        { x: 362, y: 80,  r: 4.6, color: PALETTE.starGold,  freq: 2, phase: 0.4 },
+        { x: 356, y: 138, r: 3.2, color: PALETTE.starWhite, freq: 3, phase: 1.7 },
+        { x: 70,  y: 168, r: 4.3, color: PALETTE.starGold,  freq: 2, phase: 2.3 },
+        { x: 56,  y: 167, r: 2.1, color: PALETTE.starWhite, freq: 4, phase: 0.9 },
+        { x: 243, y: 156, r: 2.3, color: PALETTE.starWhite, freq: 3, phase: 3.1 },
+        { x: 432, y: 194, r: 2.0, color: PALETTE.starGold,  freq: 4, phase: 4.2 },
+        { x: 561, y: 222, r: 4.5, color: PALETTE.starGold,  freq: 2, phase: 1.1 },
+        { x: 468, y: 248, r: 2.1, color: PALETTE.starWhite, freq: 3, phase: 5.0 },
+        { x: 660, y: 263, r: 2.2, color: PALETTE.starGold,  freq: 4, phase: 2.7 },
+        { x: 309, y: 348, r: 4.4, color: PALETTE.starGold,  freq: 2, phase: 3.6 },
+        { x: 181, y: 398, r: 2.0, color: PALETTE.starGold,  freq: 3, phase: 0.2 },
+        { x: 396, y: 441, r: 4.6, color: PALETTE.starGold,  freq: 2, phase: 4.8 },
+        { x: 151, y: 454, r: 2.8, color: PALETTE.starWhite, freq: 3, phase: 1.9 },
+        { x: 351, y: 499, r: 2.2, color: PALETTE.starGold,  freq: 4, phase: 5.5 },
+        { x: 416, y: 506, r: 3.0, color: PALETTE.starWhite, freq: 3, phase: 2.4 },
+        { x: 469, y: 519, r: 2.4, color: PALETTE.starWhite, freq: 4, phase: 3.9 },
+        { x: 556, y: 551, r: 2.2, color: PALETTE.starGold,  freq: 3, phase: 0.7 },
+        { x: 681, y: 598, r: 4.4, color: PALETTE.starGold,  freq: 2, phase: 1.5 },
+        { x: 586, y: 616, r: 2.0, color: PALETTE.starGold,  freq: 4, phase: 4.4 },
+        // Secondary subtle distant stars
+        { x: 118, y: 92,  r: 1.6, color: PALETTE.starWhite, freq: 3, phase: 2.1 },
+        { x: 492, y: 112, r: 1.8, color: PALETTE.starGold,  freq: 2, phase: 5.2 },
+        { x: 632, y: 142, r: 1.6, color: PALETTE.starWhite, freq: 4, phase: 1.3 },
+        { x: 268, y: 238, r: 1.7, color: PALETTE.starWhite, freq: 3, phase: 3.4 },
+        { x: 512, y: 332, r: 1.8, color: PALETTE.starGold,  freq: 2, phase: 0.8 },
+        { x: 88,  y: 554, r: 1.7, color: PALETTE.starWhite, freq: 3, phase: 4.6 },
+        { x: 256, y: 536, r: 1.6, color: PALETTE.starGold,  freq: 4, phase: 2.9 }
+      ];
+
+      /**
+       * Computes continuous, seamless 60-second choreography across 1,440 frames.
+       * At t = 0 and t = 1, every parameter returns cleanly to its origin for an
+       * invisible loop while evolving continuously across 4 cinematic movements.
+       */
+      function getChoreography(t) {
+        const sin1 = Math.sin(t * TAU);
+        const cos1 = 1 - Math.cos(t * TAU); // 0 at t=0, 2 at t=0.5, 0 at t=1
+        const sin2 = Math.sin(t * TAU * 2);
+
+        // Four overlapping 15-second Acts
+        const act1 = windowCurve(t, 0.00, 0.28, 0.25); // 00:00-00:15 Cosmic Awakening & Push-In
+        const act2 = windowCurve(t, 0.22, 0.54, 0.24); // 00:15-00:30 Planetary Drift & Horizon Glide
+        const act3 = windowCurve(t, 0.48, 0.80, 0.24); // 00:30-00:45 Solar Pulse & Paper-Cut Depth
+        const act4 = windowCurve(t, 0.74, 1.00, 0.28); // 00:45-01:00 Seamless Loop Resolution
+
+        // Smooth camera push-in (1.00 -> 1.14 -> 1.00)
+        const zoom =
+          1.0 +
+          0.045 * act1 +
+          0.115 * act2 +
+          0.135 * act3 +
+          0.035 * act4;
+
+        // Gentle horizontal pan sway + vertical descent from deep cosmos toward horizon
+        const panX =
+          -18 * act1 +
+          24 * act2 -
+          14 * act3 +
+          10 * sin1;
+
+        const panY =
+          18 * act1 -
+          36 * act2 -
+          52 * act3 +
+          14 * act4;
+
+        // Subtle camera roll (radians, max ~0.85 deg)
+        const roll = 0.011 * sin1 + 0.006 * sin2;
+
+        // Planetary orbital floats & rotations
+        const saturnBobY = -12 * Math.sin(t * TAU * 2);
+        const saturnDriftX = 10 * cos1;
+        const saturnBandShift = (t * 2) % 1; // 2 full band rotations over 60s
+
+        const marsOrbitAngle = t * TAU * 2;
+        const jupiterBobY = 10 * Math.sin(t * TAU * 2 + 1.2);
+        const jupiterBandShift = (t * 1) % 1;
+
+        const bluePlanetBobY = -9 * Math.sin(t * TAU * 3 + 0.7);
+        const bluePlanetDriftX = -11 * Math.sin(t * TAU * 2);
+
+        // Sun glide along the curved horizon arc + concentric halo wave phase
+        const sunArcOffset = 22 * sin1 + 14 * act3;
+        const haloWavePhase = (t * 6) % 1; // 6 outward radial pulse waves over 60s
+        const solarIntensity = 0.85 + 0.15 * Math.sin(t * TAU * 4);
+
+        return {
+          t,
+          sin1,
+          cos1,
+          zoom,
+          panX,
+          panY,
+          roll,
+          saturnBobY,
+          saturnDriftX,
+          saturnBandShift,
+          marsOrbitAngle,
+          jupiterBobY,
+          jupiterBandShift,
+          bluePlanetBobY,
+          bluePlanetDriftX,
+          sunArcOffset,
+          haloWavePhase,
+          solarIntensity,
+          act3
+        };
+      }
+
+      /**
+       * Helper: Apply 2.5D plane camera transform (zoom, pan, subtle roll)
+       */
+      function beginParallaxPlane(state, depth) {
+        const { zoom, panX, panY, roll } = state;
+        const planeZoom = 1 + (zoom - 1) * depth;
+        ctx.save();
+        ctx.translate(WIDTH * 0.5 + panX * depth, HEIGHT * 0.5 + panY * depth);
+        ctx.rotate(roll * depth);
+        ctx.scale(planeZoom, planeZoom);
+        ctx.translate(-WIDTH * 0.5, -HEIGHT * 0.5);
+      }
+
+      function endParallaxPlane() {
+        ctx.restore();
+      }
+
+      /**
+       * Layer 1: Deep Space Sky Gradient & Twinkling Starfield (0.20x parallax)
+       */
+      function renderDeepSpaceAndStars(state) {
+        const { t, solarIntensity } = state;
+
+        // Full-bleed deep space to horizon atmospheric gradient
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        skyGrad.addColorStop(0.0, PALETTE.spaceTop);
+        skyGrad.addColorStop(0.52, PALETTE.spaceMid);
+        skyGrad.addColorStop(0.68, PALETTE.horizonTeal);
+        skyGrad.addColorStop(1.0, '#070918');
+
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        beginParallaxPlane(state, 0.22);
+
+        // Subtle nebula dust glow in upper cosmos
+        const nebGrad = ctx.createRadialGradient(340, 290, 20, 340, 290, 420);
+        nebGrad.addColorStop(0, 'rgba(78, 70, 138, 0.14)');
+        nebGrad.addColorStop(1, 'rgba(11, 7, 20, 0)');
+        ctx.fillStyle = nebGrad;
+        ctx.fillRect(-100, -100, WIDTH + 200, 800);
+
+        // Render twinkling stars
+        for (let i = 0; i < STARS.length; i++) {
+          const s = STARS[i];
+          const twinkle = 0.55 + 0.45 * Math.sin(t * TAU * s.freq + s.phase);
+          const radius = s.r * (0.86 + 0.18 * twinkle);
+
+          ctx.save();
+          if (s.r >= 3.0) {
+            ctx.shadowColor = s.color;
+            ctx.shadowBlur = 8 * twinkle;
+          }
+          ctx.globalAlpha = 0.45 + 0.55 * twinkle;
+          ctx.fillStyle = s.color;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, radius, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Subtle shooting star streak twice during the 60-second sequence
+        const meteors = [
+          { start: 0.24, dur: 0.038, x0: 590, y0: 115, dx: -240, dy: 95 },
+          { start: 0.68, dur: 0.042, x0: 165, y0: 140, dx: 260, dy: 105 }
+        ];
+        for (const m of meteors) {
+          if (t >= m.start && t <= m.start + m.dur) {
+            const p = (t - m.start) / m.dur;
+            const alpha = Math.sin(p * Math.PI) * 0.78;
+            const hx = m.x0 + m.dx * p;
+            const hy = m.y0 + m.dy * p;
+            const tx = hx - m.dx * 0.25;
+            const ty = hy - m.dy * 0.25;
+
+            const grad = ctx.createLinearGradient(tx, ty, hx, hy);
+            grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+            grad.addColorStop(1, `rgba(255, 248, 220, ${alpha.toFixed(3)})`);
+
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = 2.2;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(tx, ty);
+            ctx.lineTo(hx, hy);
+            ctx.stroke();
+          }
+        }
+
+        endParallaxPlane();
+      }
+
+      /**
+       * Layer 2: Upper-Left Ringed Gas Giant (Saturn-like, 0.38x parallax)
+       */
+      function renderRingedGasGiant(state) {
+        const { saturnBobY, saturnDriftX, saturnBandShift } = state;
+
+        beginParallaxPlane(state, 0.38);
+
+        const cx = 101 + saturnDriftX;
+        const cy = 285 + saturnBobY;
+        const r = 59;
+        const tilt = 0.43; // ~24.6 degrees clockwise tilt matching reference
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(tilt);
+
+        // Subtle dark violet outer aura ring matching flat-vector halo aesthetic
+        ctx.fillStyle = 'rgba(42, 33, 66, 0.55)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 9, 0, TAU);
+        ctx.fill();
+
+        // 1. Back half of the elliptical ring system (behind upper hemisphere)
+        ctx.save();
+        ctx.strokeStyle = PALETTE.saturnRing;
+        ctx.lineWidth = 8.5;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 1.76, r * 0.44, 0, Math.PI, TAU);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.saturnRingInner;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 1.54, r * 0.37, 0, Math.PI, TAU);
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. Banded ochre/amber/burnt-orange spherical body
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, TAU);
+        ctx.clip();
+
+        ctx.fillStyle = PALETTE.saturnBase;
+        ctx.fillRect(-r, -r, r * 2, r * 2);
+
+        // Animated horizontal atmospheric bands
+        const shiftY = Math.sin(saturnBandShift * TAU) * 5;
+        const bands = [
+          { y: -48 + shiftY, h: 16, col: PALETTE.saturnHighlight },
+          { y: -24 + shiftY, h: 14, col: PALETTE.saturnBand1 },
+          { y: -4 + shiftY,  h: 11, col: PALETTE.saturnHighlight },
+          { y: 12 + shiftY,  h: 17, col: PALETTE.saturnBand1 },
+          { y: 32 + shiftY,  h: 28, col: PALETTE.saturnBand2 }
+        ];
+        for (const b of bands) {
+          ctx.fillStyle = b.col;
+          ctx.fillRect(-r, b.y, r * 2, b.h);
+        }
+
+        // Subtle crescent shadow on lower-left limb for flat-vector depth
+        ctx.fillStyle = 'rgba(24, 14, 36, 0.24)';
+        ctx.beginPath();
+        ctx.arc(16, -14, r * 1.05, 0, TAU);
+        ctx.rect(r, -r, -r * 2, r * 2);
+        ctx.fill('evenodd');
+
+        ctx.restore();
+
+        // 3. Front half of the elliptical ring system (in front of lower hemisphere)
+        ctx.strokeStyle = PALETTE.saturnRing;
+        ctx.lineWidth = 8.5;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 1.76, r * 0.44, 0, 0, Math.PI);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.saturnRingInner;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r * 1.54, r * 0.37, 0, 0, Math.PI);
+        ctx.stroke();
+
+        ctx.restore();
+        endParallaxPlane();
+      }
+
+      /**
+       * Layer 3: Mid-Left Tiny Reddish-Orange Cratered Planet (0.44x parallax)
+       */
+      function renderTinyRedPlanet(state) {
+        const { marsOrbitAngle } = state;
+
+        beginParallaxPlane(state, 0.44);
+
+        const cx = 37 + Math.cos(marsOrbitAngle) * 5;
+        const cy = 491 + Math.sin(marsOrbitAngle) * 7;
+        const r = 11.5;
+
+        // Subtle outer dark aura
+        ctx.fillStyle = 'rgba(68, 34, 38, 0.55)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 4.5, 0, TAU);
+        ctx.fill();
+
+        // Terracotta sphere
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, TAU);
+        ctx.clip();
+
+        ctx.fillStyle = PALETTE.marsBase;
+        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+        // Crater details
+        ctx.fillStyle = PALETTE.marsDark;
+        ctx.beginPath();
+        ctx.arc(cx - 2, cy - 2, 4.2, 0, TAU);
+        ctx.arc(cx + 4, cy + 3, 3.0, 0, TAU);
+        ctx.fill();
+
+        // Highlight speck
+        ctx.fillStyle = '#F28B66';
+        ctx.beginPath();
+        ctx.arc(cx - 3.5, cy - 3.5, 2.0, 0, TAU);
+        ctx.fill();
+
+        ctx.restore();
+        endParallaxPlane();
+      }
+
+      /**
+       * Layer 4: Upper-Right Striped Gas Giant (Jupiter-like, 0.42x parallax)
+       */
+      function renderStripedGasGiant(state) {
+        const { jupiterBobY, jupiterBandShift } = state;
+
+        beginParallaxPlane(state, 0.42);
+
+        const cx = 674;
+        const cy = 439 + jupiterBobY;
+        const r = 72;
+
+        // Translucent dark-purple/indigo atmospheric halo framing the planet
+        ctx.fillStyle = 'rgba(46, 38, 72, 0.52)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 18, 0, TAU);
+        ctx.fill();
+
+        // Striped amber/gold/brown sphere
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, TAU);
+        ctx.clip();
+
+        ctx.fillStyle = PALETTE.jupiterBase;
+        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+        const shiftY = Math.sin(jupiterBandShift * TAU) * 4;
+        const bands = [
+          { y: cy - 68 + shiftY, h: 16, col: PALETTE.jupiterBand1 },
+          { y: cy - 38 + shiftY, h: 18, col: PALETTE.jupiterHighlight },
+          { y: cy - 14 + shiftY, h: 14, col: PALETTE.jupiterDark },
+          { y: cy + 6 + shiftY,  h: 22, col: PALETTE.jupiterBase },
+          { y: cy + 30 + shiftY, h: 15, col: PALETTE.jupiterBand1 },
+          { y: cy + 48 + shiftY, h: 28, col: PALETTE.jupiterDark }
+        ];
+        for (const b of bands) {
+          ctx.fillStyle = b.col;
+          ctx.fillRect(cx - r, b.y, r * 2, b.h);
+        }
+
+        // Great amber storm spot
+        ctx.fillStyle = '#C95A1E';
+        ctx.beginPath();
+        ctx.ellipse(cx + 22, cy + 28 + shiftY, 13, 8.5, 0, 0, TAU);
+        ctx.fill();
+
+        // Subtle rim shadow on lower curve
+        ctx.fillStyle = 'rgba(18, 11, 36, 0.25)';
+        ctx.beginPath();
+        ctx.arc(cx - 14, cy - 16, r * 1.05, 0, TAU);
+        ctx.rect(cx + r, cy - r, -r * 2, r * 2);
+        ctx.fill('evenodd');
+
+        ctx.restore();
+        endParallaxPlane();
+      }
+
+      /**
+       * Layer 5: Lower-Mid Vibrant Blue Planet (0.50x parallax)
+       */
+      function renderBluePlanet(state) {
+        const { bluePlanetBobY, bluePlanetDriftX } = state;
+
+        beginParallaxPlane(state, 0.50);
+
+        const cx = 493 + bluePlanetDriftX;
+        const cy = 594 + bluePlanetBobY;
+        const r = 27.5;
+
+        // Thin dark-blue atmospheric aura
+        ctx.fillStyle = 'rgba(26, 36, 78, 0.65)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 6.5, 0, TAU);
+        ctx.fill();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, TAU);
+        ctx.clip();
+
+        // Cobalt/cerulean base
+        ctx.fillStyle = PALETTE.bluePlanetBase;
+        ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+        // Deep cerulean crescent shading on lower-right
+        ctx.fillStyle = PALETTE.bluePlanetDeep;
+        ctx.beginPath();
+        ctx.arc(cx - 8, cy - 8, r * 1.04, 0, TAU);
+        ctx.rect(cx + r, cy - r, -r * 2, r * 2);
+        ctx.fill('evenodd');
+
+        // Crisp horizontal pale-blue atmospheric streaks matching reference
+        ctx.fillStyle = PALETTE.bluePlanetStreak;
+        ctx.beginPath();
+        ctx.roundRect(cx - 8, cy + 5, 22, 2.4, 1.2);
+        ctx.roundRect(cx - 2, cy + 10, 17, 2.0, 1.0);
+        ctx.fill();
+
+        ctx.restore();
+        endParallaxPlane();
+      }
+
+      /**
+       * Layer 6: Glowing Yellow Horizon Sun, Concentric Halo Rings,
+       * Curved Neon Lime Orbital Arc & Atmospheric Wash (0.58x parallax)
+       */
+      function renderHorizonSunAndArc(state) {
+        const { sunArcOffset, haloWavePhase, solarIntensity, act3 } = state;
+
+        beginParallaxPlane(state, 0.58);
+
+        // Large planetary horizon circle defining the curved neon-lime arc
+        // Arc passes through (0, 687), peaks around (360, 666), and exits right at (720, 681)
+        const horizonCenterX = 360;
+        const horizonCenterY = 3980;
+        const horizonRadius = 3314;
+
+        // Calculate exact sun position sitting on the left segment of the horizon arc
+        const sunX = 144 + sunArcOffset;
+        const dx = sunX - horizonCenterX;
+        const sunY = horizonCenterY - Math.sqrt(horizonRadius * horizonRadius - dx * dx);
+        const sunR = 56.5;
+
+        // 1. Planetary horizon fill beneath the curved neon arc (deep teal-navy & olive solar wash)
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(horizonCenterX, horizonCenterY, horizonRadius, Math.PI * 1.35, Math.PI * 1.65);
+        ctx.lineTo(WIDTH + 240, HEIGHT + 240);
+        ctx.lineTo(-240, HEIGHT + 240);
+        ctx.closePath();
+
+        const horizonFill = ctx.createRadialGradient(
+          sunX,
+          sunY + 30,
+          20,
+          sunX + 120,
+          sunY + 140,
+          680
+        );
+        horizonFill.addColorStop(0.0, '#2E4231');
+        horizonFill.addColorStop(0.42, PALETTE.horizonTeal);
+        horizonFill.addColorStop(1.0, '#091124');
+
+        ctx.fillStyle = horizonFill;
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Four concentric translucent golden-olive radial glow rings around the sun
+        const ringRadii = [84, 112, 140, 168];
+        const ringAlphas = [0.22, 0.15, 0.10, 0.06];
+
+        for (let i = ringRadii.length - 1; i >= 0; i--) {
+          // Subtle outward harmonic wave ripple across the 4 rings
+          const wave = Math.sin((haloWavePhase - i * 0.18) * TAU);
+          const pulseRadius = ringRadii[i] + wave * 3.5 + act3 * 4;
+          const pulseAlpha = ringAlphas[i] * (0.88 + 0.18 * wave) * solarIntensity;
+
+          ctx.fillStyle = `rgba(247, 223, 44, ${pulseAlpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sunX, sunY, pulseRadius, 0, TAU);
+          ctx.fill();
+        }
+
+        // 3. Curved neon-yellow/lime horizon orbital arc with clean gap below the blue planet
+        const arcStartAngle = Math.atan2(692 - horizonCenterY, -160 - horizonCenterX);
+        const gapStartAngle = Math.atan2(667 - horizonCenterY, 442 - horizonCenterX);
+        const gapEndAngle = Math.atan2(671 - horizonCenterY, 558 - horizonCenterX);
+        const arcEndAngle = Math.atan2(688 - horizonCenterY, WIDTH + 160 - horizonCenterX);
+
+        ctx.save();
+        ctx.strokeStyle = PALETTE.limeArc;
+        ctx.lineWidth = 6.2;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = 'rgba(200, 230, 32, 0.45)';
+        ctx.shadowBlur = 10;
+
+        // Left segment (passing cleanly through the sun)
+        ctx.beginPath();
+        ctx.arc(horizonCenterX, horizonCenterY, horizonRadius, arcStartAngle, gapStartAngle);
+        ctx.stroke();
+
+        // Right segment (after the gap under the blue planet)
+        ctx.beginPath();
+        ctx.arc(horizonCenterX, horizonCenterY, horizonRadius, gapEndAngle, arcEndAngle);
+        ctx.stroke();
+        ctx.restore();
+
+        // 4. Crisp bright lemon-yellow sun disc (#F7DF2C)
+        ctx.save();
+        ctx.shadowColor = 'rgba(247, 223, 44, 0.55)';
+        ctx.shadowBlur = 18;
+        ctx.fillStyle = PALETTE.sunYellow;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+
+        endParallaxPlane();
+      }
+
+      /**
+       * Helper: Draws a crisp flat-bottomed white cumulus cloud with soft grey underside shading
+       */
+      function drawFlatCumulusCloud(x, y, scale, puffs) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Build unified silhouette path
+        const buildPath = () => {
+          ctx.beginPath();
+          const first = puffs[0];
+          const last = puffs[puffs.length - 1];
+          ctx.moveTo(first.cx - first.r, 0);
+          for (let i = 0; i < puffs.length; i++) {
+            const p = puffs[i];
+            ctx.arc(p.cx, p.cy, p.r, Math.PI, 0, false);
+          }
+          ctx.lineTo(last.cx + last.r, 0);
+          ctx.closePath();
+        };
+
+        // Subtle drop shadow onto horizon
+        ctx.save();
+        ctx.shadowColor = 'rgba(7, 11, 28, 0.35)';
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetY = 6;
+        buildPath();
+        ctx.fillStyle = PALETTE.cloudWhite;
+        ctx.fill();
+        ctx.restore();
+
+        // Clip inside cloud to add crisp light-grey underside shading (#D8DCE6)
+        ctx.save();
+        buildPath();
+        ctx.clip();
+
+        ctx.fillStyle = PALETTE.cloudShade;
+        ctx.fillRect(-160, -14, 320, 16);
+
+        // Internal scalloped lobe shade on multi-puff foreground cloud
+        for (let i = 0; i < puffs.length; i++) {
+          const p = puffs[i];
+          if (p.shade) {
+            ctx.fillStyle = PALETTE.cloudShade;
+            ctx.beginPath();
+            ctx.arc(p.cx + 5, p.cy + 4, p.r * 0.92, 0, TAU);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      /**
+       * Layer 7: Midground Crisp White Fluffy Clouds (0.68x parallax)
+       */
+      function renderWhiteCumulusClouds(state) {
+        const { t } = state;
+
+        beginParallaxPlane(state, 0.68);
+
+        // 1. Right-edge large white cumulus cloud (x ~ 695, y ~ 792)
+        const driftRight = Math.sin(t * TAU) * 18;
+        drawFlatCumulusCloud(698 + driftRight, 792, 1.05, [
+          { cx: -52, cy: -14, r: 16 },
+          { cx: -26, cy: -28, r: 28 },
+          { cx: 14,  cy: -36, r: 36 },
+          { cx: 52,  cy: -22, r: 24 }
+        ]);
+
+        // 2. Center-right smaller white cumulus cloud (x ~ 434, y ~ 858)
+        const driftMid = -Math.sin(t * TAU + 0.8) * 22;
+        drawFlatCumulusCloud(434 + driftMid, 858, 0.88, [
+          { cx: -34, cy: -9,  r: 11 },
+          { cx: -14, cy: -16, r: 17 },
+          { cx: 8,   cy: -22, r: 22 },
+          { cx: 30,  cy: -12, r: 14 }
+        ]);
+
+        endParallaxPlane();
+      }
+
+      /**
+       * Helper: Renders a continuous scalloped paper-cut cloud bank with soft drop shadow
+       */
+      function drawPaperCutCloudBank(lobes, bottomY, fillStyle, shadowBlur, shadowOffsetY) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(4, 5, 18, 0.68)';
+        ctx.shadowBlur = shadowBlur;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = shadowOffsetY;
+
+        ctx.fillStyle = fillStyle;
+        ctx.beginPath();
+        ctx.moveTo(-160, bottomY);
+        ctx.lineTo(-160, lobes[0].y);
+
+        for (let i = 0; i < lobes.length; i++) {
+          const l = lobes[i];
+          ctx.arc(l.x, l.y, l.r, Math.PI * 1.05, Math.PI * 1.95, false);
+        }
+
+        ctx.lineTo(WIDTH + 160, lobes[lobes.length - 1].y);
+        ctx.lineTo(WIDTH + 160, bottomY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Layer 8: Foreground Paper-Cut Indigo/Periwinkle Cloud Banks &
+       * Dark Midnight Mountain Ridges (0.82x to 1.12x 2.5D parallax)
+       */
+      function renderPaperCutLandscape(state) {
+        const { t, sin1 } = state;
+
+        // --- Plane 8A: Back Scalloped Indigo Paper-Cut Cloud Ridge (0.80x parallax) ---
+        beginParallaxPlane(state, 0.80);
+        const shiftBack = Math.sin(t * TAU) * 14;
+        drawPaperCutCloudBank(
+          [
+            { x: -40 + shiftBack, y: 928, r: 58 },
+            { x: 45 + shiftBack,  y: 912, r: 62 },
+            { x: 145 + shiftBack, y: 925, r: 54 },
+            { x: 230 + shiftBack, y: 948, r: 46 },
+            { x: 315 + shiftBack, y: 932, r: 58 },
+            { x: 398 + shiftBack, y: 914, r: 52 },
+            { x: 485 + shiftBack, y: 934, r: 56 },
+            { x: 575 + shiftBack, y: 952, r: 48 },
+            { x: 655 + shiftBack, y: 966, r: 44 },
+            { x: 745 + shiftBack, y: 950, r: 56 }
+          ],
+          1360,
+          PALETTE.paperCloudDeep,
+          22,
+          -6
+        );
+        endParallaxPlane();
+
+        // --- Plane 8B: Mid Scalloped Periwinkle Paper-Cut Cloud Ridge (0.90x parallax) ---
+        beginParallaxPlane(state, 0.90);
+        const shiftMid = -Math.sin(t * TAU + 0.6) * 18;
+        drawPaperCutCloudBank(
+          [
+            { x: -30 + shiftMid, y: 965, r: 64 },
+            { x: 64 + shiftMid,  y: 958, r: 74 },
+            { x: 168 + shiftMid, y: 985, r: 52 },
+            { x: 256 + shiftMid, y: 992, r: 56 },
+            { x: 342 + shiftMid, y: 1005, r: 46 },
+            { x: 425 + shiftMid, y: 986, r: 62 },
+            { x: 518 + shiftMid, y: 974, r: 68 },
+            { x: 612 + shiftMid, y: 994, r: 56 },
+            { x: 705 + shiftMid, y: 1015, r: 46 },
+            { x: 775 + shiftMid, y: 998, r: 54 }
+          ],
+          1360,
+          PALETTE.paperCloudMid,
+          26,
+          8
+        );
+
+        // Bright periwinkle upper-left cloud accent matching 1000028793.jpg
+        ctx.save();
+        ctx.shadowColor = 'rgba(6, 7, 24, 0.55)';
+        ctx.shadowBlur = 20;
+        ctx.shadowOffsetY = 6;
+        ctx.fillStyle = PALETTE.paperCloudLight;
+        ctx.beginPath();
+        ctx.arc(62 + shiftMid, 972, 74, Math.PI, TAU);
+        ctx.arc(154 + shiftMid, 996, 46, Math.PI, TAU);
+        ctx.lineTo(220 + shiftMid, 1060);
+        ctx.lineTo(-40 + shiftMid, 1060);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        endParallaxPlane();
+
+        // --- Plane 8C: Deep Midnight Paper-Cut Mountain Ridge 1 (1.00x parallax) ---
+        beginParallaxPlane(state, 1.00);
+        ctx.save();
+        ctx.shadowColor = 'rgba(2, 3, 12, 0.85)';
+        ctx.shadowBlur = 28;
+        ctx.shadowOffsetY = -8;
+        ctx.fillStyle = PALETTE.mountainFar;
+
+        ctx.beginPath();
+        ctx.moveTo(-160, 1380);
+        ctx.lineTo(-160, 1005);
+        ctx.lineTo(42, 1042);
+        ctx.lineTo(132, 1004);
+        ctx.lineTo(208, 976);
+        ctx.lineTo(318, 1020);
+        ctx.lineTo(388, 1062);
+        ctx.lineTo(476, 1138);
+        ctx.lineTo(525, 1118);
+        ctx.lineTo(596, 1044);
+        ctx.lineTo(632, 1026);
+        ctx.lineTo(698, 1042);
+        ctx.lineTo(880, 1018);
+        ctx.lineTo(880, 1380);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Foreground-left crisp white cumulus cloud resting over the mountain ridge
+        const driftFg = sin1 * 16;
+        drawFlatCumulusCloud(102 + driftFg, 1042, 1.08, [
+          { cx: -48, cy: -12, r: 15 },
+          { cx: -24, cy: -23, r: 23, shade: true },
+          { cx: 8,   cy: -31, r: 29 },
+          { cx: 42,  cy: -17, r: 19, shade: true }
+        ]);
+
+        endParallaxPlane();
+
+        // --- Plane 8D: Foreground Nearest Obsidian-Navy Mountain Silhouette (1.12x parallax) ---
+        beginParallaxPlane(state, 1.12);
+        ctx.save();
+        ctx.shadowColor = 'rgba(1, 2, 10, 0.92)';
+        ctx.shadowBlur = 32;
+        ctx.shadowOffsetY = -10;
+        ctx.fillStyle = PALETTE.mountainNear;
+
+        ctx.beginPath();
+        ctx.moveTo(-180, 1400);
+        ctx.lineTo(-180, 1085);
+        ctx.lineTo(24, 1110);
+        ctx.lineTo(126, 1152);
+        ctx.lineTo(198, 1162);
+        ctx.lineTo(256, 1114);
+        ctx.lineTo(316, 1054);
+        ctx.lineTo(382, 1094);
+        ctx.lineTo(486, 1178);
+        ctx.lineTo(582, 1236);
+        ctx.lineTo(688, 1266);
+        ctx.lineTo(900, 1245);
+        ctx.lineTo(900, 1400);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        endParallaxPlane();
+      }
+
+      /**
+       * Minimal Top HUD Only:
+       * - Thin 3px translucent progress bar at the very top (`y = 0..3px`)
+       * - Clean minimal typography within safe margins (`x = 44` to `676`, `y = 46`):
+       *   `COSMIC HORIZON` on the left and tabular monospace `00:00 / 01:00` on the right
+       */
+      function renderMinimalHud(frameIndex, progress) {
+        ctx.save();
+
+        // 1. Thin 3px progress bar at the very top edge (y = 0)
+        const barH = 3;
+        ctx.fillStyle = PALETTE.hudTrack;
+        ctx.fillRect(0, 0, WIDTH, barH);
+
+        ctx.fillStyle = PALETTE.sunYellow;
+        ctx.fillRect(0, 0, WIDTH * progress, barH);
+
+        // 2. Clean minimal title on upper-left within safe margins (x = 44, y = 46)
+        ctx.textBaseline = 'top';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 1;
+
+        ctx.font = '600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif';
+        ctx.fillStyle = PALETTE.hudText;
+        ctx.textAlign = 'left';
+        ctx.fillText('COSMIC HORIZON', 44, 46);
+
+        // 3. Tabular monospace elapsed / total time on upper-right (x = 676, y = 46)
+        const elapsedSec = Math.min(DURATION, Math.floor(frameIndex / FPS));
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+        const ss = String(elapsedSec % 60).padStart(2, '0');
+        const timerText = `${mm}:${ss} / 01:00`;
+
+        ctx.font = '500 17px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = 'rgba(245, 246, 250, 0.88)';
+        ctx.textAlign = 'right';
+        ctx.fillText(timerText, 676, 46);
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a single deterministic frame (0 .. 1439)
+       */
+      function renderFrame(frameIndex) {
+        const frame = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const progress = frame / TOTAL_FRAMES; // [0, 1)
+        const state = getChoreography(progress);
+
+        // Composite all 2.5D planes from deep space to foreground peaks
+        renderDeepSpaceAndStars(state);
+        renderRingedGasGiant(state);
+        renderTinyRedPlanet(state);
+        renderStripedGasGiant(state);
+        renderBluePlanet(state);
+        renderHorizonSunAndArc(state);
+        renderWhiteCumulusClouds(state);
+        renderPaperCutLandscape(state);
+        renderMinimalHud(frame, progress);
+      }
+
+      // Deterministic 24 FPS Clock-Driven Animation Loop
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function animate(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+        const elapsedSeconds = (now - startTime) / 1000;
+        const frame = Math.floor(elapsedSeconds * FPS) % TOTAL_FRAMES;
+
+        if (frame !== lastRenderedFrame) {
+          lastRenderedFrame = frame;
+          renderFrame(frame);
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      // Render frame 0 immediately and launch continuous 24 FPS playback on load
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>

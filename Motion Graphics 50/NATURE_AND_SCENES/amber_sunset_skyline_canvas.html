@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Amber Sunset Skyline Canvas</title>
+    <style>
+        /* Reset and pure full-bleed viewport lock */
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #1A0903;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            position: fixed;
+            top: 0;
+            left: 0;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Pure Full-Viewport Flat-Vector Sunset Skyline Canvas -->
+    <canvas id="skylineCanvas"></canvas>
+
+    <script>
+        /**
+         * Pure 60-Second Continuous Flat-Vector Sunset Skyline Scene
+         * - Zero UI overlays, zero text, zero buttons, zero timers.
+         * - Seamless 60-second loop: sun sets behind the stepped skyline as the sky shifts
+         *   from golden-amber afternoon through burnt-orange dusk to twilight amber-rust and rises again.
+         * - Continuous multi-depth horizontal skyline pan with seamless wrapping, gliding bird flocks,
+         *   articulated construction cranes, drifting flat-vector cloud ribbons, pulsing red aviation
+         *   beacons on spires, and warm upward-drifting atmospheric dust motes.
+         */
+        (function () {
+            const canvas = document.getElementById('skylineCanvas');
+            const ctx = canvas.getContext('2d', { alpha: false });
+
+            let width = window.innerWidth;
+            let height = window.innerHeight;
+            let dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+            // 60-second seamless cycle duration in milliseconds
+            const CYCLE_DURATION_MS = 60000;
+            let startTimeMs = null;
+
+            // Subtle smooth mouse/touch micro-parallax
+            let targetParallaxX = 0;
+            let targetParallaxY = 0;
+            let currentParallaxX = 0;
+            let currentParallaxY = 0;
+
+            // Deterministic seeded PRNG for consistent crisp flat-vector geometry
+            function mulberry32(seed) {
+                return function () {
+                    let t = seed += 0x6D2B79F5;
+                    t = Math.imul(t ^ (t >>> 15), t | 1);
+                    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+                    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+                };
+            }
+
+            // Color interpolation helpers for smooth 60-second atmospheric transitions
+            function hexToRgb(hex) {
+                const clean = hex.replace('#', '');
+                const num = parseInt(clean, 16);
+                return {
+                    r: (num >> 16) & 255,
+                    g: (num >> 8) & 255,
+                    b: num & 255
+                };
+            }
+
+            function lerp(a, b, t) {
+                return a + (b - a) * t;
+            }
+
+            function lerpColor(hexA, hexB, t) {
+                const cA = hexToRgb(hexA);
+                const cB = hexToRgb(hexB);
+                const r = Math.round(lerp(cA.r, cB.r, t));
+                const g = Math.round(lerp(cA.g, cB.g, t));
+                const b = Math.round(lerp(cA.b, cB.b, t));
+                return `rgb(${r}, ${g}, ${b})`;
+            }
+
+            function sampleKeyframes(keyframes, progress) {
+                for (let i = 0; i < keyframes.length - 1; i++) {
+                    const curr = keyframes[i];
+                    const next = keyframes[i + 1];
+                    if (progress >= curr.t && progress <= next.t) {
+                        const span = next.t - curr.t || 1;
+                        const localT = (progress - curr.t) / span;
+                        // Smooth ease-in-out within segment
+                        const smoothT = localT * localT * (3 - 2 * localT);
+                        return {
+                            skyTop: lerpColor(curr.skyTop, next.skyTop, smoothT),
+                            skyMid1: lerpColor(curr.skyMid1, next.skyMid1, smoothT),
+                            skyMid2: lerpColor(curr.skyMid2, next.skyMid2, smoothT),
+                            skyHorizon: lerpColor(curr.skyHorizon, next.skyHorizon, smoothT),
+                            sunTop: lerpColor(curr.sunTop, next.sunTop, smoothT),
+                            sunBottom: lerpColor(curr.sunBottom, next.sunBottom, smoothT),
+                            cloudFill: lerpColor(curr.cloudFill, next.cloudFill, smoothT),
+                            cloudRim: lerpColor(curr.cloudRim, next.cloudRim, smoothT),
+                            sunYRatio: lerp(curr.sunYRatio, next.sunYRatio, smoothT),
+                            duskIntensity: lerp(curr.duskIntensity, next.duskIntensity, smoothT)
+                        };
+                    }
+                }
+                return keyframes[0];
+            }
+
+            // 60-second seamless keyframes:
+            // 0.00 -> Golden-amber late afternoon
+            // 0.35 -> Deep burnt-orange dusk (matches reference palette)
+            // 0.65 -> Deep twilight amber-rust as sun dips behind skyline
+            // 0.82 -> Deepest twilight rust before dawn rise
+            // 1.00 -> Seamless return to golden-amber late afternoon
+            const SKY_KEYFRAMES = [
+                {
+                    t: 0.00,
+                    skyTop: '#D96B14',
+                    skyMid1: '#E3821A',
+                    skyMid2: '#EEAC2C',
+                    skyHorizon: '#F7D560',
+                    sunTop: '#F8DF7E',
+                    sunBottom: '#FFF8C4',
+                    cloudFill: '#C85812',
+                    cloudRim: '#F9D86B',
+                    sunYRatio: 0.56,
+                    duskIntensity: 0.15
+                },
+                {
+                    t: 0.35,
+                    skyTop: '#C85512',
+                    skyMid1: '#D66C14',
+                    skyMid2: '#E3941B',
+                    skyHorizon: '#F4CB58',
+                    sunTop: '#F3CE68',
+                    sunBottom: '#FAF0A6',
+                    cloudFill: '#B0460E',
+                    cloudRim: '#F5C954',
+                    sunYRatio: 0.68,
+                    duskIntensity: 0.45
+                },
+                {
+                    t: 0.65,
+                    skyTop: '#96330C',
+                    skyMid1: '#B8440E',
+                    skyMid2: '#D4761A',
+                    skyHorizon: '#E89624',
+                    sunTop: '#E59C38',
+                    sunBottom: '#F5C869',
+                    cloudFill: '#7D2809',
+                    cloudRim: '#E5972B',
+                    sunYRatio: 0.81,
+                    duskIntensity: 0.82
+                },
+                {
+                    t: 0.82,
+                    skyTop: '#5A1D0A',
+                    skyMid1: '#7A290C',
+                    skyMid2: '#9E3C10',
+                    skyHorizon: '#B84C14',
+                    sunTop: '#C96824',
+                    sunBottom: '#E08B36',
+                    cloudFill: '#471507',
+                    cloudRim: '#C75D1C',
+                    sunYRatio: 0.88,
+                    duskIntensity: 1.00
+                },
+                {
+                    t: 1.00,
+                    skyTop: '#D96B14',
+                    skyMid1: '#E3821A',
+                    skyMid2: '#EEAC2C',
+                    skyHorizon: '#F7D560',
+                    sunTop: '#F8DF7E',
+                    sunBottom: '#FFF8C4',
+                    cloudFill: '#C85812',
+                    cloudRim: '#F9D86B',
+                    sunYRatio: 0.56,
+                    duskIntensity: 0.15
+                }
+            ];
+
+            let cityLayers = [];
+            let cloudRibbons = [];
+            let birdFlocks = [];
+            let dustMotes = [];
+
+            /**
+             * Resize canvas cleanly at native devicePixelRatio and build procedural elements
+             */
+            function resizeCanvas() {
+                width = window.innerWidth;
+                height = window.innerHeight;
+                dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+                canvas.width = Math.floor(width * dpr);
+                canvas.height = Math.floor(height * dpr);
+                canvas.style.width = `${width}px`;
+                canvas.style.height = `${height}px`;
+
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                buildSceneEntities();
+            }
+
+            /**
+             * Build seamless looping skyline layers, drifting clouds, bird flocks, and dust motes
+             */
+            function buildSceneEntities() {
+                const scaleFactor = Math.max(0.75, Math.min(1.3, width / 1280));
+
+                // 1. Three Flat-Vector Skyline Layers with exact seamless loop widths
+                // Each layer wraps seamlessly after `loopSpan` pixels over the 60s cycle
+                cityLayers = [];
+                const layerDefinitions = [
+                    {
+                        color: '#451D0A',
+                        parallaxFactor: 0.25,
+                        panLoopsPerCycle: 1, // Moves 1 full loop span in 60s
+                        minH: 0.17,
+                        maxH: 0.30,
+                        minW: 50,
+                        maxW: 94,
+                        spireChance: 0.58,
+                        craneChance: 0.0,
+                        stepChance: 0.58,
+                        seed: 45101
+                    },
+                    {
+                        color: '#2F1206',
+                        parallaxFactor: 0.55,
+                        panLoopsPerCycle: 2, // Moves 2 full loop spans in 60s (faster parallax)
+                        minH: 0.15,
+                        maxH: 0.28,
+                        minW: 56,
+                        maxW: 112,
+                        spireChance: 0.52,
+                        craneChance: 0.26,
+                        stepChance: 0.72,
+                        seed: 291206
+                    },
+                    {
+                        color: '#1A0903',
+                        parallaxFactor: 1.0,
+                        panLoopsPerCycle: 3, // Moves 3 full loop spans in 60s (closest parallax)
+                        minH: 0.10,
+                        maxH: 0.22,
+                        minW: 48,
+                        maxW: 98,
+                        spireChance: 0.18,
+                        craneChance: 0.0,
+                        stepChance: 0.65,
+                        seed: 10903
+                    }
+                ];
+
+                layerDefinitions.forEach((cfg) => {
+                    const rand = mulberry32(cfg.seed);
+                    const buildings = [];
+                    const targetSpan = Math.max(width * 1.4, 1400);
+                    let cursorX = 0;
+
+                    while (cursorX < targetSpan) {
+                        const bWidth = (cfg.minW + rand() * (cfg.maxW - cfg.minW)) * scaleFactor;
+                        const bHeight = (cfg.minH + rand() * (cfg.maxH - cfg.minH)) * height;
+
+                        const hasSteps = rand() < cfg.stepChance;
+                        const stepLevels = hasSteps ? (rand() > 0.45 ? 2 : 1) : 0;
+
+                        const hasSpire = rand() < cfg.spireChance;
+                        const spireHeight = hasSpire ? (22 + rand() * 48) * scaleFactor : 0;
+                        const hasBeacon = hasSpire && (spireHeight > 34 * scaleFactor || rand() > 0.55);
+
+                        const hasCrane = !hasSpire && (rand() < cfg.craneChance);
+                        const craneDir = rand() > 0.5 ? 1 : -1;
+                        const cranePhase = rand() * Math.PI * 2;
+
+                        // Ensure clean deterministic step so total loopSpan wraps seamlessly
+                        const advance = bWidth * (0.78 + rand() * 0.24);
+
+                        buildings.push({
+                            x: cursorX,
+                            width: bWidth,
+                            height: bHeight,
+                            stepLevels,
+                            hasSpire,
+                            spireHeight,
+                            hasBeacon,
+                            beaconPhase: rand() * Math.PI * 2,
+                            hasCrane,
+                            craneDir,
+                            cranePhase
+                        });
+
+                        cursorX += advance;
+                    }
+
+                    cityLayers.push({
+                        color: cfg.color,
+                        parallaxFactor: cfg.parallaxFactor,
+                        panLoopsPerCycle: cfg.panLoopsPerCycle,
+                        loopSpan: cursorX,
+                        buildings
+                    });
+                });
+
+                // 2. Elongated Flat-Vector Twilight Cloud Ribbons
+                const cloudRand = mulberry32(88421);
+                cloudRibbons = [];
+                const cloudCount = 7;
+                for (let i = 0; i < cloudCount; i++) {
+                    const ribbonW = (180 + cloudRand() * 260) * scaleFactor;
+                    const ribbonH = (10 + cloudRand() * 14) * scaleFactor;
+                    const lobeCount = 2 + Math.floor(cloudRand() * 3);
+                    const lobes = [];
+                    for (let l = 0; l < lobeCount; l++) {
+                        lobes.push({
+                            offsetX: (0.15 + cloudRand() * 0.55) * ribbonW,
+                            width: (0.25 + cloudRand() * 0.35) * ribbonW,
+                            height: ribbonH * (0.65 + cloudRand() * 0.55)
+                        });
+                    }
+                    cloudRibbons.push({
+                        startX: cloudRand() * (width + 400) - 200,
+                        y: height * (0.11 + cloudRand() * 0.34),
+                        width: ribbonW,
+                        height: ribbonH,
+                        lobes,
+                        loopsPerCycle: 1 + (i % 2), // Seamless integer loops per 60s
+                        opacity: 0.24 + cloudRand() * 0.22
+                    });
+                }
+
+                // 3. Flat-Vector V-Shaped Bird Flocks Gliding Across the Sky
+                const birdRand = mulberry32(55109);
+                birdFlocks = [];
+                const flockConfigs = [
+                    { count: 6, scale: 1.05, color: '#1A0903', yRatio: 0.38, loops: 2, phaseOffset: 0.05 },
+                    { count: 8, scale: 0.72, color: '#2F1206', yRatio: 0.48, loops: 3, phaseOffset: 0.38 },
+                    { count: 5, scale: 0.55, color: '#451D0A', yRatio: 0.31, loops: 2, phaseOffset: 0.72 }
+                ];
+
+                flockConfigs.forEach((fc) => {
+                    const birds = [];
+                    for (let b = 0; b < fc.count; b++) {
+                        // V-formation offsets
+                        const side = b === 0 ? 0 : (b % 2 === 1 ? -1 : 1);
+                        const rank = Math.ceil(b / 2);
+                        birds.push({
+                            dx: -rank * 18 * fc.scale + (birdRand() - 0.5) * 6,
+                            dy: side * rank * 11 * fc.scale + (birdRand() - 0.5) * 5,
+                            wingPhase: birdRand() * Math.PI * 2,
+                            wingSpeed: 5.5 + birdRand() * 1.8
+                        });
+                    }
+                    birdFlocks.push({
+                        birds,
+                        scale: fc.scale * scaleFactor,
+                        color: fc.color,
+                        baseY: height * fc.yRatio,
+                        loopsPerCycle: fc.loops,
+                        phaseOffset: fc.phaseOffset
+                    });
+                });
+
+                // 4. Warm Floating Atmospheric Dust / Heat-Haze Motes
+                const moteRand = mulberry32(99317);
+                dustMotes = [];
+                const moteCount = Math.max(36, Math.floor((width * height) / 26000));
+                for (let i = 0; i < moteCount; i++) {
+                    dustMotes.push({
+                        x: moteRand() * width,
+                        baseY: height * (0.35 + moteRand() * 0.56),
+                        radius: 0.9 + moteRand() * 1.9,
+                        riseCycles: 1 + Math.floor(moteRand() * 3),
+                        phase: moteRand(),
+                        swayAmp: 8 + moteRand() * 18,
+                        swayFreq: 2 + Math.floor(moteRand() * 3),
+                        alpha: 0.25 + moteRand() * 0.5
+                    });
+                }
+            }
+
+            /**
+             * Draw an elongated flat-vector cloud ribbon with a subtle warm golden rim highlight
+             */
+            function drawCloudRibbon(x, y, ribbon, fillStyle, rimStyle) {
+                ctx.save();
+                ctx.globalAlpha = ribbon.opacity;
+
+                const drawCapsule = (cx, cy, cw, ch, color) => {
+                    const r = ch * 0.5;
+                    ctx.fillStyle = color;
+                    ctx.beginPath();
+                    ctx.moveTo(cx + r, cy);
+                    ctx.lineTo(cx + cw - r, cy);
+                    ctx.arc(cx + cw - r, cy + r, r, -Math.PI * 0.5, Math.PI * 0.5, false);
+                    ctx.lineTo(cx + r, cy + ch);
+                    ctx.arc(cx + r, cy + r, r, Math.PI * 0.5, Math.PI * 1.5, false);
+                    ctx.closePath();
+                    ctx.fill();
+                };
+
+                // Warm sunlit underside rim
+                drawCapsule(x, y + 2.5, ribbon.width, ribbon.height, rimStyle);
+                ribbon.lobes.forEach((lobe) => {
+                    drawCapsule(x + lobe.offsetX, y - lobe.height * 0.45 + 2, lobe.width, lobe.height, rimStyle);
+                });
+
+                // Main flat-vector cloud silhouette body
+                drawCapsule(x, y, ribbon.width, ribbon.height, fillStyle);
+                ribbon.lobes.forEach((lobe) => {
+                    drawCapsule(x + lobe.offsetX, y - lobe.height * 0.45, lobe.width, lobe.height, fillStyle);
+                });
+
+                ctx.restore();
+            }
+
+            /**
+             * Draw a crisp flat-vector V-shaped bird silhouette with smooth wingbeat
+             */
+            function drawBirdSilhouette(bx, by, scale, wingAngle, color) {
+                const span = 9 * scale;
+                const wingTipY = Math.sin(wingAngle) * 4.5 * scale;
+                const midBendY = -1.8 * scale + wingTipY * 0.45;
+
+                ctx.strokeStyle = color;
+                ctx.lineWidth = Math.max(1.3, 1.8 * scale);
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+
+                ctx.beginPath();
+                // Left wing tip -> inner bend -> body center -> right inner bend -> right wing tip
+                ctx.moveTo(bx - span, by + wingTipY);
+                ctx.quadraticCurveTo(bx - span * 0.45, by + midBendY, bx, by);
+                ctx.quadraticCurveTo(bx + span * 0.45, by + midBendY, bx + span, by + wingTipY);
+                ctx.stroke();
+            }
+
+            /**
+             * Render a single frame driven by the exact 60-second seamless loop progress
+             */
+            function renderFrame(timestamp) {
+                requestAnimationFrame(renderFrame);
+
+                if (startTimeMs === null) {
+                    startTimeMs = timestamp;
+                }
+
+                const elapsedMs = timestamp - startTimeMs;
+                const elapsedSec = elapsedMs / 1000;
+                // Normalized 0.0 -> 1.0 progress across the 60-second seamless cycle
+                const cycleProgress = (elapsedMs % CYCLE_DURATION_MS) / CYCLE_DURATION_MS;
+                const twoPiProgress = cycleProgress * Math.PI * 2;
+
+                // Smoothly ease mouse/touch micro-parallax
+                currentParallaxX += (targetParallaxX - currentParallaxX) * 0.04;
+                currentParallaxY += (targetParallaxY - currentParallaxY) * 0.04;
+
+                const atm = sampleKeyframes(SKY_KEYFRAMES, cycleProgress);
+                const groundY = height * 0.915;
+
+                // 1. Dynamic 60-Second Sunset Sky Gradient
+                const skyGrad = ctx.createLinearGradient(0, 0, 0, groundY);
+                skyGrad.addColorStop(0.00, atm.skyTop);
+                skyGrad.addColorStop(0.34, atm.skyMid1);
+                skyGrad.addColorStop(0.68, atm.skyMid2);
+                skyGrad.addColorStop(1.00, atm.skyHorizon);
+
+                ctx.fillStyle = skyGrad;
+                ctx.fillRect(0, 0, width, height);
+
+                // 2. Drifting Flat-Vector Twilight Cloud Ribbons in Upper Sky
+                const cloudWrapSpan = width + 520;
+                for (let c = 0; c < cloudRibbons.length; c++) {
+                    const ribbon = cloudRibbons[c];
+                    const drift = cycleProgress * ribbon.loopsPerCycle * cloudWrapSpan;
+                    let cx = ((ribbon.startX + drift) % cloudWrapSpan) - 260 + currentParallaxX * 0.08;
+                    drawCloudRibbon(cx, ribbon.y, ribbon, atm.cloudFill, atm.cloudRim);
+                }
+
+                // 3. Low-Horizon Sun Disc Setting & Rising Smoothly Over 60 Seconds
+                const sunX = width * 0.5 + Math.sin(twoPiProgress) * (width * 0.025) + currentParallaxX * 0.12;
+                const sunY = height * atm.sunYRatio + currentParallaxY * 0.12;
+                const sunRadius = Math.max(78, Math.min(width, height) * 0.135);
+
+                // Gentle atmospheric radial corona pulse
+                const coronaPulse = 1 + 0.025 * Math.sin(twoPiProgress * 6);
+                const outerGlow = ctx.createRadialGradient(
+                    sunX, sunY, sunRadius * 0.65,
+                    sunX, sunY, sunRadius * 2.45 * coronaPulse
+                );
+                outerGlow.addColorStop(0.00, 'rgba(250, 240, 166, 0.36)');
+                outerGlow.addColorStop(0.45, 'rgba(244, 203, 88, 0.15)');
+                outerGlow.addColorStop(1.00, 'rgba(244, 203, 88, 0.00)');
+
+                ctx.fillStyle = outerGlow;
+                ctx.beginPath();
+                ctx.arc(sunX, sunY, sunRadius * 2.45 * coronaPulse, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Crisp flat-vector sun circle
+                const sunDiscGrad = ctx.createLinearGradient(sunX, sunY - sunRadius, sunX, sunY + sunRadius);
+                sunDiscGrad.addColorStop(0.0, atm.sunTop);
+                sunDiscGrad.addColorStop(1.0, atm.sunBottom);
+
+                ctx.fillStyle = sunDiscGrad;
+                ctx.beginPath();
+                ctx.arc(sunX, sunY, sunRadius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 4. Warm Floating Dust / Heat-Haze Motes Drifting Upward Near the Sun
+                const sunProximityRadius = Math.max(width * 0.42, sunRadius * 3.2);
+                for (let m = 0; m < dustMotes.length; m++) {
+                    const mote = dustMotes[m];
+                    const localProg = (mote.phase + cycleProgress * mote.riseCycles) % 1;
+                    const riseSpan = height * 0.48;
+                    const my = mote.baseY - localProg * riseSpan;
+                    const mx = mote.x + Math.sin((localProg * mote.swayFreq + mote.phase) * Math.PI * 2) * mote.swayAmp + currentParallaxX * 0.18;
+
+                    // Fade smoothly at top and bottom of rise path and illuminate near sun
+                    const verticalFade = Math.sin(localProg * Math.PI);
+                    const distToSun = Math.hypot(mx - sunX, my - sunY);
+                    const sunBoost = Math.max(0.15, 1 - distToSun / sunProximityRadius);
+
+                    ctx.fillStyle = `rgba(255, 244, 184, ${mote.alpha * verticalFade * sunBoost})`;
+                    ctx.beginPath();
+                    ctx.arc(mx, my, mote.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // 5. Gliding Flat-Vector Bird Flocks Across the Sun & Amber Sky
+                const flockWrapSpan = width + 360;
+                for (let f = 0; f < birdFlocks.length; f++) {
+                    const flock = birdFlocks[f];
+                    const flockProg = (cycleProgress * flock.loopsPerCycle + flock.phaseOffset) % 1;
+                    const leadX = flockProg * flockWrapSpan - 180 + currentParallaxX * (0.2 + f * 0.12);
+                    const leadY = flock.baseY + Math.sin(flockProg * Math.PI * 4) * 16;
+
+                    for (let b = 0; b < flock.birds.length; b++) {
+                        const bird = flock.birds[b];
+                        const bx = leadX + bird.dx;
+                        const by = leadY + bird.dy + Math.sin(elapsedSec * 1.4 + bird.wingPhase) * 2.5;
+                        const wingAngle = elapsedSec * bird.wingSpeed + bird.wingPhase;
+                        drawBirdSilhouette(bx, by, flock.scale, wingAngle, flock.color);
+                    }
+                }
+
+                // 6. Three Seamless Panning Flat-Vector City Skyline Silhouette Layers
+                for (let l = 0; l < cityLayers.length; l++) {
+                    const layer = cityLayers[l];
+                    const panOffset = (cycleProgress * layer.panLoopsPerCycle * layer.loopSpan) % layer.loopSpan;
+                    const offsetX = currentParallaxX * layer.parallaxFactor - panOffset;
+                    const offsetY = currentParallaxY * layer.parallaxFactor * 0.35;
+
+                    ctx.fillStyle = layer.color;
+                    ctx.strokeStyle = layer.color;
+
+                    // Render 2 tiled passes of the seamless loopSpan so buildings never clip at viewport edges
+                    for (let tile = 0; tile <= 1; tile++) {
+                        const tileShiftX = tile * layer.loopSpan;
+
+                        for (let b = 0; b < layer.buildings.length; b++) {
+                            const bld = layer.buildings[b];
+                            const bx = bld.x + offsetX + tileShiftX;
+
+                            // Skip off-screen buildings for crisp performance
+                            if (bx + bld.width < -80 || bx > width + 80) continue;
+
+                            const topY = groundY - bld.height + offsetY;
+
+                            // Main flat rectangular skyscraper body
+                            ctx.fillRect(bx, topY, bld.width, (groundY - topY) + 20);
+
+                            // Tiered / Stepped Art-Deco rooftop setbacks
+                            let tierX = bx;
+                            let tierW = bld.width;
+                            let tierY = topY;
+
+                            if (bld.stepLevels >= 1) {
+                                const inset1 = bld.width * 0.15;
+                                const stepH1 = Math.min(24, bld.height * 0.13);
+                                tierX = bx + inset1;
+                                tierW = bld.width - inset1 * 2;
+                                tierY = topY - stepH1;
+                                ctx.fillRect(tierX, tierY, tierW, stepH1 + 2);
+                            }
+
+                            if (bld.stepLevels >= 2) {
+                                const inset2 = tierW * 0.18;
+                                const stepH2 = Math.min(20, bld.height * 0.10);
+                                tierX = tierX + inset2;
+                                tierW = tierW - inset2 * 2;
+                                tierY = tierY - stepH2;
+                                ctx.fillRect(tierX, tierY, tierW, stepH2 + 2);
+                            }
+
+                            // Slender vertical needle spire + pulsing aviation warning beacon
+                            if (bld.hasSpire) {
+                                const spireX = tierX + tierW * 0.5;
+                                const spireTipY = tierY - bld.spireHeight;
+                                ctx.strokeStyle = layer.color;
+                                ctx.lineWidth = 2;
+                                ctx.beginPath();
+                                ctx.moveTo(spireX, tierY);
+                                ctx.lineTo(spireX, spireTipY);
+                                ctx.stroke();
+
+                                if (bld.hasBeacon) {
+                                    // Smooth beacon pulse synchronized to whole cycles per 60s
+                                    const pulseWave = Math.max(0, Math.sin(twoPiProgress * 24 + bld.beaconPhase));
+                                    const beaconAlpha = (0.18 + 0.82 * atm.duskIntensity) * Math.pow(pulseWave, 2.2);
+
+                                    if (beaconAlpha > 0.03) {
+                                        const glowR = 9;
+                                        const beaconGlow = ctx.createRadialGradient(
+                                            spireX, spireTipY, 0.5,
+                                            spireX, spireTipY, glowR
+                                        );
+                                        beaconGlow.addColorStop(0.0, `rgba(255, 72, 48, ${beaconAlpha})`);
+                                        beaconGlow.addColorStop(0.5, `rgba(255, 52, 32, ${beaconAlpha * 0.35})`);
+                                        beaconGlow.addColorStop(1.0, 'rgba(255, 52, 32, 0)');
+
+                                        ctx.fillStyle = beaconGlow;
+                                        ctx.beginPath();
+                                        ctx.arc(spireX, spireTipY, glowR, 0, Math.PI * 2);
+                                        ctx.fill();
+
+                                        ctx.fillStyle = `rgba(255, 130, 105, ${beaconAlpha})`;
+                                        ctx.beginPath();
+                                        ctx.arc(spireX, spireTipY, 1.5, 0, Math.PI * 2);
+                                        ctx.fill();
+
+                                        // Restore layer fill color
+                                        ctx.fillStyle = layer.color;
+                                    }
+                                }
+                            }
+
+                            // Animated minimalist construction crane silhouette (swinging jib + hoisting cable)
+                            if (bld.hasCrane) {
+                                const mastX = bx + bld.width * 0.42;
+                                const mastTop = topY - 26;
+                                // Smooth oscillating jib tilt & hoist motion over the 60-second cycle
+                                const jibTilt = Math.sin(twoPiProgress * 3 + bld.cranePhase) * 0.11;
+                                const boomLen = 46 * bld.craneDir;
+                                const counterLen = -15 * bld.craneDir;
+
+                                const tipX = mastX + Math.cos(jibTilt) * boomLen;
+                                const tipY = mastTop + 4 + Math.sin(jibTilt) * Math.abs(boomLen);
+                                const backX = mastX + Math.cos(jibTilt) * counterLen;
+                                const backY = mastTop + 4 - Math.sin(jibTilt) * Math.abs(counterLen);
+
+                                ctx.strokeStyle = layer.color;
+                                ctx.lineWidth = 2;
+                                ctx.beginPath();
+                                // Vertical tower mast
+                                ctx.moveTo(mastX, topY);
+                                ctx.lineTo(mastX, mastTop);
+                                // Tilting main jib & counter-jib
+                                ctx.moveTo(backX, backY);
+                                ctx.lineTo(tipX, tipY);
+                                ctx.stroke();
+
+                                // Thin stay cables from mast peak to jib ends
+                                ctx.lineWidth = 1;
+                                ctx.beginPath();
+                                ctx.moveTo(mastX, mastTop);
+                                ctx.lineTo(tipX, tipY);
+                                ctx.moveTo(mastX, mastTop);
+                                ctx.lineTo(backX, backY);
+                                ctx.stroke();
+
+                                // Hoist cable slowly raising & lowering from jib tip
+                                const cableDrop = 14 + Math.sin(twoPiProgress * 4 + bld.cranePhase * 1.7) * 8;
+                                ctx.beginPath();
+                                ctx.moveTo(tipX, tipY);
+                                ctx.lineTo(tipX, tipY + cableDrop);
+                                ctx.stroke();
+                            }
+                        }
+                    }
+                }
+
+                // 7. Solid Deep Obsidian-Brown Ground Band (#1A0903) Anchoring the Foreground
+                ctx.fillStyle = '#1A0903';
+                ctx.fillRect(0, groundY, width, height - groundY);
+            }
+
+            // Subtle mouse / touch micro-parallax listeners
+            window.addEventListener('mousemove', (e) => {
+                const normX = (e.clientX / width - 0.5) * 2;
+                const normY = (e.clientY / height - 0.5) * 2;
+                targetParallaxX = -normX * 14;
+                targetParallaxY = -normY * 6;
+            });
+
+            window.addEventListener('touchmove', (e) => {
+                if (e.touches && e.touches.length > 0) {
+                    const normX = (e.touches[0].clientX / width - 0.5) * 2;
+                    const normY = (e.touches[0].clientY / height - 0.5) * 2;
+                    targetParallaxX = -normX * 14;
+                    targetParallaxY = -normY * 6;
+                }
+            }, { passive: true });
+
+            window.addEventListener('resize', resizeCanvas);
+
+            window.onload = function () {
+                resizeCanvas();
+                requestAnimationFrame(renderFrame);
+            };
+        })();
+    </script>
+</body>
+</html>

@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>London Skyline — 60s Vertical Canvas Preview</title>
+  <style>
+    /* Clean full-viewport centering in pure #21206E with zero borders, scrollbars, or UI controls */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100vh;
+      background-color: #21206E;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Responsive scaling strictly preserving exact 9:16 vertical aspect ratio */
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #9FB1D4;
+    }
+  </style>
+</head>
+<body>
+  <!-- Exact 720x1280 internal canvas resolution for 720p 9:16 vertical Reel -->
+  <canvas id="reelCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('reelCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Video Specifications: 60 seconds @ 24 FPS = 1,440 deterministic frames
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60;
+      const TOTAL_FRAMES = FPS * DURATION; // 1440 frames
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Exact Color Palette sampled from the uploaded two-tone London silhouette illustration
+      const PALETTE = {
+        skyBase: '#9FB1D4',
+        skyTop: '#95A8CE',
+        skyHorizon: '#ACBCE0',
+        midSkyline: '#7A8EB8',
+        fgIndigo: '#21206E',
+        thamesShimmer: '#2A2982',
+        clockGlow: '#DCE4F5',
+        hudTrack: 'rgba(33, 32, 110, 0.25)',
+        hudFill: 'rgba(255, 255, 255, 0.85)',
+        hudText: '#21206E'
+      };
+
+      const TAU = Math.PI * 2;
+      const clamp01 = (v) => Math.max(0, Math.min(1, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / (e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+
+      // Smooth bell curve envelope between tStart and tEnd (0 outside, smooth 1 inside)
+      function windowCurve(t, tStart, tEnd, feather = 0.24) {
+        const span = tEnd - tStart;
+        const f = span * feather;
+        return smoothstep(tStart, tStart + f, t) * (1 - smoothstep(tEnd - f, tEnd, t));
+      }
+
+      // High-altitude soft periwinkle cloud bands drifting seamlessly across the upper sky
+      const SKY_CLOUDS = [
+        { x: 140, y: 175, rx: 145, ry: 22, speed: 1, alpha: 0.22 },
+        { x: 520, y: 140, rx: 165, ry: 25, speed: 1, alpha: 0.18 },
+        { x: 310, y: 265, rx: 190, ry: 28, speed: 2, alpha: 0.20 },
+        { x: 640, y: 335, rx: 135, ry: 20, speed: 1, alpha: 0.17 },
+        { x: 95,  y: 390, rx: 155, ry: 24, speed: 2, alpha: 0.19 }
+      ];
+
+      // Subtle Thames river reflection shimmer lines across the lower #21206E foreground
+      const RIVER_RIPPLES = Array.from({ length: 26 }, (_, i) => {
+        const s1 = ((i * 67 + 19) % 97) / 97;
+        const s2 = ((i * 43 + 31) % 89) / 89;
+        const s3 = ((i * 29 + 53) % 83) / 83;
+        return {
+          x: -60 + s1 * 840,
+          y: 745 + s2 * 510,
+          w: 44 + s3 * 110,
+          h: 1.8 + (i % 3) * 0.7,
+          drift: 22 + s1 * 38,
+          phase: s3 * TAU,
+          freq: 2 + (i % 3) // Integer cycles over 60s -> seamless loop
+        };
+      });
+
+      /**
+       * Computes continuous, seamless 60-second choreography across 1,440 deterministic frames.
+       * At frame 0 and frame 1440 (t=0 and t=1), every transform returns cleanly to its origin.
+       */
+      function getChoreography(t) {
+        const sin1 = Math.sin(t * TAU);
+        const cos1 = 1 - Math.cos(t * TAU); // 0 at t=0, 2 at t=0.5, 0 at t=1
+
+        // Four overlapping 15-second Acts
+        const act1 = windowCurve(t, 0.00, 0.28, 0.25); // 00:00-00:15 Panoramic Establishing Glide
+        const act2 = windowCurve(t, 0.22, 0.54, 0.24); // 00:15-00:30 Push-In toward London Eye & Shard
+        const act3 = windowCurve(t, 0.48, 0.80, 0.24); // 00:30-00:45 Tower Bridge Bascule & Vessel Pass
+        const act4 = windowCurve(t, 0.74, 1.00, 0.28); // 00:45-01:00 Seamless Loop Resolution
+
+        // Gentle cinematic push-in (1.00 -> 1.13 -> 1.00)
+        const zoom =
+          1.0 +
+          0.045 * act1 +
+          0.128 * act2 +
+          0.115 * act3 +
+          0.028 * act4;
+
+        // Panoramic lateral glide across the skyline (left toward London Eye, right toward Tower Bridge, back to 0)
+        const panX =
+          24 * act1 +
+          32 * act2 -
+          42 * act3 +
+          10 * sin1;
+
+        const panY =
+          -12 * act1 +
+          18 * act2 +
+          24 * act3 -
+          8 * act4;
+
+        // London Eye continuous rotation: 2 full integer revolutions over 60 seconds
+        const wheelAngle = TAU * 2 * t;
+
+        // Tower Bridge bascule raise & lower cycle centered around t = 22s..38s (0.367..0.633)
+        // Smoothly tilts open up to ~36 degrees (0.63 rad) and closes cleanly
+        const bridgeRaise = windowCurve(t, 0.365, 0.635, 0.34);
+        const basculeAngle = bridgeRaise * 0.63;
+
+        // Minimalist river vessel gliding smoothly along the Thames horizon beneath Tower Bridge
+        // Enters from right around t = 0.34 and exits left around t = 0.68
+        const vesselProgress = smoothstep(0.34, 0.68, t);
+        const vesselVisible = windowCurve(t, 0.34, 0.68, 0.12);
+        const vesselX = lerp(810, -110, vesselProgress);
+
+        // Secondary distant river boat gliding slowly left-to-right across the full 60s
+        const bargeX = lerp(-120, 840, t);
+
+        return {
+          t,
+          sin1,
+          cos1,
+          zoom,
+          panX,
+          panY,
+          wheelAngle,
+          basculeAngle,
+          bridgeRaise,
+          vesselX,
+          vesselVisible,
+          bargeX
+        };
+      }
+
+      /**
+       * Helper: Apply 2.5D depth plane camera transform (zoom + pan)
+       */
+      function beginParallaxPlane(state, depth) {
+        const { zoom, panX, panY } = state;
+        const planeZoom = 1 + (zoom - 1) * depth;
+        ctx.save();
+        ctx.translate(WIDTH * 0.5 + panX * depth, HEIGHT * 0.5 + panY * depth);
+        ctx.scale(planeZoom, planeZoom);
+        ctx.translate(-WIDTH * 0.5, -HEIGHT * 0.5);
+      }
+
+      function endParallaxPlane() {
+        ctx.restore();
+      }
+
+      /**
+       * Layer 1: Solid Periwinkle-Lavender Sky (#9FB1D4) & Drifting Soft Cloud Wisps (0.20x parallax)
+       */
+      function renderSkyBackdrop(state) {
+        const { t, cos1 } = state;
+
+        // Clean periwinkle-lavender sky with ultra-subtle atmospheric depth gradient
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT * 0.72);
+        skyGrad.addColorStop(0.0, PALETTE.skyTop);
+        skyGrad.addColorStop(0.55, PALETTE.skyBase);
+        skyGrad.addColorStop(1.0, PALETTE.skyHorizon);
+
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        beginParallaxPlane(state, 0.20);
+
+        // Soft-edged high-altitude periwinkle cloud wisps drifting continuously
+        for (let i = 0; i < SKY_CLOUDS.length; i++) {
+          const c = SKY_CLOUDS[i];
+          const wrapSpan = WIDTH + c.rx * 4;
+          const cx = ((c.x + t * wrapSpan * c.speed + c.rx * 2) % wrapSpan) - c.rx * 2;
+          const cy = c.y + Math.sin(t * TAU * 2 + i) * 5;
+
+          const grad = ctx.createRadialGradient(cx, cy, c.ry * 0.15, cx, cy, c.rx);
+          grad.addColorStop(0.0, `rgba(214, 224, 245, ${c.alpha})`);
+          grad.addColorStop(0.55, `rgba(196, 210, 238, ${(c.alpha * 0.55).toFixed(3)})`);
+          grad.addColorStop(1.0, 'rgba(196, 210, 238, 0)');
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.scale(1, c.ry / c.rx);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, 0, c.rx, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Subtle atmospheric horizon haze band right behind the skyline
+        const hazeAlpha = 0.16 + 0.06 * cos1;
+        const hazeGrad = ctx.createLinearGradient(0, 560, 0, 710);
+        hazeGrad.addColorStop(0, 'rgba(216, 226, 246, 0)');
+        hazeGrad.addColorStop(1, `rgba(216, 226, 246, ${hazeAlpha.toFixed(3)})`);
+        ctx.fillStyle = hazeGrad;
+        ctx.fillRect(-140, 560, WIDTH + 280, 150);
+
+        endParallaxPlane();
+      }
+
+      /**
+       * Layer 2: Midground London Financial Skyline Silhouette in Muted Slate-Periwinkle (#7A8EB8)
+       * (0.55x 2.5D parallax plane)
+       * Landmarks left-to-right:
+       * 1. Left historic gothic cathedral / St. Paul's & battlements
+       * 2. 20 Fenchurch Street ("Walkie-Talkie" flared skyscraper)
+       * 3. 122 Leadenhall Street ("Cheesegrater" tapered wedge tower)
+       * 4. Tower 42 / Bishopsgate step-backed tower cluster
+       * 5. 30 St Mary Axe (curved "Gherkin" silhouette)
+       * 6. The Shard (tall pyramidal glass spire)
+       * 7. Distant Tower of London / White Tower four-turreted silhouette behind Tower Bridge
+       */
+      function renderMidgroundSkyline(state) {
+        beginParallaxPlane(state, 0.55);
+
+        ctx.fillStyle = PALETTE.midSkyline;
+
+        // Solid base horizon mass extending down behind the foreground indigo silhouette
+        ctx.fillRect(-160, 646, WIDTH + 320, 140);
+
+        // 1. Far-left distant embankment & gothic cathedral / St. Paul's spires (x = -80..185)
+        ctx.beginPath();
+        ctx.moveTo(-160, 650);
+        ctx.lineTo(-160, 616);
+        ctx.lineTo(74, 616);
+        ctx.lineTo(74, 594);
+        ctx.lineTo(106, 594);
+        ctx.lineTo(106, 578);
+        // Gothic twin spires & central dome silhouette
+        ctx.lineTo(118, 578);
+        ctx.lineTo(123, 556);
+        ctx.lineTo(128, 578);
+        ctx.lineTo(136, 578);
+        ctx.quadraticCurveTo(145, 550, 154, 578);
+        ctx.lineTo(162, 578);
+        ctx.lineTo(167, 556);
+        ctx.lineTo(172, 578);
+        ctx.lineTo(186, 578);
+        ctx.lineTo(186, 616);
+        ctx.lineTo(248, 616);
+        ctx.lineTo(248, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. 20 Fenchurch Street — "Walkie-Talkie" top-heavy flared skyscraper (x = 258..320, y = 516..650)
+        ctx.beginPath();
+        ctx.moveTo(265, 650);
+        ctx.lineTo(265, 596);
+        // Outward flare toward upper sky garden
+        ctx.quadraticCurveTo(263, 552, 257, 520);
+        // Gently arched roof crown
+        ctx.quadraticCurveTo(289, 513, 321, 520);
+        ctx.quadraticCurveTo(315, 552, 313, 596);
+        ctx.lineTo(313, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Tower 42 / Bishopsgate step-backed tower cluster (x = 332..365, y = 536..650)
+        ctx.beginPath();
+        ctx.moveTo(333, 650);
+        ctx.lineTo(333, 544);
+        ctx.lineTo(340, 544);
+        ctx.lineTo(340, 536);
+        ctx.lineTo(356, 536);
+        ctx.lineTo(356, 542);
+        ctx.lineTo(364, 542);
+        ctx.lineTo(364, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        // 4. 122 Leadenhall Street — "Cheesegrater" tapered wedge tower (x = 374..415, y = 502..650)
+        ctx.beginPath();
+        ctx.moveTo(374, 650);
+        ctx.lineTo(374, 580);
+        ctx.lineTo(382, 504);
+        ctx.lineTo(410, 504);
+        ctx.lineTo(415, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        // 5. 30 St Mary Axe — "Gherkin" iconic curved bullet-shaped tower (x = 423..467, y = 528..650)
+        ctx.beginPath();
+        ctx.moveTo(428, 650);
+        ctx.quadraticCurveTo(420, 608, 426, 572);
+        ctx.quadraticCurveTo(432, 536, 445, 526); // Rounded apex
+        ctx.quadraticCurveTo(458, 536, 464, 572);
+        ctx.quadraticCurveTo(470, 608, 462, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        // Low mid-block connector between Gherkin and The Shard
+        ctx.fillRect(468, 616, 14, 34);
+
+        // 6. The Shard — tallest sharp pyramidal glass spire (x = 478..522, apex at x = 499, y = 456)
+        ctx.beginPath();
+        ctx.moveTo(476, 650);
+        ctx.lineTo(497, 456);
+        ctx.lineTo(501, 456);
+        ctx.lineTo(523, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        // 7. Distant Tower of London / White Tower four-turreted silhouette behind Tower Bridge (x = 552..634, y = 582..650)
+        ctx.beginPath();
+        ctx.moveTo(552, 650);
+        ctx.lineTo(552, 604);
+        // Turret 1 (left)
+        ctx.lineTo(554, 604);
+        ctx.lineTo(554, 594);
+        ctx.quadraticCurveTo(559, 587, 564, 594);
+        ctx.lineTo(564, 604);
+        // Turret 2 (inner-left taller cupola)
+        ctx.lineTo(573, 604);
+        ctx.lineTo(573, 588);
+        ctx.quadraticCurveTo(579, 580, 585, 588);
+        ctx.lineTo(585, 604);
+        // Turret 3 (inner-right taller cupola)
+        ctx.lineTo(598, 604);
+        ctx.lineTo(598, 588);
+        ctx.quadraticCurveTo(604, 580, 610, 588);
+        ctx.lineTo(610, 604);
+        // Turret 4 (right)
+        ctx.lineTo(619, 604);
+        ctx.lineTo(619, 594);
+        ctx.quadraticCurveTo(624, 587, 629, 594);
+        ctx.lineTo(629, 604);
+        ctx.lineTo(634, 604);
+        ctx.lineTo(634, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        endParallaxPlane();
+      }
+
+      /**
+       * Helper: Draws the London Eye with outer rim, inner tension ring, 16 radial spokes,
+       * A-frame support legs, and 16 upright-stabilized passenger capsules.
+       */
+      function drawLondonEye(cx, cy, radius, wheelAngle) {
+        ctx.save();
+        ctx.strokeStyle = PALETTE.fgIndigo;
+        ctx.fillStyle = PALETTE.fgIndigo;
+
+        // 1. Structural A-frame support legs anchored into the embankment
+        ctx.lineWidth = 5.2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx - 24, cy + radius + 16);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + 22, cy + radius + 16);
+        // Horizontal cross-tie brace
+        ctx.moveTo(cx - 12, cy + radius * 0.58);
+        ctx.lineTo(cx + 11, cy + radius * 0.58);
+        ctx.stroke();
+
+        // Central hub axle housing
+        ctx.beginPath();
+        ctx.arc(cx, cy, 5.5, 0, TAU);
+        ctx.fill();
+
+        // 2. Outer structural rim & inner tension ring
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, TAU);
+        ctx.stroke();
+
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * 0.72, 0, TAU);
+        ctx.stroke();
+
+        // 3. 16 Radial tension spokes & 16 upright-stabilized passenger capsules
+        const capsuleCount = 16;
+        const capsuleOrbitR = radius + 6.5;
+
+        for (let i = 0; i < capsuleCount; i++) {
+          const theta = wheelAngle + (i / capsuleCount) * TAU;
+          const cosT = Math.cos(theta);
+          const sinT = Math.sin(theta);
+
+          // Radial cable spoke from hub to outer rim
+          ctx.lineWidth = 1.35;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + cosT * radius, cy + sinT * radius);
+          ctx.stroke();
+
+          // Passenger capsule mounted on outer perimeter — counter-rotated so it always hangs upright!
+          const capX = cx + cosT * capsuleOrbitR;
+          const capY = cy + sinT * capsuleOrbitR;
+
+          ctx.save();
+          ctx.translate(capX, capY);
+          // Capsule mounting strut
+          ctx.fillRect(-1.5, -4, 3, 8);
+          // Rounded oval glass pod silhouette
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 5.6, 3.6, 0, 0, TAU);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Helper: Draws Tower Bridge with twin gothic suspension towers, upper pedestrian walkways,
+       * catenary suspension chains, and animated raising/lowering bascule leaves.
+       */
+      function drawTowerBridge(leftTowerX, rightTowerX, deckY, basculeAngle) {
+        const towerW = 30;
+        const towerTopY = 626;
+        const walkwayTopY = 636;
+        const walkwayH = 8;
+
+        ctx.save();
+        ctx.fillStyle = PALETTE.fgIndigo;
+        ctx.strokeStyle = PALETTE.fgIndigo;
+
+        // Helper for one gothic suspension tower with pointed spire & 4 corner turrets
+        const drawGothicTower = (tx) => {
+          const halfW = towerW * 0.5;
+          // Main stone pier shaft extending into the river
+          ctx.fillRect(tx - halfW, towerTopY, towerW, 110);
+
+          // Stepped upper tier & steep central gothic pyramid roof
+          ctx.beginPath();
+          ctx.moveTo(tx - halfW + 2, towerTopY);
+          ctx.lineTo(tx - halfW + 4, towerTopY - 12);
+          ctx.lineTo(tx, towerTopY - 30); // Spire tip
+          ctx.lineTo(tx + halfW - 4, towerTopY - 12);
+          ctx.lineTo(tx + halfW - 2, towerTopY);
+          ctx.closePath();
+          ctx.fill();
+
+          // Left & right corner bartizan turrets with tiny spires
+          ctx.beginPath();
+          ctx.moveTo(tx - halfW - 2, towerTopY + 4);
+          ctx.lineTo(tx - halfW - 2, towerTopY - 10);
+          ctx.lineTo(tx - halfW + 1, towerTopY - 17);
+          ctx.lineTo(tx - halfW + 4, towerTopY - 10);
+          ctx.lineTo(tx - halfW + 4, towerTopY + 4);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.moveTo(tx + halfW - 4, towerTopY + 4);
+          ctx.lineTo(tx + halfW - 4, towerTopY - 10);
+          ctx.lineTo(tx + halfW - 1, towerTopY - 17);
+          ctx.lineTo(tx + halfW + 2, towerTopY - 10);
+          ctx.lineTo(tx + halfW + 2, towerTopY + 4);
+          ctx.closePath();
+          ctx.fill();
+
+          // Delicate gothic lancet window cutouts revealing the periwinkle sky
+          ctx.fillStyle = PALETTE.skyHorizon;
+          ctx.fillRect(tx - 6, towerTopY + 18, 4, 12);
+          ctx.fillRect(tx + 2, towerTopY + 18, 4, 12);
+          ctx.fillRect(tx - 6, towerTopY + 38, 4, 12);
+          ctx.fillRect(tx + 2, towerTopY + 38, 4, 12);
+          ctx.fillStyle = PALETTE.fgIndigo;
+        };
+
+        // 1. Twin Gothic Towers
+        drawGothicTower(leftTowerX);
+        drawGothicTower(rightTowerX);
+
+        // 2. Twin High-Level Pedestrian Walkways spanning between the towers
+        ctx.fillRect(leftTowerX, walkwayTopY, rightTowerX - leftTowerX, 3.2);
+        ctx.fillRect(leftTowerX, walkwayTopY + walkwayH, rightTowerX - leftTowerX, 3.2);
+
+        // Vertical lattice truss struts along the upper walkways
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        for (let wx = leftTowerX + 16; wx < rightTowerX - 14; wx += 8) {
+          ctx.moveTo(wx, walkwayTopY);
+          ctx.lineTo(wx, walkwayTopY + walkwayH + 3);
+        }
+        ctx.stroke();
+
+        // 3. Outer Anchor Piers & Sweeping Suspension Catenary Chains
+        const leftAnchorX = leftTowerX - 88;
+        const rightAnchorX = rightTowerX + 94;
+
+        // Outer stone abutment piers
+        ctx.fillRect(leftAnchorX - 8, deckY - 14, 16, 46);
+        ctx.fillRect(rightAnchorX - 8, deckY - 14, 18, 46);
+
+        // Fixed side approach roadway decks
+        ctx.fillRect(leftAnchorX - 18, deckY, leftTowerX - leftAnchorX + 18, 6);
+        ctx.fillRect(rightTowerX, deckY, rightAnchorX - rightTowerX + 40, 6);
+
+        // Left catenary suspension curve & vertical hanger rods
+        const drawSuspensionSpan = (x0, y0, x1, y1, ctrlX, ctrlY) => {
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo(ctrlX, ctrlY, x1, y1);
+          ctx.stroke();
+
+          // Vertical suspender rods from catenary chain to bridge deck
+          ctx.lineWidth = 1.2;
+          const steps = 11;
+          ctx.beginPath();
+          for (let s = 1; s < steps; s++) {
+            const u = s / steps;
+            const bx = (1 - u) * (1 - u) * x0 + 2 * (1 - u) * u * ctrlX + u * u * x1;
+            const by = (1 - u) * (1 - u) * y0 + 2 * (1 - u) * u * ctrlY + u * u * y1;
+            ctx.moveTo(bx, by);
+            ctx.lineTo(bx, deckY);
+          }
+          ctx.stroke();
+        };
+
+        // Left suspension span (from left anchor pier up to left tower)
+        drawSuspensionSpan(
+          leftAnchorX,
+          deckY - 12,
+          leftTowerX - 12,
+          walkwayTopY + 4,
+          (leftAnchorX + leftTowerX) * 0.5 + 8,
+          deckY - 10
+        );
+
+        // Right suspension span (from right tower down to right anchor pier)
+        drawSuspensionSpan(
+          rightTowerX + 12,
+          walkwayTopY + 4,
+          rightAnchorX,
+          deckY - 12,
+          (rightTowerX + rightAnchorX) * 0.5 - 8,
+          deckY - 10
+        );
+
+        // 4. Animated Twin Bascule Drawbridge Leaves between the two towers
+        const leftPivotX = leftTowerX + towerW * 0.5;
+        const rightPivotX = rightTowerX - towerW * 0.5;
+        const spanWidth = rightPivotX - leftPivotX;
+        const leafLength = spanWidth * 0.5 + 1.0;
+
+        // Left bascule leaf (pivots counter-clockwise upward)
+        ctx.save();
+        ctx.translate(leftPivotX, deckY + 2);
+        ctx.rotate(-basculeAngle);
+        ctx.fillRect(0, -3.5, leafLength, 6.5);
+        // Under-deck girder truss silhouette
+        ctx.fillRect(0, 2, leafLength * 0.65, 3);
+        ctx.restore();
+
+        // Right bascule leaf (pivots clockwise upward)
+        ctx.save();
+        ctx.translate(rightPivotX, deckY + 2);
+        ctx.rotate(basculeAngle);
+        ctx.fillRect(-leafLength, -3.5, leafLength, 6.5);
+        ctx.fillRect(-leafLength * 0.65, 2, leafLength * 0.65, 3);
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      /**
+       * Helper: Draws a minimalist silhouette river vessel gliding smoothly along the Thames
+       */
+      function drawRiverBoat(x, y, scale, facingLeft = true) {
+        ctx.save();
+        ctx.translate(x, y);
+        if (!facingLeft) ctx.scale(-1, 1);
+        ctx.scale(scale, scale);
+
+        ctx.fillStyle = PALETTE.fgIndigo;
+        // Sleek hull
+        ctx.beginPath();
+        ctx.moveTo(-28, 0);
+        ctx.lineTo(-20, -7);
+        ctx.lineTo(22, -7);
+        ctx.lineTo(26, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cabin & wheelhouse
+        ctx.fillRect(-10, -13, 22, 6);
+        ctx.fillRect(-4, -18, 9, 5);
+        // Mast
+        ctx.fillRect(10, -22, 1.8, 15);
+
+        ctx.restore();
+      }
+
+      /**
+       * Layer 3: Foreground Royal Midnight Indigo (#21206E) London Landmarks & River Thames
+       * (1.00x 2.5D foreground parallax plane)
+       */
+      function renderForegroundLandmarks(state) {
+        const { t, wheelAngle, basculeAngle, vesselX, vesselVisible, bargeX } = state;
+
+        beginParallaxPlane(state, 1.00);
+
+        // 1. Solid Royal Midnight Indigo (#21206E) River Thames & Embankment Mass (y = 708 down to 1360)
+        ctx.fillStyle = PALETTE.fgIndigo;
+        ctx.fillRect(-160, 706, WIDTH + 320, 660);
+
+        // Gentle river wave ripples along the Tower Bridge waterline (x = 430..780, y = 706)
+        ctx.beginPath();
+        ctx.moveTo(430, 708);
+        for (let wx = 430; wx <= 820; wx += 14) {
+          const wy = 706 + Math.sin(wx * 0.16 + t * TAU * 6) * 2.5;
+          ctx.lineTo(wx, wy);
+        }
+        ctx.lineTo(820, 718);
+        ctx.lineTo(430, 718);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Subtle Thames River Reflection Shimmer Lines in #2A2982
+        for (let i = 0; i < RIVER_RIPPLES.length; i++) {
+          const r = RIVER_RIPPLES[i];
+          const rx = r.x + Math.sin(t * TAU * r.freq + r.phase) * r.drift;
+          const alpha = 0.45 + 0.35 * Math.sin(t * TAU * 3 + r.phase);
+          ctx.fillStyle = `rgba(42, 41, 130, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.roundRect(rx, r.y, r.w, r.h, r.h * 0.5);
+          ctx.fill();
+        }
+
+        // 3. Far-Left Embankment Wall & Victoria Tower / Palace of Westminster (x = -80..150)
+        ctx.fillStyle = PALETTE.fgIndigo;
+        ctx.beginPath();
+        ctx.moveTo(-160, 710);
+        ctx.lineTo(-160, 690);
+        ctx.lineTo(18, 690);
+        ctx.lineTo(18, 676);
+        ctx.lineTo(39, 676);
+        ctx.lineTo(39, 694);
+        ctx.lineTo(67, 694);
+        // Victoria Tower square silhouette with 4 corner gothic pinnacles
+        ctx.lineTo(67, 622);
+        ctx.lineTo(69, 610);
+        ctx.lineTo(72, 622);
+        ctx.lineTo(79, 622);
+        ctx.lineTo(81, 613);
+        ctx.lineTo(83, 622);
+        ctx.lineTo(89, 622);
+        ctx.lineTo(91, 613);
+        ctx.lineTo(93, 622);
+        ctx.lineTo(100, 622);
+        ctx.lineTo(103, 610);
+        ctx.lineTo(105, 622);
+        ctx.lineTo(105, 678);
+        // Houses of Parliament roofline & slender spires
+        ctx.lineTo(118, 678);
+        ctx.lineTo(121, 666);
+        ctx.lineTo(124, 678);
+        ctx.lineTo(155, 678);
+        ctx.lineTo(155, 710);
+        ctx.closePath();
+        ctx.fill();
+
+        // 4. The London Eye (centered at x = 228, y = 634, radius = 56)
+        drawLondonEye(228, 634, 56, wheelAngle);
+
+        // 5. Houses of Parliament Central Roofline & Gothic Spires (x = 150..366)
+        ctx.fillStyle = PALETTE.fgIndigo;
+        ctx.beginPath();
+        ctx.moveTo(150, 710);
+        ctx.lineTo(150, 680);
+        ctx.lineTo(286, 680);
+        ctx.lineTo(286, 666);
+        ctx.lineTo(291, 650);
+        ctx.lineTo(296, 666);
+        ctx.lineTo(306, 666);
+        ctx.lineTo(306, 674);
+        ctx.lineTo(324, 674);
+        ctx.lineTo(327, 660);
+        ctx.lineTo(330, 674);
+        ctx.lineTo(352, 674);
+        ctx.lineTo(354, 662);
+        ctx.lineTo(356, 674);
+        ctx.lineTo(368, 674);
+        ctx.lineTo(368, 710);
+        ctx.closePath();
+        ctx.fill();
+
+        // 6. Big Ben (Elizabeth Tower) at x = 368..390, spire apex at x = 379, y = 602
+        ctx.beginPath();
+        ctx.moveTo(368, 710);
+        ctx.lineTo(368, 636);
+        // Belfry overhang & steep gothic pyramid spire
+        ctx.lineTo(366, 634);
+        ctx.lineTo(371, 622);
+        ctx.lineTo(379, 601); // Spire pinnacle
+        ctx.lineTo(387, 622);
+        ctx.lineTo(392, 634);
+        ctx.lineTo(390, 636);
+        ctx.lineTo(390, 710);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtly glowing warm-pale clock dial on Big Ben (x = 379, y = 644)
+        const dialPulse = 0.72 + 0.28 * Math.sin(t * TAU * 4);
+        ctx.save();
+        ctx.shadowColor = `rgba(220, 228, 245, ${(0.55 * dialPulse).toFixed(3)})`;
+        ctx.shadowBlur = 7;
+        ctx.fillStyle = PALETTE.clockGlow;
+        ctx.beginPath();
+        ctx.arc(379, 644, 5.2, 0, TAU);
+        ctx.fill();
+
+        // Tiny clock hands
+        ctx.strokeStyle = PALETTE.fgIndigo;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(379, 644);
+        ctx.lineTo(379, 640.5);
+        ctx.moveTo(379, 644);
+        ctx.lineTo(382, 644);
+        ctx.stroke();
+        ctx.restore();
+
+        // 7. Adjacent Portcullis House / Westminster Block with Vertical Window Grid Cutouts (x = 395..416)
+        ctx.fillStyle = PALETTE.fgIndigo;
+        ctx.fillRect(395, 652, 21, 58);
+
+        // Crisp vertical sky-colored window cutouts (3 columns x 4 rows)
+        ctx.fillStyle = PALETTE.skyHorizon;
+        for (let row = 0; row < 4; row++) {
+          for (let col = 0; col < 3; col++) {
+            ctx.fillRect(398 + col * 5.5, 657 + row * 11, 3.5, 7.5);
+          }
+        }
+
+        // 8. Low Archway Pier connecting to Tower Bridge (x = 420..446)
+        ctx.fillStyle = PALETTE.fgIndigo;
+        ctx.beginPath();
+        ctx.moveTo(420, 710);
+        ctx.lineTo(420, 676);
+        ctx.lineTo(426, 671);
+        ctx.lineTo(436, 671);
+        ctx.lineTo(442, 676);
+        ctx.lineTo(442, 710);
+        ctx.closePath();
+        ctx.fill();
+
+        // Archway cutout
+        ctx.fillStyle = PALETTE.skyHorizon;
+        ctx.beginPath();
+        ctx.arc(431, 690, 4.5, Math.PI, TAU);
+        ctx.lineTo(435.5, 696);
+        ctx.lineTo(426.5, 696);
+        ctx.closePath();
+        ctx.fill();
+
+        // 9. Minimalist River Vessels gliding along the Thames horizon
+        // Secondary distant barge
+        drawRiverBoat(bargeX, 706, 0.55, false);
+
+        // Primary ship passing smoothly beneath Tower Bridge while bascules are raised
+        if (vesselVisible > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = vesselVisible;
+          drawRiverBoat(vesselX, 706, 0.85, true);
+          ctx.restore();
+        }
+
+        // 10. Tower Bridge on the right (twin gothic towers at x = 543 and x = 647)
+        drawTowerBridge(543, 647, 690, basculeAngle);
+
+        endParallaxPlane();
+      }
+
+      /**
+       * Minimal Top HUD Only:
+       * - Top thin progress bar (`y = 0`, height `4px`) in `rgba(255, 255, 255, 0.85)` over `rgba(33, 32, 110, 0.25)`
+       * - Top-left minimal title `"LONDON SKYLINE"` (`Inter`, `600`, `20px`, letter-spacing `3px`, `#21206E` at `x = 36, y = 46`)
+       * - Top-right elapsed timer `"00:00 / 01:00"` (`JetBrains Mono`, `500`, `18px`, `#21206E` at `x = 684, y = 46`, right-aligned)
+       */
+      function renderTopHud(frameIndex, progress) {
+        ctx.save();
+
+        // 1. Thin 4px progress bar at the very top edge (y = 0)
+        const barH = 4;
+        ctx.fillStyle = PALETTE.hudTrack;
+        ctx.fillRect(0, 0, WIDTH, barH);
+
+        ctx.fillStyle = PALETTE.hudFill;
+        ctx.fillRect(0, 0, WIDTH * progress, barH);
+
+        // 2. Top-left minimal title "LONDON SKYLINE" with 3px letter spacing (x = 36, y = 46)
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = PALETTE.hudText;
+        ctx.font = '600 20px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textAlign = 'left';
+
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '3px';
+          ctx.fillText('LONDON SKYLINE', 36, 46);
+          ctx.letterSpacing = '0px';
+        } else {
+          // Fallback manual 3px character spacing if browser lacks Canvas letterSpacing
+          const title = 'LONDON SKYLINE';
+          let cursorX = 36;
+          for (let i = 0; i < title.length; i++) {
+            const ch = title[i];
+            ctx.fillText(ch, cursorX, 46);
+            cursorX += ctx.measureText(ch).width + 3;
+          }
+        }
+
+        // 3. Top-right elapsed time indicator "00:00 / 01:00" in monospace (x = 684, y = 46)
+        const elapsedSec = Math.min(DURATION, Math.floor(frameIndex / FPS));
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+        const ss = String(elapsedSec % 60).padStart(2, '0');
+        const timerText = `${mm}:${ss} / 01:00`;
+
+        ctx.font = '500 18px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = PALETTE.hudText;
+        ctx.textAlign = 'right';
+        ctx.fillText(timerText, 684, 46);
+
+        ctx.restore();
+      }
+
+      /**
+       * Deterministic Single-Frame Renderer (frames 0 .. 1439)
+       */
+      function renderFrame(frameIndex) {
+        const frame = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const progress = frame / TOTAL_FRAMES; // [0, 1)
+        const state = getChoreography(progress);
+
+        // Composite all 2.5D two-tone layers back-to-front
+        renderSkyBackdrop(state);
+        renderMidgroundSkyline(state);
+        renderForegroundLandmarks(state);
+        renderTopHud(frame, progress);
+      }
+
+      // Deterministic 24 FPS Clock-Driven Animation Loop
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function animate(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+        const elapsedSeconds = (now - startTime) / 1000;
+        const frame = Math.floor(elapsedSeconds * FPS) % TOTAL_FRAMES;
+
+        if (frame !== lastRenderedFrame) {
+          lastRenderedFrame = frame;
+          renderFrame(frame);
+        }
+
+        requestAnimationFrame(animate);
+      }
+
+      // Render frame 0 immediately and launch continuous 24 FPS playback on load
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>

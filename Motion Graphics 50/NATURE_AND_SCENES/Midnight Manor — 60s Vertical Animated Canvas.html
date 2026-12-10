@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Midnight Manor — 60s 9:16 Animated Canvas Video</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      background-color: #050505;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * (720 / 1280)));
+      height: min(100vh, calc(100vw * (1280 / 720)));
+      aspect-ratio: 720 / 1280;
+      background-color: #0A0A09;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="manorCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * MIDNIGHT MANOR — Continuous 60-Second 9:16 Vertical Animated Canvas Video
+     * Resolution: 720 x 1280 (720p Vertical)
+     * Frame Rate: 24 FPS (1,440 deterministic frames, 60.0s exact duration)
+     */
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("manorCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Video specification constants
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60;
+      const TOTAL_FRAMES = FPS * DURATION; // 1,440 frames
+      const FRAME_INTERVAL_MS = 1000 / FPS;
+
+      // Exact gothic monochrome warm bone-ivory & obsidian palette
+      const PALETTE = {
+        skyTop: "#090908",
+        skyUpper: "#11100E",
+        skyMid: "#1B1A17",
+        skyHorizon: "#292722",
+        moonCore: "#EAE3CF",
+        moonBody: "#DFD7C1",
+        moonEdge: "#CFC6AE",
+        moonMaria: "rgba(158, 148, 125, 0.24)",
+        moonMariaDeep: "rgba(132, 122, 102, 0.18)",
+        silhouette: "#070706",
+        windowGlow: "#F4EED9",
+        windowWarm: "#E8DEC0",
+        hudIvory: "rgba(230, 222, 200, 0.90)",
+        hudTimer: "rgba(230, 222, 200, 0.78)"
+      };
+
+      // Deterministic PRNG for reproducible lunar craters, clouds, grass, and dust motes
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rand = mulberry32(13101849);
+
+      // Easing & interpolation helpers
+      function clamp01(v) {
+        return Math.max(0, Math.min(1, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp01(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeInOutSine(t) {
+        t = clamp01(t);
+        return -(Math.cos(Math.PI * t) - 1) / 2;
+      }
+
+      // Offscreen subtle tactile film/paper grain texture
+      const grainCanvas = document.createElement("canvas");
+      grainCanvas.width = 180;
+      grainCanvas.height = 180;
+      const gCtx = grainCanvas.getContext("2d");
+      const gImg = gCtx.createImageData(180, 180);
+      for (let i = 0; i < gImg.data.length; i += 4) {
+        const v = Math.floor(rand() * 255);
+        gImg.data[i] = v;
+        gImg.data[i + 1] = Math.floor(v * 0.97);
+        gImg.data[i + 2] = Math.floor(v * 0.9);
+        gImg.data[i + 3] = 9;
+      }
+      gCtx.putImageData(gImg, 0, 0);
+      const grainPattern = ctx.createPattern(grainCanvas, "repeat");
+
+      // Offscreen textured Full Moon sprite with lunar maria & subtle crater shading
+      const MOON_R = 258;
+      const moonSprite = document.createElement("canvas");
+      moonSprite.width = MOON_R * 2 + 24;
+      moonSprite.height = MOON_R * 2 + 24;
+      const mCtx = moonSprite.getContext("2d");
+      const mCx = moonSprite.width * 0.5;
+      const mCy = moonSprite.height * 0.5;
+
+      mCtx.save();
+      mCtx.beginPath();
+      mCtx.arc(mCx, mCy, MOON_R, 0, Math.PI * 2);
+      mCtx.clip();
+
+      // Base warm bone-ivory lunar disc gradient
+      const moonGrad = mCtx.createRadialGradient(
+        mCx - MOON_R * 0.22,
+        mCy - MOON_R * 0.22,
+        MOON_R * 0.08,
+        mCx,
+        mCy,
+        MOON_R
+      );
+      moonGrad.addColorStop(0.0, PALETTE.moonCore);
+      moonGrad.addColorStop(0.68, PALETTE.moonBody);
+      moonGrad.addColorStop(1.0, PALETTE.moonEdge);
+      mCtx.fillStyle = moonGrad;
+      mCtx.fillRect(0, 0, moonSprite.width, moonSprite.height);
+
+      // Soft lunar maria patches matching the watercolor/textured illustration
+      const mariaBlobs = [
+        { x: -78, y: -64, rx: 64, ry: 48, rot: -0.35, alpha: 0.22 },
+        { x: -120, y: 12, rx: 52, ry: 74, rot: 0.25, alpha: 0.19 },
+        { x: -32, y: -112, rx: 46, ry: 32, rot: 0.1, alpha: 0.18 },
+        { x: 68, y: -88, rx: 58, ry: 42, rot: 0.42, alpha: 0.21 },
+        { x: 112, y: -18, rx: 44, ry: 62, rot: -0.2, alpha: 0.17 },
+        { x: -95, y: 92, rx: 48, ry: 36, rot: 0.3, alpha: 0.16 },
+        { x: 22, y: -28, rx: 38, ry: 30, rot: -0.15, alpha: 0.14 }
+      ];
+
+      mariaBlobs.forEach((b) => {
+        mCtx.save();
+        mCtx.translate(mCx + b.x, mCy + b.y);
+        mCtx.rotate(b.rot);
+        const blobGrad = mCtx.createRadialGradient(0, 0, 4, 0, 0, Math.max(b.rx, b.ry));
+        blobGrad.addColorStop(0, `rgba(142, 132, 110, ${b.alpha})`);
+        blobGrad.addColorStop(0.65, `rgba(155, 145, 122, ${(b.alpha * 0.55).toFixed(3)})`);
+        blobGrad.addColorStop(1, "rgba(155, 145, 122, 0)");
+        mCtx.fillStyle = blobGrad;
+        mCtx.scale(b.rx / 60, b.ry / 60);
+        mCtx.beginPath();
+        mCtx.arc(0, 0, 60, 0, Math.PI * 2);
+        mCtx.fill();
+        mCtx.restore();
+      });
+
+      // Delicate crater rings & subtle surface mottling
+      for (let i = 0; i < 65; i++) {
+        const angle = rand() * Math.PI * 2;
+        const dist = Math.sqrt(rand()) * (MOON_R - 14);
+        const cx = mCx + Math.cos(angle) * dist;
+        const cy = mCy + Math.sin(angle) * dist;
+        const cr = 3 + rand() * 14;
+        mCtx.fillStyle = rand() > 0.5
+          ? `rgba(130, 120, 98, ${(0.04 + rand() * 0.08).toFixed(3)})`
+          : `rgba(255, 250, 236, ${(0.04 + rand() * 0.07).toFixed(3)})`;
+        mCtx.beginPath();
+        mCtx.arc(cx, cy, cr, 0, Math.PI * 2);
+        mCtx.fill();
+      }
+
+      // Subtle inner lunar limb darkening
+      const limbGrad = mCtx.createRadialGradient(mCx, mCy, MOON_R * 0.82, mCx, mCy, MOON_R);
+      limbGrad.addColorStop(0, "rgba(90, 82, 68, 0)");
+      limbGrad.addColorStop(1, "rgba(90, 82, 68, 0.22)");
+      mCtx.fillStyle = limbGrad;
+      mCtx.fillRect(0, 0, moonSprite.width, moonSprite.height);
+      mCtx.restore();
+
+      // Offscreen soft cloud/mist puff sprite
+      const puffSprite = document.createElement("canvas");
+      puffSprite.width = 256;
+      puffSprite.height = 160;
+      const pCtx = puffSprite.getContext("2d");
+      const pGrad = pCtx.createRadialGradient(128, 80, 8, 128, 80, 120);
+      pGrad.addColorStop(0.0, "rgba(218, 210, 192, 0.26)");
+      pGrad.addColorStop(0.45, "rgba(180, 174, 158, 0.12)");
+      pGrad.addColorStop(1.0, "rgba(140, 136, 124, 0.0)");
+      pCtx.save();
+      pCtx.scale(1.0, 0.62);
+      pCtx.fillStyle = pGrad;
+      pCtx.beginPath();
+      pCtx.arc(128, 128, 120, 0, Math.PI * 2);
+      pCtx.fill();
+      pCtx.restore();
+
+      // Pre-seeded drifting upper night clouds
+      const upperClouds = Array.from({ length: 14 }, (_, i) => ({
+        baseX: rand() * 960 - 120,
+        baseY: 160 + rand() * 540,
+        scaleX: 1.5 + rand() * 2.2,
+        scaleY: 0.7 + rand() * 0.9,
+        speedX: (i % 2 === 0 ? 1 : -0.7) * (5 + rand() * 9),
+        bobAmp: 6 + rand() * 10,
+        phase: rand() * Math.PI * 2,
+        alpha: 0.14 + rand() * 0.22
+      }));
+
+      // Pre-seeded foreground drifting ground mist clouds
+      const groundMistClouds = Array.from({ length: 18 }, (_, i) => ({
+        baseX: rand() * 980 - 130,
+        baseY: 940 + rand() * 280,
+        scaleX: 1.8 + rand() * 2.4,
+        scaleY: 0.75 + rand() * 1.0,
+        speedX: (i % 3 === 0 ? -1 : 1) * (8 + rand() * 14),
+        bobAmp: 4 + rand() * 9,
+        phase: rand() * Math.PI * 2,
+        alpha: 0.16 + rand() * 0.24
+      }));
+
+      // Nocturnal silver-ivory dust motes drifting softly in moonlight
+      const moonMotes = Array.from({ length: 36 }, (_, i) => ({
+        x: rand() * 760 - 20,
+        y: rand() * 1160 + 60,
+        r: 0.8 + rand() * 1.8,
+        speedY: 5 + rand() * 11,
+        swayAmp: 10 + rand() * 22,
+        swayFreq: 0.35 + rand() * 0.65,
+        phase: rand() * Math.PI * 2,
+        alpha: 0.14 + rand() * 0.34,
+        warm: i % 3 === 0
+      }));
+
+      // Pre-seeded grass blades along the rolling hilltop ridge
+      const grassTufts = Array.from({ length: 88 }, () => ({
+        x: -60 + rand() * 840,
+        height: 5 + rand() * 11,
+        lean: -0.35 + rand() * 0.7,
+        phase: rand() * Math.PI * 2
+      }));
+
+      /**
+       * Continuous 60-Second Choreographed Camera Timeline (Frames 0 -> 1,440 / 0s -> 60s)
+       * - Act I (0s–16s): Slow atmospheric push-in toward the moonlit Gothic Manor & spire
+       * - Act II (16s–34s): Smooth lateral parallax glide revealing depth between gnarled tree, manor, bats & colossal moon
+       * - Act III (34s–48s): Subtle upward tilt & intimate framing of the glowing tower windows and circling bats
+       * - Act IV (48s–60s): Grand moonlit pull-back settling smoothly back into the iconic wide silhouette at 60.0s
+       */
+      function getCameraState(t) {
+        let panX = 0;
+        let panY = 0;
+        let zoom = 1.03;
+        let tilt = 0;
+        let breeze = 1.0;
+
+        if (t < 16) {
+          // Act I: Slow push-in toward the moonlit manor
+          const p = easeInOutSine(t / 16);
+          panX = lerp(0, -14, p);
+          panY = lerp(0, -18, p);
+          zoom = lerp(1.03, 1.11, p);
+          tilt = lerp(0.0, -0.004, p);
+          breeze = lerp(0.85, 1.15, p);
+        } else if (t < 34) {
+          // Act II: Lateral parallax drift revealing separation between hill/tree, manor, bats & moon
+          const p = easeInOutCubic((t - 16) / 18);
+          panX = lerp(-14, 24, p);
+          panY = lerp(-18, -8, p);
+          zoom = lerp(1.11, 1.13, Math.sin(p * Math.PI) * 0.5 + 0.5);
+          tilt = lerp(-0.004, 0.005, p);
+          breeze = 1.05 + 0.35 * Math.sin(p * Math.PI);
+        } else if (t < 48) {
+          // Act III: Subtle upward gaze toward glowing tower lancet windows & swooping bats
+          const p = easeInOutSine((t - 34) / 14);
+          panX = lerp(24, -8, p);
+          panY = lerp(-8, 22, p);
+          zoom = lerp(1.13, 1.16, Math.sin(p * Math.PI * 0.72));
+          tilt = lerp(0.005, -0.003, p);
+          breeze = lerp(1.15, 0.9, p);
+        } else {
+          // Act IV: Grand moonlit pull-back returning cleanly to wide composition at 60.0s
+          const p = easeInOutCubic((t - 48) / 12);
+          panX = lerp(-8, 0, p);
+          panY = lerp(22, 0, p);
+          zoom = lerp(1.14, 1.03, p);
+          tilt = lerp(-0.003, 0.0, p);
+          breeze = lerp(0.9, 0.85, p);
+        }
+
+        // Gentle continuous organic breathing micro-motion so no frame is ever static
+        panX += Math.sin(t * 0.38) * 3.5;
+        panY += Math.cos(t * 0.31) * 2.8;
+        tilt += Math.sin(t * 0.25) * 0.0014;
+
+        return { panX, panY, zoom, tilt, breeze };
+      }
+
+      /**
+       * Helper: Returns Y coordinate of the rolling hilltop silhouette crest at any X
+       */
+      function getHillY(x) {
+        // Matches the asymmetric rolling hill curve from the illustration:
+        // Left slope ~976 at x=0 rising to plateau under manor (~880 at x=395), descending gently on right (~972 at x=720)
+        if (x < 395) {
+          const u = clamp01((x + 60) / 455);
+          const s = u * u * (3 - 2 * u);
+          return lerp(988, 878, s) + Math.sin(x * 0.022) * 3.5;
+        } else {
+          const u = clamp01((x - 395) / 385);
+          const s = u * u * (3 - 2 * u);
+          return lerp(878, 984, s) + Math.cos(x * 0.024) * 3.2;
+        }
+      }
+
+      /**
+       * Layer 1: Deep Charcoal-Obsidian Sky & Drifting Dark Smoky Clouds
+       */
+      function drawSkyLayer(ctx, t, cam) {
+        ctx.save();
+        ctx.translate(cam.panX * 0.10, cam.panY * 0.10);
+
+        const skyGrad = ctx.createLinearGradient(0, -100, 0, HEIGHT + 100);
+        skyGrad.addColorStop(0.0, PALETTE.skyTop);
+        skyGrad.addColorStop(0.32, PALETTE.skyUpper);
+        skyGrad.addColorStop(0.62, PALETTE.skyMid);
+        skyGrad.addColorStop(0.84, PALETTE.skyHorizon);
+        skyGrad.addColorStop(1.0, "#12110F");
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(-140, -140, WIDTH + 280, HEIGHT + 280);
+
+        // Ambient moonlight atmospheric scatter centered behind the moon
+        const moonX = 352;
+        const moonY = 588;
+        const ambientGlow = ctx.createRadialGradient(moonX, moonY, 160, moonX, moonY, 540);
+        const breath = 0.24 + 0.04 * Math.sin(t * 0.45);
+        ambientGlow.addColorStop(0.0, `rgba(224, 216, 194, ${breath.toFixed(3)})`);
+        ambientGlow.addColorStop(0.55, "rgba(130, 125, 112, 0.09)");
+        ambientGlow.addColorStop(1.0, "rgba(15, 15, 14, 0.0)");
+        ctx.fillStyle = ambientGlow;
+        ctx.fillRect(-140, -140, WIDTH + 280, HEIGHT + 280);
+
+        // Slow-drifting translucent dark & silver-charcoal cloud wisps
+        upperClouds.forEach((c) => {
+          const spanX = 980;
+          const rawX = (c.baseX + t * c.speedX + 140) % spanX;
+          const cx = -140 + (rawX < 0 ? rawX + spanX : rawX);
+          const cy = c.baseY + Math.sin(t * 0.35 + c.phase) * c.bobAmp;
+
+          ctx.save();
+          ctx.globalAlpha = c.alpha;
+          const w = 256 * c.scaleX;
+          const h = 160 * c.scaleY;
+          ctx.drawImage(puffSprite, cx - w * 0.5, cy - h * 0.5, w, h);
+          ctx.restore();
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * Layer 2: Colossal Luminous Warm Bone-Ivory Full Moon
+       */
+      function drawMoonLayer(ctx, t, cam) {
+        ctx.save();
+        // Distant celestial parallax (0.18)
+        ctx.translate(cam.panX * 0.18, cam.panY * 0.18);
+
+        const moonX = 352 + Math.sin(t * 0.12) * 5;
+        const moonY = 588 + Math.cos(t * 0.10) * 4;
+        const pulseScale = 1.0 + Math.sin(t * 0.38) * 0.008;
+
+        // Soft warm bone-ivory atmospheric corona around the moon limb
+        const haloPulse = 1.0 + Math.sin(t * 0.52) * 0.03;
+        const coronaGrad = ctx.createRadialGradient(
+          moonX,
+          moonY,
+          MOON_R * 0.94,
+          moonX,
+          moonY,
+          MOON_R * 1.42 * haloPulse
+        );
+        coronaGrad.addColorStop(0.0, "rgba(234, 227, 207, 0.28)");
+        coronaGrad.addColorStop(0.45, "rgba(215, 206, 182, 0.10)");
+        coronaGrad.addColorStop(1.0, "rgba(215, 206, 182, 0.0)");
+        ctx.fillStyle = coronaGrad;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, MOON_R * 1.42 * haloPulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Draw pre-rendered textured lunar disc
+        ctx.save();
+        ctx.translate(moonX, moonY);
+        ctx.scale(pulseScale, pulseScale);
+        ctx.drawImage(
+          moonSprite,
+          -moonSprite.width * 0.5,
+          -moonSprite.height * 0.5
+        );
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      /**
+       * Helper: Draws an organic, scalloped-wing gothic bat silhouette with articulated flapping kinematics
+       */
+      function drawArticulatedBat(ctx, x, y, scale, bankAngle, flapPhase, alpha) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(bankAngle);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = PALETTE.silhouette;
+
+        // Wing flap articulation (-1 = upstroke, +1 = downstroke)
+        const flap = Math.sin(flapPhase);
+        const secondaryFlap = Math.sin(flapPhase - 0.55);
+
+        const tipX = 56 - Math.abs(flap) * 6;
+        const tipY = -22 + flap * 24 + secondaryFlap * 6;
+        const midJointX = 26;
+        const midJointY = -14 + flap * 10;
+
+        // Bat torso, head, and pointed ears
+        ctx.beginPath();
+        ctx.moveTo(0, -11);
+        ctx.lineTo(-4.5, -18); // Left ear
+        ctx.lineTo(-6.5, -10);
+        ctx.quadraticCurveTo(-8, -3, -6, 6);
+        ctx.lineTo(0, 12); // Tail tip
+        ctx.lineTo(6, 6);
+        ctx.quadraticCurveTo(8, -3, 6.5, -10);
+        ctx.lineTo(4.5, -18); // Right ear
+        ctx.closePath();
+        ctx.fill();
+
+        // Draw symmetrical left (-1) and right (+1) scalloped membrane wings
+        [-1, 1].forEach((side) => {
+          ctx.save();
+          ctx.scale(side, 1);
+          ctx.beginPath();
+          // Shoulder attachment
+          ctx.moveTo(5, -6);
+          // Leading wing arm curve to wrist & wingtip
+          ctx.quadraticCurveTo(midJointX * 0.65, midJointY - 5, midJointX, midJointY);
+          ctx.quadraticCurveTo((midJointX + tipX) * 0.52, (midJointY + tipY) * 0.5 - 6, tipX, tipY);
+
+          // Scalloped bat membrane trailing edge (3 distinct crescent arches)
+          const arch1X = lerp(tipX, midJointX + 4, 0.52);
+          const arch1Y = lerp(tipY, midJointY + 12, 0.45) + 4;
+          const cusp1X = midJointX + 2;
+          const cusp1Y = midJointY + 13;
+
+          const arch2X = lerp(cusp1X, 13, 0.5);
+          const arch2Y = cusp1Y - 2;
+          const cusp2X = 12;
+          const cusp2Y = 9 + flap * 4;
+
+          ctx.quadraticCurveTo(arch1X, arch1Y - 6, cusp1X, cusp1Y);
+          ctx.quadraticCurveTo(arch2X, arch2Y - 5, cusp2X, cusp2Y);
+          ctx.quadraticCurveTo(8, 5, 5, 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * Layer 3: Flanking Hero Bats & Distant Background Bats Gliding Across the Moon
+       */
+      function drawBatsLayer(ctx, t, cam) {
+        ctx.save();
+        // Mid-sky parallax (0.36)
+        ctx.translate(cam.panX * 0.36, cam.panY * 0.36);
+
+        // 1. Distant small background bats emerging progressively across the upper moon disc
+        const distantBats = [
+          { startT: 6, dur: 22, x0: 140, y0: 455, x1: 560, y1: 390, scale: 0.24, speed: 6.4, phase: 0.4 },
+          { startT: 22, dur: 24, x0: 575, y0: 495, x1: 145, y1: 415, scale: 0.28, speed: 5.9, phase: 2.1 },
+          { startT: 38, dur: 20, x0: 170, y0: 380, x1: 530, y1: 470, scale: 0.21, speed: 6.8, phase: 4.0 }
+        ];
+
+        distantBats.forEach((db) => {
+          if (t >= db.startT && t <= db.startT + db.dur) {
+            const p = (t - db.startT) / db.dur;
+            const envelope = Math.sin(p * Math.PI);
+            const bx = lerp(db.x0, db.x1, p);
+            const by = lerp(db.y0, db.y1, p) + Math.sin(p * Math.PI * 3 + db.phase) * 14;
+            const bank = Math.cos(p * Math.PI * 3 + db.phase) * 0.18;
+            drawArticulatedBat(
+              ctx,
+              bx,
+              by,
+              db.scale,
+              bank,
+              t * db.speed + db.phase,
+              0.78 * envelope
+            );
+          }
+        });
+
+        // 2. Hero Left Bat (matches supplied illustration at x ~ 192, y ~ 520, banking upward)
+        // Follows a smooth, continuous figure-eight gliding trajectory around its moonlit quadrant
+        const leftOrbit = (t / DURATION) * Math.PI * 2;
+        const leftX = 192 + Math.sin(leftOrbit) * 34 + Math.sin(leftOrbit * 2) * 12;
+        const leftY = 520 + Math.sin(leftOrbit * 2) * 22 - Math.cos(leftOrbit) * 14;
+        const leftBank = -0.22 + Math.cos(leftOrbit * 2) * 0.14;
+        const leftScale = 0.88 + Math.sin(leftOrbit) * 0.06;
+        // Alternate energetic wingbeats with brief dramatic soaring glides
+        const leftFlap = t * 5.2 + Math.sin(t * 0.9) * 1.4;
+        drawArticulatedBat(ctx, leftX, leftY, leftScale, leftBank, leftFlap, 0.96);
+
+        // 3. Hero Right Bat (matches supplied illustration at x ~ 560, y ~ 466, swooping right)
+        const rightOrbit = (t / DURATION) * Math.PI * 2 + 1.1;
+        const rightX = 560 + Math.cos(rightOrbit) * 36 + Math.sin(rightOrbit * 2) * 14;
+        const rightY = 466 + Math.sin(rightOrbit * 2) * 24 + Math.sin(rightOrbit) * 16;
+        const rightBank = 0.24 + Math.sin(rightOrbit * 2) * 0.15;
+        const rightScale = 0.94 + Math.cos(rightOrbit) * 0.06;
+        const rightFlap = t * 4.9 + 1.8 + Math.cos(t * 0.85) * 1.3;
+        drawArticulatedBat(ctx, rightX, rightY, rightScale, rightBank, rightFlap, 0.96);
+
+        ctx.restore();
+      }
+
+      /**
+       * Helper: Recursive gnarled leafless tree branches with wind-driven harmonic sway
+       */
+      function drawGnarledBranch(ctx, x, y, len, angle, width, depth, t, breeze, seedPhase) {
+        const sway =
+          Math.sin(t * 1.35 + seedPhase + depth * 0.65) * (0.018 * (6 - depth)) * breeze;
+        const curAngle = angle + sway;
+
+        const endX = x + Math.cos(curAngle) * len;
+        const endY = y + Math.sin(curAngle) * len;
+        const ctrlX = (x + endX) * 0.5 + Math.sin(curAngle) * len * 0.12;
+        const ctrlY = (y + endY) * 0.5 - Math.cos(curAngle) * len * 0.12;
+
+        ctx.strokeStyle = PALETTE.silhouette;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+        ctx.stroke();
+
+        if (depth <= 1) return;
+
+        // Split into two organic crooked sub-branches
+        const spreadL = 0.34 + ((depth % 2) * 0.08);
+        const spreadR = 0.36 + (((depth + 1) % 2) * 0.07);
+
+        drawGnarledBranch(
+          ctx,
+          endX,
+          endY,
+          len * 0.74,
+          curAngle - spreadL,
+          width * 0.64,
+          depth - 1,
+          t,
+          breeze,
+          seedPhase + 0.7
+        );
+        drawGnarledBranch(
+          ctx,
+          endX,
+          endY,
+          len * 0.71,
+          curAngle + spreadR,
+          width * 0.62,
+          depth - 1,
+          t,
+          breeze,
+          seedPhase + 1.9
+        );
+      }
+
+      /**
+       * Layer 4: Rolling Hilltop Crest, Grass Tufts & Gnarled Bare Tree on Left Slope
+       */
+      function drawHillAndTreeLayer(ctx, t, cam) {
+        ctx.save();
+        // Hill & tree parallax (0.64)
+        ctx.translate(cam.panX * 0.64, cam.panY * 0.64);
+
+        // 1. Solid silhouette rolling hilltop mound extending cleanly to bottom of frame
+        ctx.fillStyle = PALETTE.silhouette;
+        ctx.beginPath();
+        ctx.moveTo(-120, HEIGHT + 140);
+        for (let x = -120; x <= WIDTH + 120; x += 12) {
+          ctx.lineTo(x, getHillY(x));
+        }
+        ctx.lineTo(WIDTH + 120, HEIGHT + 140);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Subtle wind-blown grass blades along the hill crest
+        ctx.strokeStyle = PALETTE.silhouette;
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = "round";
+        grassTufts.forEach((g) => {
+          const gy = getHillY(g.x);
+          const windBend = Math.sin(t * 2.2 + g.phase) * 2.4 * cam.breeze;
+          ctx.beginPath();
+          ctx.moveTo(g.x, gy + 2);
+          ctx.quadraticCurveTo(
+            g.x + g.lean * 4 + windBend * 0.5,
+            gy - g.height * 0.5,
+            g.x + g.lean * 8 + windBend,
+            gy - g.height
+          );
+          ctx.stroke();
+        });
+
+        // 3. Gnarled leafless tree on the left hill slope (x ~ 134, base on hill ~ 946)
+        const treeBaseX = 134;
+        const treeBaseY = getHillY(treeBaseX) + 8;
+        const trunkTopX = treeBaseX + 3 + Math.sin(t * 0.95) * 1.5 * cam.breeze;
+        const trunkTopY = treeBaseY - 126;
+
+        // Tapered gnarled trunk with flared roots
+        ctx.fillStyle = PALETTE.silhouette;
+        ctx.beginPath();
+        ctx.moveTo(treeBaseX - 24, treeBaseY + 12);
+        ctx.quadraticCurveTo(treeBaseX - 11, treeBaseY - 22, treeBaseX - 8, treeBaseY - 68);
+        ctx.quadraticCurveTo(treeBaseX - 5, treeBaseY - 102, trunkTopX - 6, trunkTopY);
+        ctx.lineTo(trunkTopX + 6, trunkTopY);
+        ctx.quadraticCurveTo(treeBaseX + 6, treeBaseY - 98, treeBaseX + 9, treeBaseY - 64);
+        ctx.quadraticCurveTo(treeBaseX + 12, treeBaseY - 20, treeBaseX + 25, treeBaseY + 12);
+        ctx.closePath();
+        ctx.fill();
+
+        // Primary skeletal limbs matching the bare silhouette tree in the reference image
+        drawGnarledBranch(ctx, trunkTopX - 3, trunkTopY + 14, 48, -Math.PI * 0.78, 6.2, 4, t, cam.breeze, 0.2);
+        drawGnarledBranch(ctx, trunkTopX + 1, trunkTopY + 4, 52, -Math.PI * 0.54, 5.8, 4, t, cam.breeze, 1.4);
+        drawGnarledBranch(ctx, trunkTopX + 4, trunkTopY + 18, 46, -Math.PI * 0.30, 5.6, 4, t, cam.breeze, 2.7);
+        drawGnarledBranch(ctx, trunkTopX - 5, trunkTopY + 38, 36, -Math.PI * 0.88, 4.4, 3, t, cam.breeze, 3.8);
+
+        ctx.restore();
+      }
+
+      /**
+       * Helper: Renders a glowing gothic arched/lancet window with dark cross-mullions
+       * and subtle candlelit volumetric light spill
+       */
+      function drawGothicWindow(ctx, x, y, w, h, arched, mullionsH, t, phase, candleFlicker) {
+        ctx.save();
+
+        // Warm candlelit glow intensity
+        const glowAlpha = (0.86 + 0.14 * Math.sin(t * 3.4 + phase) * candleFlicker);
+
+        // Subtle atmospheric window light halo
+        const halo = ctx.createRadialGradient(
+          x + w * 0.5,
+          y + h * 0.5,
+          2,
+          x + w * 0.5,
+          y + h * 0.5,
+          Math.max(w, h) * 1.15
+        );
+        halo.addColorStop(0.0, `rgba(244, 238, 217, ${(0.28 * glowAlpha).toFixed(3)})`);
+        halo.addColorStop(1.0, "rgba(244, 238, 217, 0.0)");
+        ctx.fillStyle = halo;
+        ctx.fillRect(x - w, y - h * 0.5, w * 3, h * 2);
+
+        // Window glass silhouette path (pointed gothic lancet arch or rectangular)
+        ctx.beginPath();
+        if (arched) {
+          const archH = w * 0.62;
+          ctx.moveTo(x, y + h);
+          ctx.lineTo(x, y + archH);
+          ctx.quadraticCurveTo(x, y + archH * 0.22, x + w * 0.5, y);
+          ctx.quadraticCurveTo(x + w, y + archH * 0.22, x + w, y + archH);
+          ctx.lineTo(x + w, y + h);
+        } else {
+          ctx.rect(x, y, w, h);
+        }
+        ctx.closePath();
+
+        ctx.fillStyle = PALETTE.windowGlow;
+        ctx.globalAlpha = glowAlpha;
+        ctx.fill();
+        ctx.globalAlpha = 1.0;
+
+        // Dark gothic cross-mullion bars dividing the panes
+        ctx.strokeStyle = PALETTE.silhouette;
+        ctx.lineWidth = 2.2;
+        // Central vertical mullion
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.5, y);
+        ctx.lineTo(x + w * 0.5, y + h);
+        ctx.stroke();
+
+        // Horizontal transoms
+        for (let i = 1; i <= mullionsH; i++) {
+          const ty = y + (h / (mullionsH + 1)) * i;
+          ctx.beginPath();
+          ctx.moveTo(x, ty);
+          ctx.lineTo(x + w, ty);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Layer 5: Gothic Victorian Haunted Mansion Silhouette on the Hill Crest
+       */
+      function drawGothicMansionLayer(ctx, t, cam) {
+        ctx.save();
+        // Mansion parallax (0.72) — distinct depth plane between hill/tree and foreground mist
+        ctx.translate(cam.panX * 0.72, cam.panY * 0.72);
+
+        const candleFlicker = 0.75 + 0.25 * Math.sin(t * 1.7);
+
+        ctx.fillStyle = PALETTE.silhouette;
+        ctx.strokeStyle = PALETTE.silhouette;
+
+        // --- 1. CENTRAL STEEP-SPIRED BELL TOWER ---
+        // Spire needle & flared concave witch-hat roof (apex at x = 428, y = 374)
+        ctx.beginPath();
+        ctx.moveTo(428, 372); // Spire needle tip
+        ctx.lineTo(431, 396);
+        ctx.quadraticCurveTo(445, 474, 474, 514); // Right flared eave
+        ctx.lineTo(463, 516);
+        ctx.lineTo(463, 586); // Tower upper chamber right wall
+        ctx.lineTo(393, 586); // Tower upper chamber left wall
+        ctx.lineTo(393, 516);
+        ctx.lineTo(382, 514); // Left flared eave
+        ctx.quadraticCurveTo(411, 474, 425, 396);
+        ctx.closePath();
+        ctx.fill();
+
+        // --- 2. MAIN MANSION BODY, FLANKING STEEP GABLES & FINIALS ---
+        ctx.beginPath();
+        // Left gable roof peak & finial (x = 328, y = 556)
+        ctx.moveTo(328, 554);
+        ctx.lineTo(330, 578);
+        ctx.lineTo(374, 594);
+        // Small center-left dormer finial (x = 376, y = 568)
+        ctx.lineTo(376, 568);
+        ctx.lineTo(379, 595);
+        // Bridge across to right gable
+        ctx.lineTo(464, 595);
+        // Right gable roof peak & finial (x = 500, y = 556)
+        ctx.lineTo(500, 554);
+        ctx.lineTo(502, 578);
+        ctx.lineTo(548, 682); // Right main eave overhang
+        ctx.lineTo(532, 684);
+        ctx.lineTo(532, 742);
+        // Right porch roof overhang
+        ctx.lineTo(564, 774);
+        ctx.lineTo(550, 778);
+        ctx.lineTo(550, 886); // Right foundation base
+        // Left foundation base
+        ctx.lineTo(264, 886);
+        ctx.lineTo(264, 780);
+        // Left wraparound porch roof overhang
+        ctx.lineTo(252, 776);
+        ctx.lineTo(294, 738);
+        ctx.lineTo(294, 684);
+        ctx.lineTo(276, 682); // Left main eave overhang
+        ctx.lineTo(326, 578);
+        ctx.closePath();
+        ctx.fill();
+
+        // --- 3. WRAPAROUND PORCH COLUMNS, RAILING & FRONT STEPS ---
+        // Left porch outer post & balustrade railing
+        ctx.fillRect(267, 778, 6, 108);
+        ctx.fillRect(298, 778, 6, 108);
+        // Horizontal porch handrail & bottom rail
+        ctx.fillRect(267, 846, 36, 4);
+        ctx.fillRect(267, 872, 36, 5);
+        // Porch vertical balusters
+        for (let bx = 274; bx <= 294; bx += 6) {
+          ctx.fillRect(bx, 848, 3, 25);
+        }
+
+        // Right porch outer column & trim
+        ctx.fillRect(541, 776, 7, 110);
+        ctx.fillRect(520, 776, 6, 110);
+
+        // Front stone entrance steps leading down onto the hill crest
+        ctx.fillRect(306, 882, 48, 6);
+        ctx.fillRect(302, 888, 56, 6);
+        ctx.fillRect(298, 894, 64, 7);
+
+        // --- 4. GLOWING PALE-IVORY GOTHIC WINDOWS & DOORWAY ---
+        // Bell tower twin arched lancet windows (x ~ 414 & 432, y ~ 534)
+        drawGothicWindow(ctx, 413, 533, 12, 32, true, 1, t, 0.2, candleFlicker);
+        drawGothicWindow(ctx, 431, 533, 12, 32, true, 1, t, 1.4, candleFlicker);
+
+        // Upper-left gable arched window (x = 326, y = 656)
+        drawGothicWindow(ctx, 325, 654, 16, 42, true, 1, t, 2.5, candleFlicker);
+
+        // Upper-right gable arched window (x = 488, y = 648)
+        drawGothicWindow(ctx, 487, 646, 15, 40, true, 1, t, 3.7, candleFlicker);
+
+        // Ground-floor left arched porch doorway (x = 319, y = 796)
+        drawGothicWindow(ctx, 318, 796, 13, 54, true, 0, t, 0.9, candleFlicker);
+
+        // Ground-floor center arched parlor window (x = 399, y = 788)
+        drawGothicWindow(ctx, 398, 788, 18, 48, true, 1, t, 4.6, candleFlicker);
+
+        // Ground-floor right narrow arched window (x = 477, y = 796)
+        drawGothicWindow(ctx, 476, 796, 12, 40, true, 1, t, 5.5, candleFlicker);
+
+        ctx.restore();
+      }
+
+      /**
+       * Layer 6: Low-Lying Foreground Ground Mist & Floating Nocturnal Dust Motes
+       */
+      function drawForegroundMistLayer(ctx, t, cam) {
+        ctx.save();
+        // Closest foreground parallax (0.94)
+        ctx.translate(cam.panX * 0.94, cam.panY * 0.94);
+
+        // Drifting low-lying silver-charcoal mist across the hill slope & foreground
+        groundMistClouds.forEach((m) => {
+          const spanX = 980;
+          const rawX = (m.baseX + t * m.speedX + 130) % spanX;
+          const mx = -130 + (rawX < 0 ? rawX + spanX : rawX);
+          const my = m.baseY + Math.sin(t * 0.42 + m.phase) * m.bobAmp;
+
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          const w = 256 * m.scaleX;
+          const h = 160 * m.scaleY;
+          ctx.drawImage(puffSprite, mx - w * 0.5, my - h * 0.5, w, h);
+          ctx.restore();
+        });
+
+        // Subtle floating nocturnal dust motes drifting upward in the moonlight
+        moonMotes.forEach((d) => {
+          const spanY = 1140;
+          const rawY = (d.y - t * d.speedY - 80) % spanY;
+          const dy = 80 + (rawY < 0 ? rawY + spanY : rawY);
+          const dx = d.x + Math.sin(t * d.swayFreq + d.phase) * d.swayAmp;
+          const twinkle = 0.55 + 0.45 * Math.sin(t * 2.1 + d.phase * 2.0);
+
+          ctx.fillStyle = d.warm
+            ? `rgba(234, 227, 207, ${(d.alpha * twinkle).toFixed(3)})`
+            : `rgba(195, 190, 176, ${(d.alpha * twinkle).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(dx, dy, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * Minimal Top HUD (Strict Safe Margins, Zero Overlap):
+       * - 4px progress bar at top edge (track rgba(255,255,255,0.14), fill #E6DEC8)
+       * - Top-left clean modern sans-serif title ("MIDNIGHT MANOR") in #E6DEC8
+       * - Top-right tabular monospace timer ("00:00 / 01:00")
+       */
+      function drawMinimalHUD(ctx, elapsedSeconds, progress) {
+        ctx.save();
+
+        // Subtle dark atmospheric top gradient ensuring crisp legibility
+        const topGrad = ctx.createLinearGradient(0, 0, 0, 108);
+        topGrad.addColorStop(0, "rgba(7, 7, 6, 0.52)");
+        topGrad.addColorStop(1, "rgba(7, 7, 6, 0)");
+        ctx.fillStyle = topGrad;
+        ctx.fillRect(0, 0, WIDTH, 108);
+
+        // 1. Minimal 4px top progress bar (y = 0 to y = 4)
+        ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+        ctx.fillRect(0, 0, WIDTH, 4);
+
+        ctx.fillStyle = "#E6DEC8";
+        ctx.fillRect(0, 0, WIDTH * clamp01(progress), 4);
+
+        // 2. Format elapsed time (MM:SS / 01:00)
+        const wholeSec = Math.min(DURATION, Math.floor(elapsedSeconds + 0.0001));
+        const mins = String(Math.floor(wholeSec / 60)).padStart(2, "0");
+        const secs = String(wholeSec % 60).padStart(2, "0");
+        const timerStr = `${mins}:${secs} / 01:00`;
+
+        ctx.textBaseline = "middle";
+        ctx.shadowColor = "rgba(5, 5, 4, 0.72)";
+        ctx.shadowBlur = 8;
+
+        // Top-left title within safe margins (x = 36, y = 40)
+        ctx.textAlign = "left";
+        ctx.font = '600 17px system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.fillStyle = PALETTE.hudIvory;
+        ctx.fillText("MIDNIGHT MANOR", 36, 40);
+
+        // Top-right tabular monospace timer within safe margins (x = 684, y = 40)
+        ctx.textAlign = "right";
+        ctx.font = '500 15px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = PALETTE.hudTimer;
+        ctx.fillText(timerStr, WIDTH - 36, 40);
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a single deterministic frame (0 .. 1,440)
+       */
+      function renderFrame(frameIndex) {
+        const clampedFrame = Math.max(0, Math.min(TOTAL_FRAMES, frameIndex));
+        const t = clampedFrame / FPS; // Exact seconds (0.000 -> 60.000)
+        const progress = clampedFrame / TOTAL_FRAMES;
+        const cam = getCameraState(t);
+
+        ctx.save();
+
+        // Global camera transform centered on canvas
+        ctx.translate(WIDTH * 0.5, HEIGHT * 0.5);
+        ctx.rotate(cam.tilt);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-WIDTH * 0.5, -HEIGHT * 0.5);
+
+        // 6 independent 2.5D parallax depth planes rendered back-to-front
+        drawSkyLayer(ctx, t, cam);              // Layer 1: Deep Sky & Drifting Night Mist
+        drawMoonLayer(ctx, t, cam);             // Layer 2: Luminous Textured Full Moon
+        drawBatsLayer(ctx, t, cam);             // Layer 3: Articulated Flying Bats
+        drawHillAndTreeLayer(ctx, t, cam);      // Layer 4: Hilltop Crest & Gnarled Bare Tree
+        drawGothicMansionLayer(ctx, t, cam);    // Layer 5: Gothic Victorian Haunted Mansion
+        drawForegroundMistLayer(ctx, t, cam);   // Layer 6: Foreground Ground Mist & Motes
+
+        ctx.restore();
+
+        // Subtle tactile film grain overlay
+        if (grainPattern) {
+          ctx.save();
+          ctx.translate((clampedFrame * 19) % 180, (clampedFrame * 31) % 180);
+          ctx.fillStyle = grainPattern;
+          ctx.fillRect(-180, -180, WIDTH + 360, HEIGHT + 360);
+          ctx.restore();
+        }
+
+        // Minimal top progress indicator, title, and elapsed timer
+        drawMinimalHUD(ctx, t, progress);
+      }
+
+      // Deterministic 24 FPS playback engine locked to 24 FPS steps
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+
+        const elapsedMs = now - startTimestamp;
+        const cycleDurationMs = DURATION * 1000;
+
+        if (elapsedMs >= cycleDurationMs) {
+          // Seamless continuous 60-second loop back into frame 0
+          startTimestamp = now - (elapsedMs % cycleDurationMs);
+        }
+
+        const currentFrame = Math.min(
+          TOTAL_FRAMES,
+          Math.floor(((now - startTimestamp) % cycleDurationMs) / FRAME_INTERVAL_MS)
+        );
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Paint frame 0 immediately on load and start 24 FPS loop
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

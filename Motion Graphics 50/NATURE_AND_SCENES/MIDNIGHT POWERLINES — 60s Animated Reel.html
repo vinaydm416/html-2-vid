@@ -1,0 +1,915 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MIDNIGHT POWERLINES — 60s Animated Reel</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #080A0D;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    canvas#midnightCanvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      height: 100vh;
+      max-height: 100dvh;
+      width: auto;
+      max-width: 100vw;
+      object-fit: contain;
+      background-color: #333E4B;
+    }
+
+    @media (max-aspect-ratio: 9/16) {
+      canvas#midnightCanvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="midnightCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. TECHNICAL SPECIFICATIONS (9:16 | 720x1280 | 60.0s | 24 FPS | 1,440 Frames)
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames (0 .. 1439, final lands at 01:00)
+      const FRAME_MS = 1000 / FPS;
+
+      const canvas = document.getElementById('midnightCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function configureCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      configureCanvas();
+      window.addEventListener('resize', configureCanvas);
+
+      // =========================================================================
+      // 2. DETERMINISTIC MATH, EASING & PRNG UTILITIES
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+
+      const easeInOutCubic = (t) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+      const easeOutQuint = (t) => 1 - Math.pow(1 - t, 5);
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
+
+      function frameWindow(f, f0, f1, easeFn = easeInOutCubic) {
+        return easeFn(invLerp(f0, f1, f));
+      }
+
+      function lerpColor(hexA, hexB, t) {
+        const a = parseInt(hexA.slice(1), 16);
+        const b = parseInt(hexB.slice(1), 16);
+        const rA = (a >> 16) & 255, gA = (a >> 8) & 255, bA = a & 255;
+        const rB = (b >> 16) & 255, gB = (b >> 8) & 255, bB = b & 255;
+        const r = Math.round(lerp(rA, rB, t));
+        const g = Math.round(lerp(gA, gB, t));
+        const bl = Math.round(lerp(bA, bB, t));
+        return `rgb(${r},${g},${bl})`;
+      }
+
+      // Deterministic Mulberry32 PRNG
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rand = mulberry32(1000028803);
+
+      // Pinprick stars scattered across the upper & mid-right twilight sky (#E2E8F0)
+      const STARS = [
+        { x: 196, y: 106, r: 1.4, phase: 0.4, speed: 0.045 },
+        { x: 112, y: 274, r: 1.1, phase: 1.8, speed: 0.055 },
+        { x: 65, y: 332, r: 1.3, phase: 2.9, speed: 0.04 },
+        { x: 148, y: 314, r: 1.0, phase: 4.1, speed: 0.06 },
+        { x: 488, y: 334, r: 1.1, phase: 0.9, speed: 0.05 },
+        { x: 436, y: 526, r: 1.2, phase: 2.2, speed: 0.045 },
+        { x: 356, y: 742, r: 1.1, phase: 3.7, speed: 0.055 },
+        { x: 582, y: 786, r: 1.3, phase: 1.3, speed: 0.042 },
+        { x: 682, y: 696, r: 1.2, phase: 5.0, speed: 0.048 },
+        { x: 644, y: 816, r: 1.4, phase: 2.6, speed: 0.038 },
+        { x: 48, y: 794, r: 1.1, phase: 4.5, speed: 0.052 },
+        { x: 318, y: 184, r: 1.0, phase: 1.1, speed: 0.046 },
+        { x: 564, y: 146, r: 1.2, phase: 3.2, speed: 0.041 },
+        { x: 642, y: 248, r: 1.1, phase: 0.2, speed: 0.058 },
+        { x: 88, y: 522, r: 1.0, phase: 2.1, speed: 0.049 },
+        { x: 526, y: 632, r: 1.1, phase: 3.9, speed: 0.044 }
+      ];
+
+      // Subtle warm evening motes / fireflies near the glowing windows
+      const WARM_MOTES = Array.from({ length: 18 }, () => ({
+        x: 290 + rand() * 390,
+        y: 1060 + rand() * 190,
+        r: 1.1 + rand() * 1.5,
+        phase: rand() * Math.PI * 2,
+        speedX: 0.018 + rand() * 0.022,
+        speedY: 0.015 + rand() * 0.02,
+        ampX: 10 + rand() * 18,
+        ampY: 8 + rand() * 14
+      }));
+
+      // Leafy tree crown clusters along the bottom-left horizon
+      const FOLIAGE_CLUSTERS = [
+        // Far left bush cluster
+        { x: 24, y: 1265, r: 28 },
+        { x: 54, y: 1255, r: 24 },
+        { x: 78, y: 1268, r: 22 },
+        { x: 12, y: 1278, r: 30 },
+        // Mid-left tree crown beside main pole
+        { x: 168, y: 1268, r: 22 },
+        { x: 192, y: 1252, r: 26 },
+        { x: 218, y: 1236, r: 28 },
+        { x: 242, y: 1218, r: 26 },
+        { x: 265, y: 1188, r: 24 },
+        { x: 274, y: 1216, r: 28 },
+        { x: 256, y: 1248, r: 32 },
+        { x: 224, y: 1266, r: 30 }
+      ];
+
+      // Offscreen subtle film grain pattern (generated once at init)
+      const grainCanvas = document.createElement('canvas');
+      grainCanvas.width = 180;
+      grainCanvas.height = 180;
+      const gctx = grainCanvas.getContext('2d');
+      const gImg = gctx.createImageData(180, 180);
+      for (let i = 0; i < gImg.data.length; i += 4) {
+        const val = rand() > 0.5 ? 255 : 0;
+        gImg.data[i] = val;
+        gImg.data[i + 1] = val;
+        gImg.data[i + 2] = val;
+        gImg.data[i + 3] = 7; // ultra-subtle atmospheric texture
+      }
+      gctx.putImageData(gImg, 0, 0);
+
+      // =========================================================================
+      // 3. QUADRATIC CATENARY CABLE & ELECTRICAL PULSE HELPERS
+      // =========================================================================
+      function evalQuadBezier(p0, p1, p2, t) {
+        const mt = 1 - t;
+        return [
+          mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0],
+          mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1]
+        ];
+      }
+
+      /**
+       * Draws a catenary power cable with harmonic wind sway and optional
+       * subtle low-voltage shimmer pulse gliding along the wire.
+       */
+      function drawPowerCable(opts) {
+        const {
+          p0,
+          p2,
+          sag,
+          width,
+          color,
+          swayOffset = 0,
+          pulseProgress = -1,
+          pulseStrength = 0
+        } = opts;
+
+        const midX = (p0[0] + p2[0]) * 0.5 + swayOffset * 0.35;
+        const midY = (p0[1] + p2[1]) * 0.5 + sag + swayOffset;
+        const ctrl = [midX, midY];
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(p0[0], p0[1]);
+        ctx.quadraticCurveTo(ctrl[0], ctrl[1], p2[0], p2[1]);
+        ctx.stroke();
+
+        // Subtle electrical hum / moonlight glint traveling along cable
+        if (pulseProgress >= 0 && pulseProgress <= 1 && pulseStrength > 0.01) {
+          const [gx, gy] = evalQuadBezier(p0, ctrl, p2, pulseProgress);
+          const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, 16);
+          grad.addColorStop(0, `rgba(251, 216, 78, ${0.42 * pulseStrength})`);
+          grad.addColorStop(0.5, `rgba(226, 232, 240, ${0.18 * pulseStrength})`);
+          grad.addColorStop(1, 'rgba(226, 232, 240, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(gx, gy, 16, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // =========================================================================
+      // 4. LAYERED SCENE RENDERERS (SKY, MOON, DISTANT POLES, MAIN POLE, HOUSE)
+      // =========================================================================
+      function renderSkyAndCelestial(state) {
+        const { f, nightDeepen, starOpacity, moonRiseOffset, sparkIntensity, px, py } = state;
+
+        // 1. Deep twilight slate-blue vertical gradient (#333E4B -> #445364)
+        const topColor = lerpColor('#333E4B', '#26303C', nightDeepen);
+        const midColor = lerpColor('#3B4857', '#2E3A48', nightDeepen);
+        const botColor = lerpColor('#445364', '#394757', nightDeepen);
+
+        const skyGrad = ctx.createLinearGradient(0, -120, 0, H + 120);
+        skyGrad.addColorStop(0.0, topColor);
+        skyGrad.addColorStop(0.55, midColor);
+        skyGrad.addColorStop(1.0, botColor);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(-160, -160, W + 320, H + 320);
+
+        // 2. Pinprick Stars (#E2E8F0) in deep sky parallax plane
+        ctx.save();
+        ctx.translate(px * 0.08, py * 0.08);
+        for (const s of STARS) {
+          const twinkle = 0.55 + 0.45 * Math.sin(f * s.speed + s.phase);
+          ctx.fillStyle = `rgba(226, 232, 240, ${starOpacity * twinkle * 0.85})`;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 3. Prominent 4-Point Sparkling Star on the lower right above the rooftop (x=646, y=918)
+        const sx = 646;
+        const sy = 918;
+        const sparkPulse = 0.78 + 0.22 * Math.sin(f * 0.075);
+        const armLong = (11.5 + 2.5 * Math.sin(f * 0.06)) * sparkIntensity;
+        const armShort = armLong * 0.22;
+
+        // Soft star halo
+        const starHalo = ctx.createRadialGradient(sx, sy, 0, sx, sy, 22);
+        starHalo.addColorStop(0, `rgba(255, 255, 255, ${0.48 * sparkPulse * sparkIntensity})`);
+        starHalo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = starHalo;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 22, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp 4-point diamond flare (#FFFFFF)
+        ctx.fillStyle = `rgba(255, 255, 255, ${clamp(sparkPulse * sparkIntensity, 0, 1)})`;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - armLong);
+        ctx.quadraticCurveTo(sx, sy, sx + armLong, sy);
+        ctx.quadraticCurveTo(sx, sy, sx, sy + armLong);
+        ctx.quadraticCurveTo(sx, sy, sx - armLong, sy);
+        ctx.quadraticCurveTo(sx, sy, sx, sy - armLong);
+        ctx.closePath();
+        ctx.fill();
+
+        // Inner bright core
+        ctx.beginPath();
+        ctx.arc(sx, sy, armShort, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 4. Luminous Full Moon (#FBD84E) positioned behind the main utility pole's twin transformers
+        ctx.save();
+        ctx.translate(px * 0.14, py * 0.14 + moonRiseOffset);
+        const moonX = 200;
+        const moonY = 720;
+        const moonR = 82;
+
+        // Soft warm radial lunar corona (#FBD84E at low alpha)
+        const coronaPulse = 0.94 + 0.06 * Math.sin(f * 0.03);
+        const corona = ctx.createRadialGradient(moonX, moonY, moonR * 0.75, moonX, moonY, moonR * 2.55);
+        corona.addColorStop(0.0, `rgba(251, 216, 78, ${0.26 * coronaPulse})`);
+        corona.addColorStop(0.45, `rgba(251, 216, 78, ${0.09 * coronaPulse})`);
+        corona.addColorStop(1.0, 'rgba(251, 216, 78, 0)');
+        ctx.fillStyle = corona;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, moonR * 2.55, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp golden-yellow full moon disc (#FBD84E)
+        const moonDisc = ctx.createRadialGradient(
+          moonX - 18,
+          moonY - 18,
+          10,
+          moonX,
+          moonY,
+          moonR
+        );
+        moonDisc.addColorStop(0, '#FFE36E');
+        moonDisc.addColorStop(0.7, '#FBD84E');
+        moonDisc.addColorStop(1, '#F5CE3E');
+        ctx.fillStyle = moonDisc;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, moonR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function renderDistantHorizonLayer(f, px, py) {
+        const silColor = '#14181F';
+        const windFar = Math.sin(f * 0.028);
+
+        ctx.save();
+        ctx.translate(px * 0.35, py * 0.3);
+
+        // 1. Far-left miniature utility pole (x = 27, y = 1170..1290)
+        ctx.fillStyle = silColor;
+        ctx.fillRect(25, 1170, 5, 120);
+        ctx.fillRect(14, 1170, 27, 3.5);
+        ctx.fillRect(21, 1176, 13, 2);
+
+        // 2. Mid-distant utility pole with transformer (x = 161, y = 1152..1290)
+        ctx.fillRect(158.5, 1152, 5.5, 138);
+        ctx.fillRect(146, 1152, 30, 3.5);
+        // Small pole-mounted transformer
+        ctx.fillRect(153, 1172, 11, 19);
+
+        // 3. Distant arched streetlamp standard (x = 210, y = 1134..1290)
+        ctx.fillRect(208.5, 1136, 3.5, 154);
+        ctx.fillRect(191, 1134, 38, 3);
+        ctx.beginPath();
+        ctx.moveTo(191, 1137);
+        ctx.quadraticCurveTo(210, 1143, 229, 1137);
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = silColor;
+        ctx.stroke();
+
+        // 4. Distant distribution lines connecting horizon poles
+        drawPowerCable({
+          p0: [-30, 1192],
+          p2: [27, 1172],
+          sag: 4,
+          width: 1.5,
+          color: silColor,
+          swayOffset: windFar * 1.4
+        });
+        drawPowerCable({
+          p0: [27, 1172],
+          p2: [161, 1154],
+          sag: 10,
+          width: 1.5,
+          color: silColor,
+          swayOffset: windFar * 1.8
+        });
+        drawPowerCable({
+          p0: [161, 1154],
+          p2: [258, 1164],
+          sag: 6,
+          width: 1.4,
+          color: silColor,
+          swayOffset: windFar * 1.5
+        });
+
+        // 5. Leafy tree crowns along lower-left horizon with subtle evening rustle
+        ctx.fillStyle = '#0D1015';
+        for (let i = 0; i < FOLIAGE_CLUSTERS.length; i++) {
+          const c = FOLIAGE_CLUSTERS[i];
+          const rustleX = Math.sin(f * 0.042 + i * 0.9) * 1.6;
+          const rustleY = Math.cos(f * 0.036 + i * 1.1) * 0.9;
+          ctx.beginPath();
+          ctx.arc(c.x + rustleX, c.y + rustleY, c.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      function renderMidgroundUtilityPoleAndCables(state) {
+        const { f, pulsePhase, pulseStrength, px, py } = state;
+        const silColor = '#0E1116';
+        const windMid = Math.sin(f * 0.034 + 0.7);
+
+        ctx.save();
+        ctx.translate(px * 0.58, py * 0.5);
+
+        // Secondary Mid-Ground Utility Pole (x = 100, top y = 838, bottom y = 1295)
+        const px2 = 100;
+        ctx.fillStyle = silColor;
+        ctx.beginPath();
+        ctx.moveTo(px2 - 4, 838);
+        ctx.lineTo(px2 + 4, 838);
+        ctx.lineTo(px2 + 5.5, 1295);
+        ctx.lineTo(px2 - 5.5, 1295);
+        ctx.closePath();
+        ctx.fill();
+
+        // Double cross-arms & insulators on secondary pole
+        ctx.fillRect(px2 - 23, 850, 46, 4.5);
+        ctx.fillRect(px2 - 23, 864, 46, 4.5);
+        // Insulator pins
+        for (const dx of [-19, -8, 8, 19]) {
+          ctx.fillRect(px2 + dx - 1.5, 845, 3, 6);
+        }
+
+        // Small rectangular transformer on secondary pole
+        ctx.fillRect(px2 + 5, 882, 13, 27);
+        ctx.fillRect(px2 - 12, 886, 10, 21);
+
+        // Mid-ground diagonal cables sweeping across the sky
+        const midCables = [
+          // Top-left sweeping upward-right to top edge
+          { p0: [-20, 725], p2: [365, -20], sag: 32, w: 2.0, pulse: 0 },
+          // From secondary pole top cross-arm up-right to top edge
+          { p0: [82, 852], p2: [505, -20], sag: 38, w: 2.1, pulse: 1 },
+          { p0: [118, 852], p2: [568, -20], sag: 42, w: 2.0, pulse: -1 },
+          // Lower-left diagonal cables to secondary pole
+          { p0: [-20, 995], p2: [82, 854], sag: 12, w: 2.1, pulse: -1 },
+          { p0: [-20, 1038], p2: [96, 866], sag: 14, w: 2.0, pulse: 2 },
+          { p0: [-20, 1072], p2: [115, 866], sag: 15, w: 1.9, pulse: -1 },
+          // Mid-level cables sweeping from secondary pole across right edge
+          { p0: [116, 886], p2: [745, 385], sag: 36, w: 1.9, pulse: 3 },
+          { p0: [116, 902], p2: [745, 452], sag: 40, w: 1.8, pulse: -1 },
+          // Lower cables passing behind the house roof
+          { p0: [148, 1142], p2: [745, 582], sag: 34, w: 1.9, pulse: -1 },
+          { p0: [165, 1152], p2: [745, 622], sag: 36, w: 1.8, pulse: 4 }
+        ];
+
+        for (let i = 0; i < midCables.length; i++) {
+          const c = midCables[i];
+          const localPulse =
+            c.pulse >= 0 ? (pulsePhase + c.pulse * 0.23) % 1 : -1;
+          drawPowerCable({
+            p0: c.p0,
+            p2: c.p2,
+            sag: c.sag,
+            width: c.w,
+            color: silColor,
+            swayOffset: windMid * (3.2 + (i % 3) * 1.1),
+            pulseProgress: localPulse,
+            pulseStrength
+          });
+        }
+
+        ctx.restore();
+      }
+
+      function renderForegroundMainPoleAndLines(state) {
+        const { f, pulsePhase, pulseStrength, moonRimIntensity, px, py } = state;
+        const silColor = '#0C0E12';
+        const windFore = Math.sin(f * 0.036);
+
+        ctx.save();
+        ctx.translate(px * 0.95, py * 0.85);
+
+        // Main Foreground Utility Pole (x = 259, top y = 472, bottom y = 1310)
+        const poleX = 259;
+        ctx.fillStyle = silColor;
+        ctx.beginPath();
+        ctx.moveTo(poleX - 6.5, 472);
+        ctx.lineTo(poleX + 6.5, 472);
+        ctx.lineTo(poleX + 9.5, 1310);
+        ctx.lineTo(poleX - 9.5, 1310);
+        ctx.closePath();
+        ctx.fill();
+
+        // Double Cross-Arms (upper y = 492, lower y = 528)
+        ctx.fillRect(poleX - 108, 492, 216, 9);
+        ctx.fillRect(poleX - 108, 528, 216, 9);
+
+        // Diagonal steel cross-arm braces
+        ctx.strokeStyle = silColor;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(poleX - 42, 534);
+        ctx.lineTo(poleX, 574);
+        ctx.lineTo(poleX + 42, 534);
+        ctx.stroke();
+
+        // Ceramic Pin Insulators along upper & lower cross-arms
+        const insulatorXs = [-94, -52, 52, 94];
+        for (const ix of insulatorXs) {
+          // Upper insulator
+          ctx.fillRect(poleX + ix - 3.5, 483, 7, 10);
+          ctx.fillRect(poleX + ix - 5, 486, 10, 3);
+          // Lower insulator
+          ctx.fillRect(poleX + ix - 3.5, 519, 7, 10);
+        }
+
+        // Twin Large Rectangular Pole-Mounted Transformers overlapping the Yellow Moon Disc
+        // Left Transformer (x = 192..250, y = 594..722)
+        // Right Transformer (x = 272..323, y = 602..718)
+        ctx.fillStyle = silColor;
+        ctx.fillRect(192, 594, 58, 128);
+        // Top & bottom transformer mounting brackets & bushings
+        ctx.fillRect(198, 584, 7, 10);
+        ctx.fillRect(234, 584, 7, 10);
+        ctx.fillRect(250, 616, 9, 8);
+        ctx.fillRect(250, 692, 9, 8);
+
+        ctx.fillRect(272, 602, 51, 116);
+        ctx.fillRect(280, 592, 7, 10);
+        ctx.fillRect(308, 592, 7, 10);
+        ctx.fillRect(264, 622, 8, 8);
+        ctx.fillRect(264, 688, 8, 8);
+
+        // Subtle warm lunar rim highlight along transformer edge facing the moon (#FBD84E)
+        if (moonRimIntensity > 0.01) {
+          ctx.strokeStyle = `rgba(251, 216, 78, ${0.38 * moonRimIntensity})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(192.5, 595);
+          ctx.lineTo(192.5, 721);
+          ctx.moveTo(272.5, 603);
+          ctx.lineTo(272.5, 717);
+          ctx.stroke();
+        }
+
+        // Side-mounted rectangular junction box further down the pole (x = 268..281, y = 842..888)
+        ctx.fillStyle = silColor;
+        ctx.fillRect(268, 842, 13, 46);
+
+        // Hanging Jumper Loops & Slack Service Wires beneath the transformers
+        ctx.strokeStyle = silColor;
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        // Left loop from cross-arm to left transformer
+        ctx.moveTo(212, 535);
+        ctx.bezierCurveTo(188, 562, 186, 582, 200, 594);
+        // Right loop from cross-arm to right transformer
+        ctx.moveTo(304, 535);
+        ctx.bezierCurveTo(324, 560, 326, 584, 310, 602);
+        // Drooping jumper wire beneath right transformer
+        ctx.moveTo(302, 718);
+        ctx.bezierCurveTo(318, 768, 304, 835, 276, 855);
+        // Drooping jumper wire beneath left transformer
+        ctx.moveTo(216, 722);
+        ctx.bezierCurveTo(212, 762, 232, 794, 256, 796);
+        ctx.stroke();
+
+        // Sweeping Foreground High-Voltage Power Lines (Crisscrossing Top-Right to Bottom-Left)
+        const foreCables = [
+          // Upper primary feeders going up-right off top edge
+          { p0: [poleX - 94, 488], p2: [652, -20], sag: 28, w: 2.8, pulse: 0 },
+          { p0: [poleX - 52, 488], p2: [725, -20], sag: 30, w: 2.7, pulse: -1 },
+          { p0: [poleX + 52, 524], p2: [745, 118], sag: 34, w: 2.8, pulse: 1 },
+          { p0: [poleX + 94, 524], p2: [745, 185], sag: 38, w: 2.7, pulse: -1 },
+          // Lower-left continuations from main cross-arms down-left off screen
+          { p0: [poleX - 94, 494], p2: [-25, 768], sag: 24, w: 2.6, pulse: 2 },
+          { p0: [poleX - 52, 532], p2: [-25, 922], sag: 26, w: 2.6, pulse: -1 },
+          // Heavy mid-pole messenger & distribution cables sweeping right-upward
+          { p0: [poleX + 6, 756], p2: [745, 256], sag: 42, w: 2.8, pulse: 3 },
+          { p0: [poleX + 6, 782], p2: [745, 318], sag: 46, w: 2.7, pulse: -1 },
+          // Lower-left continuations of mid-pole messenger cables
+          { p0: [poleX - 6, 762], p2: [-25, 1138], sag: 26, w: 2.6, pulse: -1 },
+          { p0: [poleX - 6, 788], p2: [-25, 1192], sag: 28, w: 2.5, pulse: 4 }
+        ];
+
+        for (let i = 0; i < foreCables.length; i++) {
+          const c = foreCables[i];
+          const localPulse =
+            c.pulse >= 0 ? (pulsePhase + c.pulse * 0.19) % 1 : -1;
+          drawPowerCable({
+            p0: c.p0,
+            p2: c.p2,
+            sag: c.sag,
+            width: c.w,
+            color: silColor,
+            swayOffset: windFore * (4.2 + (i % 3) * 1.4),
+            pulseProgress: localPulse,
+            pulseStrength
+          });
+        }
+
+        ctx.restore();
+      }
+
+      function renderSuburbanHouseSilhouette(state) {
+        const { f, leftWindowGlow, rightWindowGlow, px, py } = state;
+        const silColor = '#0A0C10';
+
+        ctx.save();
+        ctx.translate(px * 1.15, py * 1.0);
+
+        // Pitched-roof suburban house silhouette in the bottom-right corner
+        // Left eave tip at (200, 1106), upper ridge at (468, 900), right wing ridge at (745, 944)
+        ctx.fillStyle = silColor;
+        ctx.beginPath();
+        ctx.moveTo(286, 1310);
+        ctx.lineTo(286, 1108);
+        // Left lower eave overhang
+        ctx.lineTo(200, 1108);
+        ctx.lineTo(200, 1098);
+        // Main left roof slope up to upper tier step
+        ctx.lineTo(368, 1024);
+        ctx.lineTo(306, 1024);
+        ctx.lineTo(306, 1015);
+        // Upper gable peak at (468, 900)
+        ctx.lineTo(468, 900);
+        ctx.lineTo(604, 994);
+        // Right roof wing rising toward right edge
+        ctx.lineTo(745, 932);
+        ctx.lineTo(745, 1310);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm ambient window light spill onto surrounding twilight air
+        if (leftWindowGlow > 0.01) {
+          const leftSpill = ctx.createRadialGradient(363, 1168, 12, 363, 1168, 135);
+          leftSpill.addColorStop(0, `rgba(255, 216, 77, ${0.24 * leftWindowGlow})`);
+          leftSpill.addColorStop(0.5, `rgba(255, 216, 77, ${0.08 * leftWindowGlow})`);
+          leftSpill.addColorStop(1, 'rgba(255, 216, 77, 0)');
+          ctx.fillStyle = leftSpill;
+          ctx.beginPath();
+          ctx.arc(363, 1168, 135, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (rightWindowGlow > 0.01) {
+          const rightSpill = ctx.createRadialGradient(658, 1152, 8, 658, 1152, 105);
+          rightSpill.addColorStop(0, `rgba(255, 216, 77, ${0.22 * rightWindowGlow})`);
+          rightSpill.addColorStop(0.5, `rgba(255, 216, 77, ${0.07 * rightWindowGlow})`);
+          rightSpill.addColorStop(1, 'rgba(255, 216, 77, 0)');
+          ctx.fillStyle = rightSpill;
+          ctx.beginPath();
+          ctx.arc(658, 1152, 105, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Twin-pane warm lit window on the lower left (x = 329..397, y = 1132..1204)
+        const leftAlpha = clamp(leftWindowGlow, 0.06, 1);
+        ctx.fillStyle = lerpColor('#161922', '#FFD84D', leftAlpha);
+        // Left pane
+        ctx.fillRect(329, 1132, 32, 72);
+        // Right pane
+        ctx.fillRect(365, 1132, 32, 72);
+
+        // Single square warm lit window on the right (x = 640..676, y = 1126..1178)
+        const rightAlpha = clamp(rightWindowGlow, 0.06, 1);
+        ctx.fillStyle = lerpColor('#161922', '#FFD84D', rightAlpha);
+        ctx.fillRect(640, 1126, 36, 52);
+
+        // Drifting warm evening motes near the lit windows
+        const moteVis = Math.max(leftWindowGlow, rightWindowGlow);
+        if (moteVis > 0.1) {
+          for (let i = 0; i < WARM_MOTES.length; i++) {
+            const m = WARM_MOTES[i];
+            const mx = m.x + Math.sin(f * m.speedX + m.phase) * m.ampX;
+            const my = m.y + Math.cos(f * m.speedY + m.phase * 1.2) * m.ampY;
+            const flicker = 0.45 + 0.55 * Math.sin(f * 0.08 + m.phase * 2.5);
+            ctx.fillStyle = `rgba(255, 232, 130, ${0.42 * flicker * moteVis})`;
+            ctx.beginPath();
+            ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. MINIMAL TOP PROGRESS BAR, TITLE & DETERMINISTIC TIMER (00:00 / 01:00)
+      // =========================================================================
+      function formatClockMMSS(frameIdx) {
+        if (frameIdx >= TOTAL_FRAMES - 1) return '01:00';
+        const sec = Math.floor(frameIdx / FPS);
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        return `${mm}:${ss}`;
+      }
+
+      function renderMinimalTopHUD(frameIdx, progress) {
+        ctx.save();
+
+        // 1. Ultra-thin 3px progress bar along absolute top edge (y = 0)
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.16)';
+        ctx.fillRect(0, 0, W, 3);
+
+        ctx.fillStyle = '#FBD84E';
+        ctx.fillRect(0, 0, W * progress, 3);
+
+        // Subtle shadow for crisp legibility against twilight sky
+        ctx.shadowColor = 'rgba(10, 12, 16, 0.65)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 2;
+
+        // 2. Minimal Top Title ("MIDNIGHT POWERLINES") within safe margins (x=36, y=38)
+        ctx.font = '600 18px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.fillStyle = '#F1F5F9';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '2.4px';
+        }
+        ctx.fillText('MIDNIGHT POWERLINES', 36, 38);
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '0px';
+        }
+
+        // 3. Synchronized Elapsed / Total Timer ("00:00 / 01:00") at top right (x=684, y=38)
+        ctx.font = '500 16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = '#E2E8F0';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${formatClockMMSS(frameIdx)} / 01:00`, 684, 38);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. CONTINUOUS 60-SECOND CHOREOGRAPHY (FRAMES 0 .. 1439 @ 24 FPS)
+      // =========================================================================
+      function renderFrame(frameIdx) {
+        const f = clamp(frameIdx, 0, TOTAL_FRAMES - 1);
+        const progress = f / (TOTAL_FRAMES - 1);
+
+        // 5 Seamless Cinematic Movements across 1,440 frames (60.0s @ 24 FPS):
+        // Act 1: 00:00–00:10 (Frames 0–240)   -> Dusk Opening & Moonrise Parallax
+        const a1 = frameWindow(f, 0, 240, easeInOutCubic);
+        // Act 2: 00:10–00:22 (Frames 240–528) -> High-Voltage Drift & Cable Parallax
+        const a2 = frameWindow(f, 240, 528, easeInOutCubic);
+        // Act 3: 00:22–00:34 (Frames 528–816) -> Neighborhood Horizon & Warm Windows
+        const a3 = frameWindow(f, 528, 816, easeInOutCubic);
+        // Act 4: 00:34–00:46 (Frames 816–1104)-> Starlight & Night Breeze
+        const a4 = frameWindow(f, 816, 1104, easeInOutCubic);
+        // Act 5: 00:46–01:00 (Frames 1104–1439)-> Full Composition Pull-Back & Tranquil Hold
+        const a5 = frameWindow(f, 1104, 1439, easeInOutCubic);
+
+        // Continuous Camera Scale & Focus Center
+        // Starts slightly wide-high (1.08x, focus 360, 560),
+        // pushes into upper pole/moon/cables (1.28x, focus 310, 615),
+        // glides down-right to house & streetlamps (1.24x, focus 435, 960),
+        // drifts diagonally up-right past 4-point star & cables (1.16x, focus 465, 680),
+        // and pulls smoothly back to exact 1.00x composition (focus 360, 640).
+        let zoom = 1.08;
+        zoom += 0.08 * a1; // 1.08 -> 1.16
+        zoom += 0.14 * a2; // 1.16 -> 1.30
+        zoom -= 0.06 * a3; // 1.30 -> 1.24
+        zoom -= 0.08 * a4; // 1.24 -> 1.16
+        zoom -= 0.16 * a5; // 1.16 -> 1.00
+
+        let focusX = 360;
+        focusX -= 22 * a1;  // 360 -> 338
+        focusX -= 28 * a2;  // 338 -> 310 (frame moon & twin transformers)
+        focusX += 125 * a3; // 310 -> 435 (glide toward house & horizon)
+        focusX += 30 * a4;  // 435 -> 465 (past 4-point star & upper cables)
+        focusX -= 105 * a5; // 465 -> 360 (restore exact center)
+
+        let focusY = 560;
+        focusY += 65 * a1;  // 560 -> 625 (downward tilt following moonrise)
+        focusY -= 25 * a2;  // 625 -> 600 (cable intersection focus)
+        focusY += 355 * a3; // 600 -> 955 (descend to neighborhood rooftop)
+        focusY -= 275 * a4; // 955 -> 680 (upward drift past 4-point star)
+        focusY -= 40 * a5;  // 680 -> 640 (settle on full vertical composition)
+
+        // Multi-plane parallax displacement driven by camera pan
+        const px = (360 - focusX) * 0.28;
+        const py = (640 - focusY) * 0.14;
+
+        // Progressive Celestial & Lighting Transitions:
+        // - Moon rises smoothly behind transformers during Act 1 (68px rise -> 0px)
+        const moonRiseOffset = 68 * (1 - easeOutQuint(invLerp(0, 220, f)));
+        // - Stars fade in softly during Act 1
+        const starOpacity = frameWindow(f, 15, 190, easeOutCubic);
+        // - Electrical pulse glints along high-voltage cables peak during Act 2 & Act 4
+        const pulsePhase = (f * 0.0085) % 1;
+        const pulseStrength = clamp(
+          frameWindow(f, 220, 320, easeInOutSine) * 0.9 +
+            0.25 * Math.sin(f * 0.04),
+          0.15,
+          1.0
+        );
+        // - Suburban house windows illuminate sequentially in Act 3 (twin left window, then right square window)
+        //   while remaining softly glowing at opening/closing for visual continuity
+        const leftWindowGlow = clamp(
+          0.85 + 0.15 * frameWindow(f, 540, 620, easeOutCubic),
+          0.85,
+          1.0
+        );
+        const rightWindowGlow = clamp(
+          0.78 + 0.22 * frameWindow(f, 600, 690, easeOutCubic),
+          0.78,
+          1.0
+        );
+        // - Twilight deepens subtly in Act 4 (816..1104) and balances in Act 5
+        const nightDeepen =
+          0.45 * frameWindow(f, 780, 1020, easeInOutSine) -
+          0.25 * frameWindow(f, 1140, 1380, easeInOutSine);
+        // - 4-point star sparkle intensity
+        const sparkIntensity = clamp(
+          0.65 + 0.35 * frameWindow(f, 800, 960, easeInOutSine),
+          0.65,
+          1.0
+        );
+        // - Lunar rim highlight on transformer housing
+        const moonRimIntensity = clamp(
+          0.35 + 0.65 * frameWindow(f, 820, 1040, easeInOutSine),
+          0.35,
+          1.0
+        );
+
+        const state = {
+          f,
+          progress,
+          nightDeepen,
+          starOpacity,
+          moonRiseOffset,
+          sparkIntensity,
+          pulsePhase,
+          pulseStrength,
+          leftWindowGlow,
+          rightWindowGlow,
+          moonRimIntensity,
+          px,
+          py
+        };
+
+        // Base canvas clear
+        ctx.fillStyle = '#333E4B';
+        ctx.fillRect(0, 0, W, H);
+
+        // Apply continuous camera transform
+        ctx.save();
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-focusX, -focusY);
+
+        // Render all depth layers from back to front
+        renderSkyAndCelestial(state);
+        renderDistantHorizonLayer(f, px, py);
+        renderMidgroundUtilityPoleAndCables(state);
+        renderForegroundMainPoleAndLines(state);
+        renderSuburbanHouseSilhouette(state);
+
+        ctx.restore();
+
+        // Subtle atmospheric vignette & film grain overlay
+        const vig = ctx.createRadialGradient(W / 2, H / 2, 340, W / 2, H / 2, 820);
+        vig.addColorStop(0, 'rgba(12, 14, 18, 0)');
+        vig.addColorStop(1, 'rgba(10, 12, 16, 0.36)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        const gx = -((f * 13) % 90);
+        const gy = -((f * 17) % 90);
+        for (let x = gx; x < W; x += 180) {
+          for (let y = gy; y < H; y += 180) {
+            ctx.drawImage(grainCanvas, x, y);
+          }
+        }
+        ctx.restore();
+
+        // Minimal top progress bar, title & deterministic 00:00 / 01:00 timer
+        renderMinimalTopHUD(f, progress);
+      }
+
+      // =========================================================================
+      // 7. DETERMINISTIC 24 FPS PLAYBACK ENGINE (1,440 FRAMES = 60.0s)
+      // =========================================================================
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function playbackLoop(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+        const elapsedMs = nowMs - startTimeMs;
+        const currentFrame = Math.min(
+          TOTAL_FRAMES - 1,
+          Math.floor(elapsedMs / FRAME_MS)
+        );
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        if (currentFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(playbackLoop);
+        }
+      }
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(playbackLoop);
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FOREST CASCADE — 60s Animated Reel</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0B1512;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    canvas#forestCanvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      height: 100vh;
+      max-height: 100dvh;
+      width: auto;
+      max-width: 100vw;
+      object-fit: contain;
+      background-color: #142F1E;
+    }
+
+    @media (max-aspect-ratio: 9/16) {
+      canvas#forestCanvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="forestCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. TECHNICAL SPECIFICATIONS (9:16 | 720x1280 | 60s | 24 FPS | 1,440 Frames)
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames (0 .. 1439)
+      const FRAME_MS = 1000 / FPS;
+
+      const canvas = document.getElementById('forestCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function configureCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      configureCanvas();
+      window.addEventListener('resize', configureCanvas);
+
+      // =========================================================================
+      // 2. DETERMINISTIC MATH, EASING & PRNG UTILITIES
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+      const easeInOutCubic = (t) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
+
+      function frameWindow(f, f0, f1, easeFn = easeInOutCubic) {
+        return easeFn(invLerp(f0, f1, f));
+      }
+
+      // Mulberry32 deterministic PRNG for zero-jitter reproducible frames
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rand = mulberry32(904182);
+
+      // Precomputed forest pollen motes & rising cascade mist particles
+      const POLLEN_MOTES = Array.from({ length: 42 }, () => ({
+        x: 40 + rand() * 640,
+        y: 120 + rand() * 880,
+        r: 1.2 + rand() * 2.2,
+        phase: rand() * Math.PI * 2,
+        speedX: 0.015 + rand() * 0.025,
+        speedY: 0.012 + rand() * 0.02,
+        ampX: 12 + rand() * 24,
+        ampY: 8 + rand() * 18
+      }));
+
+      const MIST_PARTICLES = Array.from({ length: 48 }, (_, i) => ({
+        isUpper: i < 16,
+        phase: rand(),
+        speed: 0.008 + rand() * 0.012,
+        spreadX: (rand() - 0.5),
+        driftX: (rand() - 0.5) * 28,
+        maxRise: 26 + rand() * 42,
+        baseR: 6 + rand() * 14
+      }));
+
+      // =========================================================================
+      // 3. PROCEDURAL PINE TREE & FOLIAGE RENDERING HELPERS
+      // =========================================================================
+      /**
+       * Renders a layered stylized evergreen spruce/pine tree with tiered drooping boughs,
+       * subtle wind sway per tier, and optional exposed trunk bark.
+       */
+      function drawConifer(opts) {
+        const {
+          x,
+          baseY,
+          height,
+          baseWidth,
+          tiers,
+          color,
+          shadowColor,
+          trunkHeight = 0,
+          trunkWidth = 0,
+          sway = 0,
+          flip = false
+        } = opts;
+
+        ctx.save();
+        ctx.translate(x, baseY);
+        if (flip) ctx.scale(-1, 1);
+
+        // Exposed lower trunk bark if present
+        if (trunkHeight > 0 && trunkWidth > 0) {
+          const topTrunkW = trunkWidth * 0.68;
+          // Left / main warm bark
+          ctx.fillStyle = '#3B2418';
+          ctx.beginPath();
+          ctx.moveTo(-trunkWidth * 0.55, 4);
+          ctx.quadraticCurveTo(-trunkWidth * 0.35, -trunkHeight * 0.35, -topTrunkW * 0.5, -trunkHeight);
+          ctx.lineTo(topTrunkW * 0.5, -trunkHeight);
+          ctx.quadraticCurveTo(trunkWidth * 0.35, -trunkHeight * 0.35, trunkWidth * 0.65, 4);
+          ctx.closePath();
+          ctx.fill();
+
+          // Right shadowed bark side
+          ctx.fillStyle = '#26160D';
+          ctx.beginPath();
+          ctx.moveTo(0, 4);
+          ctx.lineTo(0, -trunkHeight);
+          ctx.lineTo(topTrunkW * 0.5, -trunkHeight);
+          ctx.quadraticCurveTo(trunkWidth * 0.35, -trunkHeight * 0.35, trunkWidth * 0.65, 4);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        const foliageBaseY = -trunkHeight;
+        const foliageH = height - trunkHeight;
+
+        for (let t = 0; t < tiers; t++) {
+          const progress = t / tiers; // 0 (bottom) -> 1 (top)
+          const tierBottomY = foliageBaseY - progress * foliageH * 0.84;
+          const tierTopY = foliageBaseY - Math.min(1, progress + 1.65 / tiers) * foliageH;
+          const halfW = baseWidth * 0.5 * Math.pow(1 - progress * 0.82, 0.88);
+          const tierSway = sway * (0.35 + progress * 0.85);
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(tierSway, tierTopY);
+          // Right drooping bough edge
+          ctx.quadraticCurveTo(
+            halfW * 0.52 + tierSway * 0.6,
+            lerp(tierTopY, tierBottomY, 0.58),
+            halfW + tierSway * 0.4,
+            tierBottomY
+          );
+          // Scalloped underside of pine boughs
+          ctx.quadraticCurveTo(
+            halfW * 0.45 + tierSway * 0.3,
+            tierBottomY - 6,
+            tierSway * 0.25,
+            tierBottomY - 2
+          );
+          ctx.quadraticCurveTo(
+            -halfW * 0.45 + tierSway * 0.3,
+            tierBottomY - 6,
+            -halfW + tierSway * 0.4,
+            tierBottomY
+          );
+          // Left drooping bough edge
+          ctx.quadraticCurveTo(
+            -halfW * 0.52 + tierSway * 0.6,
+            lerp(tierTopY, tierBottomY, 0.58),
+            tierSway,
+            tierTopY
+          );
+          ctx.closePath();
+          ctx.fill();
+
+          // Subtle darker inner shadow wedge on right half for painterly volume
+          if (shadowColor) {
+            ctx.fillStyle = shadowColor;
+            ctx.beginPath();
+            ctx.moveTo(tierSway, tierTopY + 4);
+            ctx.quadraticCurveTo(
+              halfW * 0.5 + tierSway * 0.6,
+              lerp(tierTopY, tierBottomY, 0.58),
+              halfW + tierSway * 0.4,
+              tierBottomY
+            );
+            ctx.quadraticCurveTo(
+              halfW * 0.38 + tierSway * 0.3,
+              tierBottomY - 5,
+              tierSway * 0.25,
+              tierBottomY - 2
+            );
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a stylized river boulder with sunlit top and shadowed underside.
+       */
+      function drawBoulder(x, y, rx, ry, rot = 0) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+
+        // Soft ambient ground shadow
+        ctx.fillStyle = 'rgba(26, 48, 24, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(2, ry * 0.55, rx * 1.05, ry * 0.45, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main sunlit stone body (#6A625B)
+        ctx.fillStyle = '#6A625B';
+        ctx.beginPath();
+        ctx.moveTo(-rx, ry * 0.35);
+        ctx.bezierCurveTo(-rx * 1.05, -ry * 0.65, -rx * 0.3, -ry, rx * 0.25, -ry * 0.92);
+        ctx.bezierCurveTo(rx * 0.85, -ry * 0.82, rx * 1.05, -ry * 0.15, rx * 0.95, ry * 0.38);
+        ctx.quadraticCurveTo(0, ry * 0.65, -rx, ry * 0.35);
+        ctx.closePath();
+        ctx.fill();
+
+        // Shadowed underside (#4D4742)
+        ctx.fillStyle = '#4D4742';
+        ctx.beginPath();
+        ctx.moveTo(-rx * 0.96, ry * 0.25);
+        ctx.quadraticCurveTo(0, ry * 0.18, rx * 0.94, ry * 0.28);
+        ctx.quadraticCurveTo(rx * 0.5, ry * 0.62, -rx * 0.3, ry * 0.56);
+        ctx.quadraticCurveTo(-rx * 0.8, ry * 0.5, -rx * 0.96, ry * 0.25);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a soft rounded meadow bush cluster (#3A7837 with #4E9642 crown).
+       */
+      function drawShrub(x, y, w, h) {
+        ctx.save();
+        ctx.translate(x, y);
+
+        // Base shadow foliage
+        ctx.fillStyle = '#3A7837';
+        ctx.beginPath();
+        ctx.arc(-w * 0.28, 0, h * 0.62, Math.PI, 0);
+        ctx.arc(w * 0.26, 2, h * 0.55, Math.PI, 0);
+        ctx.arc(0, -h * 0.18, h * 0.78, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sunlit top crown
+        ctx.fillStyle = '#4E9642';
+        ctx.beginPath();
+        ctx.arc(-w * 0.14, -h * 0.16, h * 0.54, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.arc(w * 0.16, -h * 0.1, h * 0.44, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. LAYERED SCENE RENDERERS (SKY, 5 FOREST PLANES, MEADOW, WATERFALLS)
+      // =========================================================================
+      function renderSkyAndAtmosphere(f, twilightProgress) {
+        // Soft sage-teal sky gradient (#77A78F -> #93BDA5) with subtle dusk warmth late in reel
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, 620);
+        skyGrad.addColorStop(0.0, lerpColor('#74A48C', '#628F82', twilightProgress));
+        skyGrad.addColorStop(0.55, lerpColor('#8AB69E', '#83AD9B', twilightProgress));
+        skyGrad.addColorStop(1.0, lerpColor('#A7CCB7', '#B2CEB4', twilightProgress));
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(-160, -160, W + 320, 820);
+
+        // Subtle soft valley mist clouds drifting slowly across the upper V-notch
+        const cloudDrift = Math.sin(f * 0.006) * 24;
+        ctx.fillStyle = 'rgba(204, 230, 216, 0.24)';
+        ctx.beginPath();
+        ctx.ellipse(435 + cloudDrift, 192, 95, 22, -0.05, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(214, 236, 224, 0.18)';
+        ctx.beginPath();
+        ctx.ellipse(295 - cloudDrift * 0.7, 255, 76, 17, 0.04, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      function lerpColor(hexA, hexB, t) {
+        const a = parseInt(hexA.slice(1), 16);
+        const b = parseInt(hexB.slice(1), 16);
+        const rA = (a >> 16) & 255, gA = (a >> 8) & 255, bA = a & 255;
+        const rB = (b >> 16) & 255, gB = (b >> 8) & 255, bB = b & 255;
+        const r = Math.round(lerp(rA, rB, t));
+        const g = Math.round(lerp(gA, gB, t));
+        const bl = Math.round(lerp(bA, bB, t));
+        return `rgb(${r},${g},${bl})`;
+      }
+
+      function renderForestLayers(f, px, py) {
+        const windSlow = Math.sin(f * 0.032);
+        const windMed = Math.sin(f * 0.048 + 1.2);
+        const windFast = Math.sin(f * 0.062 + 2.4);
+
+        // ---------------------------------------------------------------------
+        // DEPTH PLANE 1: Far Background Misty Pine Ridge (#467B5A)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.translate(px * 0.15, py * 0.12);
+        const farXs = [235, 268, 298, 326, 355, 385, 418, 452, 486];
+        const farHs = [275, 295, 260, 240, 255, 238, 272, 315, 345];
+        for (let i = 0; i < farXs.length; i++) {
+          drawConifer({
+            x: farXs[i],
+            baseY: 595,
+            height: farHs[i],
+            baseWidth: 74,
+            tiers: 6,
+            color: '#467B5A',
+            sway: windSlow * 2.2
+          });
+        }
+        // Soft atmospheric valley mist veil between distant & midground trees
+        const mistGrad = ctx.createLinearGradient(0, 410, 0, 610);
+        mistGrad.addColorStop(0, 'rgba(147, 189, 165, 0.0)');
+        mistGrad.addColorStop(0.55, 'rgba(138, 182, 158, 0.28)');
+        mistGrad.addColorStop(1, 'rgba(90, 168, 70, 0.0)');
+        ctx.fillStyle = mistGrad;
+        ctx.fillRect(140, 410, 440, 200);
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // DEPTH PLANE 2: Mid-Far Evergreen Trees (#356947)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.translate(px * 0.32, py * 0.25);
+        const midFarTrees = [
+          { x: 248, y: 615, h: 435, w: 128, tiers: 7, trunkH: 48, trunkW: 14 },
+          { x: 332, y: 605, h: 255, w: 92, tiers: 5, trunkH: 28, trunkW: 9 },
+          { x: 406, y: 618, h: 430, w: 122, tiers: 7, trunkH: 46, trunkW: 13 },
+          { x: 446, y: 622, h: 350, w: 108, tiers: 6, trunkH: 40, trunkW: 12 }
+        ];
+        for (let i = 0; i < midFarTrees.length; i++) {
+          const t = midFarTrees[i];
+          drawConifer({
+            x: t.x,
+            baseY: t.y,
+            height: t.h,
+            baseWidth: t.w,
+            tiers: t.tiers,
+            color: '#356947',
+            shadowColor: 'rgba(26, 62, 40, 0.35)',
+            trunkHeight: t.trunkH,
+            trunkWidth: t.trunkW,
+            sway: windMed * 3.4 + i * 0.4
+          });
+        }
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // DEPTH PLANE 3: Midground Spruce & Firs (#265336)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.translate(px * 0.52, py * 0.4);
+        const midTrees = [
+          { x: 174, y: 648, h: 520, w: 165, tiers: 8, trunkH: 76, trunkW: 20 },
+          { x: 105, y: 642, h: 460, w: 155, tiers: 7, trunkH: 68, trunkW: 18 },
+          { x: 526, y: 668, h: 585, w: 176, tiers: 8, trunkH: 86, trunkW: 22 },
+          { x: 598, y: 660, h: 510, w: 162, tiers: 8, trunkH: 78, trunkW: 20 }
+        ];
+        for (let i = 0; i < midTrees.length; i++) {
+          const t = midTrees[i];
+          drawConifer({
+            x: t.x,
+            baseY: t.y,
+            height: t.h,
+            baseWidth: t.w,
+            tiers: t.tiers,
+            color: '#265336',
+            shadowColor: 'rgba(18, 44, 28, 0.4)',
+            trunkHeight: t.trunkH,
+            trunkWidth: t.trunkW,
+            sway: windMed * 4.5 - i * 0.6
+          });
+        }
+        ctx.restore();
+      }
+
+      function renderMeadowAndUpperStream(f, px, py) {
+        ctx.save();
+        ctx.translate(px * 0.65, py * 0.55);
+
+        // 1. Rolling Sunlit Meadow Base (#5AA846)
+        const meadowGrad = ctx.createLinearGradient(0, 580, 0, 880);
+        meadowGrad.addColorStop(0.0, '#62B34B');
+        meadowGrad.addColorStop(0.45, '#5AA846');
+        meadowGrad.addColorStop(1.0, '#4A943B');
+        ctx.fillStyle = meadowGrad;
+        ctx.beginPath();
+        ctx.moveTo(-120, 608);
+        ctx.quadraticCurveTo(180, 596, 360, 604);
+        ctx.quadraticCurveTo(540, 610, W + 120, 598);
+        ctx.lineTo(W + 120, 910);
+        ctx.lineTo(-120, 910);
+        ctx.closePath();
+        ctx.fill();
+
+        // Soft contour terraces & sunlit moss highlights (#6EC055 / #428735)
+        ctx.fillStyle = '#4E993D';
+        ctx.beginPath();
+        ctx.moveTo(-120, 636);
+        ctx.quadraticCurveTo(140, 624, 310, 646);
+        ctx.lineTo(310, 668);
+        ctx.quadraticCurveTo(120, 650, -120, 664);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#6EC055';
+        ctx.beginPath();
+        ctx.ellipse(155, 765, 118, 28, -0.06, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.ellipse(545, 738, 115, 24, 0.08, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Shaded bank border along upper stream
+        ctx.fillStyle = '#428735';
+        ctx.beginPath();
+        ctx.moveTo(-120, 774);
+        ctx.quadraticCurveTo(95, 766, 205, 788);
+        ctx.quadraticCurveTo(265, 804, 215, 845);
+        ctx.lineTo(-120, 855);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(W + 120, 756);
+        ctx.quadraticCurveTo(575, 742, 475, 762);
+        ctx.quadraticCurveTo(435, 774, 488, 822);
+        ctx.lineTo(W + 120, 835);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Distant meadow clearing tree & shrubs
+        drawShrub(345, 594, 46, 26);
+        drawShrub(128, 666, 54, 28);
+        drawShrub(214, 638, 44, 22);
+        drawShrub(508, 636, 48, 24);
+        drawShrub(136, 736, 72, 34);
+        drawShrub(556, 718, 66, 30);
+
+        // 3. Upper Winding Turquoise Stream (above upper waterfall, y = 638..692)
+        const streamGrad = ctx.createLinearGradient(0, 638, 0, 694);
+        streamGrad.addColorStop(0, '#58BEE0');
+        streamGrad.addColorStop(0.5, '#3DA6CE');
+        streamGrad.addColorStop(1, '#65C4E6');
+        ctx.fillStyle = streamGrad;
+        ctx.beginPath();
+        ctx.moveTo(318, 638);
+        ctx.quadraticCurveTo(362, 636, 396, 642);
+        ctx.quadraticCurveTo(384, 662, 434, 672);
+        ctx.lineTo(445, 692);
+        ctx.lineTo(304, 692);
+        ctx.quadraticCurveTo(334, 670, 276, 654);
+        ctx.quadraticCurveTo(316, 648, 318, 638);
+        ctx.closePath();
+        ctx.fill();
+
+        // Animated ripples on upper winding stream
+        const sShift = (f * 0.65) % 18;
+        ctx.strokeStyle = 'rgba(230, 249, 255, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(332, 644 + sShift * 0.3);
+        ctx.quadraticCurveTo(358, 647 + sShift * 0.3, 382, 645 + sShift * 0.3);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(45, 140, 179, 0.55)';
+        ctx.beginPath();
+        ctx.moveTo(306, 664 + sShift * 0.45);
+        ctx.quadraticCurveTo(364, 668 + sShift * 0.45, 412, 674 + sShift * 0.45);
+        ctx.stroke();
+
+        // 4. Upper Dark Slate Rock Ledges flanking Upper Waterfall (y = 674..754)
+        // Left upper cliff
+        ctx.fillStyle = '#3A393B';
+        ctx.beginPath();
+        ctx.moveTo(192, 676);
+        ctx.lineTo(318, 676);
+        ctx.lineTo(302, 692);
+        ctx.lineTo(300, 744);
+        ctx.lineTo(222, 746);
+        ctx.lineTo(192, 712);
+        ctx.closePath();
+        ctx.fill();
+
+        // Left upper cliff dark inner face (#2B2A2D)
+        ctx.fillStyle = '#2B2A2D';
+        ctx.beginPath();
+        ctx.moveTo(222, 690);
+        ctx.lineTo(302, 692);
+        ctx.lineTo(300, 744);
+        ctx.lineTo(222, 746);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right upper cliff
+        ctx.fillStyle = '#3A393B';
+        ctx.beginPath();
+        ctx.moveTo(436, 678);
+        ctx.lineTo(525, 678);
+        ctx.lineTo(525, 728);
+        ctx.lineTo(426, 744);
+        ctx.lineTo(432, 692);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#2B2A2D';
+        ctx.beginPath();
+        ctx.moveTo(432, 692);
+        ctx.lineTo(494, 692);
+        ctx.lineTo(494, 738);
+        ctx.lineTo(426, 744);
+        ctx.closePath();
+        ctx.fill();
+
+        // 5. Upper Waterfall Curtain (x = 296..444, y = 688..752)
+        renderWaterfallCurtain({
+          f,
+          topLeftX: 304,
+          topRightX: 438,
+          topY: 688,
+          botLeftX: 294,
+          botRightX: 446,
+          botY: 752,
+          streakCount: 16,
+          speed: 2.8,
+          archHeight: 5
+        });
+
+        // 6. Middle Turquoise Pool (y = 748..865)
+        const midPoolGrad = ctx.createLinearGradient(0, 748, 0, 868);
+        midPoolGrad.addColorStop(0, '#4AB6DC');
+        midPoolGrad.addColorStop(0.5, '#3DA6CE');
+        midPoolGrad.addColorStop(1, '#58BEE0');
+        ctx.fillStyle = midPoolGrad;
+        ctx.beginPath();
+        ctx.moveTo(224, 746);
+        ctx.lineTo(496, 742);
+        ctx.quadraticCurveTo(465, 766, 488, 796);
+        ctx.quadraticCurveTo(516, 824, 588, 845);
+        ctx.lineTo(588, 875);
+        ctx.lineTo(185, 875);
+        ctx.quadraticCurveTo(212, 835, 258, 816);
+        ctx.quadraticCurveTo(286, 796, 224, 768);
+        ctx.closePath();
+        ctx.fill();
+
+        // Animated concentric ripples & current bands in Middle Pool
+        for (let r = 0; r < 4; r++) {
+          const cycle = ((f * 0.014 + r * 0.25) % 1);
+          const rx = lerp(55, 138, cycle);
+          const ry = lerp(8, 22, cycle);
+          const alpha = (1 - cycle) * 0.55;
+          ctx.strokeStyle = `rgba(158, 224, 245, ${alpha})`;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.ellipse(370, 756 + cycle * 26, rx, ry, 0, 0.08 * Math.PI, 0.92 * Math.PI);
+          ctx.stroke();
+        }
+
+        // Shimmering current bands drifting toward lower waterfall crest
+        const bandDrift = (f * 0.55) % 28;
+        ctx.fillStyle = 'rgba(45, 140, 179, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse(362, 804 + bandDrift * 0.5, 92, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(101, 196, 230, 0.52)';
+        ctx.beginPath();
+        ctx.ellipse(384, 828 + bandDrift * 0.4, 118, 10, 0.02, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Upper Waterfall Churning Foam Cloud (y = 750)
+        renderFoamCloud(f, 370, 751, 86, 12, 13);
+
+        // River boulders & meadow shrubs along banks
+        drawBoulder(136, 802, 24, 14, -0.06);
+        drawBoulder(515, 744, 18, 11, 0.08);
+        drawBoulder(538, 636, 14, 9, 0);
+        drawShrub(92, 694, 62, 34);
+        drawShrub(596, 682, 54, 28);
+
+        ctx.restore();
+      }
+
+      function renderLowerCliffAndMainWaterfall(f, px, py) {
+        ctx.save();
+        ctx.translate(px * 0.82, py * 0.72);
+
+        // 1. Left Lower Dark Slate Cliff Wall (x = -120..226, y = 816..1082)
+        // Top sunlit rock shelf (#3A393B)
+        ctx.fillStyle = '#3A393B';
+        ctx.beginPath();
+        ctx.moveTo(-120, 816);
+        ctx.lineTo(132, 826);
+        ctx.quadraticCurveTo(222, 832, 246, 858);
+        ctx.lineTo(205, 882);
+        ctx.lineTo(-120, 866);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle rim highlight along top edge (#4C4B4E)
+        ctx.strokeStyle = '#4C4B4E';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-120, 816);
+        ctx.lineTo(132, 826);
+        ctx.quadraticCurveTo(222, 832, 246, 858);
+        ctx.stroke();
+
+        // Vertical shadowed slate cliff face (#2B2A2D)
+        ctx.fillStyle = '#2B2A2D';
+        ctx.beginPath();
+        ctx.moveTo(-120, 864);
+        ctx.lineTo(205, 880);
+        ctx.lineTo(182, 1072);
+        ctx.lineTo(-120, 1068);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle vertical rock fracture facets
+        ctx.fillStyle = '#333235';
+        ctx.beginPath();
+        ctx.moveTo(96, 875);
+        ctx.lineTo(156, 878);
+        ctx.lineTo(142, 1070);
+        ctx.lineTo(88, 1069);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Right Lower Dark Slate Cliff Wall (x = 508..840, y = 824..1130)
+        // Top sunlit rock shelf (#3A393B)
+        ctx.fillStyle = '#3A393B';
+        ctx.beginPath();
+        ctx.moveTo(508, 864);
+        ctx.quadraticCurveTo(548, 838, 636, 834);
+        ctx.lineTo(W + 120, 824);
+        ctx.lineTo(W + 120, 888);
+        ctx.lineTo(542, 892);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#4C4B4E';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(508, 864);
+        ctx.quadraticCurveTo(548, 838, 636, 834);
+        ctx.lineTo(W + 120, 824);
+        ctx.stroke();
+
+        // Vertical shadowed slate cliff face (#2B2A2D)
+        ctx.fillStyle = '#2B2A2D';
+        ctx.beginPath();
+        ctx.moveTo(542, 890);
+        ctx.lineTo(W + 120, 886);
+        ctx.lineTo(W + 120, 1134);
+        ctx.quadraticCurveTo(615, 1126, 512, 1094);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle rock plane facet on right cliff
+        ctx.fillStyle = '#343336';
+        ctx.beginPath();
+        ctx.moveTo(542, 890);
+        ctx.lineTo(608, 888);
+        ctx.lineTo(596, 1118);
+        ctx.lineTo(512, 1094);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Main Lower Waterfall Curtain (x = 176..522, y = 852..1088)
+        renderWaterfallCurtain({
+          f,
+          topLeftX: 238,
+          topRightX: 526,
+          topY: 852,
+          botLeftX: 176,
+          botRightX: 514,
+          botY: 1088,
+          streakCount: 24,
+          speed: 4.4,
+          archHeight: 14
+        });
+
+        // 4. Foreground Turquoise Plunge Pool (y = 1064..1360)
+        const poolGrad = ctx.createLinearGradient(0, 1064, 0, H + 80);
+        poolGrad.addColorStop(0.0, '#4AB6DC');
+        poolGrad.addColorStop(0.28, '#2E93BC');
+        poolGrad.addColorStop(0.75, '#2582A8');
+        poolGrad.addColorStop(1.0, '#1E7094');
+        ctx.fillStyle = poolGrad;
+        ctx.beginPath();
+        ctx.moveTo(-120, 1064);
+        ctx.lineTo(182, 1068);
+        ctx.lineTo(514, 1086);
+        ctx.quadraticCurveTo(615, 1122, W + 120, 1130);
+        ctx.lineTo(W + 120, H + 120);
+        ctx.lineTo(-120, H + 120);
+        ctx.closePath();
+        ctx.fill();
+
+        // Expanding concentric ripples & shimmering wave bands in plunge pool
+        for (let r = 0; r < 6; r++) {
+          const cycle = (f * 0.012 + r / 6) % 1;
+          const rx = lerp(110, 340, cycle);
+          const ry = lerp(16, 56, cycle);
+          const alpha = Math.sin(cycle * Math.PI) * 0.52;
+
+          ctx.strokeStyle = r % 2 === 0
+            ? `rgba(158, 224, 245, ${alpha})`
+            : `rgba(101, 196, 230, ${alpha * 0.85})`;
+          ctx.lineWidth = lerp(4.5, 2.0, cycle);
+          ctx.beginPath();
+          ctx.ellipse(342, 1092 + cycle * 42, rx, ry, 0.02, 0.05 * Math.PI, 0.95 * Math.PI);
+          ctx.stroke();
+        }
+
+        // Soft horizontal foam reflection bands beneath the splash zone
+        for (let b = 0; b < 5; b++) {
+          const waveX = Math.sin(f * 0.03 + b * 1.4) * 14;
+          const by = 1126 + b * 16;
+          const bw = 225 - b * 32;
+          ctx.fillStyle = `rgba(158, 224, 245, ${0.42 - b * 0.065})`;
+          ctx.beginPath();
+          ctx.ellipse(336 + waveX, by, bw, 6.5 - b * 0.6, 0.01, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 5. Churning Multi-Lobe Foam Cloud at Main Waterfall Base (y = 1085)
+        renderFoamCloud(f, 342, 1086, 205, 22, 22);
+
+        // 6. Rising Cascade Mist Particles
+        renderMistParticles(f);
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a curved waterfall curtain with flowing vertical aerated foam streaks
+       * and a bright crest lip (#7AD2EC base, #B8ECFA streaks, #E6F9FF crest).
+       */
+      function renderWaterfallCurtain(cfg) {
+        const {
+          f,
+          topLeftX,
+          topRightX,
+          topY,
+          botLeftX,
+          botRightX,
+          botY,
+          streakCount,
+          speed,
+          archHeight
+        } = cfg;
+
+        ctx.save();
+
+        // Main waterfall body silhouette
+        const sheetGrad = ctx.createLinearGradient(0, topY - archHeight, 0, botY);
+        sheetGrad.addColorStop(0.0, '#B8ECFA');
+        sheetGrad.addColorStop(0.14, '#7AD2EC');
+        sheetGrad.addColorStop(0.85, '#68C6E4');
+        sheetGrad.addColorStop(1.0, '#96DFF4');
+
+        ctx.fillStyle = sheetGrad;
+        ctx.beginPath();
+        ctx.moveTo(topLeftX, topY);
+        ctx.quadraticCurveTo(
+          (topLeftX + topRightX) * 0.5,
+          topY - archHeight,
+          topRightX,
+          topY + 4
+        );
+        ctx.quadraticCurveTo(
+          lerp(topRightX, botRightX, 0.45) + 8,
+          lerp(topY, botY, 0.5),
+          botRightX,
+          botY
+        );
+        ctx.lineTo(botLeftX, botY);
+        ctx.quadraticCurveTo(
+          lerp(topLeftX, botLeftX, 0.45) - 18,
+          lerp(topY, botY, 0.45),
+          topLeftX,
+          topY
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        // Clip vertical aerated streaks inside the waterfall curtain
+        ctx.clip();
+
+        const fallH = botY - topY + archHeight + 16;
+        for (let i = 0; i < streakCount; i++) {
+          const u = (i + 0.5) / streakCount; // 0 .. 1 across width
+          const topX = lerp(topLeftX, topRightX, u);
+          const botX = lerp(botLeftX, botRightX, u);
+          const curveBow = (0.5 - u) * 26;
+          const streakW = 3.2 + (i % 3) * 2.1;
+
+          // Bright aerated streak ribbon (#B8ECFA)
+          ctx.strokeStyle = i % 2 === 0
+            ? 'rgba(198, 242, 255, 0.78)'
+            : 'rgba(230, 249, 255, 0.56)';
+          ctx.lineWidth = streakW;
+          ctx.lineCap = 'round';
+
+          // Continuous animated dash offset streaming downward
+          const dashLen = 28 + (i % 4) * 14;
+          const gapLen = 18 + (i % 3) * 12;
+          const cycleLen = dashLen + gapLen;
+          ctx.setLineDash([dashLen, gapLen]);
+          ctx.lineDashOffset = -((f * speed + i * 19) % cycleLen);
+
+          ctx.beginPath();
+          ctx.moveTo(topX, topY - archHeight);
+          ctx.quadraticCurveTo(
+            (topX + botX) * 0.5 - curveBow,
+            (topY + botY) * 0.5,
+            botX,
+            botY + 8
+          );
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // Bright cascading crest highlight (#E6F9FF)
+        ctx.strokeStyle = '#E6F9FF';
+        ctx.lineWidth = archHeight > 8 ? 7 : 4.5;
+        ctx.beginPath();
+        ctx.moveTo(topLeftX - 4, topY + 1);
+        ctx.quadraticCurveTo(
+          (topLeftX + topRightX) * 0.5,
+          topY - archHeight,
+          topRightX + 4,
+          topY + 5
+        );
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders boiling, undulating multi-lobe foam clouds at a waterfall base
+       * (#B5E8F7 shadowed base, #E8FAFF sunlit puffs).
+       */
+      function renderFoamCloud(f, cx, cy, halfWidth, baseHeight, lobeCount) {
+        ctx.save();
+
+        // 1. Shadowed lower foam cushion (#B5E8F7)
+        ctx.fillStyle = '#B5E8F7';
+        ctx.beginPath();
+        for (let i = 0; i <= lobeCount; i++) {
+          const u = i / lobeCount;
+          const angle = Math.PI * (1 - u);
+          const lx = cx - Math.cos(angle) * halfWidth;
+          const envelope = Math.sin(u * Math.PI);
+          const boil = Math.sin(f * 0.14 + i * 1.7) * 3.5;
+          const ly = cy + baseHeight * 0.45 * envelope + boil * 0.5;
+          if (i === 0) ctx.moveTo(lx, ly);
+          else ctx.lineTo(lx, ly);
+        }
+        for (let i = lobeCount; i >= 0; i--) {
+          const u = i / lobeCount;
+          const angle = Math.PI * (1 - u);
+          const lx = cx - Math.cos(angle) * (halfWidth * 0.96);
+          const envelope = Math.sin(u * Math.PI);
+          const boil = Math.cos(f * 0.16 + i * 1.3) * 4.2;
+          const ly = cy - baseHeight * 0.65 * envelope + boil;
+          ctx.lineTo(lx, ly);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Crisp sunlit boiling foam puffs (#E8FAFF)
+        ctx.fillStyle = '#E8FAFF';
+        for (let i = 0; i < lobeCount; i++) {
+          const u = (i + 0.5) / lobeCount;
+          const lx = lerp(cx - halfWidth * 0.9, cx + halfWidth * 0.9, u);
+          const envelope = Math.sin(u * Math.PI);
+          const pulse = 0.82 + 0.22 * Math.sin(f * 0.18 + i * 2.1);
+          const r = (baseHeight * 0.42 + (i % 3) * 3.2) * (0.45 + 0.65 * envelope) * pulse;
+          const ly = cy - baseHeight * 0.18 * envelope + Math.cos(f * 0.15 + i) * 2.8;
+
+          ctx.beginPath();
+          ctx.arc(lx, ly, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      function renderMistParticles(f) {
+        ctx.save();
+        for (let i = 0; i < MIST_PARTICLES.length; i++) {
+          const m = MIST_PARTICLES[i];
+          const age = (f * m.speed + m.phase) % 1;
+          const alpha = Math.sin(age * Math.PI) * 0.34;
+          if (alpha <= 0.01) continue;
+
+          const baseX = m.isUpper
+            ? 370 + m.spreadX * 140
+            : 342 + m.spreadX * 350;
+          const baseY = m.isUpper ? 750 : 1084;
+
+          const x = baseX + age * m.driftX + Math.sin(f * 0.05 + i) * 5;
+          const y = baseY - age * m.maxRise;
+          const r = m.baseR * (0.7 + age * 0.9);
+
+          const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+          grad.addColorStop(0, `rgba(232, 250, 255, ${alpha})`);
+          grad.addColorStop(1, 'rgba(181, 232, 247, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function renderForegroundFramingPines(f, px, py) {
+        const windFore = Math.sin(f * 0.036 + 0.6);
+
+        ctx.save();
+        ctx.translate(px * 1.15, py * 0.95);
+
+        // ---------------------------------------------------------------------
+        // DEPTH PLANE 4: Near Flanking Conifers (#1B3E28)
+        // ---------------------------------------------------------------------
+        drawConifer({
+          x: 68,
+          baseY: 678,
+          height: 690,
+          baseWidth: 235,
+          tiers: 8,
+          color: '#1B3E28',
+          shadowColor: 'rgba(12, 30, 19, 0.45)',
+          trunkHeight: 145,
+          trunkWidth: 34,
+          sway: windFore * 6.5
+        });
+
+        drawConifer({
+          x: 642,
+          baseY: 718,
+          height: 750,
+          baseWidth: 255,
+          tiers: 8,
+          color: '#1B3E28',
+          shadowColor: 'rgba(12, 30, 19, 0.45)',
+          trunkHeight: 165,
+          trunkWidth: 38,
+          sway: windFore * 6.8 - 1.2
+        });
+
+        // ---------------------------------------------------------------------
+        // DEPTH PLANE 5: Foreground Framing Pine Trunks & Canopy Boughs (#142F1E)
+        // ---------------------------------------------------------------------
+        // Left Foreground Framing Trunk (x = 18, base y = 768)
+        drawForegroundHeroTree({
+          x: 16,
+          baseY: 766,
+          trunkTopY: 160,
+          trunkBaseW: 66,
+          trunkTopW: 34,
+          isLeft: true,
+          sway: windFore * 8.5
+        });
+
+        // Right Foreground Framing Trunk (x = 674, base y = 724)
+        drawForegroundHeroTree({
+          x: 674,
+          baseY: 724,
+          trunkTopY: 140,
+          trunkBaseW: 68,
+          trunkTopW: 34,
+          isLeft: false,
+          sway: windFore * 9.0
+        });
+
+        ctx.restore();
+      }
+
+      function drawForegroundHeroTree(opts) {
+        const { x, baseY, trunkTopY, trunkBaseW, trunkTopW, isLeft, sway } = opts;
+        const dir = isLeft ? 1 : -1;
+
+        ctx.save();
+
+        // 1. Flared root base & tall dark bark trunk (#3B2418 & #26160D)
+        ctx.fillStyle = '#3B2418';
+        ctx.beginPath();
+        ctx.moveTo(x - dir * trunkBaseW * 0.7, baseY + 12);
+        ctx.quadraticCurveTo(x - dir * trunkBaseW * 0.45, baseY - 45, x - dir * trunkTopW * 0.5, trunkTopY);
+        ctx.lineTo(x + dir * trunkTopW * 0.5, trunkTopY);
+        ctx.quadraticCurveTo(x + dir * trunkBaseW * 0.55, baseY - 45, x + dir * trunkBaseW * 0.95, baseY + 12);
+        ctx.closePath();
+        ctx.fill();
+
+        // Shadow side of bark trunk (#26160D)
+        ctx.fillStyle = '#26160D';
+        ctx.beginPath();
+        ctx.moveTo(x + dir * trunkBaseW * 0.08, baseY + 12);
+        ctx.lineTo(x + dir * trunkTopW * 0.08, trunkTopY);
+        ctx.lineTo(x + dir * trunkTopW * 0.5, trunkTopY);
+        ctx.quadraticCurveTo(x + dir * trunkBaseW * 0.55, baseY - 45, x + dir * trunkBaseW * 0.95, baseY + 12);
+        ctx.closePath();
+        ctx.fill();
+
+        // Exposed diagonal lower branch stubs
+        ctx.strokeStyle = '#3B2418';
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x + dir * 10, baseY - 220);
+        ctx.lineTo(x + dir * 68, baseY - 285);
+        ctx.moveTo(x + dir * 8, baseY - 340);
+        ctx.lineTo(x + dir * 62, baseY - 402);
+        ctx.stroke();
+
+        // 2. Overlapping foreground dark emerald canopy boughs (#142F1E)
+        const boughLevels = [
+          { y: 425, reach: 162, drop: 54 },
+          { y: 315, reach: 196, drop: 64 },
+          { y: 205, reach: 215, drop: 68 },
+          { y: 95, reach: 228, drop: 72 },
+          { y: -15, reach: 240, drop: 76 }
+        ];
+
+        for (let i = 0; i < boughLevels.length; i++) {
+          const b = boughLevels[i];
+          const bSway = sway * (0.4 + i * 0.16);
+          const tipX = x + dir * b.reach + bSway;
+          const tipY = b.y + b.drop;
+
+          ctx.fillStyle = '#142F1E';
+          ctx.beginPath();
+          ctx.moveTo(x - dir * 80, b.y - 68);
+          ctx.quadraticCurveTo(
+            x + dir * (b.reach * 0.55) + bSway * 0.5,
+            b.y + 12,
+            tipX,
+            tipY
+          );
+          ctx.quadraticCurveTo(
+            x + dir * (b.reach * 0.42) + bSway * 0.4,
+            tipY - 12,
+            x - dir * 80,
+            tipY - 4
+          );
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      function renderAtmosphericLightAndPollen(f, sunbeamIntensity, twilightProgress) {
+        ctx.save();
+
+        // 1. Diagonal golden-sage sunbeams filtering through the pine canopy
+        if (sunbeamIntensity > 0.01) {
+          const beamAlpha = 0.14 * sunbeamIntensity;
+          const beamGrad = ctx.createLinearGradient(250, 80, 520, 960);
+          beamGrad.addColorStop(0, `rgba(232, 248, 218, ${beamAlpha})`);
+          beamGrad.addColorStop(0.55, `rgba(218, 244, 210, ${beamAlpha * 0.65})`);
+          beamGrad.addColorStop(1, 'rgba(218, 244, 210, 0)');
+
+          ctx.fillStyle = beamGrad;
+          ctx.beginPath();
+          ctx.moveTo(235, 0);
+          ctx.lineTo(355, 0);
+          ctx.lineTo(575, 980);
+          ctx.lineTo(295, 980);
+          ctx.closePath();
+          ctx.fill();
+
+          // Secondary softer shaft
+          ctx.beginPath();
+          ctx.moveTo(395, 0);
+          ctx.lineTo(475, 0);
+          ctx.lineTo(665, 920);
+          ctx.lineTo(495, 920);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 2. Drifting golden-sage forest pollen motes (rgba(225, 248, 220, 0.45))
+        for (let i = 0; i < POLLEN_MOTES.length; i++) {
+          const m = POLLEN_MOTES[i];
+          const mx = m.x + Math.sin(f * m.speedX + m.phase) * m.ampX;
+          const my = m.y + Math.cos(f * m.speedY + m.phase * 1.3) * m.ampY;
+          const twinkle = 0.45 + 0.55 * Math.sin(f * 0.07 + m.phase * 2);
+
+          ctx.fillStyle = `rgba(225, 248, 220, ${0.45 * twinkle})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 3. Subtle warm dusk-emerald atmospheric grade during final movement (45s–60s)
+        if (twilightProgress > 0.01) {
+          const duskGrad = ctx.createLinearGradient(0, 0, 0, H);
+          duskGrad.addColorStop(0, `rgba(22, 54, 44, ${0.22 * twilightProgress})`);
+          duskGrad.addColorStop(0.55, `rgba(245, 214, 158, ${0.08 * twilightProgress})`);
+          duskGrad.addColorStop(1, `rgba(14, 42, 48, ${0.26 * twilightProgress})`);
+          ctx.fillStyle = duskGrad;
+          ctx.fillRect(0, 0, W, H);
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. MINIMAL TOP UI OVERLAY (4px PROGRESS BAR, TITLE, 00:00 / 01:00 TIMER)
+      // =========================================================================
+      function formatElapsedClock(frameIdx) {
+        if (frameIdx >= TOTAL_FRAMES - 1) return '01:00';
+        const sec = Math.floor(frameIdx / FPS);
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        return `${mm}:${ss}`;
+      }
+
+      function renderMinimalTopHUD(frameIdx, progress) {
+        ctx.save();
+
+        // 1. Ultra-thin 4px progress bar along absolute top edge (y = 0)
+        ctx.fillStyle = 'rgba(216, 243, 252, 0.18)';
+        ctx.fillRect(0, 0, W, 4);
+
+        ctx.fillStyle = '#7AD2EC';
+        ctx.fillRect(0, 0, W * progress, 4);
+
+        // Subtle dark shadow for crisp contrast against deep pine canopy
+        ctx.shadowColor = 'rgba(8, 20, 15, 0.72)';
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 2;
+
+        // 2. Minimal Top Title ("FOREST CASCADE") at y = 38, left-aligned (x = 36)
+        ctx.font = '700 20px "Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '2.5px';
+        }
+        ctx.fillText('FOREST CASCADE', 36, 38);
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '0px';
+        }
+
+        // 3. Elapsed / Total Time Counter ("00:00 / 01:00") at y = 38, right-aligned (x = 684)
+        ctx.font = '600 18px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
+        ctx.fillStyle = '#D8F3FC';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${formatElapsedClock(frameIdx)} / 01:00`, 684, 38);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. CONTINUOUS 60-SECOND (1,440 FRAMES) CAMERA & MOTION CHOREOGRAPHY
+      // =========================================================================
+      function renderFrame(frameIdx) {
+        const f = clamp(frameIdx, 0, TOTAL_FRAMES - 1);
+        const progress = f / (TOTAL_FRAMES - 1);
+
+        // 4 Seamless Camera & Lighting Movements across 1,440 frames (24 FPS):
+        // Movement 1 (00:00–00:15 | Frames 0–359): Canopy Descent & Parallax Reveal (1.22x -> 1.04x)
+        const m1 = frameWindow(f, 0, 359, easeInOutCubic);
+        // Movement 2 (00:15–00:30 | Frames 360–719): Cascade Close-In & Plunge Pool Drift (1.04x -> 1.28x)
+        const m2 = frameWindow(f, 360, 719, easeInOutCubic);
+        // Movement 3 (00:30–00:45 | Frames 720–1079): Upstream Current Ascent (1.28x -> 1.14x)
+        const m3 = frameWindow(f, 720, 1079, easeInOutCubic);
+        // Movement 4 (00:45–01:00 | Frames 1080–1439): Full Valley Panorama & Twilight Calm (1.14x -> 1.00x)
+        const m4 = frameWindow(f, 1080, 1439, easeInOutCubic);
+
+        // Continuous Camera Scale
+        let zoom = 1.22;
+        zoom -= 0.18 * m1; // 1.22 -> 1.04
+        zoom += 0.24 * m2; // 1.04 -> 1.28
+        zoom -= 0.14 * m3; // 1.28 -> 1.14
+        zoom -= 0.14 * m4; // 1.14 -> 1.00
+
+        // Continuous Camera Focus Point (focusX, focusY) in world coordinates
+        // Starts high in emerald pine canopy (y = 445), descends to full scene (y = 640),
+        // glides down toward lower cascade & plunge pool (y = 845) with horizontal drift (-18 to +18),
+        // ascends upstream to middle pool & upper cascade (y = 695),
+        // and settles cleanly at exact center (360, 640) at frame 1439.
+        let focusX = 360;
+        focusX += -18 * Math.sin(m2 * Math.PI); // smooth -18px horizontal drift
+        focusX += 18 * Math.sin(m3 * Math.PI);  // smooth +18px counter-drift
+
+        let focusY = 445;
+        focusY += 195 * m1; // 445 -> 640 (Canopy descent)
+        focusY += 205 * m2; // 640 -> 845 (Lower waterfall & plunge pool close-in)
+        focusY -= 150 * m3; // 845 -> 695 (Upstream current ascent)
+        focusY -= 55 * m4;  // 695 -> 640 (Full 9:16 valley panorama)
+
+        // Multi-plane parallax offsets driven by camera motion
+        const parallaxX = (360 - focusX) * 0.45 + Math.sin(f * 0.015) * 4;
+        const parallaxY = (640 - focusY) * 0.18;
+
+        // Golden-hour sunbeam envelope (peaks in Movement 2) & twilight calm (Movement 4)
+        const sunbeams =
+          frameWindow(f, 320, 520, easeInOutSine) *
+          (1 - frameWindow(f, 660, 860, easeInOutSine));
+        const twilightCalm = m4;
+
+        // Clear base canvas
+        ctx.fillStyle = '#142F1E';
+        ctx.fillRect(0, 0, W, H);
+
+        // Apply continuous camera zoom & focus transformation
+        ctx.save();
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-focusX, -focusY);
+
+        // Render all 5 depth planes & animated water physics
+        renderSkyAndAtmosphere(f, twilightCalm);
+        renderForestLayers(f, parallaxX, parallaxY);
+        renderMeadowAndUpperStream(f, parallaxX, parallaxY);
+        renderLowerCliffAndMainWaterfall(f, parallaxX, parallaxY);
+        renderForegroundFramingPines(f, parallaxX, parallaxY);
+
+        ctx.restore();
+
+        // Atmospheric sunbeams, forest pollen motes & twilight grade
+        renderAtmosphericLightAndPollen(f, sunbeams, twilightCalm);
+
+        // Minimal top progress bar, title, and deterministic clock
+        renderMinimalTopHUD(f, progress);
+      }
+
+      // =========================================================================
+      // 7. DETERMINISTIC 24 FPS PLAYBACK ENGINE (1,440 FRAMES = 60.0s)
+      // =========================================================================
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function playbackLoop(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+        const elapsedMs = nowMs - startTimeMs;
+        const currentFrame = Math.min(
+          TOTAL_FRAMES - 1,
+          Math.floor(elapsedMs / FRAME_MS)
+        );
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        if (currentFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(playbackLoop);
+        }
+      }
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(playbackLoop);
+      });
+    })();
+  </script>
+</body>
+</html>

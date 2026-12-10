@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Fjarholm Pavilion — 60s Animated Reel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #111315;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Strict 9:16 vertical viewport fit with zero extra UI elements */
+    canvas#reelCanvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      height: 100vh;
+      max-height: 100dvh;
+      width: auto;
+      max-width: 100vw;
+      background-color: #FAFAFA;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
+    }
+
+    @media (max-aspect-ratio: 9/16) {
+      canvas#reelCanvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="reelCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. VIDEO & CANVAS SPECIFICATIONS (9:16 | 720x1280 | 60s | 24 FPS | 1440f)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_SECONDS = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SECONDS; // 1,440 frames
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      const canvas = document.getElementById('reelCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Configure crisp high-DPI scaling while preserving exact 720x1280 logical space
+      function setupCanvasResolution() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_WIDTH * dpr;
+        canvas.height = LOGICAL_HEIGHT * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      setupCanvasResolution();
+      window.addEventListener('resize', setupCanvasResolution);
+
+      // =========================================================================
+      // 2. EASING & MATHEMATICAL UTILITIES
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+      const easeInOutCubic = (t) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const easeOutQuint = (t) => 1 - Math.pow(1 - t, 5);
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
+
+      function windowProgress(tSec, startSec, endSec, easeFn = easeInOutCubic) {
+        return easeFn(invLerp(startSec, endSec, tSec));
+      }
+
+      // Deterministic pseudo-random generator for ambient golden dust motes
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return () => {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      const rand = seededRandom(40219);
+      const dustMotes = Array.from({ length: 34 }, (_, i) => ({
+        x: 165 + rand() * 410,
+        y: 350 + rand() * 610,
+        radius: 1.0 + rand() * 1.9,
+        speedY: 4 + rand() * 9,
+        driftX: (rand() - 0.5) * 14,
+        phase: rand() * Math.PI * 2,
+        zone: i % 3 // 0: upper alcove, 1: middle terrace, 2: lower showroom
+      }));
+
+      // =========================================================================
+      // 3. ARCHITECTURAL GEOMETRY & PROCEDURAL RENDERING HELPERS
+      // =========================================================================
+      function drawPoly(points, fillStyle, strokeStyle = null, lineWidth = 1) {
+        ctx.beginPath();
+        ctx.moveTo(points[0][0], points[0][1]);
+        for (let i = 1; i < points.length; i++) {
+          ctx.lineTo(points[i][0], points[i][1]);
+        }
+        ctx.closePath();
+        if (fillStyle) {
+          ctx.fillStyle = fillStyle;
+          ctx.fill();
+        }
+        if (strokeStyle) {
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = lineWidth;
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+        }
+      }
+
+      function drawDownlight(cx, cy, rx, ry, intensity) {
+        if (intensity <= 0.01) return;
+        ctx.save();
+        // Warm halo
+        const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx * 3.8);
+        halo.addColorStop(0, `rgba(255, 232, 133, ${0.42 * intensity})`);
+        halo.addColorStop(0.5, `rgba(244, 196, 20, ${0.14 * intensity})`);
+        halo.addColorStop(1, 'rgba(244, 196, 20, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx * 3.8, ry * 3.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Recessed fixture bezel & bulb
+        ctx.fillStyle = `rgba(180, 165, 140, ${0.85 * intensity})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx * 1.25, ry * 1.25, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(255, 252, 232, ${0.98 * intensity})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. CALLIGRAPHIC SIGNATURE ("Fjarholm") STROKE PATHS
+      // =========================================================================
+      // Smooth vector Bezier strokes matching the lower-right architectural signature
+      const SIGNATURE_STROKES = [
+        // Stroke 1: Main vertical stem of 'F'
+        {
+          weight: 3.6,
+          startT: 0.0,
+          endT: 0.24,
+          pts: [
+            [474, 1142],
+            [463, 1185],
+            [451, 1222],
+            [441, 1252]
+          ]
+        },
+        // Stroke 2: Top crossbar & flourish of 'F'
+        {
+          weight: 3.4,
+          startT: 0.14,
+          endT: 0.36,
+          pts: [
+            [416, 1179],
+            [446, 1152],
+            [486, 1126],
+            [522, 1106]
+          ]
+        },
+        // Stroke 3: Mid crossbar of 'F'
+        {
+          weight: 3.0,
+          startT: 0.28,
+          endT: 0.42,
+          pts: [
+            [435, 1198],
+            [457, 1187],
+            [478, 1176],
+            [494, 1168]
+          ]
+        },
+        // Stroke 4: 'j' & 'a' cursive sweep
+        {
+          weight: 3.1,
+          startT: 0.38,
+          endT: 0.62,
+          pts: [
+            [492, 1166],
+            [485, 1196],
+            [474, 1228],
+            [467, 1236],
+            [476, 1205],
+            [498, 1173],
+            [516, 1166],
+            [510, 1186],
+            [523, 1183]
+          ]
+        },
+        // Stroke 5: 'r' & 'h' tall ascender loop
+        {
+          weight: 3.1,
+          startT: 0.56,
+          endT: 0.78,
+          pts: [
+            [523, 1183],
+            [534, 1162],
+            [547, 1159],
+            [556, 1166],
+            [584, 1122],
+            [603, 1088],
+            [585, 1126],
+            [567, 1172],
+            [584, 1153],
+            [595, 1164]
+          ]
+        },
+        // Stroke 6: 'o', 'l', 'm' continuous flowing ending
+        {
+          weight: 3.0,
+          startT: 0.72,
+          endT: 1.0,
+          pts: [
+            [595, 1164],
+            [608, 1150],
+            [616, 1158],
+            [605, 1165],
+            [631, 1123],
+            [644, 1098],
+            [628, 1146],
+            [636, 1154],
+            [650, 1143],
+            [656, 1151],
+            [669, 1141],
+            [678, 1148],
+            [692, 1141]
+          ]
+        }
+      ];
+
+      function drawSignature(progress) {
+        if (progress <= 0.001) return;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#1F2421';
+
+        for (const stroke of SIGNATURE_STROKES) {
+          const localT = invLerp(stroke.startT, stroke.endT, progress);
+          if (localT <= 0) continue;
+
+          const pts = stroke.pts;
+          const totalSegs = pts.length - 1;
+          const exactSeg = localT * totalSegs;
+          const fullSegs = Math.floor(exactSeg);
+          const frac = exactSeg - fullSegs;
+
+          ctx.lineWidth = stroke.weight;
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+
+          for (let i = 1; i <= fullSegs && i < pts.length; i++) {
+            ctx.lineTo(pts[i][0], pts[i][1]);
+          }
+
+          if (fullSegs < totalSegs) {
+            const p0 = pts[fullSegs];
+            const p1 = pts[fullSegs + 1];
+            ctx.lineTo(lerp(p0[0], p1[0], frac), lerp(p0[1], p1[1], frac));
+          }
+
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. ARCHITECTURAL PAVILION LAYER RENDERER (TRUE MULTI-PLANE PARALLAX)
+      // =========================================================================
+      function renderPavilion(state) {
+        const {
+          lowerRise,
+          leftWingRise,
+          rearTowerRise,
+          terraceGlassRise,
+          upperCubeRise,
+          glassGlow,
+          downlightIntensity,
+          sunAngleShift,
+          parallaxX,
+          parallaxY,
+          ambientPulse
+        } = state;
+
+        // ---------------------------------------------------------------------
+        // LAYER 0: CAST GROUND SHADOW & FLOOR PLINTH PLANE
+        // ---------------------------------------------------------------------
+        ctx.save();
+        const shadowSpread = 1 + sunAngleShift * 0.08;
+        const groundGrad = ctx.createLinearGradient(25, 980, 660, 1020);
+        groundGrad.addColorStop(0, 'rgba(182, 198, 214, 0.0)');
+        groundGrad.addColorStop(0.18, `rgba(182, 198, 214, ${0.42 * lowerRise})`);
+        groundGrad.addColorStop(0.55, `rgba(196, 208, 220, ${0.32 * lowerRise})`);
+        groundGrad.addColorStop(1, 'rgba(245, 245, 245, 0)');
+
+        drawPoly(
+          [
+            [20 - sunAngleShift * 26, 976],
+            [210, 960],
+            [655, 992],
+            [595, 1022],
+            [110 - sunAngleShift * 18 * shadowSpread, 1004]
+          ],
+          groundGrad
+        );
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // LAYER 1: REAR RIGHT MONOLITHIC SUNLIT TOWER (Depth Plane: Back)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        const rearOffsetY = (1 - rearTowerRise) * 140;
+        const rearPx = parallaxX * -0.45;
+        const rearPy = parallaxY * -0.35 + rearOffsetY;
+        ctx.translate(rearPx, rearPy);
+        ctx.globalAlpha = clamp(rearTowerRise * 1.4, 0, 1);
+
+        // Rear tower left shadow-lit angled wall (connecting behind upper cantilever)
+        const rearLeftGrad = ctx.createLinearGradient(390, 450, 545, 620);
+        rearLeftGrad.addColorStop(0, '#E3E7EC');
+        rearLeftGrad.addColorStop(1, '#D3D9E0');
+        drawPoly(
+          [
+            [435, 515],
+            [543, 456],
+            [543, 735],
+            [435, 735]
+          ],
+          rearLeftGrad
+        );
+
+        // Rear tower sunlit right-facing facade
+        const rearRightGrad = ctx.createLinearGradient(543, 456, 658, 975);
+        rearRightGrad.addColorStop(0, '#FCFBF5');
+        rearRightGrad.addColorStop(0.6, '#F7F4E8');
+        rearRightGrad.addColorStop(1, '#EFECE0');
+        drawPoly(
+          [
+            [543, 456],
+            [655, 505],
+            [655, 975],
+            [543, 975]
+          ],
+          rearRightGrad
+        );
+
+        // Subtle crisp ridge highlight on rear tower corner
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(543, 456);
+        ctx.lineTo(543, 725);
+        ctx.stroke();
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // LAYER 2: MID-LEVEL RECESSED CORE & GOLDEN TERRACE ATRIUM
+        // ---------------------------------------------------------------------
+        ctx.save();
+        const midOffsetY = (1 - rearTowerRise) * 110;
+        const midPx = parallaxX * -0.15;
+        const midPy = parallaxY * -0.15 + midOffsetY;
+        ctx.translate(midPx, midPy);
+        ctx.globalAlpha = clamp(rearTowerRise * 1.3, 0, 1);
+
+        // Mid-left concrete pier
+        const midPierGrad = ctx.createLinearGradient(165, 620, 315, 810);
+        midPierGrad.addColorStop(0, '#CBD3DC');
+        midPierGrad.addColorStop(1, '#BDC6D1');
+        drawPoly(
+          [
+            [168, 628],
+            [236, 646],
+            [236, 808],
+            [168, 808]
+          ],
+          midPierGrad
+        );
+
+        // Mid inner side wall
+        drawPoly(
+          [
+            [236, 646],
+            [314, 636],
+            [314, 780],
+            [236, 808]
+          ],
+          '#D7DDE4'
+        );
+
+        // Mid-level glowing golden-amber interior glass wall
+        const midGlassGrad = ctx.createLinearGradient(314, 620, 412, 745);
+        midGlassGrad.addColorStop(0, '#D47A08');
+        midGlassGrad.addColorStop(0.45, '#F2B718');
+        midGlassGrad.addColorStop(1, '#FFD84D');
+        drawPoly(
+          [
+            [314, 634],
+            [412, 616],
+            [412, 738],
+            [314, 748]
+          ],
+          midGlassGrad
+        );
+
+        // Dynamic diagonal light reflection across mid golden glass
+        const shaftShift = sunAngleShift * 26;
+        drawPoly(
+          [
+            [338 + shaftShift * 0.4, 630],
+            [386 + shaftShift * 0.5, 621],
+            [358 + shaftShift * 0.3, 743],
+            [316, 747]
+          ],
+          `rgba(255, 244, 179, ${0.28 * glassGlow})`
+        );
+
+        // Dark architectural mullion frame
+        ctx.strokeStyle = '#2B2418';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(314, 735);
+        ctx.lineTo(314, 634);
+        ctx.lineTo(412, 616);
+        ctx.stroke();
+
+        // Translucent golden-amber glass balcony balustrade (middle terrace)
+        const balYOffset = (1 - terraceGlassRise) * 32;
+        ctx.save();
+        ctx.translate(0, balYOffset);
+        ctx.globalAlpha *= terraceGlassRise;
+
+        // Left glass pane of balustrade
+        const balLeftGrad = ctx.createLinearGradient(244, 704, 396, 742);
+        balLeftGrad.addColorStop(0, 'rgba(218, 174, 52, 0.56)');
+        balLeftGrad.addColorStop(0.5, 'rgba(244, 206, 84, 0.64)');
+        balLeftGrad.addColorStop(1, 'rgba(214, 168, 46, 0.54)');
+        drawPoly(
+          [
+            [244, 707],
+            [396, 686],
+            [396, 728],
+            [244, 748]
+          ],
+          balLeftGrad,
+          'rgba(255, 240, 170, 0.7)',
+          1.2
+        );
+
+        // Right glass pane of balustrade
+        const balRightGrad = ctx.createLinearGradient(396, 686, 532, 738);
+        balRightGrad.addColorStop(0, 'rgba(246, 212, 92, 0.58)');
+        balRightGrad.addColorStop(1, 'rgba(212, 164, 42, 0.52)');
+        drawPoly(
+          [
+            [396, 686],
+            [532, 705],
+            [532, 742],
+            [396, 728]
+          ],
+          balRightGrad,
+          'rgba(255, 242, 185, 0.75)',
+          1.2
+        );
+
+        // Top glass edge highlight
+        ctx.strokeStyle = 'rgba(255, 250, 224, 0.92)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(244, 707);
+        ctx.lineTo(396, 686);
+        ctx.lineTo(532, 705);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // LAYER 3: LOWER-LEFT WING & GOLDEN SIDE COURTYARD
+        // ---------------------------------------------------------------------
+        ctx.save();
+        const leftWingY = (1 - leftWingRise) * 95;
+        const lwPx = parallaxX * 0.2;
+        const lwPy = parallaxY * 0.15 + leftWingY;
+        ctx.translate(lwPx, lwPy);
+        ctx.globalAlpha = clamp(leftWingRise * 1.4, 0, 1);
+
+        // Golden vertical side window visible between left wing and front volume
+        const sideGlassGrad = ctx.createLinearGradient(188, 795, 210, 962);
+        sideGlassGrad.addColorStop(0, '#E8A812');
+        sideGlassGrad.addColorStop(0.5, '#F6C924');
+        sideGlassGrad.addColorStop(1, '#D98E0A');
+        drawPoly(
+          [
+            [188, 798],
+            [208, 795],
+            [208, 962],
+            [188, 962]
+          ],
+          sideGlassGrad
+        );
+
+        // Left concrete courtyard floor & recessed shadow niche
+        drawPoly(
+          [
+            [138, 956],
+            [208, 952],
+            [208, 964],
+            [138, 968]
+          ],
+          '#B8C3CF'
+        );
+
+        // Left wing front-left grey concrete wall
+        const lwLeftGrad = ctx.createLinearGradient(68, 804, 138, 984);
+        lwLeftGrad.addColorStop(0, '#D4DCE4');
+        lwLeftGrad.addColorStop(1, '#C5CFD9');
+        drawPoly(
+          [
+            [68, 808],
+            [138, 798],
+            [138, 984],
+            [68, 976]
+          ],
+          lwLeftGrad
+        );
+
+        // Left wing inner return wall
+        drawPoly(
+          [
+            [138, 798],
+            [188, 804],
+            [188, 954],
+            [138, 956]
+          ],
+          '#BCC6D1'
+        );
+
+        // Lower plinth base connecting left wing to main pavilion
+        drawPoly(
+          [
+            [68, 976],
+            [386, 996],
+            [386, 1008],
+            [68, 986]
+          ],
+          '#C4CED8'
+        );
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // LAYER 4: LOWER-RIGHT MAIN PAVILION & GOLDEN LIVING SHOWROOM
+        // ---------------------------------------------------------------------
+        ctx.save();
+        const lowerY = (1 - lowerRise) * 115;
+        const lowPx = parallaxX * 0.35;
+        const lowPy = parallaxY * 0.25 + lowerY;
+        ctx.translate(lowPx, lowPy);
+        ctx.globalAlpha = clamp(lowerRise * 1.4, 0, 1);
+
+        // Interior golden showroom back-left wall
+        const showroomLeftGrad = ctx.createLinearGradient(396, 775, 438, 968);
+        showroomLeftGrad.addColorStop(0, '#C96F06');
+        showroomLeftGrad.addColorStop(0.5, '#E89B0C');
+        showroomLeftGrad.addColorStop(1, '#F2B816');
+        drawPoly(
+          [
+            [396, 778],
+            [438, 782],
+            [438, 966],
+            [396, 968]
+          ],
+          showroomLeftGrad
+        );
+
+        // Interior golden showroom main wide wall
+        const showroomMainGrad = ctx.createLinearGradient(438, 770, 578, 966);
+        showroomMainGrad.addColorStop(0, '#E3920A');
+        showroomMainGrad.addColorStop(0.42, '#F7C61E');
+        showroomMainGrad.addColorStop(1, '#FFE159');
+        drawPoly(
+          [
+            [438, 782],
+            [576, 768],
+            [576, 964],
+            [438, 966]
+          ],
+          showroomMainGrad
+        );
+
+        // Animated diagonal sunlight shaft inside lower golden showroom
+        const lowerShaftX = sunAngleShift * 34;
+        drawPoly(
+          [
+            [482 + lowerShaftX * 0.35, 778],
+            [576, 768],
+            [576, 868 + sunAngleShift * 18],
+            [454 + lowerShaftX * 0.45, 780]
+          ],
+          `rgba(255, 246, 175, ${(0.34 + ambientPulse * 0.06) * glassGlow})`
+        );
+
+        // Secondary soft diagonal bounce light on lower right corner
+        drawPoly(
+          [
+            [510 + lowerShaftX * 0.25, 965],
+            [576, 895 - sunAngleShift * 14],
+            [576, 964]
+          ],
+          `rgba(255, 238, 145, ${0.28 * glassGlow})`
+        );
+
+        // Warm timber/concrete stepped architectural bench/stair inside showroom
+        drawPoly(
+          [
+            [526, 932],
+            [558, 928],
+            [558, 964],
+            [526, 965]
+          ],
+          '#D9A84E'
+        );
+        drawPoly(
+          [
+            [558, 928],
+            [573, 931],
+            [573, 964],
+            [558, 964]
+          ],
+          '#C28B34'
+        );
+        // Stepped grooves on interior bench
+        ctx.strokeStyle = 'rgba(115, 72, 16, 0.55)';
+        ctx.lineWidth = 1.2;
+        for (let step = 0; step < 4; step++) {
+          const sy = 935 + step * 6;
+          ctx.beginPath();
+          ctx.moveTo(530, sy);
+          ctx.lineTo(555, sy - 2);
+          ctx.stroke();
+        }
+
+        // Showroom floor slab (warm sunlit travertine reflection)
+        const floorGrad = ctx.createLinearGradient(396, 964, 588, 978);
+        floorGrad.addColorStop(0, '#D49E3B');
+        floorGrad.addColorStop(0.5, '#ECC266');
+        floorGrad.addColorStop(1, '#F3D88B');
+        drawPoly(
+          [
+            [396, 968],
+            [438, 966],
+            [576, 964],
+            [605, 976],
+            [396, 982]
+          ],
+          floorGrad
+        );
+
+        // Dark architectural window mullions in lower showroom
+        ctx.strokeStyle = '#2A2115';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(438, 782);
+        ctx.lineTo(438, 966);
+        ctx.moveTo(396, 778);
+        ctx.lineTo(576, 768);
+        ctx.stroke();
+
+        // Showroom ceiling soffit underside
+        const lowerSoffitGrad = ctx.createLinearGradient(386, 745, 608, 782);
+        lowerSoffitGrad.addColorStop(0, '#B9C1CA');
+        lowerSoffitGrad.addColorStop(0.6, '#E2DDD0');
+        lowerSoffitGrad.addColorStop(1, '#F2E7C9');
+        drawPoly(
+          [
+            [386, 744],
+            [608, 762],
+            [576, 768],
+            [396, 778]
+          ],
+          lowerSoffitGrad
+        );
+
+        // Recessed ceiling downlight in lower showroom soffit
+        drawDownlight(424, 765, 5.5, 2.3, downlightIntensity);
+
+        // Lower-right concrete portal frame (left shadow facade)
+        const portalLeftGrad = ctx.createLinearGradient(208, 738, 386, 996);
+        portalLeftGrad.addColorStop(0, '#DCE2E8');
+        portalLeftGrad.addColorStop(0.5, '#D1D8E0');
+        portalLeftGrad.addColorStop(1, '#C5CDD7');
+        drawPoly(
+          [
+            [208, 756],
+            [386, 725],
+            [386, 996],
+            [208, 982]
+          ],
+          portalLeftGrad
+        );
+
+        // Subtle sunlit cast shadow triangle on lower-left wall from upper cantilever
+        drawPoly(
+          [
+            [208, 756],
+            [338, 733],
+            [208, 792]
+          ],
+          'rgba(162, 174, 188, 0.35)'
+        );
+
+        // Lower-right concrete portal C-frame (bright sunlit white right face)
+        const portalRightGrad = ctx.createLinearGradient(386, 725, 632, 992);
+        portalRightGrad.addColorStop(0, '#FFFFFF');
+        portalRightGrad.addColorStop(0.55, '#FAF8F0');
+        portalRightGrad.addColorStop(1, '#F1EEE4');
+        drawPoly(
+          [
+            [386, 725],
+            [630, 752],
+            [630, 992],
+            [386, 996],
+            [386, 982],
+            [605, 976],
+            [605, 762],
+            [386, 744]
+          ],
+          portalRightGrad
+        );
+
+        // Crisp sunlit edge highlight along lower C-frame ridge
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(386, 996);
+        ctx.lineTo(386, 725);
+        ctx.lineTo(630, 752);
+        ctx.stroke();
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // LAYER 5: UPPER CANTILEVERED CUBIC VOLUME (Foreground Hero Parallax)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        const upperY = (1 - upperCubeRise) * -125;
+        const upPx = parallaxX * 0.65;
+        const upPy = parallaxY * 0.55 + upperY;
+        ctx.translate(upPx, upPy);
+        ctx.globalAlpha = clamp(upperCubeRise * 1.4, 0, 1);
+
+        // Deep architectural soffit underside under the cantilevered cube
+        const upperSoffitGrad = ctx.createLinearGradient(108, 635, 446, 650);
+        upperSoffitGrad.addColorStop(0, '#9DA9B6');
+        upperSoffitGrad.addColorStop(0.65, '#B2BDC9');
+        upperSoffitGrad.addColorStop(1, '#C5CED8');
+        drawPoly(
+          [
+            [108, 634],
+            [296, 616],
+            [446, 646],
+            [218, 668]
+          ],
+          upperSoffitGrad
+        );
+
+        // Two warm recessed ceiling downlights beneath upper cantilever
+        drawDownlight(272, 634, 5.2, 2.2, downlightIntensity);
+        drawDownlight(312, 643, 5.8, 2.4, downlightIntensity);
+
+        // Upper recessed alcove golden-amber interior glass wall
+        const upperGlassGrad = ctx.createLinearGradient(315, 435, 364, 582);
+        upperGlassGrad.addColorStop(0, '#E39A0C');
+        upperGlassGrad.addColorStop(0.5, '#F5C419');
+        upperGlassGrad.addColorStop(1, '#FFE154');
+        drawPoly(
+          [
+            [315, 434],
+            [363, 452],
+            [363, 582],
+            [315, 572]
+          ],
+          upperGlassGrad
+        );
+
+        // Subtle white interior light reflection strip inside upper golden glass
+        drawPoly(
+          [
+            [316, 488],
+            [324, 491],
+            [324, 536],
+            [316, 534]
+          ],
+          `rgba(255, 252, 235, ${0.78 * glassGlow})`
+        );
+
+        // Dark architectural mullion inside upper golden alcove
+        ctx.strokeStyle = '#2B2214';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(315, 434);
+        ctx.lineTo(363, 452);
+        ctx.lineTo(363, 582);
+        ctx.stroke();
+
+        // Upper alcove inner sunlit side wall (cream off-white)
+        const upperInnerWallGrad = ctx.createLinearGradient(363, 452, 424, 594);
+        upperInnerWallGrad.addColorStop(0, '#F5EED8');
+        upperInnerWallGrad.addColorStop(1, '#E8DFC5');
+        drawPoly(
+          [
+            [363, 452],
+            [422, 474],
+            [422, 594],
+            [363, 582]
+          ],
+          upperInnerWallGrad
+        );
+
+        // Upper alcove ceiling soffit & downlight
+        drawPoly(
+          [
+            [315, 396],
+            [422, 474],
+            [363, 452],
+            [315, 434]
+          ],
+          '#DFD7C2'
+        );
+        drawDownlight(366, 444, 5.4, 2.2, downlightIntensity);
+
+        // Upper alcove terrace floor slab with diagonal sunbeam shadow
+        drawPoly(
+          [
+            [315, 572],
+            [446, 598],
+            [422, 594],
+            [315, 572]
+          ],
+          '#E7E4DC'
+        );
+        drawPoly(
+          [
+            [315, 572],
+            [363, 582],
+            [446, 598],
+            [426, 610],
+            [315, 586]
+          ],
+          '#D8DDE3'
+        );
+        // Diagonal sunlit wedge on upper terrace deck
+        drawPoly(
+          [
+            [388 + sunAngleShift * 12, 587],
+            [446, 598],
+            [426, 610],
+            [396 + sunAngleShift * 12, 604]
+          ],
+          '#FCFBF5'
+        );
+
+        // Upper cantilevered cube LEFT shaded concrete wall
+        const upperLeftGrad = ctx.createLinearGradient(108, 306, 296, 634);
+        upperLeftGrad.addColorStop(0, '#D4DCE4');
+        upperLeftGrad.addColorStop(0.55, '#C8D1DC');
+        upperLeftGrad.addColorStop(1, '#BCC6D2');
+        drawPoly(
+          [
+            [108, 392],
+            [296, 306],
+            [296, 616],
+            [108, 634]
+          ],
+          upperLeftGrad
+        );
+
+        // Upper cantilevered cube RIGHT sunlit white C-frame facade
+        const upperRightGrad = ctx.createLinearGradient(296, 306, 446, 646);
+        upperRightGrad.addColorStop(0, '#FFFFFF');
+        upperRightGrad.addColorStop(0.5, '#FAF8F0');
+        upperRightGrad.addColorStop(1, '#ECEAE2');
+        drawPoly(
+          [
+            [296, 306],
+            [444, 412],
+            [444, 478],
+            [422, 474],
+            [315, 396],
+            [315, 586],
+            [446, 614],
+            [446, 646],
+            [296, 616]
+          ],
+          upperRightGrad
+        );
+
+        // Crisp sunlit architectural ridge line on upper cantilever
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(296, 616);
+        ctx.lineTo(296, 306);
+        ctx.lineTo(444, 412);
+        ctx.stroke();
+
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // LAYER 6: SUBTLE ATMOSPHERIC GOLDEN DUST MOTES INSIDE GLASS ZONES
+        // ---------------------------------------------------------------------
+        if (glassGlow > 0.15) {
+          ctx.save();
+          for (const m of dustMotes) {
+            const zoneAlpha =
+              m.zone === 0
+                ? upperCubeRise
+                : m.zone === 1
+                ? rearTowerRise
+                : lowerRise;
+            if (zoneAlpha <= 0.1) continue;
+
+            const tSec = state.timeSec;
+            const yOffset = ((tSec * m.speedY) % 70) - 35;
+            const xOffset = Math.sin(tSec * 1.1 + m.phase) * m.driftX;
+            const px = m.x + xOffset + parallaxX * 0.25;
+            const py = m.y - yOffset + parallaxY * 0.2;
+
+            // Keep motes strictly inside glass showroom boundaries
+            const inLowerShowroom = px > 410 && px < 565 && py > 790 && py < 955;
+            const inUpperAlcove = px > 320 && px < 358 && py > 445 && py < 565;
+            const inMidAtrium = px > 322 && px < 405 && py > 642 && py < 728;
+
+            if (inLowerShowroom || inUpperAlcove || inMidAtrium) {
+              const twinkle = 0.45 + 0.55 * Math.sin(tSec * 2.4 + m.phase);
+              ctx.fillStyle = `rgba(255, 248, 200, ${0.55 * twinkle * zoneAlpha * glassGlow})`;
+              ctx.beginPath();
+              ctx.arc(px, py, m.radius, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 6. MINIMAL TOP PROGRESS BAR & TYPOGRAPHY HUD (SAFE MARGINS)
+      // =========================================================================
+      function formatTimeMMSS(seconds) {
+        const clamped = Math.max(0, Math.min(DURATION_SECONDS, Math.floor(seconds)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const secs = String(clamped % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      function renderMinimalOverlay(timeSec, progressRatio, titleOpacity) {
+        ctx.save();
+
+        // 1. Top Edge Minimal Progress Track & Fill (y = 0, height = 6px)
+        ctx.fillStyle = 'rgba(31, 36, 33, 0.08)';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, 6);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGICAL_WIDTH * progressRatio, 0);
+        barGrad.addColorStop(0, '#D98A0C');
+        barGrad.addColorStop(1, '#1F2421');
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH * progressRatio, 6);
+
+        // 2. Top-Right Elapsed / Total Time Indicator (00:00 / 01:00)
+        const currentLabel = formatTimeMMSS(timeSec);
+        ctx.font = '500 18px "JetBrains Mono", monospace';
+        ctx.fillStyle = 'rgba(31, 36, 33, 0.62)';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${currentLabel} / 01:00`, LOGICAL_WIDTH - 40, 38);
+
+        // Subtle live indicator dot next to timer
+        const pulse = 0.55 + 0.45 * Math.sin(timeSec * Math.PI * 2);
+        ctx.fillStyle = `rgba(232, 158, 12, ${0.45 + 0.55 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(LOGICAL_WIDTH - 196, 38, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 3. Minimal Modern Top Title within Safe Margins (y = 92px)
+        if (titleOpacity > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = titleOpacity;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'alphabetic';
+
+          // Main Title
+          ctx.font = '500 28px "Inter", sans-serif';
+          ctx.fillStyle = '#1F2421';
+          ctx.fillText('FJARHOLM PAVILION', 44, 94);
+
+          // Subtle architectural hairline accent beneath title
+          ctx.strokeStyle = 'rgba(232, 158, 12, 0.75)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(44, 110);
+          ctx.lineTo(44 + 64 * titleOpacity, 110);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. CONTINUOUS 60-SECOND (1,440 FRAMES) CHOREOGRAPHY TIMELINE
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = frameIndex % TOTAL_FRAMES;
+        const timeSec = clampedFrame / FPS; // 0.000s to 59.958s
+        const progressRatio = clampedFrame / (TOTAL_FRAMES - 1);
+
+        // --- SCENE 1 (0s - 12s): Architectural Emergence & Sunrise Illumination ---
+        const s1Base = windowProgress(timeSec, 0.4, 6.5, easeOutQuint);
+        const s1Left = windowProgress(timeSec, 1.8, 7.8, easeOutQuint);
+        const s1Rear = windowProgress(timeSec, 2.8, 9.2, easeOutQuint);
+        const s1Glow = windowProgress(timeSec, 2.5, 11.5, easeInOutCubic);
+        const titleFade = windowProgress(timeSec, 0.8, 3.6, easeOutCubic);
+
+        // --- SCENE 2 (12s - 26s): Cantilevered Volume & Terrace Parallax ---
+        const s2Terrace = windowProgress(timeSec, 11.0, 17.5, easeOutQuint);
+        const s2Upper = windowProgress(timeSec, 12.2, 20.5, easeOutQuint);
+        const s2Downlights = windowProgress(timeSec, 16.5, 22.0, easeInOutSine);
+
+        // Camera push-in & upward pan during Scene 2, holding in Scene 3, pulling back in Scene 4
+        const zoomIn = windowProgress(timeSec, 11.5, 25.0, easeInOutCubic);
+        const zoomOut = windowProgress(timeSec, 41.5, 53.5, easeInOutCubic);
+        const cameraZoom = 1.0 + 0.16 * zoomIn - 0.16 * zoomOut;
+
+        const panUp = windowProgress(timeSec, 11.5, 25.0, easeInOutCubic);
+        const panReturn = windowProgress(timeSec, 41.5, 53.5, easeInOutCubic);
+        const cameraPanY = -48 * panUp + 48 * panReturn;
+        const cameraPanX = -14 * panUp + 14 * panReturn;
+
+        // --- SCENE 3 (26s - 42s): Solar Cycle & Golden Interior Depth ---
+        const sunCycleForward = windowProgress(timeSec, 24.0, 39.0, easeInOutSine);
+        const sunCycleReturn = windowProgress(timeSec, 43.0, 56.0, easeInOutSine);
+        const sunAngleShift = sunCycleForward - sunCycleReturn * 0.85;
+
+        // Continuous spatial parallax drift across the entire 60s
+        const orbitPhase = (timeSec / DURATION_SECONDS) * Math.PI * 2;
+        const parallaxX =
+          Math.sin(orbitPhase) * 14 +
+          Math.sin(orbitPhase * 2) * 4;
+        const parallaxY =
+          Math.cos(orbitPhase) * 7 - 7;
+
+        // --- SCENE 4 (42s - 54s): Calligraphic Signature Reveal ---
+        const sigReveal = windowProgress(timeSec, 43.5, 52.5, easeInOutCubic);
+
+        // --- SCENE 5 (54s - 60s): Breathing Glow & Seamless Loop Preparation ---
+        const loopEndFade = windowProgress(timeSec, 57.5, 59.95, easeInOutSine);
+        const ambientPulse = 0.5 + 0.5 * Math.sin(timeSec * 1.4);
+
+        // Smooth seamless blend at final 2.5 seconds back toward clean opening canvas
+        const sceneAlpha = 1 - loopEndFade * 0.92;
+
+        // ---------------------------------------------------------------------
+        // DRAW BACKGROUND & AMBIENT STUDIO LIGHT SWEEP
+        // ---------------------------------------------------------------------
+        ctx.fillStyle = '#FAFAFA';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle architectural warm-to-cool studio gradient sweep
+        const bgGrad = ctx.createRadialGradient(
+          460 + sunAngleShift * 90,
+          560 - panUp * 80,
+          60,
+          360,
+          640,
+          920
+        );
+        bgGrad.addColorStop(0, `rgba(255, 251, 238, ${0.85 * sceneAlpha})`);
+        bgGrad.addColorStop(0.55, 'rgba(250, 250, 250, 0.4)');
+        bgGrad.addColorStop(1, 'rgba(241, 243, 246, 0.9)');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // ---------------------------------------------------------------------
+        // APPLY CINEMATIC CAMERA TRANSFORM & RENDER ARCHITECTURAL PAVILION
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha;
+        ctx.translate(LOGICAL_WIDTH / 2 + cameraPanX, LOGICAL_HEIGHT / 2 + cameraPanY);
+        ctx.scale(cameraZoom, cameraZoom);
+        ctx.translate(-LOGICAL_WIDTH / 2, -LOGICAL_HEIGHT / 2);
+
+        renderPavilion({
+          timeSec,
+          lowerRise: s1Base,
+          leftWingRise: s1Left,
+          rearTowerRise: s1Rear,
+          terraceGlassRise: s2Terrace,
+          upperCubeRise: s2Upper,
+          glassGlow: s1Glow,
+          downlightIntensity: s2Downlights,
+          sunAngleShift,
+          parallaxX,
+          parallaxY,
+          ambientPulse
+        });
+
+        // Render handwritten "Fjarholm" signature inside safe bottom-right margin
+        drawSignature(sigReveal);
+
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // RENDER TOP PROGRESS BAR, TIMER & MINIMAL TITLE
+        // ---------------------------------------------------------------------
+        renderMinimalOverlay(
+          timeSec,
+          progressRatio,
+          titleFade * (1 - loopEndFade * 0.85)
+        );
+      }
+
+      // =========================================================================
+      // 8. DETERMINISTIC 24 FPS PLAYBACK ENGINE (1,440 FRAMES = 60.00 SECONDS)
+      // =========================================================================
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function animationLoop(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startTimeMs;
+        const currentFrame = Math.floor(elapsedMs / FRAME_DURATION_MS) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(animationLoop);
+      }
+
+      // Render frame 0 immediately on load and start 24fps loop
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(animationLoop);
+      });
+    })();
+  </script>
+</body>
+</html>
