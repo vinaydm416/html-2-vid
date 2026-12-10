@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monochromatic Folded-Paper Editorial — Paper Boats on Water</title>
+  <style>
+    /* Strict zero-chrome viewport layout: only the 720x1280 9:16 canvas is rendered */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #181818;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas {
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      display: block;
+      background-color: #ECEAE3;
+    }
+  </style>
+</head>
+<body>
+  <!-- Strict 720 x 1280 (9:16) 2D Canvas -->
+  <canvas id="editorialCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Canvas & 2D Context Setup
+      const canvas = document.getElementById('editorialCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_SECONDS = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SECONDS; // Exact 1,440 frames
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      // Editorial Copy & Layout Constants (Margins >= 10% of 720px = 72px)
+      const MARGIN_X = 76;
+      const CONTENT = {
+        topicTitle: 'PAPER BOATS ON WATER',
+        leadIn: 'DRIFTING IN SILENT FORMATION',
+        primaryKeyword: 'VOYAGE',
+        supportingLine: 'CARRIED BY QUIET CURRENTS',
+        bottomAnchor: 'ADRIFT'
+      };
+
+      // System Font Stacks (Zero external fonts)
+      const FONT_DISPLAY = '"Arial Black", "Helvetica Neue", "Inter", system-ui, -apple-system, sans-serif';
+      const FONT_EDITORIAL = '"Helvetica Neue", "Arial", "Inter", system-ui, -apple-system, sans-serif';
+
+      // Exact Color Palette
+      const PALETTE = {
+        bgCenter: '#ECEAE3',
+        bgMid: '#DFDDD5',
+        bgEdgeOuter: '#B8B5AC',
+        bgEdgeInner: '#C8C5BC',
+        inkDark: '#181818',
+        inkCharcoal: '#2B2B2B',
+        midSlateDark: '#5A5A5A',
+        midSlateLight: '#787878',
+        shadowDark: '#3E3E3E',
+        shadowMuted: '#9E9B92',
+        highlightSoft: '#D6D3CA',
+        highlightBright: '#E2DFD6'
+      };
+
+      // Deterministic Math & Easing Utilities
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(p) {
+        const c = clamp(p, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+
+      function easeInOutSine(p) {
+        const c = clamp(p, 0, 1);
+        return -(Math.cos(Math.PI * c) - 1) / 2;
+      }
+
+      function segmentProgress(t, start, end) {
+        if (t <= start) return 0;
+        if (t >= end) return 1;
+        return (t - start) / (end - start);
+      }
+
+      function formatMMSS(seconds) {
+        const whole = Math.min(DURATION_SECONDS, Math.floor(seconds + 1e-6));
+        const mins = Math.floor(whole / 60);
+        const secs = whole % 60;
+        return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+      }
+
+      // Helper: Draw a filled & stroked polygon facet
+      function drawFacet(points, fillStyle, strokeStyle, lineWidth) {
+        ctx.beginPath();
+        ctx.moveTo(points[0][0], points[0][1]);
+        for (let i = 1; i < points.length; i++) {
+          ctx.lineTo(points[i][0], points[i][1]);
+        }
+        ctx.closePath();
+        if (fillStyle) {
+          ctx.fillStyle = fillStyle;
+          ctx.fill();
+        }
+        if (strokeStyle) {
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = lineWidth || 1;
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+        }
+      }
+
+      // Layer 1: Warm Alabaster Studio Backdrop & Radial Vignette Shading
+      function drawStudioBackdrop(t) {
+        // Base warm alabaster fill
+        ctx.fillStyle = PALETTE.bgCenter;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle directional studio lighting shift over time
+        const lightShiftX = WIDTH * 0.44 + Math.sin(t * 0.35) * 18;
+        const lightShiftY = HEIGHT * 0.48 + Math.cos(t * 0.28) * 14;
+
+        const studioGrad = ctx.createRadialGradient(
+          lightShiftX,
+          lightShiftY,
+          80,
+          WIDTH * 0.5,
+          HEIGHT * 0.52,
+          840
+        );
+        studioGrad.addColorStop(0.0, '#ECEAE3');
+        studioGrad.addColorStop(0.55, '#E4E2DA');
+        studioGrad.addColorStop(0.84, '#C8C5BC');
+        studioGrad.addColorStop(1.0, '#B8B5AC');
+
+        ctx.fillStyle = studioGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      }
+
+      // Layer 2: Faint Dashed Architectural Perspective Water Grid & Travel Ripples
+      function drawWaterPerspectiveGrid(t) {
+        const horizonY = 475;
+        const bottomY = 1045;
+        const vanishX = WIDTH * 0.5 + Math.sin(t * 0.22) * 10;
+
+        ctx.save();
+
+        // Clip to the water/ground plane zone so grid stays cleanly framed
+        ctx.beginPath();
+        ctx.rect(36, horizonY, WIDTH - 72, bottomY - horizonY);
+        ctx.clip();
+
+        // Subtle horizontal water surface tone gradient
+        const waterGrad = ctx.createLinearGradient(0, horizonY, 0, bottomY);
+        waterGrad.addColorStop(0, 'rgba(214, 211, 202, 0.0)');
+        waterGrad.addColorStop(0.2, 'rgba(158, 155, 146, 0.09)');
+        waterGrad.addColorStop(0.75, 'rgba(158, 155, 146, 0.14)');
+        waterGrad.addColorStop(1, 'rgba(158, 155, 146, 0.0)');
+        ctx.fillStyle = waterGrad;
+        ctx.fillRect(36, horizonY, WIDTH - 72, bottomY - horizonY);
+
+        // Radiating dashed architectural perspective rays
+        const numRays = 13;
+        const spreadBottom = 1160;
+        ctx.setLineDash([6, 8]);
+        ctx.lineDashOffset = -(t * 14) % 14;
+        ctx.lineWidth = 1;
+
+        for (let i = 0; i < numRays; i++) {
+          const ratio = (i / (numRays - 1)) - 0.5; // -0.5 .. +0.5
+          const topX = vanishX + ratio * 150;
+          const botX = vanishX + ratio * spreadBottom;
+          const edgeFade = 1 - Math.abs(ratio) * 1.45;
+
+          if (edgeFade > 0.05) {
+            ctx.strokeStyle = 'rgba(90, 90, 90, ' + (0.22 * edgeFade).toFixed(3) + ')';
+            ctx.beginPath();
+            ctx.moveTo(topX, horizonY);
+            ctx.lineTo(botX, bottomY);
+            ctx.stroke();
+          }
+        }
+
+        // Advancing horizontal dashed latitude lines (conveying smooth forward travel)
+        const numRows = 12;
+        const travelPhase = (t * 0.26) % 1; // Continuous downward/forward current motion
+        ctx.setLineDash([10, 10]);
+
+        for (let r = 0; r < numRows; r++) {
+          const linear = (r + travelPhase) / numRows;
+          // Perspective foreshortening: denser near horizon, wider toward viewer
+          const persp = Math.pow(linear, 1.85);
+          const y = lerp(horizonY + 8, bottomY, persp);
+          const alpha = Math.sin(linear * Math.PI) * 0.26;
+
+          ctx.strokeStyle = 'rgba(90, 90, 90, ' + alpha.toFixed(3) + ')';
+          ctx.lineWidth = lerp(0.75, 1.35, persp);
+          ctx.beginPath();
+          ctx.moveTo(44, y);
+          ctx.lineTo(WIDTH - 44, y);
+          ctx.stroke();
+        }
+
+        // Subtle geometric water current chevrons drifting along the corridor
+        ctx.setLineDash([]);
+        const chevronCount = 7;
+        for (let c = 0; c < chevronCount; c++) {
+          const p = ((c / chevronCount) + t * 0.14) % 1;
+          const persp = Math.pow(p, 1.7);
+          const cy = lerp(horizonY + 25, bottomY - 35, persp);
+          const sideSign = (c % 2 === 0) ? -1 : 1;
+          const cx = vanishX + sideSign * lerp(38, 175, persp);
+          const cw = lerp(12, 34, persp);
+          const ch = lerp(4, 11, persp);
+          const alpha = Math.sin(p * Math.PI) * 0.24;
+
+          ctx.strokeStyle = 'rgba(62, 62, 62, ' + alpha.toFixed(3) + ')';
+          ctx.lineWidth = lerp(0.9, 1.5, persp);
+          ctx.beginPath();
+          ctx.moveTo(cx - cw, cy - ch);
+          ctx.lineTo(cx, cy + ch * 0.4);
+          ctx.lineTo(cx + cw, cy - ch);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Origami Folded-Paper Boat Sculpture & Wake Renderer
+      // Renders a crisp, multi-faceted low-poly folded paper boat with directional light/shadow planes
+      function drawFoldedPaperBoat(opts) {
+        const {
+          x,
+          y,
+          scale,
+          pitchRad,
+          bobY,
+          alpha,
+          contrast, // 0..1 (1 = sharp high-contrast foreground hero, 0.35..0.65 = receding flotilla)
+          wakePhase,
+          isHero
+        } = opts;
+
+        if (alpha <= 0.002) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y + bobY);
+
+        // 1. Concentric Folded-Paper Water Wake Ripples (Perspective-flattened)
+        const wakeRings = isHero ? 3 : 2;
+        for (let w = 0; w < wakeRings; w++) {
+          const wp = (wakePhase + w / wakeRings) % 1;
+          const rx = scale * lerp(1.05, isHero ? 1.88 : 1.65, wp);
+          const ry = scale * lerp(0.24, isHero ? 0.44 : 0.38, wp);
+          const wAlpha = (1 - wp) * (isHero ? 0.36 : 0.22) * contrast;
+
+          ctx.save();
+          ctx.translate(0, scale * 0.22);
+          ctx.strokeStyle = 'rgba(62, 62, 62, ' + wAlpha.toFixed(3) + ')';
+          ctx.lineWidth = isHero ? lerp(1.8, 0.7, wp) : 1.0;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Secondary V-shaped bow wake line
+          if (isHero && w < 2) {
+            const bowSpreadX = scale * lerp(0.95, 1.75, wp);
+            const bowBackY = scale * lerp(0.05, 0.36, wp);
+            ctx.strokeStyle = 'rgba(43, 43, 43, ' + (wAlpha * 0.85).toFixed(3) + ')';
+            ctx.beginPath();
+            ctx.moveTo(-bowSpreadX, bowBackY);
+            ctx.lineTo(0, -scale * 0.04);
+            ctx.lineTo(bowSpreadX, bowBackY);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 2. Soft Directional Cast Shadow on Water Surface (Light source from upper-left)
+        ctx.save();
+        ctx.translate(scale * 0.14, scale * 0.23 - bobY * 0.35);
+        const shadowAlpha = (isHero ? 0.34 : 0.20) * contrast;
+        const shadowGrad = ctx.createRadialGradient(0, 0, scale * 0.1, 0, 0, scale * 1.18);
+        shadowGrad.addColorStop(0, 'rgba(24, 24, 24, ' + shadowAlpha.toFixed(3) + ')');
+        shadowGrad.addColorStop(0.55, 'rgba(62, 62, 62, ' + (shadowAlpha * 0.65).toFixed(3) + ')');
+        shadowGrad.addColorStop(1, 'rgba(158, 155, 146, 0)');
+
+        ctx.fillStyle = shadowGrad;
+        ctx.beginPath();
+        // Faceted angular shadow silhouette matching origami hull
+        ctx.moveTo(-scale * 1.08, -scale * 0.02);
+        ctx.lineTo(-scale * 0.58, scale * 0.18);
+        ctx.lineTo(scale * 0.78, scale * 0.19);
+        ctx.lineTo(scale * 1.18, -scale * 0.03);
+        ctx.lineTo(scale * 0.35, -scale * 0.12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // 3. Apply Subtle Hull Pitch & Scale for the Folded Paper Sculpture
+        ctx.rotate(pitchRad);
+        ctx.scale(scale, scale);
+
+        // Color interpolation between receding atmospheric tones and sharp ink hero tones
+        const colSailLit = isHero ? '#E2DFD6' : '#DCD9D0';
+        const colSailMid = isHero ? '#D6D3CA' : '#CFCBC1';
+        const colInnerDark = isHero ? '#181818' : '#4E4E4E';
+        const colInnerMid = isHero ? '#2B2B2B' : '#666666';
+        const colHullLit = isHero ? '#787878' : '#8A8880';
+        const colHullMid = isHero ? '#5A5A5A' : '#74726B';
+        const colHullDeep = isHero ? '#2B2B2B' : '#565550';
+        const colEdgeDark = isHero ? 'rgba(24, 24, 24, 0.75)' : 'rgba(62, 62, 62, 0.42)';
+        const colCreaseLight = isHero ? 'rgba(236, 234, 227, 0.9)' : 'rgba(236, 234, 227, 0.55)';
+
+        const strokeW = isHero ? 0.012 : 0.016;
+
+        // Origami Geometry Coordinates (Normalized around center [0, 0])
+        const pPeak = [0.02, -0.78];       // Top apex of central sail
+        const pSailLeft = [-0.46, 0.02];   // Left base of central triangle sail
+        const pSailRight = [0.48, 0.02];   // Right base of central triangle sail
+        const pSailCenter = [0.01, 0.04];  // Center crease base of sail
+
+        const pBowLeft = [-1.05, -0.18];   // Left outer prow tip
+        const pBowRight = [1.06, -0.16];   // Right outer stern/prow tip
+
+        const pHullInnerL = [-0.36, 0.06]; // Inner folded pocket left
+        const pHullInnerR = [0.38, 0.06];  // Inner folded pocket right
+
+        const pKeelLeft = [-0.62, 0.24];   // Bottom-left hull corner
+        const pKeelCenter = [0.02, 0.26];  // Center waterline crease
+        const pKeelRight = [0.64, 0.24];   // Bottom-right hull corner
+
+        // Facet A: Left Lit Sail Plane (Catching upper-left studio light)
+        drawFacet(
+          [pPeak, pSailLeft, pSailCenter],
+          colSailLit,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Facet B: Right Shadowed Sail Plane
+        drawFacet(
+          [pPeak, pSailCenter, pSailRight],
+          colSailMid,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Facet C: Deep Ink Recessed Pocket Left (Inside folded hat brim)
+        drawFacet(
+          [pBowLeft, pSailLeft, pHullInnerL],
+          colInnerDark,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Facet D: Recessed Pocket Center-Left
+        drawFacet(
+          [pSailLeft, pSailCenter, pHullInnerL],
+          colInnerMid,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Facet E: Recessed Pocket Center-Right
+        drawFacet(
+          [pSailCenter, pSailRight, pHullInnerR],
+          colInnerDark,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Facet F: Deep Ink Recessed Pocket Right
+        drawFacet(
+          [pSailRight, pBowRight, pHullInnerR],
+          colInnerMid,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Facet G: Forward-Left Outer Hull Facet (Lit mid-slate)
+        drawFacet(
+          [pBowLeft, pHullInnerL, pKeelCenter, pKeelLeft],
+          colHullLit,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Facet H: Center Folded Collar Band (Contrasting paper lip)
+        drawFacet(
+          [pHullInnerL, pSailCenter, pHullInnerR, pKeelCenter],
+          colHullMid,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Facet I: Right Outer Hull Facet (Shadowed deep charcoal)
+        drawFacet(
+          [pHullInnerR, pBowRight, pKeelRight, pKeelCenter],
+          colHullDeep,
+          colEdgeDark,
+          strokeW
+        );
+
+        // Crisp Origami Paper Crease Highlights along Lit Seams
+        ctx.strokeStyle = colCreaseLight;
+        ctx.lineWidth = isHero ? 0.015 : 0.018;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        // Central vertical sail spine highlight
+        ctx.moveTo(pPeak[0], pPeak[1] + 0.02);
+        ctx.lineTo(pSailCenter[0], pSailCenter[1] - 0.01);
+        // Left sail leading edge highlight
+        ctx.moveTo(pPeak[0] - 0.01, pPeak[1] + 0.02);
+        ctx.lineTo(pSailLeft[0] + 0.02, pSailLeft[1] - 0.01);
+        // Upper-left prow rim highlight
+        ctx.moveTo(pBowLeft[0] + 0.03, pBowLeft[1] + 0.01);
+        ctx.lineTo(pHullInnerL[0], pHullInnerL[1]);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Layer 3: Receding Background Flotilla & Hero Paper Boat Choreography
+      function drawPaperBoatFlotilla(t) {
+        // Background flotilla enters smoothly during 00:12 - 00:26 (Primary Contrast Callout)
+        const flotillaBaseEnter = easeOutCubic(segmentProgress(t, 12.2, 14.2));
+
+        // 6 Receding folded-paper boats arranged along a perspective water corridor
+        const backgroundBoats = [
+          { baseX: 255, baseY: 525, scale: 34, delay: 0.0, speed: 0.9, phase: 0.4, contrast: 0.42 },
+          { baseX: 468, baseY: 545, scale: 38, delay: 0.25, speed: 1.0, phase: 1.7, contrast: 0.46 },
+          { baseX: 190, baseY: 595, scale: 48, delay: 0.45, speed: 1.1, phase: 2.9, contrast: 0.55 },
+          { baseX: 525, baseY: 620, scale: 52, delay: 0.65, speed: 1.05, phase: 4.1, contrast: 0.58 },
+          { baseX: 245, baseY: 675, scale: 64, delay: 0.85, speed: 1.15, phase: 5.2, contrast: 0.68 },
+          { baseX: 488, baseY: 695, scale: 68, delay: 1.05, speed: 1.12, phase: 0.9, contrast: 0.72 }
+        ];
+
+        for (let i = 0; i < backgroundBoats.length; i++) {
+          const b = backgroundBoats[i];
+          const itemEnter = easeOutCubic(segmentProgress(t, 12.2 + b.delay, 13.8 + b.delay));
+          if (itemEnter <= 0.001) continue;
+
+          // Subtle parallax drift & gentle water bobbing
+          const driftX = Math.sin(t * 0.45 + b.phase) * (b.scale * 0.14);
+          const bobY = Math.sin(t * 1.45 * b.speed + b.phase) * (b.scale * 0.055);
+          const pitchRad = Math.sin(t * 1.15 + b.phase) * 0.035;
+          const slideInX = (b.baseX < WIDTH * 0.5 ? -36 : 36) * (1 - itemEnter);
+
+          drawFoldedPaperBoat({
+            x: b.baseX + driftX + slideInX,
+            y: b.baseY + (1 - itemEnter) * 18,
+            scale: b.scale,
+            pitchRad: pitchRad,
+            bobY: bobY,
+            alpha: itemEnter * 0.88,
+            contrast: b.contrast,
+            wakePhase: (t * 0.38 + b.phase * 0.2) % 1,
+            isHero: false
+          });
+        }
+
+        // Foreground Hero Paper Boat Sculpture: Reveals during 00:26 - 00:44
+        const heroEnter = easeOutCubic(segmentProgress(t, 26.0, 27.6));
+        if (heroEnter > 0.001) {
+          const heroTargetX = WIDTH * 0.5 + 4;
+          const heroTargetY = 772;
+
+          // Glides forward along central perspective corridor into focal position
+          const heroStartX = WIDTH * 0.5 - 38;
+          const heroStartY = 855;
+
+          const heroX = lerp(heroStartX, heroTargetX, heroEnter) + Math.sin(t * 0.55) * 6.5;
+          const heroY = lerp(heroStartY, heroTargetY, heroEnter);
+          const heroScale = lerp(112, 138, heroEnter);
+
+          // Continuous calm water buoyancy micro-motion
+          const heroBobY = Math.sin(t * 1.65) * 5.5;
+          const heroPitch = Math.sin(t * 1.28 + 0.5) * 0.032 - (1 - heroEnter) * 0.04;
+
+          drawFoldedPaperBoat({
+            x: heroX,
+            y: heroY,
+            scale: heroScale,
+            pitchRad: heroPitch,
+            bobY: heroBobY,
+            alpha: heroEnter,
+            contrast: 1.0,
+            wakePhase: (t * 0.42) % 1,
+            isHero: true
+          });
+        }
+      }
+
+      // Layer 4: Floating Borderless Editorial Typography Hierarchy
+      function drawEditorialTypography(t) {
+        const centerX = WIDTH * 0.5;
+        const maxTextWidth = WIDTH - MARGIN_X * 2; // Strictly >= 10% margins each side
+
+        // 00:00 - 00:12: Upper Lead-In Phrase ("DRIFTING IN SILENT FORMATION")
+        const leadInProgress = easeOutCubic(segmentProgress(t, 0.6, 1.65));
+        if (leadInProgress > 0.001) {
+          const leadY = 262 + (1 - leadInProgress) * 20;
+          ctx.save();
+          ctx.globalAlpha = leadInProgress;
+          ctx.font = '500 22px ' + FONT_EDITORIAL;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = PALETTE.midSlateDark;
+
+          // Subtle editorial hairline rule above lead-in
+          const ruleHalfW = 46 * leadInProgress;
+          ctx.strokeStyle = 'rgba(90, 90, 90, 0.45)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(centerX - ruleHalfW, leadY - 28);
+          ctx.lineTo(centerX + ruleHalfW, leadY - 28);
+          ctx.stroke();
+
+          ctx.fillText(CONTENT.leadIn, centerX, leadY, maxTextWidth);
+          ctx.restore();
+        }
+
+        // 00:12 - 00:26: Bold Primary Contrast Keyword ("VOYAGE")
+        const keywordProgress = easeOutCubic(segmentProgress(t, 12.0, 13.0));
+        if (keywordProgress > 0.001) {
+          const kwY = 342 + (1 - keywordProgress) * 26;
+          ctx.save();
+          ctx.globalAlpha = keywordProgress;
+          ctx.font = '900 84px ' + FONT_DISPLAY;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          // Subtle paper-cut extruded shadow behind primary display headline
+          ctx.fillStyle = 'rgba(158, 155, 146, 0.45)';
+          ctx.fillText(CONTENT.primaryKeyword, centerX + 3, kwY + 4, maxTextWidth);
+
+          ctx.fillStyle = PALETTE.inkDark;
+          ctx.fillText(CONTENT.primaryKeyword, centerX, kwY, maxTextWidth);
+          ctx.restore();
+        }
+
+        // 00:44 - 01:00: Lower Supporting Line & Bold Bottom Anchor Word
+        const supportProgress = easeOutCubic(segmentProgress(t, 44.0, 44.95));
+        const anchorProgress = easeOutCubic(segmentProgress(t, 44.45, 45.45));
+
+        if (supportProgress > 0.001) {
+          const supY = 988 + (1 - supportProgress) * 18;
+          ctx.save();
+          ctx.globalAlpha = supportProgress;
+          ctx.font = '500 22px ' + FONT_EDITORIAL;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = PALETTE.midSlateDark;
+          ctx.fillText(CONTENT.supportingLine, centerX, supY, maxTextWidth);
+          ctx.restore();
+        }
+
+        if (anchorProgress > 0.001) {
+          const ancY = 1066 + (1 - anchorProgress) * 24;
+          ctx.save();
+          ctx.globalAlpha = anchorProgress;
+          ctx.font = '900 76px ' + FONT_DISPLAY;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          // Subtle paper-cut extruded shadow
+          ctx.fillStyle = 'rgba(158, 155, 146, 0.42)';
+          ctx.fillText(CONTENT.bottomAnchor, centerX + 3, ancY + 4, maxTextWidth);
+
+          ctx.fillStyle = PALETTE.inkDark;
+          ctx.fillText(CONTENT.bottomAnchor, centerX, ancY, maxTextWidth);
+
+          // Crisp bottom editorial registration hairline
+          const botRuleW = 54 * anchorProgress;
+          ctx.strokeStyle = 'rgba(43, 43, 43, 0.45)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(centerX - botRuleW, ancY + 54);
+          ctx.lineTo(centerX + botRuleW, ancY + 54);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+      }
+
+      // Layer 5: Minimal Canvas Chrome (Top Progress Bar, Fixed Topic Title, 00:00 / 01:00 Readout)
+      function drawMinimalCanvasChrome(frame, t) {
+        const progress = clamp(frame / TOTAL_FRAMES, 0, 1);
+
+        // 1. Extremely thin progress bar at absolute top edge (y = 0, height = 3.5px)
+        const barH = 3.5;
+        ctx.fillStyle = 'rgba(90, 90, 90, 0.22)';
+        ctx.fillRect(0, 0, WIDTH, barH);
+
+        if (progress > 0) {
+          ctx.fillStyle = PALETTE.inkDark;
+          ctx.fillRect(0, 0, WIDTH * progress, barH);
+        }
+
+        // 2. Fixed Top Topic Title & Timeline-Synchronized 00:00 / 01:00 Counter
+        const topBarY = 52;
+        const sideMargin = 54;
+
+        ctx.save();
+        ctx.textBaseline = 'middle';
+
+        // Small folded-paper diamond registration mark beside title
+        ctx.fillStyle = PALETTE.inkDark;
+        ctx.beginPath();
+        ctx.moveTo(sideMargin, topBarY - 5);
+        ctx.lineTo(sideMargin + 5, topBarY);
+        ctx.lineTo(sideMargin, topBarY + 5);
+        ctx.lineTo(sideMargin - 5, topBarY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Consistent Fixed Topic Title
+        ctx.font = '600 18px ' + FONT_EDITORIAL;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PALETTE.inkCharcoal;
+        ctx.fillText(CONTENT.topicTitle, sideMargin + 15, topBarY + 0.5);
+
+        // Timeline-Synchronized Duration Readout ("00:00 / 01:00")
+        const elapsedText = formatMMSS(t);
+        const totalText = '01:00';
+        ctx.font = '500 18px ' + FONT_EDITORIAL;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.midSlateDark;
+        ctx.fillText(elapsedText + ' / ' + totalText, WIDTH - sideMargin, topBarY + 0.5);
+
+        // Subtle thin top divider rule framing header area
+        ctx.strokeStyle = 'rgba(90, 90, 90, 0.20)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sideMargin - 5, topBarY + 26);
+        ctx.lineTo(WIDTH - sideMargin, topBarY + 26);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Deterministic Master Frame Render Function
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(Math.round(frameIndex), 0, TOTAL_FRAMES);
+        const t = clampedFrame / FPS; // Exact deterministic time in seconds (0.0 -> 60.0)
+
+        ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
+        drawStudioBackdrop(t);
+        drawWaterPerspectiveGrid(t);
+        drawPaperBoatFlotilla(t);
+        drawEditorialTypography(t);
+        drawMinimalCanvasChrome(clampedFrame, t);
+      }
+
+      // Deterministic 24fps Playback Loop (Clamps strictly at frame 1440 / 01:00)
+      let currentFrame = 0;
+      let startTimeMs = null;
+
+      function animationLoop(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startTimeMs;
+        const targetFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_DURATION_MS));
+
+        if (targetFrame !== currentFrame) {
+          currentFrame = targetFrame;
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          window.requestAnimationFrame(animationLoop);
+        } else {
+          // Ensure exact final frame 1440 (t = 60.0s -> 01:00 / 01:00) is drawn and held
+          renderFrame(TOTAL_FRAMES);
+        }
+      }
+
+      // Render Frame 0 immediately and start deterministic 24fps timeline
+      renderFrame(0);
+      window.requestAnimationFrame(animationLoop);
+    })();
+  </script>
+</body>
+</html>

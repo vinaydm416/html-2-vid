@@ -1,0 +1,1042 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cobalt Organic Blob Mascot</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0E0F12;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    /**
+     * Cobalt Organic Blob Mascot — "Globbo"
+     * - Logical Resolution: 720 x 1280 (9:16 vertical)
+     * - Duration: 60.0s = 1440 frames @ deterministic 24fps (DT = 1 / 24)
+     * - Zero external dependencies, zero audio, zero HTML overlays or buttons
+     * - Exact Color Palette:
+     *     Canvas Background: #F2F1EC
+     *     Cobalt Blob / Underline: #2161E5
+     *     Ink-Black Typography / Eyes: #111214
+     *     Ground Shadow Oval: #C8C7C2
+     *     Muted Supporting Caption: #5A5C60
+     */
+    (function () {
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+
+      // Logical 9:16 dimensions & deterministic 24fps timing
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440;
+      const DT = 1 / FPS;
+
+      // Exact Color Palette
+      const COL = {
+        bg: '#F2F1EC',
+        cobalt: '#2161E5',
+        ink: '#111214',
+        shadow: '#C8C7C2',
+        muted: '#5A5C60'
+      };
+
+      // Safe zone coordinates (generous margins: >= 56px L/R, >= 100px T/B)
+      const SAFE_X = 72;
+      const SHADOW_Y = 845;
+      const HERO_TITLE_Y = 948;
+      const UNDERLINE_Y = 988;
+      const SUBLABEL_Y = 1062;
+
+      const FONT_STACK = "'SF Pro Rounded', 'Nunito', 'Quicksand', 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif";
+
+      function setFont(size, weight = 800) {
+        ctx.font = `${weight} ${size}px ${FONT_STACK}`;
+      }
+
+      // Deterministic math & easing utilities
+      function clamp(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // Exact cubic-bezier(0.22, 1, 0.36, 1) solver
+      function cubicBezier(p1x, p1y, p2x, p2y) {
+        const sx = (t) => {
+          const i = 1 - t;
+          return 3 * i * i * t * p1x + 3 * i * t * t * p2x + t * t * t;
+        };
+        const sy = (t) => {
+          const i = 1 - t;
+          return 3 * i * i * t * p1y + 3 * i * t * t * p2y + t * t * t;
+        };
+        const dx = (t) => {
+          const i = 1 - t;
+          return 3 * i * i * p1x + 6 * i * t * (p2x - p1x) + 3 * t * t * (1 - p2x);
+        };
+        return function (x) {
+          const u = clamp(x, 0, 1);
+          let g = u;
+          for (let k = 0; k < 6; k++) {
+            const err = sx(g) - u;
+            if (Math.abs(err) < 1e-5) break;
+            const der = dx(g);
+            if (Math.abs(der) < 1e-6) break;
+            g = clamp(g - err / der, 0, 1);
+          }
+          return sy(g);
+        };
+      }
+
+      const easeOutExpo = cubicBezier(0.22, 1, 0.36, 1);
+      const easeInOut = cubicBezier(0.65, 0, 0.35, 1);
+
+      // Elastic damped spring overshoot for friendly jelly bounce
+      function elasticBounce(u, amp = 0.24, freq = 2.4, decay = 6.2) {
+        const t = clamp(u, 0, 1);
+        if (t === 0) return 0;
+        if (t === 1) return 1;
+        const base = easeOutExpo(t);
+        const spring = Math.sin(t * Math.PI * freq) * Math.exp(-t * decay) * (1 - t);
+        return base + spring * amp;
+      }
+
+      // Beat cross-fade window helper
+      function sceneEnvelope(frame, startF, endF, fadeIn = 10, fadeOut = 10) {
+        if (frame < startF || frame > endF) return 0;
+        const aIn = fadeIn > 0 ? smoothstep(startF, startF + fadeIn, frame) : 1;
+        const aOut = fadeOut > 0 ? 1 - smoothstep(endF - fadeOut, endF, frame) : 1;
+        return Math.min(aIn, aOut);
+      }
+
+      // =========================================================================
+      // SMOOTH CLOSED CATMULL-ROM -> CUBIC BEZIER LOOP RENDERER
+      // =========================================================================
+      function drawSmoothClosedLoop(points, fillStyle, strokeStyle = null, lineWidth = 0) {
+        const n = points.length;
+        if (n < 3) return;
+
+        ctx.beginPath();
+        for (let i = 0; i < n; i++) {
+          const p0 = points[(i - 1 + n) % n];
+          const p1 = points[i];
+          const p2 = points[(i + 1) % n];
+          const p3 = points[(i + 2) % n];
+
+          // Catmull-Rom to Cubic Bezier control points (tension = 0.5)
+          const cp1x = p1.x + (p2.x - p0.x) / 6;
+          const cp1y = p1.y + (p2.y - p0.y) / 6;
+          const cp2x = p2.x - (p3.x - p1.x) / 6;
+          const cp2y = p2.y - (p3.y - p1.y) / 6;
+
+          if (i === 0) {
+            ctx.moveTo(p1.x, p1.y);
+          }
+          ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
+        }
+        ctx.closePath();
+
+        if (fillStyle) {
+          ctx.fillStyle = fillStyle;
+          ctx.fill();
+        }
+        if (strokeStyle && lineWidth > 0) {
+          ctx.strokeStyle = strokeStyle;
+          ctx.lineWidth = lineWidth;
+          ctx.stroke();
+        }
+      }
+
+      // =========================================================================
+      // GROUND SHADOW OVAL (#C8C7C2)
+      // =========================================================================
+      function drawGroundShadow(cx, cy, rx, ry, alpha = 1) {
+        if (alpha <= 0.001 || rx <= 0.5) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = COL.shadow;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ORGANIC COBALT BLOB MASCOT ("GLOBBO")
+      // 28-point polar Catmull-Rom loop + capsule eyes + expressive mouth
+      // =========================================================================
+      function drawBlobMascot(opts) {
+        const {
+          cx,
+          cy,
+          rx = 152,
+          ry = 144,
+          t = 0,
+          wobbleAmp = 5.5,
+          wobbleSpeed = 2.6,
+          squashX = 1,
+          squashY = 1,
+          lean = 0,          // horizontal shear at top
+          headTilt = 0,      // radians for facial features
+          lookX = 0,         // -1..1 eye look offset
+          lookY = 0,         // -1..1 eye look offset
+          blink = 0,         // 0 (open) .. 1 (closed)
+          winkLeft = false,
+          mouthType = 'smile', // 'smile' | 'openO' | 'grin' | 'beam' | 'curious'
+          faceScale = 1,
+          alpha = 1
+        } = opts;
+
+        if (alpha <= 0.001) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Build 28 perimeter vertices around polar angle theta
+        const NUM_PTS = 28;
+        const pts = [];
+
+        for (let i = 0; i < NUM_PTS; i++) {
+          const theta = (i / NUM_PTS) * Math.PI * 2;
+          const cosT = Math.cos(theta);
+          const sinT = Math.sin(theta);
+
+          // Friendly pear/pebble organic silhouette (slightly fuller lower cheeks)
+          const lowerFullness = 1 + 0.065 * Math.sin(theta) + 0.03 * Math.cos(2 * theta);
+
+          // Multi-harmonic organic perimeter wobble
+          const w1 = Math.sin(theta * 3 + t * wobbleSpeed) * wobbleAmp;
+          const w2 = Math.cos(theta * 2 - t * (wobbleSpeed * 0.78)) * (wobbleAmp * 0.65);
+          const w3 = Math.sin(theta * 5 + t * (wobbleSpeed * 1.35)) * (wobbleAmp * 0.25);
+          const radialOffset = w1 + w2 + w3;
+
+          let lx = cosT * (rx * lowerFullness + radialOffset) * squashX;
+          let ly = sinT * (ry * lowerFullness + radialOffset) * squashY;
+
+          // Subtle top-heavy lean when moving or gesturing
+          const normY = -sinT; // +1 at top, -1 at bottom
+          lx += lean * (normY * 0.5 + 0.5);
+
+          pts.push({
+            x: cx + lx,
+            y: cy + ly
+          });
+        }
+
+        // Render solid cobalt-royal blue body (#2161E5), zero outer stroke
+        drawSmoothClosedLoop(pts, COL.cobalt);
+
+        // Facial features transform (centered on upper-mid face)
+        const faceOffsetX = lookX * 16 + lean * 0.42;
+        const faceOffsetY = -8 * squashY + lookY * 12;
+
+        ctx.save();
+        ctx.translate(cx + faceOffsetX, cy + faceOffsetY);
+        ctx.rotate(headTilt);
+        ctx.scale(faceScale, faceScale);
+
+        // Rounded capsule eyes (#111214, 10px radius)
+        const eyeSpacing = 44;
+        const eyeW = 19;
+        const eyeH = 34;
+        const eyeY = -12;
+
+        for (let side = -1; side <= 1; side += 2) {
+          const ex = side * eyeSpacing;
+          const isWinking = winkLeft && side === -1;
+          const localBlink = isWinking ? Math.max(blink, 0.92) : blink;
+          const curH = Math.max(4.5, eyeH * (1 - localBlink * 0.92));
+
+          ctx.save();
+          ctx.translate(ex, eyeY);
+          // Slight expressive inward tilt on capsule eyes
+          ctx.rotate(side * -0.06);
+          ctx.fillStyle = COL.ink;
+          ctx.beginPath();
+          ctx.roundRect(-eyeW * 0.5, -curH * 0.5, eyeW, curH, 10);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Expressive mouth curve (#111214, 5.5px rounded stroke)
+        ctx.strokeStyle = COL.ink;
+        ctx.fillStyle = COL.ink;
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const mouthY = 25;
+
+        if (mouthType === 'smile') {
+          ctx.beginPath();
+          ctx.moveTo(-20, mouthY);
+          ctx.quadraticCurveTo(0, mouthY + 17, 20, mouthY);
+          ctx.stroke();
+        } else if (mouthType === 'beam') {
+          // Wide joyful D-smile
+          ctx.beginPath();
+          ctx.moveTo(-24, mouthY - 2);
+          ctx.quadraticCurveTo(0, mouthY + 24, 24, mouthY - 2);
+          ctx.closePath();
+          ctx.fill();
+        } else if (mouthType === 'grin') {
+          ctx.beginPath();
+          ctx.moveTo(-23, mouthY + 2);
+          ctx.quadraticCurveTo(2, mouthY + 19, 25, mouthY - 4);
+          ctx.stroke();
+        } else if (mouthType === 'openO') {
+          ctx.beginPath();
+          ctx.ellipse(0, mouthY + 7, 10, 12, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (mouthType === 'curious') {
+          ctx.beginPath();
+          ctx.moveTo(-14, mouthY + 5);
+          ctx.quadraticCurveTo(0, mouthY - 2, 15, mouthY + 6);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SIGNATURE WAVY COBALT UNDERLINE (#2161E5, 7px round stroke)
+      // =========================================================================
+      function drawWavyUnderline(cx, y, width, progress = 1, t = 0, alpha = 1) {
+        const p = clamp(progress, 0, 1);
+        if (p <= 0.001 || alpha <= 0.001) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = COL.cobalt;
+        ctx.lineWidth = 7;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const xStart = cx - width * 0.5;
+        const drawWidth = width * p;
+        const steps = Math.max(2, Math.floor(64 * p));
+
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = xStart + drawWidth * u;
+          const absU = (x - xStart) / width;
+          // Smooth tapered ends + continuous traveling sine wave ripple
+          const taper = Math.sin(absU * Math.PI);
+          const wave = Math.sin(absU * Math.PI * 4.5 - t * 3.2) * 5.2 * (0.35 + 0.65 * taper);
+          if (i === 0) ctx.moveTo(x, y + wave);
+          else ctx.lineTo(x, y + wave);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Deterministic blink helper (natural periodic blinks every ~3.4s)
+      function getBlinkAmount(frame, offset = 0) {
+        const cycle = (frame + offset) % 82;
+        if (cycle === 0 || cycle === 3) return 0.55;
+        if (cycle === 1 || cycle === 2) return 1.0;
+        return 0;
+      }
+
+      // =========================================================================
+      // SCENE 1 (0–8s | Frames 0–191): HOOK — "Hi! I'm Globbo"
+      // =========================================================================
+      function renderScene1Hook(frame, t) {
+        const env = sceneEnvelope(frame, 0, 196, 0, 12);
+        if (env <= 0) return;
+
+        // 1. Upper-left bold intro text "Hi! I'm" pops in (frames 4..26)
+        const introPop = elasticBounce(clamp((frame - 4) / 22, 0, 1), 0.28, 2.2, 6.5);
+        const introAlpha = smoothstep(3, 12, frame) * env;
+
+        ctx.save();
+        ctx.globalAlpha = introAlpha;
+        ctx.translate(SAFE_X, 192);
+        const sIntro = lerp(0.72, 1, introPop);
+        ctx.scale(sIntro, sIntro);
+        setFont(58, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText("Hi! I'm", 0, 0);
+        ctx.restore();
+
+        // 2. Mascot drop & elastic bounce into center frame (frames 10..42)
+        const dropProgress = clamp((frame - 10) / 30, 0, 1);
+        const dropEase = easeOutExpo(clamp(dropProgress * 1.45, 0, 1));
+
+        // Ambient gentle vertical hover after landing
+        const hoverPhase = Math.max(0, (frame - 36) / FPS);
+        const hoverOffset = Math.sin(hoverPhase * 2.5) * 11;
+
+        // Landing impact squash-and-stretch
+        let squashX = 1;
+        let squashY = 1;
+        if (frame >= 22 && frame < 46) {
+          const impT = (frame - 22) / 24;
+          const squashWave = Math.sin(impT * Math.PI * 2.5) * Math.exp(-impT * 5.2);
+          squashX = 1 + squashWave * 0.22;
+          squashY = 1 - squashWave * 0.20;
+        } else {
+          // Subtle breathing squash synced to hover
+          const breath = Math.cos(hoverPhase * 2.5) * 0.025;
+          squashX = 1 - breath;
+          squashY = 1 + breath;
+        }
+
+        const baseCenterY = 585;
+        const startY = 360;
+        const mascotY = lerp(startY, baseCenterY, dropEase) + hoverOffset;
+        const mascotAlpha = smoothstep(8, 16, frame) * env;
+
+        // Ground shadow inversely synced to mascot height
+        const heightAboveFloor = SHADOW_Y - mascotY; // nominal ~260
+        const heightRatio = clamp(260 / Math.max(120, heightAboveFloor), 0.45, 1.15);
+        const shadowPop = smoothstep(10, 24, frame);
+        drawGroundShadow(
+          360,
+          SHADOW_Y,
+          122 * heightRatio * shadowPop,
+          19 * heightRatio * shadowPop,
+          0.92 * env * shadowPop
+        );
+
+        // Friendly curious glance & blink
+        const lookX = Math.sin(t * 1.1) * 0.25;
+        const lookY = frame < 34 ? 0.3 : Math.cos(t * 0.9) * 0.15;
+        const blink = getBlinkAmount(frame, 14);
+
+        drawBlobMascot({
+          cx: 360,
+          cy: mascotY,
+          rx: 154,
+          ry: 146,
+          t,
+          wobbleAmp: 5.5,
+          squashX,
+          squashY,
+          headTilt: Math.sin(t * 1.3) * 0.05,
+          lookX,
+          lookY,
+          blink,
+          mouthType: frame > 32 ? 'beam' : 'openO',
+          alpha: mascotAlpha
+        });
+
+        // 3. Bold centered hero title "Globbo" lands at y: 948 (frames 28..52)
+        const titlePop = elasticBounce(clamp((frame - 28) / 24, 0, 1), 0.22, 2.2, 6.5);
+        const titleAlpha = smoothstep(28, 38, frame) * env;
+
+        ctx.save();
+        ctx.globalAlpha = titleAlpha;
+        ctx.translate(360, HERO_TITLE_Y + (1 - titlePop) * 24);
+        const sTitle = lerp(0.82, 1, titlePop);
+        ctx.scale(sTitle, sTitle);
+        setFont(86, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('Globbo', 0, 0);
+        ctx.restore();
+
+        // 4. Left-to-right wavy cobalt underline at y: 988 (frames 42..68)
+        const lineDraw = easeOutExpo(clamp((frame - 42) / 24, 0, 1));
+        drawWavyUnderline(360, UNDERLINE_Y, 276, lineDraw, t, env);
+
+        // 5. Clean muted borderless sub-label "Organic Motion Mascot" at y: 1062
+        const subAlpha = smoothstep(54, 70, frame) * env;
+        ctx.save();
+        ctx.globalAlpha = subAlpha;
+        setFont(28, 600);
+        ctx.fillStyle = COL.muted;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('Organic Motion Mascot', 360, SUBLABEL_Y);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 2 (8–20s | Frames 192–479): CORE MECHANISM — "Elastic Form & Flow"
+      // =========================================================================
+      function renderScene2Mechanism(frame, t) {
+        const env = sceneEnvelope(frame, 186, 486, 12, 12);
+        if (env <= 0) return;
+
+        const localF = frame - 192;
+        const localT = localF / FPS;
+
+        // Upper zone: "01 / SHAPE" tag + "Elastic Form" headline
+        const headEase = easeOutExpo(clamp(localF / 20, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = env;
+        setFont(22, 700);
+        ctx.fillStyle = COL.muted;
+        ctx.textAlign = 'left';
+        ctx.fillText('01 / SHAPE', SAFE_X, 148);
+
+        setFont(56, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.fillText('Elastic Form', SAFE_X, 212 + (1 - headEase) * 18);
+        ctx.restore();
+
+        // Cycle through 3 expressive squash/stretch/lean poses over 12 seconds
+        const poseCycle = (localT * 0.42) % 3;
+        let squashX = 1;
+        let squashY = 1;
+        let lean = 0;
+        let headTilt = 0;
+        let mouthType = 'grin';
+
+        if (poseCycle < 1) {
+          // Pose A: Vertical joyful stretch
+          const p = Math.sin(poseCycle * Math.PI);
+          squashX = 1 - p * 0.18;
+          squashY = 1 + p * 0.24;
+          headTilt = -0.06 * p;
+          mouthType = 'beam';
+        } else if (poseCycle < 2) {
+          // Pose B: Playful horizontal squash
+          const p = Math.sin((poseCycle - 1) * Math.PI);
+          squashX = 1 + p * 0.23;
+          squashY = 1 - p * 0.19;
+          headTilt = 0.05 * p;
+          mouthType = 'smile';
+        } else {
+          // Pose C: Expressive rhythmic lean
+          const p = Math.sin((poseCycle - 2) * Math.PI);
+          lean = p * 44;
+          headTilt = p * 0.14;
+          squashX = 1 + p * 0.04;
+          squashY = 1 - p * 0.03;
+          mouthType = 'grin';
+        }
+
+        const hoverY = Math.sin(localT * 2.8) * 10;
+        const mascotY = 582 + hoverY;
+
+        // Minimalist orbiting bezier tension arc & floating nodes around mascot (no boxes!)
+        ctx.save();
+        ctx.globalAlpha = env * 0.85;
+        const orbitR = 212;
+        const arcStart = -Math.PI * 0.78 + Math.sin(localT * 1.4) * 0.22;
+        const arcEnd = -Math.PI * 0.22 + Math.sin(localT * 1.4) * 0.22;
+
+        ctx.strokeStyle = COL.cobalt;
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.setLineDash([10, 12]);
+        ctx.beginPath();
+        ctx.arc(360, 582, orbitR, arcStart, arcEnd);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Lower complementary ink-black tension arc
+        ctx.strokeStyle = COL.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(360, 582, orbitR, arcStart + Math.PI, arcEnd + Math.PI);
+        ctx.stroke();
+
+        // Orbiting control nodes on the arcs
+        const nodeAngles = [arcStart, (arcStart + arcEnd) * 0.5, arcEnd, arcStart + Math.PI, arcEnd + Math.PI];
+        nodeAngles.forEach((ang, idx) => {
+          const nx = 360 + Math.cos(ang) * orbitR;
+          const ny = 582 + Math.sin(ang) * orbitR;
+          ctx.fillStyle = idx % 2 === 0 ? COL.cobalt : COL.ink;
+          ctx.beginPath();
+          ctx.arc(nx, ny, idx === 1 ? 8 : 6, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+
+        // Ground shadow synced to squash & hover
+        const shadowScale = (1 - hoverY / 110) * (0.85 + 0.15 * squashX);
+        drawGroundShadow(360, SHADOW_Y, 120 * shadowScale, 18 * shadowScale, 0.92 * env);
+
+        drawBlobMascot({
+          cx: 360,
+          cy: mascotY,
+          rx: 150,
+          ry: 142,
+          t,
+          wobbleAmp: 7.2,
+          wobbleSpeed: 3.1,
+          squashX,
+          squashY,
+          lean,
+          headTilt,
+          lookX: Math.sin(localT * 1.8) * 0.45,
+          lookY: Math.cos(localT * 1.5) * 0.25,
+          blink: getBlinkAmount(frame, 6),
+          mouthType,
+          alpha: env
+        });
+
+        // Bottom hero title "Fluid Motion" + wavy cobalt underline
+        ctx.save();
+        ctx.globalAlpha = env;
+        setFont(72, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.textAlign = 'center';
+        ctx.fillText('Fluid Motion', 360, HERO_TITLE_Y);
+
+        setFont(27, 600);
+        ctx.fillStyle = COL.muted;
+        ctx.fillText('28-Point Catmull-Rom Perimeter', 360, SUBLABEL_Y);
+        ctx.restore();
+
+        drawWavyUnderline(360, UNDERLINE_Y, 340, 1, t, env);
+      }
+
+      // =========================================================================
+      // SCENE 3 (20–35s | Frames 480–839): DEEP DIVE — "Split, Multiply & Adapt"
+      // =========================================================================
+      function renderScene3DeepDive(frame, t) {
+        const env = sceneEnvelope(frame, 474, 846, 12, 12);
+        if (env <= 0) return;
+
+        const localF = frame - 480;
+        const localT = localF / FPS; // 0..15s
+
+        // Upper zone header
+        ctx.save();
+        ctx.globalAlpha = env;
+        setFont(22, 700);
+        ctx.fillStyle = COL.muted;
+        ctx.textAlign = 'left';
+        ctx.fillText('02 / MORPH', SAFE_X, 148);
+
+        setFont(56, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.fillText('Adaptive Scale', SAFE_X, 212);
+        ctx.restore();
+
+        // Split timeline (15s total):
+        // 0.0–2.2s: Horizontal taffy stretch
+        // 2.2–12.5s: Twin synchronized cobalt blobs bouncing & passing energy dot
+        // 12.5–15.0s: Elastic merge back into unified Globbo
+        let splitFactor = 0; // 0 = unified, 1 = fully split into twins
+        if (localT < 2.2) {
+          splitFactor = easeInOut(clamp((localT - 0.6) / 1.6, 0, 1));
+        } else if (localT < 12.5) {
+          splitFactor = 1;
+        } else {
+          splitFactor = 1 - easeInOut(clamp((localT - 12.5) / 2.0, 0, 1));
+        }
+
+        const separation = splitFactor * 142; // +/- 142px from x=360
+        const twinScale = lerp(1.0, 0.68, splitFactor);
+
+        if (splitFactor < 0.38) {
+          // Unified stretching/merging phase
+          const stretch = 1 + splitFactor * 1.35;
+          const invSquash = 1 - splitFactor * 0.34;
+          const hover = Math.sin(localT * 3.0) * 9;
+
+          drawGroundShadow(360, SHADOW_Y, 122 * stretch, 18, 0.92 * env);
+
+          drawBlobMascot({
+            cx: 360,
+            cy: 585 + hover,
+            rx: 152,
+            ry: 144,
+            t,
+            wobbleAmp: 6.5 + splitFactor * 8,
+            squashX: stretch,
+            squashY: invSquash,
+            lookX: 0,
+            lookY: 0,
+            blink: getBlinkAmount(frame, 18),
+            mouthType: splitFactor > 0.15 ? 'openO' : 'smile',
+            alpha: env
+          });
+        } else {
+          // Twin duo phase: Left & Right synchronized cobalt blobs
+          const duoEnv = smoothstep(0.38, 0.52, splitFactor);
+          const bounceL = Math.abs(Math.sin(localT * 3.6)) * 28;
+          const bounceR = Math.abs(Math.sin(localT * 3.6 + Math.PI * 0.5)) * 28;
+
+          const leftX = 360 - separation;
+          const rightX = 360 + separation;
+          const leftY = 595 - bounceL;
+          const rightY = 595 - bounceR;
+
+          // Twin ground shadows
+          const shScaleL = 1 - bounceL / 140;
+          const shScaleR = 1 - bounceR / 140;
+          drawGroundShadow(leftX, SHADOW_Y, 84 * twinScale * 1.45 * shScaleL, 14 * shScaleL, 0.9 * env * duoEnv);
+          drawGroundShadow(rightX, SHADOW_Y, 84 * twinScale * 1.45 * shScaleR, 14 * shScaleR, 0.9 * env * duoEnv);
+
+          // Wavy connector & energy orb passed back and forth between the twins
+          const passPhase = (Math.sin(localT * 2.2) * 0.5 + 0.5); // 0..1
+          const arcX = lerp(leftX + 55, rightX - 55, passPhase);
+          const arcY = 475 - Math.sin(passPhase * Math.PI) * 58;
+
+          ctx.save();
+          ctx.globalAlpha = env * duoEnv * 0.85;
+          ctx.strokeStyle = COL.cobalt;
+          ctx.lineWidth = 4;
+          ctx.setLineDash([7, 9]);
+          ctx.beginPath();
+          ctx.moveTo(leftX + 45, 515);
+          ctx.quadraticCurveTo(360, 412, rightX - 45, 515);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Passed cobalt energy dot
+          ctx.fillStyle = COL.cobalt;
+          ctx.beginPath();
+          ctx.arc(arcX, arcY, 12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Left Twin (looks toward right twin & orb)
+          drawBlobMascot({
+            cx: leftX,
+            cy: leftY,
+            rx: 150 * twinScale,
+            ry: 144 * twinScale,
+            t,
+            wobbleAmp: 4.5,
+            squashX: 1 - (bounceL / 28) * 0.10,
+            squashY: 1 + (bounceL / 28) * 0.12,
+            headTilt: 0.08,
+            lookX: 0.45,
+            lookY: -0.25,
+            blink: getBlinkAmount(frame, 4),
+            mouthType: 'beam',
+            faceScale: 0.76,
+            alpha: env * duoEnv
+          });
+
+          // Right Twin (looks toward left twin & orb)
+          drawBlobMascot({
+            cx: rightX,
+            cy: rightY,
+            rx: 150 * twinScale,
+            ry: 144 * twinScale,
+            t: t + 0.7,
+            wobbleAmp: 4.5,
+            squashX: 1 - (bounceR / 28) * 0.10,
+            squashY: 1 + (bounceR / 28) * 0.12,
+            headTilt: -0.08,
+            lookX: -0.45,
+            lookY: -0.25,
+            blink: getBlinkAmount(frame, 26),
+            mouthType: 'grin',
+            faceScale: 0.76,
+            alpha: env * duoEnv
+          });
+        }
+
+        // Bottom hero title "One to Many" + wavy cobalt underline
+        ctx.save();
+        ctx.globalAlpha = env;
+        setFont(72, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.textAlign = 'center';
+        ctx.fillText('One to Many', 360, HERO_TITLE_Y);
+
+        setFont(27, 600);
+        ctx.fillStyle = COL.muted;
+        ctx.fillText('Synchronized Split & Elastic Merge', 360, SUBLABEL_Y);
+        ctx.restore();
+
+        drawWavyUnderline(360, UNDERLINE_Y, 350, 1, t, env);
+      }
+
+      // =========================================================================
+      // SCENE 4 (35–50s | Frames 840–1199): REAL-WORLD IMPACT — "Clarity Without Clutter"
+      // =========================================================================
+      function renderScene4Impact(frame, t) {
+        const env = sceneEnvelope(frame, 834, 1206, 12, 12);
+        if (env <= 0) return;
+
+        const localF = frame - 840;
+        const localT = localF / FPS;
+
+        // Upper zone header
+        ctx.save();
+        ctx.globalAlpha = env;
+        setFont(22, 700);
+        ctx.fillStyle = COL.muted;
+        ctx.textAlign = 'left';
+        ctx.fillText('03 / CLARITY', SAFE_X, 148);
+
+        setFont(56, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.fillText('Pure Focus', SAFE_X, 212);
+        ctx.restore();
+
+        // Rhythmic expanding acoustic/clarity rings radiating gently behind Globbo
+        ctx.save();
+        for (let rIdx = 0; rIdx < 3; rIdx++) {
+          const ringPhase = ((localT * 0.45 + rIdx / 3) % 1);
+          const ringRadius = lerp(145, 295, easeOutExpo(ringPhase));
+          const ringAlpha = (1 - ringPhase) * 0.28 * env;
+
+          ctx.strokeStyle = COL.cobalt;
+          ctx.lineWidth = 3.5;
+          ctx.globalAlpha = ringAlpha;
+          ctx.beginPath();
+          ctx.arc(360, 575, ringRadius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Minimalist floating cobalt & ink check-marks / clarity accents around mascot (borderless)
+        const badges = [
+          { x: 148, y: 430, phase: 0.0, color: COL.cobalt },
+          { x: 572, y: 455, phase: 1.4, color: COL.ink },
+          { x: 558, y: 695, phase: 2.6, color: COL.cobalt }
+        ];
+
+        badges.forEach((b, idx) => {
+          const pop = easeOutExpo(clamp((localF - (10 + idx * 10)) / 18, 0, 1));
+          const floatY = Math.sin(localT * 2.4 + b.phase) * 9;
+
+          ctx.save();
+          ctx.globalAlpha = env * pop;
+          ctx.translate(b.x, b.y + floatY);
+          ctx.scale(pop, pop);
+
+          // Clean vector checkmark stroke (no box, no pill!)
+          ctx.strokeStyle = b.color;
+          ctx.lineWidth = 7;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-16, 2);
+          ctx.lineTo(-4, 14);
+          ctx.lineTo(18, -12);
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Buoyant proud mascot pose
+        const hover = Math.sin(localT * 2.6) * 12;
+        const mascotY = 576 + hover;
+        const shadowScale = 1 - hover / 120;
+
+        drawGroundShadow(360, SHADOW_Y, 122 * shadowScale, 18 * shadowScale, 0.92 * env);
+
+        drawBlobMascot({
+          cx: 360,
+          cy: mascotY,
+          rx: 156,
+          ry: 148,
+          t,
+          wobbleAmp: 5.0,
+          squashX: 1 - Math.cos(localT * 2.6) * 0.025,
+          squashY: 1 + Math.cos(localT * 2.6) * 0.025,
+          headTilt: Math.sin(localT * 1.5) * 0.06,
+          lookX: Math.sin(localT * 1.2) * 0.35,
+          lookY: -0.1,
+          blink: getBlinkAmount(frame, 10),
+          mouthType: 'beam',
+          alpha: env
+        });
+
+        // Bottom hero title "Clear & Alive" + sub-label "Zero Clutter · Pure Story"
+        ctx.save();
+        ctx.globalAlpha = env;
+        setFont(72, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.textAlign = 'center';
+        ctx.fillText('Clear & Alive', 360, HERO_TITLE_Y);
+
+        setFont(27, 600);
+        ctx.fillStyle = COL.muted;
+        ctx.fillText('Zero Clutter · Pure Story', 360, SUBLABEL_Y);
+        ctx.restore();
+
+        drawWavyUnderline(360, UNDERLINE_Y, 355, 1, t, env);
+      }
+
+      // =========================================================================
+      // SCENE 5 (50–60s | Frames 1200–1440): CLOSING TAKEAWAY — "Hi! I'm Globbo"
+      // Resolves seamlessly back to frame 0 pose at frame 1440
+      // =========================================================================
+      function renderScene5Closing(frame, t) {
+        const env = sceneEnvelope(frame, 1194, TOTAL_FRAMES, 12, 0);
+        if (env <= 0) return;
+
+        const localF = frame - 1200;
+        const localT = localF / FPS;
+
+        // Upper-left iconic "Hi! I'm" returning cleanly
+        const introEase = easeOutExpo(clamp(localF / 20, 0, 1));
+        ctx.save();
+        ctx.globalAlpha = env;
+        setFont(58, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText("Hi! I'm", SAFE_X, 192 + (1 - introEase) * 14);
+        ctx.restore();
+
+        // Seamless loop blend near the very end (frames 1410..1440) so frame 1440 == frame 0
+        const loopBlend = smoothstep(1410, 1440, frame);
+
+        const hoverOffset = Math.sin(localT * 2.5) * 11 * (1 - loopBlend);
+        const breath = Math.cos(localT * 2.5) * 0.025 * (1 - loopBlend);
+        const mascotY = 585 + hoverOffset;
+
+        const shadowScale = 1 - hoverOffset / 120;
+        drawGroundShadow(360, SHADOW_Y, 122 * shadowScale, 19 * shadowScale, 0.92 * env);
+
+        // Cheerful wink mid-scene (frames 1280..1308)
+        const isWinking = frame >= 1280 && frame <= 1308;
+
+        drawBlobMascot({
+          cx: 360,
+          cy: mascotY,
+          rx: 154,
+          ry: 146,
+          t,
+          wobbleAmp: 5.5,
+          squashX: 1 - breath,
+          squashY: 1 + breath,
+          headTilt: (isWinking ? -0.09 : Math.sin(t * 1.3) * 0.05) * (1 - loopBlend),
+          lookX: Math.sin(t * 1.1) * 0.25 * (1 - loopBlend),
+          lookY: Math.cos(t * 0.9) * 0.15 * (1 - loopBlend),
+          blink: getBlinkAmount(frame, 14),
+          winkLeft: isWinking,
+          mouthType: 'beam',
+          alpha: env
+        });
+
+        // Centered hero title "Globbo" + continuous wavy cobalt underline + caption
+        ctx.save();
+        ctx.globalAlpha = env;
+        setFont(86, 900);
+        ctx.fillStyle = COL.ink;
+        ctx.textAlign = 'center';
+        ctx.fillText('Globbo', 360, HERO_TITLE_Y);
+
+        setFont(28, 600);
+        ctx.fillStyle = COL.muted;
+        ctx.fillText('Organic Motion Mascot', 360, SUBLABEL_Y);
+        ctx.restore();
+
+        drawWavyUnderline(360, UNDERLINE_Y, 276, 1, t, env);
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDERER (720x1280 LOGICAL STAGE)
+      // =========================================================================
+      let viewW = 0;
+      let viewH = 0;
+      let dpr = 1;
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+        canvas.width = Math.floor(viewW * dpr);
+        canvas.height = Math.floor(viewH * dpr);
+      }
+
+      function renderFrame(frame) {
+        const t = frame * DT;
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = '#0E0F12';
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        // Scale 720x1280 (9:16) proportionally inside viewport without distortion
+        const scale = Math.min(viewW / W, viewH / H);
+        const offsetX = (viewW - W * scale) * 0.5;
+        const offsetY = (viewH - H * scale) * 0.5;
+
+        ctx.save();
+        ctx.translate(offsetX, offsetY);
+        ctx.scale(scale, scale);
+
+        // Clip strictly to 720x1280 canvas stage
+        ctx.beginPath();
+        ctx.rect(0, 0, W, H);
+        ctx.clip();
+
+        // Primary Canvas Background (#F2F1EC)
+        ctx.fillStyle = COL.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Render active story scenes with smooth cross-dissolves
+        renderScene1Hook(frame, t);
+        renderScene2Mechanism(frame, t);
+        renderScene3DeepDive(frame, t);
+        renderScene4Impact(frame, t);
+        renderScene5Closing(frame, t);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // DETERMINISTIC 24FPS FIXED-STEP ACCUMULATOR LOOP
+      // =========================================================================
+      let frame = 0;
+      let acc = 0;
+      let lastTime = null;
+
+      function loop(now) {
+        if (lastTime === null) {
+          lastTime = now;
+        }
+        const delta = Math.min((now - lastTime) / 1000, 0.25);
+        lastTime = now;
+
+        acc += delta;
+        while (acc >= DT) {
+          frame = (frame + 1) % TOTAL_FRAMES;
+          acc -= DT;
+        }
+
+        renderFrame(frame);
+        requestAnimationFrame(loop);
+      }
+
+      window.addEventListener('resize', () => {
+        resize();
+        renderFrame(frame);
+      });
+
+      window.addEventListener('load', () => {
+        resize();
+        renderFrame(0);
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>

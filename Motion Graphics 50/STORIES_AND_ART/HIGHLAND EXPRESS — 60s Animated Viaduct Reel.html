@@ -1,0 +1,1197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HIGHLAND EXPRESS — 60s Animated Viaduct Reel</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #040A12;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    canvas#viaductCanvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      height: 100vh;
+      max-height: 100dvh;
+      width: auto;
+      max-width: 100vw;
+      object-fit: contain;
+      background-color: #F4EFE4;
+    }
+
+    @media (max-aspect-ratio: 9/16) {
+      canvas#viaductCanvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="viaductCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. TECHNICAL SPECIFICATIONS (9:16 | 720x1280 | 60.0s | 24 FPS | 1440 Frames)
+      // =========================================================================
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames (0 .. 1440 inclusive)
+      const FRAME_MS = 1000 / FPS;
+
+      const canvas = document.getElementById('viaductCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      function configureCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      configureCanvas();
+      window.addEventListener('resize', configureCanvas);
+
+      // =========================================================================
+      // 2. DETERMINISTIC MATH, EASING & PRNG UTILITIES
+      // =========================================================================
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a), 0, 1);
+
+      const easeInOutCubic = (t) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+      const easeInOutSine = (t) => -(Math.cos(Math.PI * t) - 1) / 2;
+
+      function frameWindow(f, f0, f1, easeFn = easeInOutCubic) {
+        return easeFn(invLerp(f0, f1, f));
+      }
+
+      function lerpColor(hexA, hexB, t) {
+        const a = parseInt(hexA.slice(1), 16);
+        const b = parseInt(hexB.slice(1), 16);
+        const rA = (a >> 16) & 255, gA = (a >> 8) & 255, bA = a & 255;
+        const rB = (b >> 16) & 255, gB = (b >> 8) & 255, bB = b & 255;
+        const r = Math.round(lerp(rA, rB, t));
+        const g = Math.round(lerp(gA, gB, t));
+        const bl = Math.round(lerp(bA, bB, t));
+        return `rgb(${r},${g},${bl})`;
+      }
+
+      // Deterministic Mulberry32 PRNG
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rand = mulberry32(1000028839);
+
+      // Precomputed organic foliage clusters for framing canyon slopes
+      const LEFT_FOLIAGE_CLUSTERS = Array.from({ length: 34 }, (_, i) => {
+        const u = i / 33;
+        return {
+          x: lerp(-20, 290, Math.pow(u, 0.85)) + (rand() - 0.5) * 38,
+          y: lerp(670, 1240, u) + (rand() - 0.5) * 42,
+          r: 22 + rand() * 34,
+          layer: i % 3 // 0: distant misty teal, 1: mid dark teal, 2: foreground midnight teal
+        };
+      });
+
+      const RIGHT_FOLIAGE_CLUSTERS = Array.from({ length: 30 }, (_, i) => {
+        const u = i / 29;
+        return {
+          x: lerp(735, 515, Math.pow(u, 0.88)) + (rand() - 0.5) * 34,
+          y: lerp(730, 1230, u) + (rand() - 0.5) * 40,
+          r: 20 + rand() * 32,
+          layer: i % 3
+        };
+      });
+
+      // Distant soaring highland birds gliding past the Gothic spire
+      const HIGHLAND_BIRDS = [
+        { offsetX: 0, offsetY: 0, scale: 1.0, phase: 0.0 },
+        { offsetX: -22, offsetY: 11, scale: 0.85, phase: 1.1 },
+        { offsetX: -40, offsetY: -8, scale: 0.78, phase: 2.3 },
+        { offsetX: -58, offsetY: 15, scale: 0.7, phase: 0.7 },
+        { offsetX: -76, offsetY: -3, scale: 0.65, phase: 1.9 }
+      ];
+
+      // =========================================================================
+      // 3. SKY, MISTY CRAG & GOTHIC CASTLE SILHOUETTE RENDERER
+      // =========================================================================
+      function renderSkyAndCastleCrag(state) {
+        const { f, duskWarmth, fogParting, windowGlowBoost, px, py } = state;
+
+        // 1. Warm Parchment Cream Sky (#F4EFE4 -> #EDE5D4 -> #E6DEC9)
+        const skyTop = lerpColor('#F4EFE4', '#F6E8D2', duskWarmth);
+        const skyMid = lerpColor('#EDE5D4', '#EEDBBE', duskWarmth);
+        const skyHor = lerpColor('#E6DEC9', '#E5CEAA', duskWarmth);
+
+        const skyGrad = ctx.createLinearGradient(0, -140, 0, 960);
+        skyGrad.addColorStop(0.0, skyTop);
+        skyGrad.addColorStop(0.55, skyMid);
+        skyGrad.addColorStop(1.0, skyHor);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(-160, -160, W + 320, 1180);
+
+        // Soft warm golden sun-haze behind the castle crag
+        const sunHaze = ctx.createRadialGradient(356, 610, 40, 356, 610, 430);
+        sunHaze.addColorStop(0.0, `rgba(255, 244, 218, ${0.42 + duskWarmth * 0.25})`);
+        sunHaze.addColorStop(0.6, `rgba(245, 226, 200, ${0.18 + duskWarmth * 0.14})`);
+        sunHaze.addColorStop(1.0, 'rgba(244, 239, 228, 0)');
+        ctx.fillStyle = sunHaze;
+        ctx.fillRect(-120, 220, W + 240, 740);
+
+        // 2. Distant Misty Highland Ridges behind the crag (#98A8B0 / #B2BEC2)
+        ctx.save();
+        ctx.translate(px * 0.12, py * 0.1);
+        ctx.fillStyle = 'rgba(152, 168, 176, 0.34)';
+        ctx.beginPath();
+        ctx.moveTo(-140, 940);
+        ctx.lineTo(-140, 755);
+        ctx.quadraticCurveTo(30, 720, 145, 765);
+        ctx.quadraticCurveTo(235, 785, 340, 750);
+        ctx.quadraticCurveTo(490, 760, 565, 758);
+        ctx.quadraticCurveTo(645, 732, 860, 768);
+        ctx.lineTo(860, 940);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle wind-swept highland pines silhouette on right distant ridge
+        ctx.fillStyle = 'rgba(123, 142, 152, 0.38)';
+        ctx.beginPath();
+        ctx.moveTo(548, 775);
+        ctx.lineTo(546, 745);
+        ctx.lineTo(532, 742);
+        ctx.lineTo(546, 738);
+        ctx.lineTo(552, 732);
+        ctx.lineTo(564, 736);
+        ctx.lineTo(551, 743);
+        ctx.lineTo(552, 775);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // 3. Towering Crag & Gothic Hilltop Castle Silhouette (#5F737F -> #7B8E98 -> #98A8B0)
+        ctx.save();
+        ctx.translate(px * 0.24, py * 0.2);
+
+        // Crag mountain body fading smoothly into lower valley mist
+        const cragGrad = ctx.createLinearGradient(0, 610, 0, 930);
+        cragGrad.addColorStop(0.0, '#627682');
+        cragGrad.addColorStop(0.32, '#7B8E98');
+        cragGrad.addColorStop(0.68, '#95A5AD');
+        cragGrad.addColorStop(1.0, 'rgba(176, 189, 194, 0.15)');
+
+        ctx.fillStyle = cragGrad;
+        ctx.beginPath();
+        ctx.moveTo(75, 925);
+        ctx.lineTo(132, 815);
+        ctx.lineTo(174, 775);
+        ctx.lineTo(196, 706);
+        ctx.lineTo(226, 654);
+        ctx.lineTo(246, 622);
+        ctx.lineTo(466, 622);
+        ctx.lineTo(494, 668);
+        ctx.lineTo(536, 728);
+        ctx.lineTo(582, 778);
+        ctx.lineTo(648, 865);
+        ctx.lineTo(648, 925);
+        ctx.closePath();
+        ctx.fill();
+
+        // Gothic Castle Architectural Silhouette (#5F737F)
+        const castleColor = lerpColor('#5F737F', '#536672', duskWarmth * 0.5);
+        ctx.fillStyle = castleColor;
+
+        // Main Castle Keep & Wing Massing
+        ctx.beginPath();
+        // Left Great Hall wing (x = 246..318, y = 556..626)
+        ctx.moveTo(246, 626);
+        ctx.lineTo(246, 560);
+        ctx.lineTo(256, 552);
+        ctx.lineTo(316, 552);
+        // Central Great Tower base (x = 316..372)
+        ctx.lineTo(316, 514);
+        ctx.lineTo(368, 514);
+        ctx.lineTo(368, 568);
+        // Connecting cloister bridge to right towers (x = 368..410)
+        ctx.lineTo(386, 568);
+        ctx.lineTo(386, 558);
+        ctx.lineTo(404, 558);
+        ctx.lineTo(404, 540);
+        ctx.lineTo(464, 540);
+        ctx.lineTo(464, 626);
+        ctx.closePath();
+        ctx.fill();
+
+        // Gothic Steeples, Conical Turrets & Chimney Spires (left to right)
+        const spires = [
+          // Far-left slender turret
+          [[252, 560], [256, 526], [261, 560]],
+          // Left gable & tall lancet belfry spire
+          [[284, 554], [295, 492], [306, 554]],
+          // Auxiliary side pinnacle on main keep
+          [[321, 516], [326, 468], [333, 476], [333, 516]],
+          // Towering Central Gothic Cathedral Spire (apex at x=346, y=450)
+          [[317, 515], [346, 450], [368, 515]],
+          // Mid-right slender courtyard spire
+          [[387, 560], [393, 518], [399, 560]],
+          // Right twin steep-pitched castle turrets
+          [[406, 542], [420, 496], [434, 542]],
+          [[433, 542], [449, 476], [463, 542]]
+        ];
+        for (const tri of spires) {
+          ctx.beginPath();
+          ctx.moveTo(tri[0][0], tri[0][1]);
+          for (let k = 1; k < tri.length; k++) {
+            ctx.lineTo(tri[k][0], tri[k][1]);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Warm Glowing Gothic Lancet Windows (#F5EEDB / #FFE8B3)
+        const winColor = lerpColor('#F5EEDB', '#FFE49E', windowGlowBoost);
+        const winGlowAlpha = 0.25 + windowGlowBoost * 0.45;
+
+        // Soft warm halo behind Great Hall lancet windows
+        const hallGlow = ctx.createRadialGradient(284, 594, 4, 284, 594, 44);
+        hallGlow.addColorStop(0, `rgba(255, 232, 179, ${winGlowAlpha})`);
+        hallGlow.addColorStop(1, 'rgba(255, 232, 179, 0)');
+        ctx.fillStyle = hallGlow;
+        ctx.beginPath();
+        ctx.arc(284, 594, 44, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = winColor;
+        // 5 vertical Great Hall lancet windows (x = 258..296, y = 584..604)
+        for (let w = 0; w < 5; w++) {
+          const wx = 258 + w * 9.2;
+          ctx.beginPath();
+          ctx.roundRect(wx, 584, 4.2, 20, [2, 2, 0, 0]);
+          ctx.fill();
+        }
+
+        // Rose window & adjacent lancet window on central tower wall
+        ctx.beginPath();
+        ctx.arc(322, 593, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(334, 590, 3.6, 13, [1.8, 1.8, 0, 0]);
+        ctx.fill();
+
+        // High tower slit windows
+        ctx.fillRect(344, 535, 3, 10);
+        ctx.fillRect(421, 560, 3.2, 11);
+        ctx.fillRect(446, 554, 3.2, 12);
+
+        // Distant Highland Birds gliding past the highest Gothic spire (Beat 6)
+        const birdT = invLerp(670, 910, f);
+        if (birdT > 0 && birdT < 1) {
+          const leadX = lerp(240, 495, birdT);
+          const leadY = lerp(475, 432, birdT);
+          const birdAlpha = Math.sin(birdT * Math.PI) * 0.78;
+          ctx.strokeStyle = `rgba(74, 94, 106, ${birdAlpha})`;
+          ctx.lineWidth = 1.6;
+          ctx.lineCap = 'round';
+          for (const b of HIGHLAND_BIRDS) {
+            const bx = leadX + b.offsetX;
+            const by = leadY + b.offsetY + Math.sin(f * 0.12 + b.phase) * 2.5;
+            const flap = Math.sin(f * 0.28 + b.phase) * 3.2 * b.scale;
+            const span = 6.5 * b.scale;
+            ctx.beginPath();
+            ctx.moveTo(bx - span, by - flap);
+            ctx.quadraticCurveTo(bx - span * 0.45, by - 3 * b.scale, bx, by);
+            ctx.quadraticCurveTo(bx + span * 0.45, by - 3 * b.scale, bx + span, by - flap);
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+
+        // 4. Drifting Upper Valley Mist Veil (parts smoothly during Beat 1)
+        const veilAlpha = lerp(0.55, 0.14, fogParting);
+        if (veilAlpha > 0.01) {
+          const mistShift = Math.sin(f * 0.012) * 36;
+          const mistGrad = ctx.createLinearGradient(0, 520, 0, 860);
+          mistGrad.addColorStop(0.0, 'rgba(244, 239, 228, 0)');
+          mistGrad.addColorStop(0.45, `rgba(235, 229, 214, ${veilAlpha})`);
+          mistGrad.addColorStop(1.0, 'rgba(230, 222, 201, 0)');
+          ctx.fillStyle = mistGrad;
+          ctx.fillRect(-140 + mistShift, 520, W + 280, 340);
+        }
+      }
+
+      // =========================================================================
+      // 4. DEEP VALLEY MIST & LAYERED HIGHLAND HILLS BENEATH VIADUCT
+      // =========================================================================
+      function renderValleyDepthBehindViaduct(state) {
+        const { f, px, py } = state;
+
+        ctx.save();
+        ctx.translate(px * 0.36, py * 0.3);
+
+        // Pale misty gorge backdrop (#B8C4C6 -> #8CA0A8)
+        const gorgeGrad = ctx.createLinearGradient(0, 880, 0, 1220);
+        gorgeGrad.addColorStop(0.0, '#CDD3CA');
+        gorgeGrad.addColorStop(0.35, '#9FB0B6');
+        gorgeGrad.addColorStop(0.75, '#6D828E');
+        gorgeGrad.addColorStop(1.0, '#3D5563');
+        ctx.fillStyle = gorgeGrad;
+        ctx.fillRect(-140, 895, W + 280, 380);
+
+        // Distant Valley Hills visible through the tall viaduct arches (#6D828E & #526875)
+        ctx.fillStyle = '#7E939D';
+        ctx.beginPath();
+        ctx.moveTo(140, 1180);
+        ctx.quadraticCurveTo(285, 965, 385, 995);
+        ctx.quadraticCurveTo(475, 1020, 595, 965);
+        ctx.lineTo(595, 1180);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#5B727F';
+        ctx.beginPath();
+        ctx.moveTo(140, 1190);
+        ctx.quadraticCurveTo(335, 1025, 455, 1045);
+        ctx.quadraticCurveTo(535, 1058, 610, 1015);
+        ctx.lineTo(610, 1190);
+        ctx.closePath();
+        ctx.fill();
+
+        // Drifting canyon mist ribbons threading between the stone viaduct piers
+        const mistDrift1 = Math.sin(f * 0.015) * 38;
+        const mistDrift2 = Math.cos(f * 0.012 + 1.4) * 32;
+
+        const mGrad1 = ctx.createRadialGradient(
+          365 + mistDrift1,
+          1045,
+          15,
+          365 + mistDrift1,
+          1045,
+          195
+        );
+        mGrad1.addColorStop(0.0, 'rgba(218, 224, 218, 0.42)');
+        mGrad1.addColorStop(0.6, 'rgba(182, 196, 200, 0.18)');
+        mGrad1.addColorStop(1.0, 'rgba(152, 168, 176, 0)');
+        ctx.fillStyle = mGrad1;
+        ctx.fillRect(140, 940, 460, 210);
+
+        const mGrad2 = ctx.createRadialGradient(
+          340 + mistDrift2,
+          1115,
+          12,
+          340 + mistDrift2,
+          1115,
+          170
+        );
+        mGrad2.addColorStop(0.0, 'rgba(195, 208, 212, 0.36)');
+        mGrad2.addColorStop(1.0, 'rgba(109, 130, 142, 0)');
+        ctx.fillStyle = mGrad2;
+        ctx.fillRect(150, 1015, 420, 180);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. STONE ARCH & STEEL LATTICE TRUSS VIADUCT RENDERER
+      // =========================================================================
+      function renderStoneAndSteelViaduct(state) {
+        const { f, px, py } = state;
+
+        ctx.save();
+        ctx.translate(px * 0.65, py * 0.58);
+
+        // Viaduct Geometry Anchors:
+        // - Top rail trackbed line: y = 906 (runs from x = 90 to x = 640)
+        // - Upper steel lattice girder band: y = 914 .. 944
+        // - Stone arch springing line: y = 975
+        // - Three tall stone arch spans centered at x = 236, x = 374, x = 510
+        const deckLeft = 88;
+        const deckRight = 642;
+        const railY = 906;
+
+        // 1. Stone Masonry Piers & Tall Semicircular Arches (#243642)
+        const pierCenters = [170, 305, 442, 578];
+        const archCenters = [237.5, 373.5, 510.0];
+        const archRadius = 47;
+        const springY = 984;
+        const pierBottomY = 1195;
+
+        ctx.fillStyle = '#243642';
+        ctx.beginPath();
+        // Top masonry spandrel beam under steel truss (y = 942 .. springY)
+        ctx.moveTo(152, 942);
+        ctx.lineTo(596, 942);
+        ctx.lineTo(596, pierBottomY);
+
+        // Rightmost pier inner edge -> Arch 3 -> Pier 3 -> Arch 2 -> Pier 2 -> Arch 1 -> Leftmost pier
+        ctx.lineTo(557, pierBottomY);
+        ctx.lineTo(557, springY);
+        ctx.arc(archCenters[2], springY, archRadius, 0, Math.PI, true);
+        ctx.lineTo(463, pierBottomY);
+
+        ctx.lineTo(420.5, pierBottomY);
+        ctx.lineTo(420.5, springY);
+        ctx.arc(archCenters[1], springY, archRadius, 0, Math.PI, true);
+        ctx.lineTo(326.5, pierBottomY);
+
+        ctx.lineTo(284.5, pierBottomY);
+        ctx.lineTo(284.5, springY);
+        ctx.arc(archCenters[0], springY, archRadius, 0, Math.PI, true);
+        ctx.lineTo(190.5, pierBottomY);
+
+        ctx.lineTo(152, pierBottomY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle stone pier shadow depth & masonry horizontal corbel bands (#182731)
+        ctx.fillStyle = '#182731';
+        for (const pxCenter of pierCenters) {
+          // Right-hand shadow bevel on each tall stone pier
+          ctx.fillRect(pxCenter + 6, 942, 13, pierBottomY - 942);
+          // Stone capital / corbel molding at arch springing level
+          ctx.fillRect(pxCenter - 23, springY - 5, 46, 6);
+          ctx.fillRect(pxCenter - 22, 942, 44, 6);
+        }
+
+        // Arch inner vault shadow rim (#132029)
+        ctx.strokeStyle = '#132029';
+        ctx.lineWidth = 4.5;
+        for (const acx of archCenters) {
+          ctx.beginPath();
+          ctx.arc(acx, springY, archRadius - 1.5, Math.PI, 0, false);
+          ctx.stroke();
+        }
+
+        // 2. Intricate X-Braced Steel Lattice Truss Girder Deck (#182731)
+        const trussTopY = 915;
+        const trussBotY = 943;
+        const trussStart = 138;
+        const trussEnd = 610;
+
+        // Upper & lower steel chord flanges
+        ctx.fillStyle = '#14212B';
+        ctx.fillRect(deckLeft, railY, deckRight - deckLeft, 9);
+        ctx.fillRect(trussStart, trussBotY - 3, trussEnd - trussStart, 5);
+
+        // Open steel X-truss bays matching the crisp silhouette grid in reference
+        const bayCount = 24;
+        const bayW = (trussEnd - trussStart) / bayCount;
+        ctx.strokeStyle = '#182731';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        for (let b = 0; b <= bayCount; b++) {
+          const bx = trussStart + b * bayW;
+          // Vertical truss post
+          ctx.moveTo(bx, trussTopY);
+          ctx.lineTo(bx, trussBotY);
+          if (b < bayCount) {
+            const nx = bx + bayW;
+            // X-bracing diagonals
+            ctx.moveTo(bx, trussTopY);
+            ctx.lineTo(nx, trussBotY);
+            ctx.moveTo(nx, trussTopY);
+            ctx.lineTo(bx, trussBotY);
+          }
+        }
+        ctx.stroke();
+
+        // Subtle warm sky rim glint along top steel railhead (#B8C4C6)
+        ctx.strokeStyle = 'rgba(218, 224, 214, 0.45)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(deckLeft, railY - 0.5);
+        ctx.lineTo(deckRight, railY - 0.5);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. CRIMSON STEAM LOCOMOTIVE, COUPLED COACHES & COAL SMOKE PLUME
+      // =========================================================================
+      /**
+       * Renders the vintage crimson-scarlet steam locomotive (#9E2B25) and two
+       * cream-striped passenger coaches (#EFE5D1) crossing left-to-right at
+       * railY = 906, complete with rotating spoked driving wheels, animated
+       * connecting siderods, glowing amber headlamp, and billowing coal smoke.
+       */
+      function renderCrimsonSteamTrain(state) {
+        const { f, locoFrontX, wheelAngle, headlampPower, steamIntensity, px, py } = state;
+
+        ctx.save();
+        ctx.translate(px * 0.65, py * 0.58);
+
+        const railY = 906;
+
+        // Train dimensions (facing right; locoFrontX is the tip of the front buffer/cowcatcher)
+        const locoLen = 96;
+        const couplerGap = 5;
+        const coach1Len = 92;
+        const coach2Len = 136;
+
+        const locoRearX = locoFrontX - locoLen;
+        const coach1FrontX = locoRearX - couplerGap;
+        const coach1RearX = coach1FrontX - coach1Len;
+        const coach2FrontX = coach1RearX - couplerGap;
+        const coach2RearX = coach2FrontX - coach2Len;
+
+        // ---------------------------------------------------------------------
+        // 1. BILLOWING COAL SMOKE & WHITE STEAM PLUME (Trailing left behind stack)
+        // ---------------------------------------------------------------------
+        const stackX = locoFrontX - 18;
+        const stackTopY = railY - 46;
+
+        if (steamIntensity > 0.02) {
+          ctx.save();
+          const puffCount = 34;
+          for (let i = 0; i < puffCount; i++) {
+            // Deterministic continuous puff lifecycle
+            const cycle = ((f * 0.016 + i / puffCount) % 1);
+            const age = cycle; // 0 at stack -> 1 dissipated behind coaches
+
+            // Plume rises initially from smokestack then streams backward left
+            const trailDist = age * 255;
+            const riseH = Math.pow(age, 0.65) * 44 + Math.sin(age * 9 + i * 1.7) * 5;
+            const pxSmoke = stackX - trailDist;
+            const pySmoke = stackTopY - 4 - riseH;
+            const radius = lerp(5.5, 25, Math.pow(age, 0.72));
+
+            // Fade smoothly in at stack and dissipate cleanly at tail
+            const env =
+              Math.sin(Math.min(1, age * 6) * Math.PI * 0.5) *
+              Math.pow(1 - age, 1.35) *
+              steamIntensity;
+            if (env <= 0.005) continue;
+
+            const smokeGrad = ctx.createRadialGradient(
+              pxSmoke,
+              pySmoke,
+              radius * 0.15,
+              pxSmoke,
+              pySmoke,
+              radius
+            );
+            // Dark coal smoke near stack -> translucent slate-grey mist trailing behind
+            const coreAlpha = lerp(0.54, 0.2, age) * env;
+            const edgeAlpha = lerp(0.24, 0.06, age) * env;
+            smokeGrad.addColorStop(0.0, `rgba(54, 68, 78, ${coreAlpha})`);
+            smokeGrad.addColorStop(0.55, `rgba(88, 104, 114, ${edgeAlpha})`);
+            smokeGrad.addColorStop(1.0, 'rgba(122, 138, 148, 0)');
+
+            ctx.fillStyle = smokeGrad;
+            ctx.beginPath();
+            ctx.arc(pxSmoke, pySmoke, radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Subtle white cylinder steam jet venting near front piston chest
+          const cylPulse = 0.5 + 0.5 * Math.sin(wheelAngle * 2);
+          const cylGrad = ctx.createRadialGradient(
+            locoFrontX - 24,
+            railY - 8,
+            1,
+            locoFrontX - 36,
+            railY - 10,
+            18
+          );
+          cylGrad.addColorStop(0, `rgba(244, 239, 228, ${0.42 * cylPulse * steamIntensity})`);
+          cylGrad.addColorStop(1, 'rgba(244, 239, 228, 0)');
+          ctx.fillStyle = cylGrad;
+          ctx.beginPath();
+          ctx.arc(locoFrontX - 32, railY - 9, 18, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
+        // 2. WARM GOLDEN HEADLAMP CONE BEAM (#FFE6A3)
+        // ---------------------------------------------------------------------
+        if (headlampPower > 0.02) {
+          ctx.save();
+          const lampX = locoFrontX - 5;
+          const lampY = railY - 26;
+          const beamLen = 145 * headlampPower;
+
+          const beamGrad = ctx.createLinearGradient(lampX, lampY, lampX + beamLen, lampY + 12);
+          beamGrad.addColorStop(0.0, `rgba(255, 235, 168, ${0.55 * headlampPower})`);
+          beamGrad.addColorStop(0.45, `rgba(255, 228, 148, ${0.18 * headlampPower})`);
+          beamGrad.addColorStop(1.0, 'rgba(255, 228, 148, 0)');
+
+          ctx.fillStyle = beamGrad;
+          ctx.beginPath();
+          ctx.moveTo(lampX, lampY - 3);
+          ctx.lineTo(lampX + beamLen, lampY - 22);
+          ctx.lineTo(lampX + beamLen, lampY + 34);
+          ctx.lineTo(lampX, lampY + 3);
+          ctx.closePath();
+          ctx.fill();
+
+          // Bright brass lamp flare
+          const flare = ctx.createRadialGradient(lampX, lampY, 0, lampX, lampY, 12);
+          flare.addColorStop(0, `rgba(255, 250, 225, ${0.95 * headlampPower})`);
+          flare.addColorStop(1, 'rgba(255, 230, 163, 0)');
+          ctx.fillStyle = flare;
+          ctx.beginPath();
+          ctx.arc(lampX, lampY, 12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
+        // 3. HELPER: PASSENGER CARRIAGE RENDERER (#9E2B25 + #EFE5D1 + #F6DFB0)
+        // ---------------------------------------------------------------------
+        function drawPassengerCoach(rearX, length, windowCount) {
+          const bodyBotY = railY - 7;
+          const bodyTopY = railY - 36;
+          const bodyH = bodyBotY - bodyTopY;
+
+          // Undercarriage truss & battery box (#111B22)
+          ctx.fillStyle = '#111B22';
+          ctx.fillRect(rearX + 4, railY - 7, length - 8, 4.5);
+          ctx.fillRect(rearX + length * 0.28, railY - 6, length * 0.44, 5);
+
+          // Bogie wheels (2 pairs per coach)
+          const bogieXs = [
+            rearX + 14,
+            rearX + 26,
+            rearX + length - 26,
+            rearX + length - 14
+          ];
+          for (const wx of bogieXs) {
+            ctx.fillStyle = '#0D151B';
+            ctx.beginPath();
+            ctx.arc(wx, railY - 3.5, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#6A7B84';
+            ctx.lineWidth = 0.9;
+            ctx.stroke();
+          }
+
+          // Deep Crimson-Scarlet Carriage Body (#9E2B25)
+          ctx.fillStyle = '#9E2B25';
+          ctx.fillRect(rearX, bodyTopY, length, bodyH);
+
+          // Upper vermilion highlight band (#C43E36) & lower maroon shadow trim (#5E1614)
+          ctx.fillStyle = '#C43E36';
+          ctx.fillRect(rearX, bodyTopY, length, 4);
+          ctx.fillStyle = '#5E1614';
+          ctx.fillRect(rearX, bodyBotY - 3.5, length, 3.5);
+
+          // Cream-Ivory Roofline & Horizontal Waistband Striping (#EFE5D1)
+          ctx.fillStyle = '#EFE5D1';
+          ctx.fillRect(rearX - 1.5, bodyTopY - 2.5, length + 3, 2.6);
+          ctx.fillRect(rearX, bodyTopY + 17.5, length, 2.0);
+
+          // Warm Lit Interior Coach Windows with Cream Frames (#EFE5D1 / #F6DFB0)
+          const marginX = 9;
+          const availW = length - marginX * 2;
+          const stepW = availW / windowCount;
+          const winW = Math.min(11, stepW * 0.72);
+          const winH = 11.5;
+          const winY = bodyTopY + 4.5;
+
+          for (let w = 0; w < windowCount; w++) {
+            const wx = rearX + marginX + w * stepW + (stepW - winW) * 0.5;
+            // Cream window frame
+            ctx.fillStyle = '#EFE5D1';
+            ctx.fillRect(wx - 1, winY - 1, winW + 2, winH + 2);
+            // Warm interior amber glow
+            ctx.fillStyle = '#F6DFB0';
+            ctx.fillRect(wx, winY, winW, winH);
+            // Subtle window sash mullion
+            ctx.fillStyle = '#9E2B25';
+            ctx.fillRect(wx + winW * 0.5 - 0.5, winY, 1, winH);
+          }
+
+          // Flexible gangway bellows coupler
+          ctx.fillStyle = '#111B22';
+          ctx.fillRect(rearX + length, bodyTopY + 3, couplerGap, bodyH - 4);
+        }
+
+        // Draw trailing passenger coaches
+        drawPassengerCoach(coach2RearX, coach2Len, 8);
+        drawPassengerCoach(coach1RearX, coach1Len, 5);
+
+        // ---------------------------------------------------------------------
+        // 4. STEAM LOCOMOTIVE & COAL TENDER (#9E2B25, #111B22, #EFE5D1)
+        // ---------------------------------------------------------------------
+        // A. Coal Tender (rear section of locomotive unit, x = locoRearX .. locoRearX + 28)
+        const tenderX = locoRearX;
+        const tenderW = 28;
+        ctx.fillStyle = '#111B22';
+        ctx.fillRect(tenderX + 2, railY - 7, tenderW - 4, 4.5);
+        // Tender wheels
+        for (const twx of [tenderX + 7, tenderX + 15, tenderX + 23]) {
+          ctx.beginPath();
+          ctx.arc(twx, railY - 3.5, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Tender crimson body & cream trim
+        ctx.fillStyle = '#9E2B25';
+        ctx.fillRect(tenderX, railY - 32, tenderW, 25);
+        ctx.fillStyle = '#EFE5D1';
+        ctx.fillRect(tenderX, railY - 32, tenderW, 2.2);
+        ctx.fillRect(tenderX, railY - 18, tenderW, 1.8);
+        // Coal heap mound on top of tender
+        ctx.fillStyle = '#111B22';
+        ctx.beginPath();
+        ctx.moveTo(tenderX + 2, railY - 32);
+        ctx.quadraticCurveTo(tenderX + 14, railY - 38, tenderX + 26, railY - 32);
+        ctx.closePath();
+        ctx.fill();
+
+        // B. Engine Cab (x = locoRearX + 29 .. locoRearX + 52)
+        const cabX = locoRearX + 29;
+        const cabW = 23;
+        ctx.fillStyle = '#9E2B25';
+        ctx.fillRect(cabX, railY - 39, cabW, 32);
+        // Cab overhang roof (#EFE5D1)
+        ctx.fillStyle = '#EFE5D1';
+        ctx.fillRect(cabX - 2, railY - 41, cabW + 4, 2.6);
+        // Warm glowing engineer cab window (#F6DFB0)
+        ctx.fillStyle = '#EFE5D1';
+        ctx.fillRect(cabX + 5, railY - 34, 12, 12);
+        ctx.fillStyle = '#F6DFB0';
+        ctx.fillRect(cabX + 6, railY - 33, 10, 10);
+
+        // C. Cylindrical Crimson Boiler, Black Smokebox & Smokestack (x = cabX + cabW .. locoFrontX - 6)
+        const boilerX = cabX + cabW;
+        const boilerW = 28;
+        ctx.fillStyle = '#9E2B25';
+        ctx.fillRect(boilerX, railY - 34, boilerW, 20);
+        // Highlight & cream boiler bands
+        ctx.fillStyle = '#C43E36';
+        ctx.fillRect(boilerX, railY - 34, boilerW, 3.5);
+        ctx.fillStyle = '#EFE5D1';
+        ctx.fillRect(boilerX + 9, railY - 34, 1.8, 20);
+        ctx.fillRect(boilerX + 20, railY - 34, 1.8, 20);
+
+        // Steam dome & brass safety valve turret
+        ctx.fillStyle = '#9E2B25';
+        ctx.beginPath();
+        ctx.arc(boilerX + 14, railY - 34, 4.5, Math.PI, 0);
+        ctx.fill();
+        ctx.fillStyle = '#FFE6A3';
+        ctx.fillRect(boilerX + 4, railY - 38, 3, 4);
+
+        // Black Iron Smokebox & Tall Smokestack (#111B22)
+        const smokeboxX = boilerX + boilerW;
+        const smokeboxW = 11;
+        ctx.fillStyle = '#111B22';
+        ctx.fillRect(smokeboxX, railY - 34, smokeboxW, 20);
+        // Smokestack chimney
+        ctx.fillRect(smokeboxX + 3, railY - 46, 5, 13);
+        ctx.fillRect(smokeboxX + 2, railY - 47, 7, 2.2);
+
+        // Front iron chassis frame, buffer beam & angled cowcatcher (#111B22)
+        ctx.fillStyle = '#111B22';
+        ctx.fillRect(cabX, railY - 14, locoFrontX - cabX - 4, 6);
+        // Crimson front buffer beam
+        ctx.fillStyle = '#9E2B25';
+        ctx.fillRect(locoFrontX - 7, railY - 14, 4, 7);
+        // Angled front cowcatcher pilot
+        ctx.fillStyle = '#111B22';
+        ctx.beginPath();
+        ctx.moveTo(locoFrontX - 7, railY - 7);
+        ctx.lineTo(locoFrontX, railY - 1);
+        ctx.lineTo(locoFrontX - 9, railY - 1);
+        ctx.closePath();
+        ctx.fill();
+
+        // D. Large Spoked Driving Wheels & Reciprocating Connecting Siderods
+        const driverXs = [cabX + 18, cabX + 32, cabX + 46];
+        const driverR = 6.2;
+        const driverY = railY - driverR;
+
+        for (const dx of driverXs) {
+          // Dark iron tire & crimson wheel center
+          ctx.fillStyle = '#111B22';
+          ctx.beginPath();
+          ctx.arc(dx, driverY, driverR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#9E2B25';
+          ctx.beginPath();
+          ctx.arc(dx, driverY, driverR - 1.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Rotating spokes
+          ctx.strokeStyle = '#EFE5D1';
+          ctx.lineWidth = 0.8;
+          for (let sp = 0; sp < 4; sp++) {
+            const a = wheelAngle + (sp * Math.PI) / 4;
+            ctx.beginPath();
+            ctx.moveTo(dx + Math.cos(a) * (driverR - 1.8), driverY + Math.sin(a) * (driverR - 1.8));
+            ctx.lineTo(dx - Math.cos(a) * (driverR - 1.8), driverY - Math.sin(a) * (driverR - 1.8));
+            ctx.stroke();
+          }
+        }
+
+        // Leading pony truck wheel under smokebox
+        ctx.fillStyle = '#111B22';
+        ctx.beginPath();
+        ctx.arc(locoFrontX - 11, railY - 3.5, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Animated steel connecting siderod linking all 3 driving wheels
+        const crankOffsetX = Math.cos(wheelAngle) * 2.8;
+        const crankOffsetY = Math.sin(wheelAngle) * 2.8;
+        ctx.strokeStyle = '#EFE5D1';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(driverXs[0] + crankOffsetX, driverY + crankOffsetY);
+        ctx.lineTo(driverXs[2] + crankOffsetX, driverY + crankOffsetY);
+        // Piston rod extending into cylinder chest
+        ctx.lineTo(locoFrontX - 18, railY - 8);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. FOREGROUND MIDNIGHT-TEAL CANYON FOLIAGE & PINE SILHOUETTES
+      // =========================================================================
+      function renderForegroundCanyonFoliage(state) {
+        const { f, px, py } = state;
+        const breeze = Math.sin(f * 0.036);
+
+        // Layer 1: Misty mid-distance canyon tree canopies (#244354 / #193649)
+        ctx.save();
+        ctx.translate(px * 0.78, py * 0.72);
+        ctx.fillStyle = '#244354';
+        for (let i = 0; i < LEFT_FOLIAGE_CLUSTERS.length; i++) {
+          const c = LEFT_FOLIAGE_CLUSTERS[i];
+          if (c.layer !== 0) continue;
+          const sway = breeze * (2.5 + (i % 3));
+          ctx.beginPath();
+          ctx.arc(c.x + sway, c.y, c.r * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (let i = 0; i < RIGHT_FOLIAGE_CLUSTERS.length; i++) {
+          const c = RIGHT_FOLIAGE_CLUSTERS[i];
+          if (c.layer !== 0) continue;
+          const sway = breeze * (2.5 + (i % 3));
+          ctx.beginPath();
+          ctx.arc(c.x + sway, c.y, c.r * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Layer 2: Deep slate-teal canyon slopes (#102636)
+        ctx.save();
+        ctx.translate(px * 0.92, py * 0.86);
+        ctx.fillStyle = '#102636';
+        for (let i = 0; i < LEFT_FOLIAGE_CLUSTERS.length; i++) {
+          const c = LEFT_FOLIAGE_CLUSTERS[i];
+          if (c.layer !== 1) continue;
+          const sway = breeze * (3.5 + (i % 3));
+          ctx.beginPath();
+          ctx.arc(c.x + sway, c.y + 12, c.r * 1.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (let i = 0; i < RIGHT_FOLIAGE_CLUSTERS.length; i++) {
+          const c = RIGHT_FOLIAGE_CLUSTERS[i];
+          if (c.layer !== 1) continue;
+          const sway = breeze * (3.5 + (i % 3));
+          ctx.beginPath();
+          ctx.arc(c.x + sway, c.y + 12, c.r * 1.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Layer 3: Foreground Midnight Teal-Blue Canyon Silhouettes (#091926)
+        // Frames the lower-left and lower-right canyon gorge framing the viaduct arches
+        ctx.save();
+        ctx.translate(px * 1.12, py * 1.02);
+        ctx.fillStyle = '#091926';
+
+        // Left foreground canyon hillside mass
+        ctx.beginPath();
+        ctx.moveTo(-160, 720);
+        ctx.quadraticCurveTo(45, 760, 128, 865);
+        ctx.quadraticCurveTo(215, 965, 295, 1105);
+        ctx.quadraticCurveTo(360, 1142, 445, 1118);
+        ctx.quadraticCurveTo(545, 1065, 615, 945);
+        ctx.quadraticCurveTo(675, 845, 860, 795);
+        ctx.lineTo(860, 1420);
+        ctx.lineTo(-160, 1420);
+        ctx.closePath();
+        ctx.fill();
+
+        // Scalloped leafy tree crowns along left and right foreground ridges
+        for (let i = 0; i < LEFT_FOLIAGE_CLUSTERS.length; i++) {
+          const c = LEFT_FOLIAGE_CLUSTERS[i];
+          const sway = breeze * (4.2 + (i % 4));
+          ctx.beginPath();
+          ctx.arc(c.x + sway, c.y + 24, c.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (let i = 0; i < RIGHT_FOLIAGE_CLUSTERS.length; i++) {
+          const c = RIGHT_FOLIAGE_CLUSTERS[i];
+          const sway = breeze * (4.2 + (i % 4));
+          ctx.beginPath();
+          ctx.arc(c.x + sway, c.y + 24, c.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. MINIMAL TOP PROGRESS BAR & SAFE-MARGIN HUD (00:00 / 01:00)
+      // =========================================================================
+      function formatClockMMSS(frameIdx) {
+        if (frameIdx >= TOTAL_FRAMES) return '01:00';
+        const sec = Math.floor(frameIdx / FPS);
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        return `${mm}:${ss}`;
+      }
+
+      function renderMinimalTopHUD(frameIdx, progress, duskWarmth) {
+        ctx.save();
+
+        // 1. Ultra-thin 3px progress bar pinned at absolute top edge (y = 0)
+        ctx.fillStyle = 'rgba(42, 59, 71, 0.14)';
+        ctx.fillRect(0, 0, W, 3);
+
+        const barGrad = ctx.createLinearGradient(0, 0, W * progress, 0);
+        barGrad.addColorStop(0.0, '#B83834');
+        barGrad.addColorStop(0.75, '#9E2B25');
+        barGrad.addColorStop(1.0, '#D46B48');
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, W * progress, 3);
+
+        // 2. Left-aligned uppercase topic title "HIGHLAND EXPRESS" (x = 40, y = 46)
+        const textColor = lerpColor('#3B4D59', '#2A3B47', duskWarmth);
+        ctx.font = '700 18px system-ui, -apple-system, "Inter", BlinkMacSystemFont, sans-serif';
+        ctx.fillStyle = textColor;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '2.6px';
+        }
+        ctx.fillText('HIGHLAND EXPRESS', 40, 46);
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '0px';
+        }
+
+        // 3. Right-aligned monospace clock readout "00:00 / 01:00" (x = 680, y = 46)
+        ctx.font = '500 16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = textColor;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${formatClockMMSS(frameIdx)} / 01:00`, 680, 46);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. CONTINUOUS 60-SECOND (1,440-FRAME) 9-ACT CHOREOGRAPHY
+      // =========================================================================
+      function renderFrame(frameIdx) {
+        const f = clamp(frameIdx, 0, TOTAL_FRAMES);
+        const progress = f / TOTAL_FRAMES; // 0.0 at frame 0 -> 1.0 at frame 1440
+
+        // 9 Seamless Story Beats across 1,440 frames (60.0s @ 24 FPS):
+        // Beat 1: 00:00–00:04 (Frames 0–96)     -> Misty Crag & Gothic Spire Reveal
+        const b1 = frameWindow(f, 0, 96, easeInOutCubic);
+        // Beat 2: 00:04–00:09 (Frames 96–216)   -> Viaduct Arches & Canyon Depth
+        const b2 = frameWindow(f, 96, 216, easeInOutCubic);
+        // Beat 3: 00:09–00:15 (Frames 216–360)  -> Headlight Beam & Train Emergence
+        const b3 = frameWindow(f, 216, 360, easeInOutCubic);
+        // Beat 4: 00:15–00:22 (Frames 360–528)  -> Hero Viaduct Crossing & Parallax Sweep
+        const b4 = frameWindow(f, 360, 528, easeInOutCubic);
+        // Beat 5: 00:22–00:29 (Frames 528–696)  -> Intimate Tracking Push-In on Locomotive & Lattice
+        const b5 = frameWindow(f, 528, 696, easeInOutCubic);
+        // Beat 6: 00:29–00:36 (Frames 696–864)  -> Smoke Ribbon & Gothic Spire Alignment
+        const b6 = frameWindow(f, 696, 864, easeInOutCubic);
+        // Beat 7: 00:36–00:43 (Frames 864–1032) -> Canyon Valley Mist & Viaduct Arch Perspective
+        const b7 = frameWindow(f, 864, 1032, easeInOutCubic);
+        // Beat 8: 00:43–00:51 (Frames 1032–1224)-> Golden Dusk Warmth & Carriage Glow
+        const b8 = frameWindow(f, 1032, 1224, easeInOutCubic);
+        // Beat 9: 00:51–01:00 (Frames 1224–1440)-> Full Scenic Pull-Back & Lingering Steam Finale
+        const b9 = frameWindow(f, 1224, 1440, easeInOutCubic);
+
+        // --- CONTINUOUS CAMERA ZOOM & FOCUS PAN ---
+        let zoom = 1.24;
+        zoom -= 0.08 * b1; // 1.24 -> 1.16 (Beat 1: Spire reveal)
+        zoom -= 0.16 * b2; // 1.16 -> 1.00 (Beat 2: Pull back to reveal viaduct & canyon)
+        zoom += 0.06 * b3; // 1.00 -> 1.06 (Beat 3: Train emergence)
+        zoom -= 0.06 * b4; // 1.06 -> 1.00 (Beat 4: Iconic hero viaduct crossing)
+        zoom += 0.42 * b5; // 1.00 -> 1.42 (Beat 5: Intimate tracking push-in on locomotive)
+        zoom -= 0.24 * b6; // 1.42 -> 1.18 (Beat 6: Pan up-left to smoke & Gothic spire)
+        zoom -= 0.04 * b7; // 1.18 -> 1.14 (Beat 7: Canyon valley mist & arch perspective)
+        zoom -= 0.06 * b8; // 1.14 -> 1.08 (Beat 8: Golden dusk warmth)
+        zoom -= 0.08 * b9; // 1.08 -> 1.00 (Beat 9: Grand vertical 9:16 finale)
+
+        let focusX = 352;
+        focusX += 8 * b1;  // 352 -> 360 (center Gothic spires)
+        focusX -= 28 * b2; // 360 -> 332 (glance toward left canyon approach)
+        focusX += 28 * b3; // 332 -> 360 (follow train onto viaduct)
+        focusX += 18 * b4; // 360 -> 378 (hero crossing sweep)
+        focusX += 46 * b5; // 378 -> 424 (track crimson boiler & drivers)
+        focusX -= 68 * b6; // 424 -> 356 (smoke ribbon & Gothic spire alignment)
+        focusX += 32 * b7; // 356 -> 388 (viaduct arch vertical drop)
+        focusX += 22 * b8; // 388 -> 410 (approaching right canyon woods)
+        focusX -= 50 * b9; // 410 -> 360 (restore exact horizontal center)
+
+        let focusY = 470;
+        focusY += 130 * b1; // 470 -> 600 (tilt down from sky to castle crag)
+        focusY += 140 * b2; // 600 -> 740 (reveal tall stone arches)
+        focusY += 85 * b3;  // 740 -> 825 (frame track level for train entry)
+        focusY -= 85 * b4;  // 825 -> 740 (iconic full composition framing)
+        focusY += 145 * b5; // 740 -> 885 (close-in on locomotive & lattice truss)
+        focusY -= 235 * b6; // 885 -> 650 (rise to smoke plume & castle towers)
+        focusY += 245 * b7; // 650 -> 895 (tilt into deep valley mist through arches)
+        focusY -= 95 * b8;  // 895 -> 800 (golden dusk & carriage glow)
+        focusY -= 160 * b9; // 800 -> 640 (grand vertical 9:16 panorama)
+
+        // Multi-plane parallax offsets driven by camera pan
+        const px = (360 - focusX) * 0.25;
+        const py = (640 - focusY) * 0.14;
+
+        // --- LOCOMOTIVE TRAJECTORY ACROSS THE VIADUCT ---
+        // Enters smoothly from behind the left canyon trees at frame 190 (locoFrontX = 95),
+        // reaches iconic hero composition position (locoFrontX = 524) around frame 440,
+        // and continues steady scenic crossing into the right-hand midnight-teal woods by frame 1380.
+        let locoFrontX;
+        if (f < 190) {
+          locoFrontX = lerp(45, 95, invLerp(0, 190, f));
+        } else if (f < 528) {
+          // Smooth arrival onto center-right span for Beat 3 & Beat 4
+          locoFrontX = lerp(95, 526, easeOutCubic(invLerp(190, 528, f)));
+        } else {
+          // Steady scenic cruise across right span & graceful entry into right canyon woods
+          locoFrontX = lerp(526, 975, easeInOutSine(invLerp(528, 1390, f)));
+        }
+
+        // Wheel angular rotation synchronized precisely to locomotive horizontal displacement
+        const wheelAngle = locoFrontX * 0.165;
+
+        // Atmospheric lighting & steam envelopes
+        const fogParting = frameWindow(f, 0, 140, easeOutCubic);
+        const headlampPower =
+          frameWindow(f, 195, 250, easeOutCubic) *
+          (1 - 0.35 * frameWindow(f, 540, 720, easeInOutSine)) +
+          0.35 * frameWindow(f, 1020, 1140, easeInOutSine);
+        const steamIntensity = clamp(
+          frameWindow(f, 160, 240, easeOutCubic) *
+          (1 - 0.45 * frameWindow(f, 1280, 1440, easeInOutCubic)),
+          0.18,
+          1.0
+        );
+        const duskWarmth =
+          frameWindow(f, 1010, 1180, easeInOutSine) *
+          (1 - 0.35 * frameWindow(f, 1300, 1440, easeInOutSine));
+        const windowGlowBoost =
+          0.25 +
+          0.75 * frameWindow(f, 1020, 1180, easeInOutSine);
+
+        const state = {
+          f,
+          progress,
+          duskWarmth,
+          fogParting,
+          windowGlowBoost,
+          locoFrontX,
+          wheelAngle,
+          headlampPower: clamp(headlampPower, 0, 1),
+          steamIntensity,
+          px,
+          py
+        };
+
+        // Base canvas clear
+        ctx.fillStyle = '#F4EFE4';
+        ctx.fillRect(0, 0, W, H);
+
+        // Apply continuous camera transform
+        ctx.save();
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-focusX, -focusY);
+
+        // Render all depth layers from back to front
+        renderSkyAndCastleCrag(state);
+        renderValleyDepthBehindViaduct(state);
+        renderStoneAndSteelViaduct(state);
+        renderCrimsonSteamTrain(state);
+        renderForegroundCanyonFoliage(state);
+
+        ctx.restore();
+
+        // Subtle atmospheric edge vignette
+        const vig = ctx.createRadialGradient(W / 2, H / 2, 360, W / 2, H / 2, 840);
+        vig.addColorStop(0, 'rgba(9, 25, 38, 0)');
+        vig.addColorStop(1, 'rgba(6, 16, 26, 0.24)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, W, H);
+
+        // Minimal top 3px progress bar, title & deterministic 00:00 / 01:00 timer
+        renderMinimalTopHUD(f, progress, duskWarmth);
+      }
+
+      // =========================================================================
+      // 10. DETERMINISTIC 24 FPS PLAYBACK ENGINE (1,440 FRAMES = 60.0s, LANDS AT 01:00)
+      // =========================================================================
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function playbackLoop(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+        const elapsedMs = nowMs - startTimeMs;
+        const currentFrame = Math.min(
+          TOTAL_FRAMES,
+          Math.floor(elapsedMs / FRAME_MS)
+        );
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(playbackLoop);
+        }
+      }
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(playbackLoop);
+      });
+    })();
+  </script>
+</body>
+</html>

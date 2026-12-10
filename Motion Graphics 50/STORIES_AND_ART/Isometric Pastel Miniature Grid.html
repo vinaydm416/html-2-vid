@@ -1,0 +1,1141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Isometric Pastel Miniature Grid</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #D8D6D0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="isoGridCanvas"></canvas>
+
+  <script>
+    /**
+     * Isometric Pastel Miniature Grid
+     * Standalone vanilla HTML5 <canvas> 2D animation
+     * Resolution: 720x1280 (9:16) | Deterministic 24 FPS | 1440 Frames (60.0s seamless loop)
+     */
+    (function () {
+      const canvas = document.getElementById('isoGridCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Logical Dimensions & Deterministic Timing
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24 fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Exact Color Palette Tokens
+      const PALETTE = {
+        bgCanvas: '#D8D6D0',
+        bgGridLine: 'rgba(91, 93, 99, 0.16)',
+        plinthTop: '#E2E0DA',
+        plinthLeft: '#C7C5BE',
+        plinthRight: '#B5B3AC',
+        roadAsphalt: '#5B5D63',
+        roadCurb: '#CFCBC2',
+        roadDash: '#EAE3D5',
+        shadowCast: 'rgba(62, 64, 70, 0.24)',
+        shadowExtrude: '#3E4046',
+        parkGreen: '#56B042',
+        parkGreenLight: '#6AC455',
+        parkGreenShade: '#3E8E2E',
+        parkGreenDeep: '#2F7022',
+        peach: '#E8B7A6',
+        cream: '#EAE3D5',
+        rose: '#D998A8',
+        skyBlue: '#9FB6CC',
+        slateAccent: '#5B5D63',
+        inkDark: '#1C1E22',
+        inkMuted: '#4A4D54',
+        softWhite: '#F5F3EE'
+      };
+
+      // High-DPI / Retina Canvas Scaling
+      function setupHiDPI() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = WIDTH * dpr;
+        canvas.height = HEIGHT * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      setupHiDPI();
+      window.addEventListener('resize', setupHiDPI);
+
+      // Deterministic Math & Easing Helpers
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // Tactile miniature toy-model pop: cubic-bezier(0.22, 1, 0.36, 1) with subtle damped spring
+      function easeToyPop(t) {
+        t = clamp(t, 0, 1);
+        if (t === 0) return 0;
+        if (t === 1) return 1;
+        const x1 = 0.22, y1 = 1.0, x2 = 0.36, y2 = 1.0;
+        let u = t;
+        for (let i = 0; i < 6; i++) {
+          const cx = 3 * x1 * u * (1 - u) * (1 - u) + 3 * x2 * u * u * (1 - u) + u * u * u - t;
+          const dx = 3 * x1 * (1 - u) * (1 - 3 * u) + 3 * x2 * u * (2 - 3 * u) + 3 * u * u;
+          if (Math.abs(dx) < 1e-6) break;
+          u -= cx / dx;
+        }
+        u = clamp(u, 0, 1);
+        const base = 3 * y1 * u * (1 - u) * (1 - u) + 3 * y2 * u * u * (1 - u) + u * u * u;
+        // Subtle tactile overshoot near arrival
+        const microOvershoot = Math.sin(t * Math.PI) * Math.pow(t, 2.2) * 0.045;
+        return base + microOvershoot;
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function windowEnvelope(frame, start, fadeIn, fadeOut, end) {
+        const a = smoothstep(start, start + fadeIn, frame);
+        const b = 1 - smoothstep(end - fadeOut, end, frame);
+        return a * b;
+      }
+
+      // Color Luminance Shading Utility for Top / Left / Right Isometric Faces
+      function adjustHexColor(hex, factor) {
+        const clean = hex.replace('#', '');
+        const num = parseInt(clean, 16);
+        let r = (num >> 16) & 255;
+        let g = (num >> 8) & 255;
+        let b = num & 255;
+
+        if (factor >= 0) {
+          r = Math.round(r + (255 - r) * factor);
+          g = Math.round(g + (255 - g) * factor);
+          b = Math.round(b + (255 - b) * factor);
+        } else {
+          const mult = 1 + factor;
+          r = Math.round(r * mult);
+          g = Math.round(g * mult);
+          b = Math.round(b * mult);
+        }
+        return `rgb(${clamp(r, 0, 255)}, ${clamp(g, 0, 255)}, ${clamp(b, 0, 255)})`;
+      }
+
+      // =========================================================================
+      // TRUE 3D ISOMETRIC PROJECTION (cos(30deg), sin(30deg))
+      // =========================================================================
+      const ISO_COS = Math.cos(Math.PI / 6); // 0.8660254
+      const ISO_SIN = Math.sin(Math.PI / 6); // 0.5
+      const TILE_SIZE = 56; // World unit scale per grid cell
+
+      function isoProject(gx, gy, gz, originX, originY) {
+        return [
+          originX + (gx - gy) * TILE_SIZE * ISO_COS,
+          originY + (gx + gy) * TILE_SIZE * ISO_SIN - gz * TILE_SIZE
+        ];
+      }
+
+      /**
+       * Draws a crisp 3D extruded isometric rectangular prism with top/left/right luminance shading,
+       * optional recessed window bands, parapet roof trim, skylight, and dynamic sun-angle cast shadow
+       */
+      function drawIsoPrism(opts) {
+        const {
+          gx, gy, gz = 0,
+          dx, dy, dz,
+          baseColor,
+          originX, originY,
+          sunAngleOffset = 0,
+          castShadow = true,
+          windows = false,
+          parapet = false,
+          skylight = false,
+          highlightGlow = 0
+        } = opts;
+
+        if (dz <= 0.002) return;
+
+        // 1. Isometric 45-degree cast shadow on ground plane (gz === 0)
+        if (castShadow && gz <= 0.05) {
+          const shadowLen = dz * (0.62 + sunAngleOffset * 0.24);
+          const shadowShiftY = dz * (0.14 + sunAngleOffset * 0.12);
+
+          const bBL = isoProject(gx, gy + dy, 0, originX, originY);
+          const bBR = isoProject(gx + dx, gy + dy, 0, originX, originY);
+          const bTR = isoProject(gx + dx, gy, 0, originX, originY);
+
+          const sBL = isoProject(gx + shadowLen, gy + dy + shadowShiftY, 0, originX, originY);
+          const sBR = isoProject(gx + dx + shadowLen, gy + dy + shadowShiftY, 0, originX, originY);
+          const sTR = isoProject(gx + dx + shadowLen, gy + shadowShiftY, 0, originX, originY);
+
+          ctx.fillStyle = PALETTE.shadowCast;
+          ctx.beginPath();
+          ctx.moveTo(bBL[0], bBL[1]);
+          ctx.lineTo(bBR[0], bBR[1]);
+          ctx.lineTo(bTR[0], bTR[1]);
+          ctx.lineTo(sTR[0], sTR[1]);
+          ctx.lineTo(sBR[0], sBR[1]);
+          ctx.lineTo(sBL[0], sBL[1]);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 8 Corner Vertices of the 3D Prism
+        const p000 = isoProject(gx, gy, gz, originX, originY);
+        const p100 = isoProject(gx + dx, gy, gz, originX, originY);
+        const p110 = isoProject(gx + dx, gy + dy, gz, originX, originY);
+        const p010 = isoProject(gx, gy + dy, gz, originX, originY);
+
+        const p001 = isoProject(gx, gy, gz + dz, originX, originY);
+        const p101 = isoProject(gx + dx, gy, gz + dz, originX, originY);
+        const p111 = isoProject(gx + dx, gy + dy, gz + dz, originX, originY);
+        const p011 = isoProject(gx, gy + dy, gz + dz, originX, originY);
+
+        const glowBoost = highlightGlow * 0.16;
+        const topColor = adjustHexColor(baseColor, 0.16 + glowBoost);
+        const leftColor = adjustHexColor(baseColor, -0.05 + glowBoost * 0.5);
+        const rightColor = adjustHexColor(baseColor, -0.24 + glowBoost * 0.3);
+
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = 'rgba(62, 64, 70, 0.32)';
+
+        // Left-Front Visible Face (y = gy + dy)
+        ctx.fillStyle = leftColor;
+        ctx.beginPath();
+        ctx.moveTo(p010[0], p010[1]);
+        ctx.lineTo(p110[0], p110[1]);
+        ctx.lineTo(p111[0], p111[1]);
+        ctx.lineTo(p011[0], p011[1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Right-Front Visible Face (x = gx + dx)
+        ctx.fillStyle = rightColor;
+        ctx.beginPath();
+        ctx.moveTo(p110[0], p110[1]);
+        ctx.lineTo(p100[0], p100[1]);
+        ctx.lineTo(p101[0], p101[1]);
+        ctx.lineTo(p111[0], p111[1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Recessed Architectural Window Bands (#3E4046)
+        if (windows && dz > 0.42) {
+          const floors = Math.min(4, Math.max(1, Math.floor(dz / 0.42)));
+          ctx.fillStyle = PALETTE.shadowExtrude;
+          for (let f = 0; f < floors; f++) {
+            const zBandBot = gz + dz * ((f + 0.32) / (floors + 0.25));
+            const zBandTop = zBandBot + dz * 0.14;
+
+            // Left facade window band
+            const wL0 = isoProject(gx + dx * 0.14, gy + dy, zBandBot, originX, originY);
+            const wL1 = isoProject(gx + dx * 0.86, gy + dy, zBandBot, originX, originY);
+            const wL2 = isoProject(gx + dx * 0.86, gy + dy, zBandTop, originX, originY);
+            const wL3 = isoProject(gx + dx * 0.14, gy + dy, zBandTop, originX, originY);
+            ctx.beginPath();
+            ctx.moveTo(wL0[0], wL0[1]);
+            ctx.lineTo(wL1[0], wL1[1]);
+            ctx.lineTo(wL2[0], wL2[1]);
+            ctx.lineTo(wL3[0], wL3[1]);
+            ctx.closePath();
+            ctx.fill();
+
+            // Right facade window band
+            const wR0 = isoProject(gx + dx, gy + dy * 0.14, zBandBot, originX, originY);
+            const wR1 = isoProject(gx + dx, gy + dy * 0.86, zBandBot, originX, originY);
+            const wR2 = isoProject(gx + dx, gy + dy * 0.86, zBandTop, originX, originY);
+            const wR3 = isoProject(gx + dx, gy + dy * 0.14, zBandTop, originX, originY);
+            ctx.beginPath();
+            ctx.moveTo(wR0[0], wR0[1]);
+            ctx.lineTo(wR1[0], wR1[1]);
+            ctx.lineTo(wR2[0], wR2[1]);
+            ctx.lineTo(wR3[0], wR3[1]);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+
+        // Top Sunlit Roof Face (z = gz + dz)
+        ctx.fillStyle = topColor;
+        ctx.beginPath();
+        ctx.moveTo(p001[0], p001[1]);
+        ctx.lineTo(p101[0], p101[1]);
+        ctx.lineTo(p111[0], p111[1]);
+        ctx.lineTo(p011[0], p011[1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Recessed Roof Parapet Inset
+        if (parapet && dx > 0.35 && dy > 0.35) {
+          const inset = 0.09;
+          const r00 = isoProject(gx + inset, gy + inset, gz + dz, originX, originY);
+          const r10 = isoProject(gx + dx - inset, gy + inset, gz + dz, originX, originY);
+          const r11 = isoProject(gx + dx - inset, gy + dy - inset, gz + dz, originX, originY);
+          const r01 = isoProject(gx + inset, gy + dy - inset, gz + dz, originX, originY);
+
+          ctx.fillStyle = adjustHexColor(baseColor, 0.04 + glowBoost * 0.5);
+          ctx.beginPath();
+          ctx.moveTo(r00[0], r00[1]);
+          ctx.lineTo(r10[0], r10[1]);
+          ctx.lineTo(r11[0], r11[1]);
+          ctx.lineTo(r01[0], r01[1]);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(62, 64, 70, 0.24)';
+          ctx.stroke();
+        }
+
+        // Miniature Glass Skylight Detail
+        if (skylight && dx > 0.45 && dy > 0.45) {
+          const sx0 = gx + dx * 0.28;
+          const sy0 = gy + dy * 0.28;
+          const sx1 = gx + dx * 0.72;
+          const sy1 = gy + dy * 0.72;
+          const k00 = isoProject(sx0, sy0, gz + dz + 0.01, originX, originY);
+          const k10 = isoProject(sx1, sy0, gz + dz + 0.01, originX, originY);
+          const k11 = isoProject(sx1, sy1, gz + dz + 0.01, originX, originY);
+          const k01 = isoProject(sx0, sy1, gz + dz + 0.01, originX, originY);
+
+          ctx.fillStyle = '#BDD1E3';
+          ctx.beginPath();
+          ctx.moveTo(k00[0], k00[1]);
+          ctx.lineTo(k10[0], k10[1]);
+          ctx.lineTo(k11[0], k11[1]);
+          ctx.lineTo(k01[0], k01[1]);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      /**
+       * Draws a compact miniature rounded foliage cluster / tree with #3E8E2E shaded underside
+       */
+      function drawIsoTree(gx, gy, gz, scale, originX, originY, sunAngleOffset = 0) {
+        if (scale <= 0.02) return;
+        const [bx, by] = isoProject(gx, gy, gz, originX, originY);
+        const r = 13.5 * scale;
+
+        // Ground cast shadow
+        ctx.fillStyle = PALETTE.shadowCast;
+        ctx.beginPath();
+        ctx.ellipse(bx + r * (0.65 + sunAngleOffset * 0.25), by + r * 0.28, r * 0.92, r * 0.48, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Compact trunk
+        ctx.fillStyle = PALETTE.shadowExtrude;
+        ctx.fillRect(bx - 2.2 * scale, by - r * 0.65, 4.4 * scale, r * 0.68);
+
+        // Shaded lower foliage sphere (#3E8E2E)
+        const cy = by - r * 0.92;
+        ctx.fillStyle = PALETTE.parkGreenShade;
+        ctx.beginPath();
+        ctx.arc(bx, cy + r * 0.14, r * 0.92, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main crisp miniature lawn-green foliage cluster (#56B042)
+        ctx.fillStyle = PALETTE.parkGreen;
+        ctx.beginPath();
+        ctx.arc(bx - r * 0.14, cy - r * 0.06, r * 0.78, 0, Math.PI * 2);
+        ctx.arc(bx + r * 0.22, cy, r * 0.68, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sunlit top-left foliage highlight (#6AC455)
+        ctx.fillStyle = PALETTE.parkGreenLight;
+        ctx.beginPath();
+        ctx.arc(bx - r * 0.18, cy - r * 0.24, r * 0.46, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // =========================================================================
+      // ORGANIZED MINIATURE ARCHITECTURAL CITY / SYSTEM GRID DEFINITION (9 x 9)
+      // Roads lie on Grid Indices: 2 and 6 (forming 9 modular city quadrants!)
+      // =========================================================================
+      const GRID_N = 9;
+      const ROAD_COLS = [2, 6];
+      const ROAD_ROWS = [2, 6];
+
+      // Modular District Blocks (Inner 3x3 quadrants = core, outer ring = expansion)
+      const DISTRICTS = [
+        // --- CENTRAL CORE QUADRANT (3..5, 3..5) ---
+        {
+          id: 'core-tower',
+          district: 'peach',
+          isOuter: false,
+          delay: 12,
+          gx: 3.15, gy: 3.15, dx: 1.45, dy: 1.45, dz: 2.35,
+          color: PALETTE.peach,
+          windows: true, parapet: true, skylight: false,
+          steppedTop: { dx: 0.85, dy: 0.85, dz: 0.55, color: PALETTE.cream }
+        },
+        {
+          id: 'core-sky',
+          district: 'sky',
+          isOuter: false,
+          delay: 24,
+          gx: 4.72, gy: 3.18, dx: 1.12, dy: 1.25, dz: 1.55,
+          color: PALETTE.skyBlue,
+          windows: true, parapet: true, skylight: true
+        },
+        {
+          id: 'core-park',
+          district: 'park',
+          isOuter: false,
+          delay: 18,
+          isPark: true,
+          gx: 3.12, gy: 4.72, dx: 2.74, dy: 1.15, dz: 0.10,
+          color: PALETTE.parkGreen,
+          trees: [
+            [3.55, 5.15], [4.15, 5.45], [4.85, 5.12], [5.45, 5.48]
+          ]
+        },
+
+        // --- NORTH-CENTER QUADRANT (3..5, 0..1) ---
+        {
+          id: 'north-sky',
+          district: 'sky',
+          isOuter: false,
+          delay: 32,
+          gx: 3.18, gy: 0.22, dx: 1.52, dy: 1.58, dz: 1.75,
+          color: PALETTE.skyBlue,
+          windows: true, parapet: true, skylight: true,
+          steppedTop: { dx: 0.78, dy: 0.78, dz: 0.42, color: PALETTE.cream }
+        },
+        {
+          id: 'north-cream',
+          district: 'peach',
+          isOuter: false,
+          delay: 40,
+          gx: 4.84, gy: 0.35, dx: 0.98, dy: 1.42, dz: 1.12,
+          color: PALETTE.cream,
+          windows: true, parapet: true, skylight: false
+        },
+
+        // --- WEST-CENTER QUADRANT (0..1, 3..5) ---
+        {
+          id: 'west-rose',
+          district: 'rose',
+          isOuter: false,
+          delay: 36,
+          gx: 0.25, gy: 3.18, dx: 1.55, dy: 1.48, dz: 1.65,
+          color: PALETTE.rose,
+          windows: true, parapet: true, skylight: false,
+          steppedTop: { dx: 0.80, dy: 0.76, dz: 0.44, color: PALETTE.peach }
+        },
+        {
+          id: 'west-park',
+          district: 'park',
+          isOuter: false,
+          delay: 44,
+          isPark: true,
+          gx: 0.25, gy: 4.82, dx: 1.55, dy: 1.02, dz: 0.10,
+          color: PALETTE.parkGreen,
+          trees: [
+            [0.65, 5.28], [1.35, 5.36]
+          ]
+        },
+
+        // --- EAST-CENTER QUADRANT (7..8, 3..5) ---
+        {
+          id: 'east-peach',
+          district: 'peach',
+          isOuter: false,
+          delay: 48,
+          gx: 7.15, gy: 3.22, dx: 1.58, dy: 1.38, dz: 1.48,
+          color: PALETTE.peach,
+          windows: true, parapet: true, skylight: true
+        },
+        {
+          id: 'east-cream',
+          district: 'rose',
+          isOuter: false,
+          delay: 54,
+          gx: 7.22, gy: 4.76, dx: 1.48, dy: 1.08, dz: 1.05,
+          color: PALETTE.cream,
+          windows: false, parapet: true, skylight: false
+        },
+
+        // --- SOUTH-CENTER QUADRANT (3..5, 7..8) ---
+        {
+          id: 'south-rose',
+          district: 'rose',
+          isOuter: false,
+          delay: 52,
+          gx: 3.20, gy: 7.18, dx: 1.42, dy: 1.55, dz: 1.42,
+          color: PALETTE.rose,
+          windows: true, parapet: true, skylight: false
+        },
+        {
+          id: 'south-park',
+          district: 'park',
+          isOuter: false,
+          delay: 58,
+          isPark: true,
+          gx: 4.78, gy: 7.18, dx: 1.08, dy: 1.55, dz: 0.10,
+          color: PALETTE.parkGreen,
+          trees: [
+            [5.28, 7.62], [5.32, 8.32]
+          ]
+        },
+
+        // --- OUTER CORNER QUADRANTS (Rise smoothly during 35-50s Real-World Impact) ---
+        {
+          id: 'nw-park-tower',
+          district: 'park',
+          isOuter: true,
+          delay: 850,
+          isPark: true,
+          gx: 0.24, gy: 0.24, dx: 1.54, dy: 1.54, dz: 0.10,
+          color: PALETTE.parkGreen,
+          trees: [
+            [0.68, 0.68], [1.34, 0.72], [0.76, 1.35], [1.36, 1.36]
+          ]
+        },
+        {
+          id: 'ne-peach-tower',
+          district: 'peach',
+          isOuter: true,
+          delay: 870,
+          gx: 7.18, gy: 0.24, dx: 1.56, dy: 1.56, dz: 1.88,
+          color: PALETTE.peach,
+          windows: true, parapet: true, skylight: false,
+          steppedTop: { dx: 0.82, dy: 0.82, dz: 0.46, color: PALETTE.cream }
+        },
+        {
+          id: 'sw-sky-tower',
+          district: 'sky',
+          isOuter: true,
+          delay: 890,
+          gx: 0.24, gy: 7.18, dx: 1.56, dy: 1.56, dz: 1.68,
+          color: PALETTE.skyBlue,
+          windows: true, parapet: true, skylight: true
+        },
+        {
+          id: 'se-rose-tower',
+          district: 'rose',
+          isOuter: true,
+          delay: 910,
+          gx: 7.18, gy: 7.18, dx: 1.56, dy: 1.56, dz: 1.54,
+          color: PALETTE.rose,
+          windows: true, parapet: true, skylight: false,
+          steppedTop: { dx: 0.78, dy: 0.78, dz: 0.38, color: PALETTE.cream }
+        }
+      ];
+
+      // Compact Miniature Vehicles & Glowing Pathway Data Pulses
+      const VEHICLES = [
+        // Horizontal avenues (y = 2.32 / 2.68 and y = 6.32 / 6.68)
+        { axis: 'x', laneCoord: 2.34, dir: 1, cycles: 6, phase: 0.05, color: PALETTE.peach },
+        { axis: 'x', laneCoord: 2.68, dir: -1, cycles: 5, phase: 0.42, color: PALETTE.skyBlue },
+        { axis: 'x', laneCoord: 6.34, dir: 1, cycles: 5, phase: 0.28, color: PALETTE.cream },
+        { axis: 'x', laneCoord: 6.68, dir: -1, cycles: 6, phase: 0.74, color: PALETTE.rose },
+        // Vertical avenues (x = 2.32 / 2.68 and x = 6.32 / 6.68)
+        { axis: 'y', laneCoord: 2.34, dir: 1, cycles: 5, phase: 0.16, color: PALETTE.cream },
+        { axis: 'y', laneCoord: 2.68, dir: -1, cycles: 6, phase: 0.58, color: PALETTE.peach },
+        { axis: 'y', laneCoord: 6.34, dir: 1, cycles: 6, phase: 0.35, color: PALETTE.skyBlue },
+        { axis: 'y', laneCoord: 6.68, dir: -1, cycles: 5, phase: 0.85, color: PALETTE.rose }
+      ];
+
+      const PATHWAY_PULSES = [
+        { axis: 'x', coord: 2.5, cycles: 10, phase: 0.0, color: '#FCE69B' },
+        { axis: 'x', coord: 6.5, cycles: 10, phase: 0.5, color: '#9FB6CC' },
+        { axis: 'y', coord: 2.5, cycles: 10, phase: 0.25, color: '#E8B7A6' },
+        { axis: 'y', coord: 6.5, cycles: 10, phase: 0.75, color: '#D998A8' }
+      ];
+
+      /**
+       * Draws the Architectural Base Plinth, Grid Lines, Slate-Grey Asphalt Roads,
+       * Crosswalks, and Lane Dashes
+       */
+      function drawIsometricBaseAndRoads(originX, originY, gridReveal, roadReveal, tau) {
+        const plinthDepth = 0.36;
+
+        // 1. Extruded Architectural Diorama Base Plinth (9x9 grid slab)
+        const t00 = isoProject(0, 0, 0, originX, originY);
+        const t10 = isoProject(GRID_N, 0, 0, originX, originY);
+        const t11 = isoProject(GRID_N, GRID_N, 0, originX, originY);
+        const t01 = isoProject(0, GRID_N, 0, originX, originY);
+
+        const b10 = isoProject(GRID_N, 0, -plinthDepth, originX, originY);
+        const b11 = isoProject(GRID_N, GRID_N, -plinthDepth, originX, originY);
+        const b01 = isoProject(0, GRID_N, -plinthDepth, originX, originY);
+
+        // Soft diorama drop shadow beneath base slab
+        ctx.fillStyle = 'rgba(62, 64, 70, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(b01[0], b01[1] + 10);
+        ctx.lineTo(b11[0], b11[1] + 14);
+        ctx.lineTo(b10[0], b10[1] + 10);
+        ctx.lineTo(t10[0], t10[1] + 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Left plinth side face
+        ctx.fillStyle = PALETTE.plinthLeft;
+        ctx.beginPath();
+        ctx.moveTo(t01[0], t01[1]);
+        ctx.lineTo(t11[0], t11[1]);
+        ctx.lineTo(b11[0], b11[1]);
+        ctx.lineTo(b01[0], b01[1]);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right plinth side face
+        ctx.fillStyle = PALETTE.plinthRight;
+        ctx.beginPath();
+        ctx.moveTo(t11[0], t11[1]);
+        ctx.lineTo(t10[0], t10[1]);
+        ctx.lineTo(b10[0], b10[1]);
+        ctx.lineTo(b11[0], b11[1]);
+        ctx.closePath();
+        ctx.fill();
+
+        // Top diorama ground plane
+        ctx.fillStyle = PALETTE.plinthTop;
+        ctx.beginPath();
+        ctx.moveTo(t00[0], t00[1]);
+        ctx.lineTo(t10[0], t10[1]);
+        ctx.lineTo(t11[0], t11[1]);
+        ctx.lineTo(t01[0], t01[1]);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Crisp Architectural Grid Lines across the Base Plane
+        if (gridReveal > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = gridReveal;
+          ctx.strokeStyle = PALETTE.bgGridLine;
+          ctx.lineWidth = 1.2;
+
+          for (let i = 0; i <= GRID_N; i++) {
+            const pA = isoProject(i, 0, 0, originX, originY);
+            const pB = isoProject(i, GRID_N * gridReveal, 0, originX, originY);
+            ctx.beginPath();
+            ctx.moveTo(pA[0], pA[1]);
+            ctx.lineTo(pB[0], pB[1]);
+            ctx.stroke();
+
+            const qA = isoProject(0, i, 0, originX, originY);
+            const qB = isoProject(GRID_N * gridReveal, i, 0, originX, originY);
+            ctx.beginPath();
+            ctx.moveTo(qA[0], qA[1]);
+            ctx.lineTo(qB[0], qB[1]);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 3. Slate-Grey Asphalt Road Network (#5B5D63) with Sidewalk Curbs & #EAE3D5 Lane Dashes
+        if (roadReveal > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = roadReveal;
+          const span = GRID_N * roadReveal;
+
+          // Horizontal Road Avenues (y in [2..3] and [6..7])
+          ROAD_ROWS.forEach((ry) => {
+            const c00 = isoProject(0, ry, 0.004, originX, originY);
+            const c10 = isoProject(span, ry, 0.004, originX, originY);
+            const c11 = isoProject(span, ry + 1, 0.004, originX, originY);
+            const c01 = isoProject(0, ry + 1, 0.004, originX, originY);
+
+            ctx.fillStyle = PALETTE.roadAsphalt;
+            ctx.beginPath();
+            ctx.moveTo(c00[0], c00[1]);
+            ctx.lineTo(c10[0], c10[1]);
+            ctx.lineTo(c11[0], c11[1]);
+            ctx.lineTo(c01[0], c01[1]);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = PALETTE.roadCurb;
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          });
+
+          // Vertical Road Avenues (x in [2..3] and [6..7])
+          ROAD_COLS.forEach((rx) => {
+            const c00 = isoProject(rx, 0, 0.004, originX, originY);
+            const c10 = isoProject(rx + 1, 0, 0.004, originX, originY);
+            const c11 = isoProject(rx + 1, span, 0.004, originX, originY);
+            const c01 = isoProject(rx, span, 0.004, originX, originY);
+
+            ctx.fillStyle = PALETTE.roadAsphalt;
+            ctx.beginPath();
+            ctx.moveTo(c00[0], c00[1]);
+            ctx.lineTo(c10[0], c10[1]);
+            ctx.lineTo(c11[0], c11[1]);
+            ctx.lineTo(c01[0], c01[1]);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = PALETTE.roadCurb;
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          });
+
+          // Clean Intersection Asphalt Fill & Crisp #EAE3D5 Lane Dashes
+          ROAD_COLS.forEach((rx) => {
+            ROAD_ROWS.forEach((ry) => {
+              if (rx < span && ry < span) {
+                const i00 = isoProject(rx + 0.03, ry + 0.03, 0.005, originX, originY);
+                const i10 = isoProject(rx + 0.97, ry + 0.03, 0.005, originX, originY);
+                const i11 = isoProject(rx + 0.97, ry + 0.97, 0.005, originX, originY);
+                const i01 = isoProject(rx + 0.03, ry + 0.97, 0.005, originX, originY);
+
+                ctx.fillStyle = PALETTE.roadAsphalt;
+                ctx.beginPath();
+                ctx.moveTo(i00[0], i00[1]);
+                ctx.lineTo(i10[0], i10[1]);
+                ctx.lineTo(i11[0], i11[1]);
+                ctx.lineTo(i01[0], i01[1]);
+                ctx.closePath();
+                ctx.fill();
+              }
+            });
+          });
+
+          // Centerline #EAE3D5 Lane Dashes (skipping intersections)
+          ctx.strokeStyle = PALETTE.roadDash;
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([7, 7]);
+
+          ROAD_ROWS.forEach((ry) => {
+            const segments = [[0.12, 1.88], [3.12, 5.88], [7.12, 8.88]];
+            segments.forEach(([s0, s1]) => {
+              if (s0 < span) {
+                const p0 = isoProject(s0, ry + 0.5, 0.006, originX, originY);
+                const p1 = isoProject(Math.min(s1, span), ry + 0.5, 0.006, originX, originY);
+                ctx.beginPath();
+                ctx.moveTo(p0[0], p0[1]);
+                ctx.lineTo(p1[0], p1[1]);
+                ctx.stroke();
+              }
+            });
+          });
+
+          ROAD_COLS.forEach((rx) => {
+            const segments = [[0.12, 1.88], [3.12, 5.88], [7.12, 8.88]];
+            segments.forEach(([s0, s1]) => {
+              if (s0 < span) {
+                const p0 = isoProject(rx + 0.5, s0, 0.006, originX, originY);
+                const p1 = isoProject(rx + 0.5, Math.min(s1, span), 0.006, originX, originY);
+                ctx.beginPath();
+                ctx.moveTo(p0[0], p0[1]);
+                ctx.lineTo(p1[0], p1[1]);
+                ctx.stroke();
+              }
+            });
+          });
+
+          ctx.setLineDash([]);
+
+          // Luminous Pathway Data/Transit Pulses gliding along connected road avenues
+          const progress = tau / (Math.PI * 2);
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          PATHWAY_PULSES.forEach((pulse) => {
+            const pos = ((progress * pulse.cycles + pulse.phase) % 1) * GRID_N;
+            if (pos > span) return;
+            const gx = pulse.axis === 'x' ? pos : pulse.coord;
+            const gy = pulse.axis === 'y' ? pos : pulse.coord;
+            const [px, py] = isoProject(gx, gy, 0.015, originX, originY);
+
+            const grad = ctx.createRadialGradient(px, py, 1, px, py, 14);
+            grad.addColorStop(0, '#FFFFFF');
+            grad.addColorStop(0.45, pulse.color);
+            grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(px, py, 14, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          ctx.restore();
+
+          ctx.restore();
+        }
+      }
+
+      /**
+       * Draws Borderless Floating Geometric Sans-Serif Typography in Safe Zones
+       * (>= 48px left/right margins, >= 90px top/bottom safe zones, zero boxes/borders)
+       */
+      function drawFloatingTypography(opts) {
+        const {
+          title = '',
+          subtitle = '',
+          y = 148,
+          alpha = 1,
+          align = 'center',
+          x = WIDTH * 0.5
+        } = opts;
+
+        if (alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'alphabetic';
+        const maxSafeWidth = WIDTH - 96; // >= 48px left/right margins
+
+        if (title) {
+          ctx.font = '800 34px "Plus Jakarta Sans", "Inter", "Helvetica Neue", Arial, sans-serif';
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '2.5px';
+          }
+          ctx.fillStyle = PALETTE.inkDark;
+          ctx.fillText(title, x, y, maxSafeWidth);
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '0px';
+          }
+        }
+
+        if (subtitle) {
+          ctx.font = '600 17px "Plus Jakarta Sans", "Inter", "Helvetica Neue", Arial, sans-serif';
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '1.8px';
+          }
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.fillText(subtitle, x, y + 32, maxSafeWidth);
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '0px';
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN 1440-FRAME (60s @ 24fps) DETERMINISTIC RENDERER
+      // =========================================================================
+      function renderFrame(rawFrame) {
+        const f = ((rawFrame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const progress = f / TOTAL_FRAMES; // 0.0 -> 1.0
+        const tau = progress * Math.PI * 2; // Seamless 60s angular cycle
+
+        // 1. Solid Soft Neutral Light-Grey Daylight Backdrop (#D8D6D0)
+        ctx.fillStyle = PALETTE.bgCanvas;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Gentle sun-angle shift across the 60-second cycle
+        const sunAngleOffset = Math.sin(tau * 2) * 0.45;
+
+        // -----------------------------------------------------------------------
+        // Camera Framing & Smooth Isometric Pan/Zoom Choreography
+        // -----------------------------------------------------------------------
+        let camZoom = 1.0;
+        let camPanX = 0;
+        let camPanY = 0;
+
+        // 8–20s (Frames 192–480) Core Mechanism: Smooth zoom & pan across connected central blocks
+        if (f >= 184 && f < 488) {
+          const t = (f - 184) / 304;
+          const env = easeInOutCubic(Math.sin(t * Math.PI));
+          camZoom = 1.0 + env * 0.24;
+          camPanX = Math.sin(t * Math.PI * 2) * 44;
+          camPanY = -env * 28;
+        }
+        // 20–35s (Frames 480–840) Deep Dive: Focus on pastel district modules
+        else if (f >= 480 && f < 848) {
+          const t = (f - 480) / 368;
+          const env = easeInOutCubic(Math.sin(t * Math.PI));
+          camZoom = 1.0 + env * 0.16;
+          camPanX = -Math.sin(t * Math.PI) * 32;
+          camPanY = -env * 16;
+        }
+        // 35–50s (Frames 840–1200) Real-World Impact: Pull back slightly to showcase full 9x9 layout
+        else if (f >= 840 && f < 1208) {
+          const t = (f - 840) / 368;
+          const env = easeInOutCubic(Math.sin(t * Math.PI));
+          camZoom = 1.0 - env * 0.05;
+          camPanY = env * 12;
+        }
+
+        // Seamless loop fold-down in final 48 frames (1392..1440) so frame 1440 === frame 0
+        const loopEndFold = smoothstep(1392, 1440, f);
+
+        const gridReveal = easeToyPop(clamp(f / 42, 0, 1)) * (1 - loopEndFold * 0.92) + loopEndFold * 0.08;
+        const roadReveal = easeToyPop(clamp((f - 12) / 48, 0, 1)) * (1 - loopEndFold * 0.92) + loopEndFold * 0.08;
+
+        // District Highlight Pulses during Deep Dive (20–35s / Frames 480–840)
+        const peachFocus = windowEnvelope(f, 488, 24, 24, 580);
+        const skyFocus = windowEnvelope(f, 576, 24, 24, 668);
+        const roseFocus = windowEnvelope(f, 664, 24, 24, 756);
+        const parkFocus = windowEnvelope(f, 752, 24, 24, 840);
+
+        // Isometric World Origin centered cleanly in 720x1280 vertical canvas
+        const originX = WIDTH * 0.5;
+        const originY = 475;
+
+        ctx.save();
+        ctx.translate(WIDTH * 0.5 + camPanX, 690 + camPanY);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-WIDTH * 0.5, -690);
+
+        // 2. Render Base Plinth, Grid Lines, Slate-Grey Roads & Transit Pulses
+        drawIsometricBaseAndRoads(originX, originY, gridReveal, roadReveal, tau);
+
+        // 3. Collect & Painter-Sort All Isometric Structures, Trees & Vehicles (Back-to-Front)
+        const renderables = [];
+
+        // A. District Buildings & Park Courtyards
+        for (let i = 0; i < DISTRICTS.length; i++) {
+          const b = DISTRICTS[i];
+          const rawPop = easeToyPop(clamp((f - b.delay) / 46, 0, 1));
+          const popScale = rawPop * (1 - loopEndFold * 0.96) + loopEndFold * 0.04;
+          if (popScale <= 0.01) continue;
+
+          // Subtle ambient micro-breathing & district highlight pulse
+          let districtBoost = 0;
+          if (b.district === 'peach') districtBoost = peachFocus;
+          else if (b.district === 'sky') districtBoost = skyFocus;
+          else if (b.district === 'rose') districtBoost = roseFocus;
+          else if (b.district === 'park') districtBoost = parkFocus;
+
+          const microBreath = Math.sin(tau * 6 + i * 0.9) * 0.018;
+          const activeDz = b.dz * popScale * (1 + districtBoost * 0.14 + microBreath);
+
+          renderables.push({
+            depth: b.gx + b.gy + b.dx * 0.5 + b.dy * 0.5,
+            draw: () => {
+              drawIsoPrism({
+                gx: b.gx,
+                gy: b.gy,
+                gz: 0,
+                dx: b.dx,
+                dy: b.dy,
+                dz: activeDz,
+                baseColor: b.color,
+                originX,
+                originY,
+                sunAngleOffset,
+                castShadow: !b.isPark,
+                windows: Boolean(b.windows),
+                parapet: Boolean(b.parapet),
+                skylight: Boolean(b.skylight),
+                highlightGlow: districtBoost
+              });
+
+              // Optional Stepped Rooftop Penthouse Tier
+              if (b.steppedTop && popScale > 0.35) {
+                const st = b.steppedTop;
+                const stPop = easeToyPop(clamp((popScale - 0.35) / 0.65, 0, 1));
+                drawIsoPrism({
+                  gx: b.gx + (b.dx - st.dx) * 0.5,
+                  gy: b.gy + (b.dy - st.dy) * 0.5,
+                  gz: activeDz,
+                  dx: st.dx,
+                  dy: st.dy,
+                  dz: st.dz * stPop * (1 + districtBoost * 0.12),
+                  baseColor: st.color,
+                  originX,
+                  originY,
+                  sunAngleOffset,
+                  castShadow: false,
+                  windows: false,
+                  parapet: true,
+                  skylight: true,
+                  highlightGlow: districtBoost
+                });
+              }
+
+              // Clustered Miniature Trees inside Park Courtyards
+              if (b.trees) {
+                b.trees.forEach(([tx, ty], tIdx) => {
+                  const treePop = easeToyPop(clamp((popScale - 0.25 - tIdx * 0.1) / 0.65, 0, 1));
+                  drawIsoTree(tx, ty, activeDz, treePop * (1 + districtBoost * 0.15), originX, originY, sunAngleOffset);
+                });
+              }
+            }
+          });
+        }
+
+        // B. Compact Miniature Vehicles Circulating Smoothly Along Asphalt Lanes
+        if (roadReveal > 0.5) {
+          const vehicleAlpha = smoothstep(0.5, 1.0, roadReveal);
+          VEHICLES.forEach((v) => {
+            const rawT = (progress * v.cycles + v.phase) % 1;
+            const pos = v.dir === 1 ? rawT * (GRID_N - 0.5) + 0.25 : (1 - rawT) * (GRID_N - 0.5) + 0.25;
+            const gx = v.axis === 'x' ? pos : v.laneCoord;
+            const gy = v.axis === 'y' ? pos : v.laneCoord;
+            const dx = v.axis === 'x' ? 0.34 : 0.20;
+            const dy = v.axis === 'y' ? 0.34 : 0.20;
+
+            renderables.push({
+              depth: gx + gy + 0.15,
+              draw: () => {
+                ctx.save();
+                ctx.globalAlpha = vehicleAlpha;
+                // Car lower chassis
+                drawIsoPrism({
+                  gx: gx - dx * 0.5,
+                  gy: gy - dy * 0.5,
+                  gz: 0.008,
+                  dx,
+                  dy,
+                  dz: 0.13,
+                  baseColor: v.color,
+                  originX,
+                  originY,
+                  sunAngleOffset,
+                  castShadow: true
+                });
+                // Compact cabin roof
+                drawIsoPrism({
+                  gx: gx - dx * 0.3,
+                  gy: gy - dy * 0.3,
+                  gz: 0.138,
+                  dx: dx * 0.6,
+                  dy: dy * 0.6,
+                  dz: 0.09,
+                  baseColor: PALETTE.softWhite,
+                  originX,
+                  originY,
+                  sunAngleOffset,
+                  castShadow: false
+                });
+                ctx.restore();
+              }
+            });
+          });
+        }
+
+        // Painter's Depth Sort (back-to-front by isometric depth x + y)
+        renderables.sort((a, b) => a.depth - b.depth);
+        for (let i = 0; i < renderables.length; i++) {
+          renderables[i].draw();
+        }
+
+        ctx.restore(); // Restore world camera transform
+
+        // =======================================================================
+        // BORDERLESS FLOATING TYPOGRAPHY IN SAFE ZONES (>=48px X, >=90px Y)
+        // =======================================================================
+        // Top Safe Zone Display Title & Sub-caption
+        if (f < 192) {
+          const alpha = windowEnvelope(f, 8, 22, 24, 188);
+          drawFloatingTypography({
+            title: 'ISOMETRIC PASTEL GRID',
+            subtitle: 'MODULAR ARCHITECTURAL SYSTEM',
+            y: 146,
+            alpha
+          });
+        } else if (f < 480) {
+          const alpha = windowEnvelope(f, 198, 22, 24, 474);
+          drawFloatingTypography({
+            title: 'CONNECTED PATHWAYS',
+            subtitle: 'SYNCHRONIZED TRANSIT & DATA FLOW',
+            y: 146,
+            alpha
+          });
+        } else if (f < 840) {
+          const alpha = windowEnvelope(f, 486, 22, 24, 834);
+          drawFloatingTypography({
+            title: 'BALANCED DISTRICTS',
+            subtitle: 'FOUR HARMONIOUS FUNCTIONAL ZONES',
+            y: 146,
+            alpha
+          });
+        } else if (f < 1200) {
+          const alpha = windowEnvelope(f, 846, 22, 24, 1194);
+          drawFloatingTypography({
+            title: 'SCALABLE URBAN NETWORK',
+            subtitle: 'SEAMLESS EXPANSION ACROSS BLOCKS',
+            y: 146,
+            alpha
+          });
+        } else {
+          const alpha = windowEnvelope(f, 1206, 22, 24, 1434);
+          drawFloatingTypography({
+            title: 'DESIGNED FOR CLARITY',
+            subtitle: 'ISOMETRIC PASTEL MINIATURE GRID',
+            y: 146,
+            alpha
+          });
+        }
+
+        // Bottom Safe Zone Concise Stage Callouts (strictly clear of lower plinth tip y ~ 980)
+        if (f >= 204 && f < 472) {
+          // 8-20s Core Mechanism stage labels
+          const m1 = windowEnvelope(f, 204, 18, 18, 296);
+          const m2 = windowEnvelope(f, 292, 18, 18, 384);
+          const m3 = windowEnvelope(f, 380, 18, 18, 472);
+
+          if (m1 > 0.01) drawFloatingTypography({ title: 'MODULAR NODES', subtitle: '01 · STEPPED BLOCK STRUCTURE', y: 1125, alpha: m1 });
+          if (m2 > 0.01) drawFloatingTypography({ title: 'CONNECTED LANES', subtitle: '02 · ASPHALT GRID ARTERIES', y: 1125, alpha: m2 });
+          if (m3 > 0.01) drawFloatingTypography({ title: 'SYNCED FLOW', subtitle: '03 · CONTINUOUS TRANSIT PULSES', y: 1125, alpha: m3 });
+        } else if (f >= 488 && f < 840) {
+          // 20-35s Deep Dive district comparison callouts
+          if (peachFocus > 0.01) {
+            drawFloatingTypography({ title: 'WARM PEACH CORE', subtitle: 'CENTRAL TOWER & CIVIC HUB', y: 1125, alpha: peachFocus });
+          }
+          if (skyFocus > 0.01) {
+            drawFloatingTypography({ title: 'SKY BLUE QUARTER', subtitle: 'SKYLIGHT & TRANSIT EXCHANGE', y: 1125, alpha: skyFocus });
+          }
+          if (roseFocus > 0.01) {
+            drawFloatingTypography({ title: 'DUSTY ROSE BLOCKS', subtitle: 'STEPPED RESIDENTIAL TERRACES', y: 1125, alpha: roseFocus });
+          }
+          if (parkFocus > 0.01) {
+            drawFloatingTypography({ title: 'PARK COURTYARDS', subtitle: 'MINIATURE GREEN CANOPY ZONES', y: 1125, alpha: parkFocus });
+          }
+        }
+      }
+
+      // Deterministic 24 FPS Loop Driver (1440 Frames = 60.0 Seconds Seamless Loop)
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function tick(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+        const elapsed = timestamp - startTimestamp;
+        const currentFrame = Math.floor(elapsed / FRAME_INTERVAL) % TOTAL_FRAMES;
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately on load, then launch deterministic 24 FPS loop
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
