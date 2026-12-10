@@ -12,24 +12,24 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-290-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
+![Total Templates](https://img.shields.io/badge/Total%20Templates-298-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
 
-<a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge" alt="EXTRA" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-223-violet?style=for-the-badge" alt="Motion Graphics 50" /></a>
+<a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge" alt="EXTRA" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-231-violet?style=for-the-badge" alt="Motion Graphics 50" /></a>
 
-**Total Templates: 290**
+**Total Templates: 298**
 
 ```text
-📦 html-2-videos-templates (290 templates)
+📦 html-2-videos-templates (298 templates)
 ├── 🌐 3D WEBSITES/ (20)
 ├── ✨ EXTRA/ (47)
-└── 🎞️ Motion Graphics 50/ (223)
+└── 🎞️ Motion Graphics 50/ (231)
 ```
 
 | Section | Link | Count |
 | :--- | :--- | :---: |
 | 🌐 **3D WEBSITES** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![3D WEBSITES](https://img.shields.io/badge/3D%20WEBSITES-20-teal?style=flat-square) |
 | ✨ **EXTRA** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![EXTRA](https://img.shields.io/badge/EXTRA-47-orange?style=flat-square) |
-| 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-223-violet?style=flat-square) |
+| 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-231-violet?style=flat-square) |
 
 ---
 
@@ -131,7 +131,7 @@
 ---
 
 <details>
-<summary><b>🎞️ Motion Graphics 50 (223)</b></summary>
+<summary><b>🎞️ Motion Graphics 50 (231)</b></summary>
 
 1. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/60s%20Botanical%20Candle%20Lamp%20Multi-Scene%20Preview.html" target="_blank" rel="noopener noreferrer">▶ 60s Botanical Candle Lamp Multi-Scene Preview</a>
 2. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Acrylic%20Marker%20Nature%20Sketch.html" target="_blank" rel="noopener noreferrer">▶ Acrylic Marker Nature Sketch</a>
@@ -303,6 +303,17 @@
 18. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/NATURE_AND_SCENES/Sunlit_Desert_Outpost_%26_Dust_%E2%80%94_Wind_Powered_Desert_Relay_Outpost.html" target="_blank" rel="noopener noreferrer">▶ Sunlit Desert Outpost &amp; Dust — Wind Powered Desert Relay Outpost</a>
 19. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/NATURE_AND_SCENES/Velocity%20in%20the%20Wind%20%E2%80%94%2060s%20Animated%20Explainer.html" target="_blank" rel="noopener noreferrer">▶ Velocity in the Wind — 60s Animated Explainer</a>
 20. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/NATURE_AND_SCENES/amber_sunset_skyline_canvas.html" target="_blank" rel="noopener noreferrer">▶ amber sunset skyline canvas</a>
+
+### 📂 PRODUCTIVITY_AND_BOOKS (8)
+
+1. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/Editorial_Magazine_Cutout_Collage_%E2%80%94_The_Architecture_of_Human_Circadian.html" target="_blank" rel="noopener noreferrer">▶ Editorial Magazine Cutout Collage — The Architecture of Human Circadian</a>
+2. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/HYPERFOCUS%20%E2%80%94%20Chris%20Bailey%2060s%20Animated%20Reel.html" target="_blank" rel="noopener noreferrer">▶ HYPERFOCUS — Chris Bailey 60s Animated Reel</a>
+3. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/Key_Learnings_from_Deep_Work_%E2%80%94_60s_Vertical_Canvas_Preview.html" target="_blank" rel="noopener noreferrer">▶ Key Learnings from Deep Work — 60s Vertical Canvas Preview</a>
+4. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/The%20Art%20of%20Doing%20Nothing%20%E2%80%94%2060s%20Kinetic%20Typography%20Story.html" target="_blank" rel="noopener noreferrer">▶ The Art of Doing Nothing — 60s Kinetic Typography Story</a>
+5. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/Zanshin_The_Art_of_Stillness_%E2%80%94_60s_Animated_Explainer_1.html" target="_blank" rel="noopener noreferrer">▶ Zanshin The Art of Stillness — 60s Animated Explainer 1</a>
+6. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/starbucks_editorial_brand_storytelling_video_preview.html" target="_blank" rel="noopener noreferrer">▶ starbucks editorial brand storytelling video preview</a>
+7. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/stillness_in_motion_60s_vertical_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ stillness in motion 60s vertical canvas preview</a>
+8. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/the_squint_test_clay_mascot_motion_graphics.html" target="_blank" rel="noopener noreferrer">▶ the squint test clay mascot motion graphics</a>
 
 ### 📂 SCIENCE_AND_ENGINEERING (26)
 
