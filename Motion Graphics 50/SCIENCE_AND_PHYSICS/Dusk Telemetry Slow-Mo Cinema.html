@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dusk Telemetry Slow-Mo Cinema</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #131117;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    canvas#scene {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      max-width: calc(100vh * 9 / 16);
+      max-height: calc(100vw * 16 / 9);
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * Dusk Telemetry Slow-Mo Cinema — Static-Fire Rocket Engine Test Stand
+     * Self-contained 720x1280 (9:16) HTML5 Canvas 2D motion graphics cinema
+     * 60 seconds = 1440 frames at deterministic 24fps
+     */
+    (function () {
+      const canvas = document.getElementById('scene');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1440;
+
+      const COLORS = {
+        skyTop: '#131117',
+        skyMid: '#3A1E3E',
+        skyHorizon: '#9E3C6B',
+        ground: '#110E13',
+        trussDark: '#1B1720',
+        tankBody: '#332E3B',
+        tankMid: '#5E5966',
+        tankRim: '#8C8594',
+        ivory: '#F5F2EB',
+        magenta: '#E26DA6',
+        mutedLavender: '#8C8594',
+        floodCore: '#FFFFFF',
+        floodHalo: '#D8B8E8',
+        beamFill: 'rgba(235, 220, 245, 0.14)',
+        beaconRed: '#FF3B5C',
+        flameCore: '#FFF8E7',
+        flameGold: '#FFB84D',
+        flameAmber: '#E86A33',
+        flameRose: '#C83E7D'
+      };
+
+      const SERIF_FONT = 'Georgia, "Times New Roman", Times, serif';
+      const MONO_FONT = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+      // -----------------------------------------------------------------------
+      // Deterministic Math, Easing & Seeded PRNG
+      // -----------------------------------------------------------------------
+      function clamp(v, min, max) {
+        return v < min ? min : v > max ? max : v;
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(e0, e1, x) {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      // Temporal dilation curve cubic-bezier(0.16, 1, 0.36, 1) approximation
+      function easeOutCinema(t) {
+        const u = clamp(t, 0, 1);
+        const inv = 1 - u;
+        return 1 - inv * inv * inv * inv * inv;
+      }
+
+      function hash1(n) {
+        const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      // -----------------------------------------------------------------------
+      // Pre-seeded Deterministic Entities (Stars, Grass Blades, Vapor Puffs, Sparks)
+      // -----------------------------------------------------------------------
+      const STARS = [];
+      for (let i = 0; i < 65; i++) {
+        STARS.push({
+          x: hash1(i * 3.1 + 1) * W,
+          y: 20 + hash1(i * 3.1 + 2) * 520,
+          r: 0.7 + hash1(i * 3.1 + 3) * 1.1,
+          phase: hash1(i * 3.1 + 4) * Math.PI * 2,
+          alpha: 0.18 + hash1(i * 3.1 + 5) * 0.45
+        });
+      }
+
+      const GRASS_BLADES = [];
+      for (let i = 0; i < 150; i++) {
+        GRASS_BLADES.push({
+          x: -20 + (i / 149) * (W + 40) + (hash1(i * 5.7) - 0.5) * 10,
+          h: 18 + hash1(i * 5.7 + 1) * 34,
+          lean: (hash1(i * 5.7 + 2) - 0.5) * 14,
+          freq: 0.8 + hash1(i * 5.7 + 3) * 1.1,
+          phase: hash1(i * 5.7 + 4) * Math.PI * 2,
+          width: 1.5 + hash1(i * 5.7 + 5) * 1.6
+        });
+      }
+
+      // Cryogenic boil-off & trench exhaust vapor puffs (deterministic continuous cycles)
+      const VAPOR_PUFFS = [];
+      for (let i = 0; i < 54; i++) {
+        VAPOR_PUFFS.push({
+          seed: i,
+          source: i < 22 ? 'cryo' : 'trench',
+          offset: hash1(i * 7.3 + 1),
+          speed: 0.55 + hash1(i * 7.3 + 2) * 0.55,
+          driftX: (hash1(i * 7.3 + 3) - 0.5) * 190,
+          driftY: 40 + hash1(i * 7.3 + 4) * 130,
+          baseR: 16 + hash1(i * 7.3 + 5) * 28,
+          growR: 26 + hash1(i * 7.3 + 6) * 44,
+          wobblePhase: hash1(i * 7.3 + 7) * Math.PI * 2
+        });
+      }
+
+      // Radial spark igniter particles + main-stage incandescent embers
+      const SPARKS = [];
+      for (let i = 0; i < 72; i++) {
+        SPARKS.push({
+          isIgniter: i < 36,
+          angle: (hash1(i * 11.1 + 1) - 0.5) * 1.65 + Math.PI * 0.5,
+          speed: 70 + hash1(i * 11.1 + 2) * 190,
+          offset: hash1(i * 11.1 + 3),
+          size: 1.4 + hash1(i * 11.1 + 4) * 2.2,
+          curve: (hash1(i * 11.1 + 5) - 0.5) * 55
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // World-Space Layout Anchors (Engine Bell Nozzle at x=360, y=735)
+      // -----------------------------------------------------------------------
+      const HORIZON_Y = 935;
+      const NOZZLE_X = 360;
+      const NOZZLE_EXIT_Y = 738;
+
+      function getCameraState(f) {
+        // 0..192 (0-8s): Wide twilight establishing shot
+        // 192..480 (8-20s): Smooth push-in toward engine bell nozzle
+        // 480..1200 (20-50s): Close inspection of ignition, plume & flame trench
+        // 1200..1440 (50-60s): Poised ease-back to wide twilight silhouette
+        const pushIn = easeOutCinema(smoothstep(175, 450, f));
+        const pullBack = easeOutCinema(smoothstep(1190, 1410, f));
+        const zoomBlend = pushIn * (1 - pullBack);
+
+        const baseZoom = lerp(1.0, 1.48, zoomBlend);
+        const focusX = lerp(360, NOZZLE_X, zoomBlend);
+        const focusY = lerp(660, 748, zoomBlend);
+
+        // Subtle high-frequency slow-motion acoustic vibration during MAIN STAGE & PEAK THRUST
+        const thrustIntensity = smoothstep(485, 560, f) * (1 - smoothstep(1170, 1235, f));
+        const peakBoost = smoothstep(840, 920, f) * (1 - smoothstep(1160, 1220, f));
+        const shakeAmp = (1.6 * thrustIntensity + 2.4 * peakBoost) * baseZoom;
+
+        const shakeX = Math.sin(f * 1.93) * 0.65 * shakeAmp + Math.cos(f * 3.17) * 0.35 * shakeAmp;
+        const shakeY = Math.cos(f * 2.31) * 0.65 * shakeAmp + Math.sin(f * 3.79) * 0.35 * shakeAmp;
+
+        return {
+          zoom: baseZoom,
+          focusX: focusX + shakeX,
+          focusY: focusY + shakeY,
+          thrustIntensity: thrustIntensity,
+          peakBoost: peakBoost
+        };
+      }
+
+      // -----------------------------------------------------------------------
+      // Background Dusk Sky & Horizon Bloom
+      // -----------------------------------------------------------------------
+      function drawDuskSky(f, thrustIntensity) {
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HORIZON_Y + 20);
+        skyGrad.addColorStop(0.0, COLORS.skyTop);
+        skyGrad.addColorStop(0.46, '#23162B');
+        skyGrad.addColorStop(0.76, COLORS.skyMid);
+        skyGrad.addColorStop(0.94, '#7E2E58');
+        skyGrad.addColorStop(1.0, COLORS.skyHorizon);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, W, HORIZON_Y + 30);
+
+        // Faint twilight stars in upper obsidian sky
+        for (let i = 0; i < STARS.length; i++) {
+          const s = STARS[i];
+          const fadeTop = 1 - smoothstep(160, 520, s.y);
+          if (fadeTop <= 0.01) continue;
+          const twinkle = 0.72 + 0.28 * Math.sin(f * 0.06 + s.phase);
+          ctx.fillStyle = 'rgba(245, 242, 235, ' + (s.alpha * fadeTop * twinkle).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Horizon atmospheric magenta-rose & warm engine reflection glow
+        const horizonGlow = ctx.createRadialGradient(
+          NOZZLE_X, HORIZON_Y - 12, 20,
+          NOZZLE_X, HORIZON_Y - 12, 460
+        );
+        const engineBloom = 0.22 + thrustIntensity * 0.32;
+        horizonGlow.addColorStop(0, 'rgba(226, 109, 166, ' + engineBloom.toFixed(3) + ')');
+        horizonGlow.addColorStop(0.45, 'rgba(158, 60, 107, 0.16)');
+        horizonGlow.addColorStop(1, 'rgba(19, 17, 23, 0)');
+        ctx.fillStyle = horizonGlow;
+        ctx.fillRect(0, 460, W, 500);
+      }
+
+      // -----------------------------------------------------------------------
+      // Structural Lattice Tower Helper (Hairline Cross-Bracing)
+      // -----------------------------------------------------------------------
+      function drawLatticeColumn(x, topY, bottomY, width, bays, strokeColor, lineW) {
+        const left = x - width / 2;
+        const right = x + width / 2;
+        const bayH = (bottomY - topY) / bays;
+
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = lineW;
+
+        // Vertical chords
+        ctx.beginPath();
+        ctx.moveTo(left, topY);
+        ctx.lineTo(left, bottomY);
+        ctx.moveTo(right, topY);
+        ctx.lineTo(right, bottomY);
+
+        // Horizontal struts & X cross-bracing
+        for (let i = 0; i < bays; i++) {
+          const y0 = topY + i * bayH;
+          const y1 = y0 + bayH;
+          ctx.moveTo(left, y0);
+          ctx.lineTo(right, y0);
+          ctx.moveTo(left, y0);
+          ctx.lineTo(right, y1);
+          ctx.moveTo(right, y0);
+          ctx.lineTo(left, y1);
+        }
+        ctx.moveTo(left, bottomY);
+        ctx.lineTo(right, bottomY);
+        ctx.stroke();
+      }
+
+      // -----------------------------------------------------------------------
+      // Static-Fire Test Stand, Cryo Tanks, Service Crane & Gimbaled Nozzle
+      // -----------------------------------------------------------------------
+      function drawTestStand(f, thrustIntensity) {
+        // Distant background refinery/telemetry tower silhouettes along horizon
+        ctx.fillStyle = '#19131F';
+        ctx.fillRect(88, 868, 18, 70);
+        ctx.fillRect(114, 888, 28, 50);
+        ctx.fillRect(584, 876, 22, 62);
+        ctx.fillRect(614, 896, 30, 42);
+
+        // Tall Service Crane on left with pulsing red aviation beacon
+        const craneX = 196;
+        const craneTopY = 395;
+        drawLatticeColumn(craneX, craneTopY, HORIZON_Y + 6, 28, 18, COLORS.trussDark, 1.3);
+
+        // Crane jib boom & support cables
+        ctx.strokeStyle = COLORS.trussDark;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(148, 412);
+        ctx.lineTo(352, 376);
+        ctx.lineTo(352, 390);
+        ctx.lineTo(148, 422);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Tension stay cables
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(craneX, 374);
+        ctx.lineTo(346, 377);
+        ctx.moveTo(craneX, 374);
+        ctx.lineTo(152, 412);
+        ctx.moveTo(324, 386);
+        ctx.lineTo(324, 492);
+        ctx.stroke();
+
+        // Pulsing red aviation beacon atop crane mast
+        const beaconPulse = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(f * 0.14), 2);
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        const beaconGrad = ctx.createRadialGradient(craneX, 370, 1, craneX, 370, 26);
+        beaconGrad.addColorStop(0, 'rgba(255, 80, 110, ' + (0.95 * beaconPulse).toFixed(3) + ')');
+        beaconGrad.addColorStop(0.4, 'rgba(255, 59, 92, ' + (0.38 * beaconPulse).toFixed(3) + ')');
+        beaconGrad.addColorStop(1, 'rgba(255, 59, 92, 0)');
+        ctx.fillStyle = beaconGrad;
+        ctx.beginPath();
+        ctx.arc(craneX, 370, 26, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.fillStyle = COLORS.beaconRed;
+        ctx.beginPath();
+        ctx.arc(craneX, 370, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main Twin Structural Test Stand Lattice Towers flanking the engine bay
+        drawLatticeColumn(276, 468, HORIZON_Y + 8, 34, 15, COLORS.trussDark, 1.5);
+        drawLatticeColumn(444, 468, HORIZON_Y + 8, 34, 15, COLORS.trussDark, 1.5);
+
+        // Horizontal steel cross-decks & blast shield frame
+        ctx.fillStyle = COLORS.ground;
+        ctx.fillRect(252, 488, 216, 12);
+        ctx.fillRect(256, 588, 208, 10);
+        ctx.fillRect(254, 678, 212, 14);
+
+        // Hairline truss diagonals between main columns
+        ctx.strokeStyle = COLORS.trussDark;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(293, 500);
+        ctx.lineTo(427, 588);
+        ctx.moveTo(427, 500);
+        ctx.lineTo(293, 588);
+        ctx.moveTo(293, 598);
+        ctx.lineTo(427, 678);
+        ctx.moveTo(427, 598);
+        ctx.lineTo(293, 678);
+        ctx.stroke();
+
+        // Cylindrical Cryogenic Propellant Tanks (LOX & RP-1 / Methane)
+        drawCryoTank(326, 514, 42, 154, thrustIntensity);
+        drawCryoTank(394, 524, 38, 144, thrustIntensity);
+
+        // Cryogenic feedlines & umbilical swing arms
+        ctx.strokeStyle = COLORS.tankMid;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(326, 668);
+        ctx.lineTo(326, 694);
+        ctx.lineTo(352, 704);
+        ctx.moveTo(394, 668);
+        ctx.lineTo(394, 694);
+        ctx.lineTo(368, 704);
+        ctx.stroke();
+
+        // Gimbaled Rocket Engine Bell Nozzle (centered at NOZZLE_X=360, exit at y=738)
+        const gimbalAngle = Math.sin(f * 0.035) * 0.025 * thrustIntensity;
+        ctx.save();
+        ctx.translate(NOZZLE_X, 696);
+        ctx.rotate(gimbalAngle);
+
+        // Combustion chamber & throat
+        ctx.fillStyle = '#18141E';
+        ctx.fillRect(-13, -6, 26, 18);
+
+        // Bell nozzle contour
+        const bellGrad = ctx.createLinearGradient(-24, 12, 24, 12);
+        bellGrad.addColorStop(0.0, '#16131C');
+        bellGrad.addColorStop(0.28, COLORS.tankMid);
+        bellGrad.addColorStop(0.55, '#2A2433');
+        bellGrad.addColorStop(0.88, '#141118');
+        bellGrad.addColorStop(1.0, COLORS.tankRim);
+
+        ctx.fillStyle = bellGrad;
+        ctx.beginPath();
+        ctx.moveTo(-10, 10);
+        ctx.bezierCurveTo(-18, 22, -23, 34, -24, 42);
+        ctx.lineTo(24, 42);
+        ctx.bezierCurveTo(23, 34, 18, 22, 10, 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cooling manifold ribs around bell nozzle
+        ctx.strokeStyle = 'rgba(140, 133, 148, 0.45)';
+        ctx.lineWidth = 1;
+        for (let r = 18; r <= 38; r += 6) {
+          const hw = 10 + (r - 10) * 0.44;
+          ctx.beginPath();
+          ctx.moveTo(-hw, r);
+          ctx.lineTo(hw, r);
+          ctx.stroke();
+        }
+
+        // Incandescent inner throat glow during ignition & firing
+        if (thrustIntensity > 0.01) {
+          ctx.fillStyle = 'rgba(255, 220, 160, ' + (0.9 * thrustIntensity).toFixed(3) + ')';
+          ctx.fillRect(-21, 40, 42, 3);
+        }
+
+        ctx.restore();
+
+        // Concrete Flame Trench & Deflector Ramp at Base (y = 855..945)
+        ctx.fillStyle = COLORS.ground;
+        ctx.beginPath();
+        ctx.moveTo(230, HORIZON_Y + 6);
+        ctx.lineTo(260, 868);
+        ctx.lineTo(460, 868);
+        ctx.lineTo(525, HORIZON_Y + 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Angled flame deflector ramp inside trench
+        ctx.strokeStyle = COLORS.tankMid;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(315, 872);
+        ctx.quadraticCurveTo(368, 916, 492, 926);
+        ctx.stroke();
+      }
+
+      function drawCryoTank(cx, topY, width, height, thrustIntensity) {
+        const r = width / 2;
+        const bodyTop = topY + r;
+        const bodyBottom = topY + height - r;
+
+        const grad = ctx.createLinearGradient(cx - r, topY, cx + r, topY);
+        grad.addColorStop(0.0, '#16131C');
+        grad.addColorStop(0.22, COLORS.tankMid);
+        grad.addColorStop(0.45, '#3A3444');
+        grad.addColorStop(0.82, '#1A1622');
+        grad.addColorStop(1.0, COLORS.tankRim);
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, bodyTop, r, Math.PI, 0, false);
+        ctx.lineTo(cx + r, bodyBottom);
+        ctx.arc(cx, bodyBottom, r, 0, Math.PI, false);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle frost band & tank seam rings
+        ctx.strokeStyle = 'rgba(140, 133, 148, 0.35)';
+        ctx.lineWidth = 1;
+        for (let y = bodyTop + 22; y < bodyBottom; y += 34) {
+          ctx.beginPath();
+          ctx.moveTo(cx - r + 1, y);
+          ctx.lineTo(cx + r - 1, y);
+          ctx.stroke();
+        }
+
+        // Warm underside bounce light from exhaust plume
+        if (thrustIntensity > 0.02) {
+          const bounce = ctx.createLinearGradient(cx, bodyBottom - 45, cx, bodyBottom + r);
+          bounce.addColorStop(0, 'rgba(232, 106, 51, 0)');
+          bounce.addColorStop(1, 'rgba(255, 184, 77, ' + (0.34 * thrustIntensity).toFixed(3) + ')');
+          ctx.fillStyle = bounce;
+          ctx.beginPath();
+          ctx.arc(cx, bodyBottom, r, 0, Math.PI, false);
+          ctx.fill();
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Exhaust Plume, Mach Shock Diamonds, Spark Igniters & Cryogenic Vapor
+      // -----------------------------------------------------------------------
+      function drawEnginePlumeAndVapor(f, thrustIntensity, peakBoost) {
+        // 1. Radial Spark Igniters (active from frame 192 through 540)
+        const sparkEnv = smoothstep(185, 225, f) * (1 - smoothstep(495, 550, f));
+        if (sparkEnv > 0.01) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          for (let i = 0; i < SPARKS.length; i++) {
+            const sp = SPARKS[i];
+            if (!sp.isIgniter) continue;
+            const cycle = ((f * 0.018 * (sp.speed / 120)) + sp.offset) % 1;
+            const dist = cycle * (95 + sp.speed * 0.45);
+            const sx = NOZZLE_X + Math.cos(sp.angle) * dist + Math.sin(cycle * 5) * sp.curve * 0.25;
+            const sy = NOZZLE_EXIT_Y + 8 + Math.sin(sp.angle) * dist;
+            const alpha = sparkEnv * (1 - smoothstep(0.6, 1.0, cycle));
+
+            ctx.strokeStyle = 'rgba(255, 210, 140, ' + alpha.toFixed(3) + ')';
+            ctx.lineWidth = sp.size;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx - Math.cos(sp.angle) * 10, sy - Math.sin(sp.angle) * 10);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // 2. Main Incandescent Exhaust Plume & Mach Shock Diamonds
+        if (thrustIntensity > 0.005) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+
+          const plumeLen = lerp(35, 196, thrustIntensity) + peakBoost * 16 + Math.sin(f * 0.42) * 4;
+          const plumeW = lerp(18, 46, thrustIntensity) + peakBoost * 8;
+
+          // Outer magenta-rose & amber volumetric light bloom around exhaust
+          const bloomR = lerp(80, 290, thrustIntensity);
+          const bloomGrad = ctx.createRadialGradient(
+            NOZZLE_X, NOZZLE_EXIT_Y + plumeLen * 0.48, 8,
+            NOZZLE_X, NOZZLE_EXIT_Y + plumeLen * 0.48, bloomR
+          );
+          bloomGrad.addColorStop(0.0, 'rgba(255, 220, 150, ' + (0.55 * thrustIntensity).toFixed(3) + ')');
+          bloomGrad.addColorStop(0.35, 'rgba(232, 106, 51, ' + (0.34 * thrustIntensity).toFixed(3) + ')');
+          bloomGrad.addColorStop(0.7, 'rgba(200, 62, 125, ' + (0.18 * thrustIntensity).toFixed(3) + ')');
+          bloomGrad.addColorStop(1.0, 'rgba(19, 17, 23, 0)');
+          ctx.fillStyle = bloomGrad;
+          ctx.beginPath();
+          ctx.arc(NOZZLE_X, NOZZLE_EXIT_Y + plumeLen * 0.48, bloomR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Outer incandescent amber-rose exhaust column
+          const outerGrad = ctx.createLinearGradient(0, NOZZLE_EXIT_Y, 0, NOZZLE_EXIT_Y + plumeLen);
+          outerGrad.addColorStop(0.0, 'rgba(255, 244, 214, ' + (0.95 * thrustIntensity).toFixed(3) + ')');
+          outerGrad.addColorStop(0.32, 'rgba(255, 184, 77, ' + (0.85 * thrustIntensity).toFixed(3) + ')');
+          outerGrad.addColorStop(0.72, 'rgba(232, 106, 51, ' + (0.58 * thrustIntensity).toFixed(3) + ')');
+          outerGrad.addColorStop(1.0, 'rgba(200, 62, 125, 0)');
+
+          ctx.fillStyle = outerGrad;
+          ctx.beginPath();
+          ctx.moveTo(NOZZLE_X - 21, NOZZLE_EXIT_Y);
+          ctx.bezierCurveTo(
+            NOZZLE_X - plumeW, NOZZLE_EXIT_Y + plumeLen * 0.28,
+            NOZZLE_X - plumeW * 1.15, NOZZLE_EXIT_Y + plumeLen * 0.72,
+            NOZZLE_X - plumeW * 0.65, NOZZLE_EXIT_Y + plumeLen
+          );
+          ctx.lineTo(NOZZLE_X + plumeW * 0.65, NOZZLE_EXIT_Y + plumeLen);
+          ctx.bezierCurveTo(
+            NOZZLE_X + plumeW * 1.15, NOZZLE_EXIT_Y + plumeLen * 0.72,
+            NOZZLE_X + plumeW, NOZZLE_EXIT_Y + plumeLen * 0.28,
+            NOZZLE_X + 21, NOZZLE_EXIT_Y
+          );
+          ctx.closePath();
+          ctx.fill();
+
+          // White-gold supersonic core stream
+          const coreGrad = ctx.createLinearGradient(0, NOZZLE_EXIT_Y, 0, NOZZLE_EXIT_Y + plumeLen * 0.78);
+          coreGrad.addColorStop(0.0, 'rgba(255, 252, 240, ' + (0.98 * thrustIntensity).toFixed(3) + ')');
+          coreGrad.addColorStop(0.6, 'rgba(255, 210, 125, ' + (0.72 * thrustIntensity).toFixed(3) + ')');
+          coreGrad.addColorStop(1.0, 'rgba(255, 184, 77, 0)');
+
+          ctx.fillStyle = coreGrad;
+          ctx.beginPath();
+          ctx.moveTo(NOZZLE_X - 15, NOZZLE_EXIT_Y);
+          ctx.lineTo(NOZZLE_X - plumeW * 0.42, NOZZLE_EXIT_Y + plumeLen * 0.76);
+          ctx.lineTo(NOZZLE_X + plumeW * 0.42, NOZZLE_EXIT_Y + plumeLen * 0.76);
+          ctx.lineTo(NOZZLE_X + 15, NOZZLE_EXIT_Y);
+          ctx.closePath();
+          ctx.fill();
+
+          // Crisp Mach Shock Diamonds spaced down the supersonic core
+          const diamondCount = 5;
+          for (let d = 0; d < diamondCount; d++) {
+            const dy = NOZZLE_EXIT_Y + 22 + d * 28 + Math.sin(f * 0.35 + d) * 1.8;
+            if (dy > NOZZLE_EXIT_Y + plumeLen * 0.82) break;
+            const dw = (14 - d * 1.7) * thrustIntensity;
+            const dh = (11 - d * 1.1) * thrustIntensity;
+            const dAlpha = (0.85 - d * 0.13) * thrustIntensity;
+
+            ctx.fillStyle = 'rgba(255, 250, 236, ' + dAlpha.toFixed(3) + ')';
+            ctx.beginPath();
+            ctx.moveTo(NOZZLE_X, dy - dh);
+            ctx.lineTo(NOZZLE_X + dw, dy);
+            ctx.lineTo(NOZZLE_X, dy + dh);
+            ctx.lineTo(NOZZLE_X - dw, dy);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Flame Trench Horizontal Deflection Blast Wave (during MAIN STAGE & PEAK THRUST)
+          const trenchSplash = smoothstep(520, 620, f) * (1 - smoothstep(1165, 1235, f));
+          if (trenchSplash > 0.01) {
+            const splashGrad = ctx.createRadialGradient(
+              NOZZLE_X + 45, 905, 10,
+              NOZZLE_X + 75, 905, 220
+            );
+            splashGrad.addColorStop(0.0, 'rgba(255, 214, 130, ' + (0.65 * trenchSplash).toFixed(3) + ')');
+            splashGrad.addColorStop(0.45, 'rgba(232, 106, 51, ' + (0.35 * trenchSplash).toFixed(3) + ')');
+            splashGrad.addColorStop(1.0, 'rgba(200, 62, 125, 0)');
+            ctx.fillStyle = splashGrad;
+            ctx.beginPath();
+            ctx.ellipse(NOZZLE_X + 65, 908, 230, 56, -0.06, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Glowing embers swept out of the flame trench
+            for (let i = 0; i < SPARKS.length; i++) {
+              const sp = SPARKS[i];
+              if (sp.isIgniter) continue;
+              const cycle = ((f * 0.014 * (sp.speed / 130)) + sp.offset) % 1;
+              const ex = NOZZLE_X + 20 + cycle * (240 + sp.speed * 0.7);
+              const ey = 912 - Math.pow(cycle, 1.3) * (48 + Math.abs(sp.curve)) + Math.sin(cycle * 6 + i) * 6;
+              const eAlpha = trenchSplash * (1 - smoothstep(0.65, 1.0, cycle));
+
+              ctx.fillStyle = 'rgba(255, 200, 120, ' + eAlpha.toFixed(3) + ')';
+              ctx.beginPath();
+              ctx.arc(ex, ey, sp.size, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+
+          ctx.restore();
+        }
+
+        // 3. Slow-Motion Cryogenic Boil-off & Illuminated Trench Vapor Clouds
+        const trenchDensity = smoothstep(520, 650, f);
+        for (let i = 0; i < VAPOR_PUFFS.length; i++) {
+          const vp = VAPOR_PUFFS[i];
+          const isCryo = vp.source === 'cryo';
+          const activeWeight = isCryo ? 1.0 : trenchDensity;
+          if (activeWeight <= 0.01) continue;
+
+          const cycle = ((f * 0.0045 * vp.speed) + vp.offset) % 1;
+          const easeCycle = easeOutCinema(cycle);
+
+          let px, py;
+          if (isCryo) {
+            // Chilled liquid oxygen mist spilling from tank vents & nozzle skirt
+            px = NOZZLE_X + (vp.seed % 2 === 0 ? -28 : 28) + vp.driftX * 0.55 * easeCycle + Math.sin(f * 0.02 + vp.wobblePhase) * 8;
+            py = 678 + vp.driftY * easeCycle;
+          } else {
+            // Dense exhaust vapor billowing out of the flame trench to right & left
+            const dir = vp.seed % 3 === 0 ? -0.65 : 1.0;
+            px = NOZZLE_X + dir * (35 + easeCycle * (230 + Math.abs(vp.driftX)));
+            py = 905 - easeCycle * (85 + vp.driftY * 0.55) + Math.sin(f * 0.025 + vp.wobblePhase) * 10;
+          }
+
+          const radius = vp.baseR + vp.growR * easeCycle;
+          const fadeEnv = Math.sin(cycle * Math.PI);
+          const alpha = fadeEnv * activeWeight * (isCryo ? 0.16 : 0.24);
+
+          const vGrad = ctx.createRadialGradient(px, py, radius * 0.1, px, py, radius);
+          if (thrustIntensity > 0.1 && !isCryo) {
+            vGrad.addColorStop(0.0, 'rgba(245, 190, 175, ' + (alpha * 1.15).toFixed(3) + ')');
+            vGrad.addColorStop(0.55, 'rgba(216, 145, 185, ' + (alpha * 0.7).toFixed(3) + ')');
+            vGrad.addColorStop(1.0, 'rgba(58, 30, 62, 0)');
+          } else {
+            vGrad.addColorStop(0.0, 'rgba(235, 224, 245, ' + alpha.toFixed(3) + ')');
+            vGrad.addColorStop(0.6, 'rgba(180, 165, 200, ' + (alpha * 0.45).toFixed(3) + ')');
+            vGrad.addColorStop(1.0, 'rgba(58, 30, 62, 0)');
+          }
+
+          ctx.fillStyle = vGrad;
+          ctx.beginPath();
+          ctx.arc(px, py, radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Volumetric Floodlight Cones & Radial Flares (Screen Blending)
+      // -----------------------------------------------------------------------
+      function drawVolumetricSpotlights(f) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+
+        const shimmer1 = 0.92 + 0.08 * Math.sin(f * 0.05);
+        const shimmer2 = 0.92 + 0.08 * Math.cos(f * 0.043 + 1.2);
+
+        // Left Floodlight Tower & Angled Volumetric Cone
+        drawSpotlightBeam(108, 610, 430, 825, 145, shimmer1);
+        // Right Floodlight Tower & Cross-Sweeping Volumetric Cone
+        drawSpotlightBeam(612, 625, 290, 815, 138, shimmer2);
+
+        ctx.restore();
+
+        // Dark silhouette light-pole masts
+        ctx.fillStyle = COLORS.ground;
+        ctx.fillRect(105, 610, 5, HORIZON_Y - 605);
+        ctx.fillRect(610, 625, 5, HORIZON_Y - 620);
+      }
+
+      function drawSpotlightBeam(srcX, srcY, dstX, dstY, spreadHalfW, shimmer) {
+        const dx = dstX - srcX;
+        const dy = dstY - srcY;
+        const len = Math.hypot(dx, dy);
+        const nx = -dy / len;
+        const ny = dx / len;
+
+        const beamGrad = ctx.createLinearGradient(srcX, srcY, dstX, dstY);
+        beamGrad.addColorStop(0.0, 'rgba(235, 220, 245, ' + (0.20 * shimmer).toFixed(3) + ')');
+        beamGrad.addColorStop(0.55, 'rgba(235, 220, 245, ' + (0.11 * shimmer).toFixed(3) + ')');
+        beamGrad.addColorStop(1.0, 'rgba(235, 220, 245, 0.0)');
+
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.moveTo(srcX - nx * 4, srcY - ny * 4);
+        ctx.lineTo(dstX - nx * spreadHalfW, dstY - ny * spreadHalfW);
+        ctx.lineTo(dstX + nx * spreadHalfW, dstY + ny * spreadHalfW);
+        ctx.lineTo(srcX + nx * 4, srcY + ny * 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Radial floodlight lens flare (#FFFFFF core fading to #D8B8E8)
+        const flareGrad = ctx.createRadialGradient(srcX, srcY, 1, srcX, srcY, 34);
+        flareGrad.addColorStop(0.0, COLORS.floodCore);
+        flareGrad.addColorStop(0.28, 'rgba(216, 184, 232, ' + (0.75 * shimmer).toFixed(3) + ')');
+        flareGrad.addColorStop(1.0, 'rgba(216, 184, 232, 0)');
+        ctx.fillStyle = flareGrad;
+        ctx.beginPath();
+        ctx.arc(srcX, srcY, 34, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle horizontal anamorphic streak
+        const streakGrad = ctx.createLinearGradient(srcX - 44, srcY, srcX + 44, srcY);
+        streakGrad.addColorStop(0.0, 'rgba(216, 184, 232, 0)');
+        streakGrad.addColorStop(0.5, 'rgba(255, 255, 255, ' + (0.55 * shimmer).toFixed(3) + ')');
+        streakGrad.addColorStop(1.0, 'rgba(216, 184, 232, 0)');
+        ctx.fillStyle = streakGrad;
+        ctx.fillRect(srcX - 44, srcY - 1, 88, 2);
+      }
+
+      // -----------------------------------------------------------------------
+      // Dark Ground Plane & Gently Swaying Foreground Grass Silhouettes
+      // -----------------------------------------------------------------------
+      function drawGroundAndGrass(f, thrustIntensity) {
+        // Solid #110E13 ground silhouette plane
+        ctx.fillStyle = COLORS.ground;
+        ctx.fillRect(-40, HORIZON_Y, W + 80, H - HORIZON_Y + 40);
+
+        // Foreground grass silhouettes swaying gently along horizon edge
+        ctx.strokeStyle = COLORS.ground;
+        ctx.lineCap = 'round';
+        const blastWind = thrustIntensity * 8;
+
+        for (let i = 0; i < GRASS_BLADES.length; i++) {
+          const g = GRASS_BLADES[i];
+          const windPush = (g.x < NOZZLE_X ? -1 : 1) * blastWind * (1 - clamp(Math.abs(g.x - NOZZLE_X) / 420, 0, 1));
+          const sway = Math.sin(f * 0.045 * g.freq + g.phase) * 4.5 + g.lean + windPush;
+
+          ctx.lineWidth = g.width;
+          ctx.beginPath();
+          ctx.moveTo(g.x, HORIZON_Y + 3);
+          ctx.quadraticCurveTo(
+            g.x + sway * 0.45,
+            HORIZON_Y - g.h * 0.55,
+            g.x + sway,
+            HORIZON_Y - g.h
+          );
+          ctx.stroke();
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Upper Sky Borderless Editorial Serif Headline (>=95px top safe zone)
+      // -----------------------------------------------------------------------
+      const HEADLINE_BEATS = [
+        {
+          start: 0,
+          end: 192,
+          line1: 'One second,',
+          line2: 'slowed.',
+          subtitle: 'Static-fire test · cryogenic ignition at dusk'
+        },
+        {
+          start: 192,
+          end: 480,
+          line1: 'Cryogenic chill,',
+          line2: 'spark lit.',
+          subtitle: 'Liquid oxygen boils before radial ignition'
+        },
+        {
+          start: 480,
+          end: 840,
+          line1: 'Supersonic',
+          line2: 'diamonds.',
+          subtitle: 'Shock waves lock inside the exhaust plume'
+        },
+        {
+          start: 840,
+          end: 1200,
+          line1: 'Peak chamber',
+          line2: 'pressure.',
+          subtitle: 'Full thrust deflected down the flame trench'
+        },
+        {
+          start: 1200,
+          end: 1440,
+          line1: 'One second,',
+          line2: 'captured.',
+          subtitle: '60× temporal dilation · 1,440 frames at 24 fps'
+        }
+      ];
+
+      function drawEditorialHeadline(f) {
+        let beat = HEADLINE_BEATS[0];
+        for (let i = 0; i < HEADLINE_BEATS.length; i++) {
+          if (f >= HEADLINE_BEATS[i].start && f < HEADLINE_BEATS[i].end) {
+            beat = HEADLINE_BEATS[i];
+            break;
+          }
+        }
+
+        const localF = f - beat.start;
+        const remainF = beat.end - f;
+        const fadeIn = smoothstep(0, 18, localF);
+        const fadeOut = beat.end < TOTAL_FRAMES ? smoothstep(0, 16, remainF) : 1;
+        const alpha = fadeIn * fadeOut;
+        const ySlide = (1 - easeOutCinema(clamp(localF / 22, 0, 1))) * 12;
+
+        if (alpha <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+
+        const leftX = 56; // >= 48px safe margin
+        const line1Y = 152 + ySlide; // >= 95px top safe zone
+        const line2Y = 216 + ySlide;
+        const subY = 258 + ySlide;
+
+        // Line 1: Bold #F5F2EB Roman Serif
+        ctx.font = '700 58px ' + SERIF_FONT;
+        ctx.fillStyle = COLORS.ivory;
+        ctx.fillText(beat.line1, leftX, line1Y);
+
+        // Line 2: Italic #E26DA6 Magenta-Rose Serif Emphasis
+        ctx.font = 'italic 600 60px ' + SERIF_FONT;
+        ctx.fillStyle = COLORS.magenta;
+        ctx.fillText(beat.line2, leftX, line2Y);
+
+        // Smaller italic subtitle line below
+        ctx.font = 'italic 400 22px ' + SERIF_FONT;
+        ctx.fillStyle = 'rgba(245, 242, 235, 0.78)';
+        ctx.fillText(beat.subtitle, leftX, subY);
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Lower Third Borderless Monospaced Telemetry (>=110px bottom safe zone)
+      // -----------------------------------------------------------------------
+      function getPhaseLabel(f) {
+        if (f < 192) return 'CHILL DOWN';
+        if (f < 480) return 'SPARK IGNITION';
+        if (f < 840) return 'MAIN STAGE';
+        if (f < 1200) return 'PEAK THRUST';
+        return 'COMPLETE';
+      }
+
+      function drawLowerTelemetry(f) {
+        const progress = clamp(f / (TOTAL_FRAMES - 1), 0, 1);
+        const realTimeSec = progress.toFixed(3) + ' s';
+        const phaseLabel = getPhaseLabel(f);
+
+        const enterAlpha = smoothstep(0, 20, f);
+
+        ctx.save();
+        ctx.globalAlpha = enterAlpha;
+
+        const leftX = 56;
+        const rightX = W - 56;
+        const ruleY = 1068; // >= 110px above bottom edge (1280 - 1152 = 128px)
+        const labelY = 1098;
+        const valueY = 1134;
+
+        // Hairline 1px progress rule (rgba(255, 255, 255, 0.18)) with #E26DA6 active segment
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+        ctx.fillRect(leftX, ruleY, rightX - leftX, 1);
+
+        const activeW = Math.max(2, (rightX - leftX) * progress);
+        ctx.fillStyle = COLORS.magenta;
+        ctx.fillRect(leftX, ruleY - 0.5, activeW, 2);
+
+        // Column 1: REAL TIME (0.000 s -> 1.000 s)
+        ctx.textAlign = 'left';
+        ctx.font = '600 13px ' + MONO_FONT;
+        ctx.fillStyle = COLORS.mutedLavender;
+        ctx.fillText('REAL TIME', leftX, labelY);
+
+        ctx.font = '700 26px ' + MONO_FONT;
+        ctx.fillStyle = COLORS.ivory;
+        ctx.fillText(realTimeSec, leftX, valueY);
+
+        // Column 2: SLOWED (60×)
+        const midX = 286;
+        ctx.textAlign = 'left';
+        ctx.font = '600 13px ' + MONO_FONT;
+        ctx.fillStyle = COLORS.mutedLavender;
+        ctx.fillText('SLOWED', midX, labelY);
+
+        ctx.font = '700 26px ' + MONO_FONT;
+        ctx.fillStyle = COLORS.ivory;
+        ctx.fillText('60\u00D7', midX, valueY);
+
+        // Column 3: PHASE (CHILL DOWN -> SPARK IGNITION -> MAIN STAGE -> PEAK THRUST -> COMPLETE)
+        ctx.textAlign = 'right';
+        ctx.font = '600 13px ' + MONO_FONT;
+        ctx.fillStyle = COLORS.mutedLavender;
+        ctx.fillText('PHASE', rightX, labelY);
+
+        ctx.font = '700 24px ' + MONO_FONT;
+        ctx.fillStyle = COLORS.magenta;
+        ctx.fillText(phaseLabel, rightX, valueY);
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Master Frame Render Pipeline (Deterministic 0..1439)
+      // -----------------------------------------------------------------------
+      function render(frameIndex) {
+        const f = ((Math.floor(frameIndex) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const cam = getCameraState(f);
+
+        // 1. Twilight-dusk gradient sky & stars
+        drawDuskSky(f, cam.thrustIntensity);
+
+        // 2. World-space camera transform for smooth push-in & micro-vibration
+        ctx.save();
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-cam.focusX, -cam.focusY);
+
+        // 3. Structural test stand, cryo tanks, crane & gimbaled bell nozzle
+        drawTestStand(f, cam.thrustIntensity);
+
+        // 4. Slow-motion cryogenic vapor, spark igniters, Mach plume & flame trench splash
+        drawEnginePlumeAndVapor(f, cam.thrustIntensity, cam.peakBoost);
+
+        // 5. Volumetric floodlight cones & lens flares
+        drawVolumetricSpotlights(f);
+
+        // 6. Dark ground silhouette & swaying foreground grass
+        drawGroundAndGrass(f, cam.thrustIntensity);
+
+        ctx.restore();
+
+        // 7. Borderless editorial serif headline in upper sky safe zone
+        drawEditorialHeadline(f);
+
+        // 8. Borderless monospaced telemetry readout in lower ground safe zone
+        drawLowerTelemetry(f);
+      }
+
+      // -----------------------------------------------------------------------
+      // Deterministic 24fps Fixed-Timestep Accumulator Loop + Immediate Frame 0
+      // -----------------------------------------------------------------------
+      let currentFrame = 0;
+      let lastTime = null;
+      let accumulator = 0;
+
+      window.__renderAtFrame = function (frameIndex) {
+        accumulator = 0;
+        currentFrame = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+        render(currentFrame);
+        return currentFrame;
+      };
+
+      function tick(now) {
+        if (lastTime === null) {
+          lastTime = now;
+        }
+        const dt = clamp(now - lastTime, 0, 250);
+        lastTime = now;
+        accumulator += dt;
+
+        let shouldDraw = false;
+        while (accumulator >= FRAME_MS) {
+          accumulator -= FRAME_MS;
+          currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+          shouldDraw = true;
+        }
+
+        if (shouldDraw) {
+          render(currentFrame);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      render(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

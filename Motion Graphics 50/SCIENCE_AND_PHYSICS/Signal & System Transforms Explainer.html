@@ -1,0 +1,1631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Signal & System Transforms — Visual Explainer</title>
+  <style>
+    /* Reset and clean dark engineering canvas presentation */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #060911;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    /* Responsive 9:16 aspect ratio container (720x1280 logical space) */
+    .stage-wrapper {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas#transformCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background-color: #090e1a;
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-wrapper">
+    <canvas id="transformCanvas"></canvas>
+  </div>
+
+  <script>
+    /**
+     * Deterministic 60-Second (24 FPS, 1440 frames) Signal & System Transforms Explainer
+     * Logical coordinates: 720 x 1280 (9:16 vertical portrait)
+     * Zero external dependencies, no UI controls, pure Canvas 2D rendering.
+     */
+    (function () {
+      "use strict";
+
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const TOTAL_DURATION = 60; // seconds
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION; // 1440 frames
+
+      // Color palette: Deep slate ground, electric cyan/blue, warm amber/orange, soft violet
+      const COLORS = {
+        bgTop: "#090e1a",
+        bgBottom: "#0e1526",
+        grid: "rgba(148, 163, 184, 0.08)",
+        gridMajor: "rgba(148, 163, 184, 0.16)",
+        axis: "rgba(203, 213, 225, 0.45)",
+        textPrimary: "#f1f5f9",
+        textSecondary: "#94a3b8",
+        textMuted: "#64748b",
+        cyan: "#22d3ee",
+        cyanSoft: "rgba(34, 211, 238, 0.18)",
+        blue: "#3b82f6",
+        blueSoft: "rgba(59, 130, 246, 0.2)",
+        amber: "#f59e0b",
+        orange: "#fb923c",
+        orangeSoft: "rgba(251, 146, 60, 0.2)",
+        violet: "#a78bfa",
+        violetSoft: "rgba(167, 139, 250, 0.2)",
+        emerald: "#34d399",
+        rose: "#fb7185",
+        progressTrack: "rgba(148, 163, 184, 0.2)"
+      };
+
+      const canvas = document.getElementById("transformCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // Configure backing store resolution while keeping 720x1280 logical coordinate space
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.width = Math.round(LOGICAL_WIDTH * dpr);
+        canvas.height = Math.round(LOGICAL_HEIGHT * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      resizeCanvas();
+      window.addEventListener("resize", resizeCanvas);
+
+      // -------------------- Easing & Utility Functions --------------------
+      function clamp01(x) {
+        return x < 0 ? 0 : x > 1 ? 1 : x;
+      }
+
+      function easeInOutCubic(x) {
+        const t = clamp01(x);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeInOutQuint(x) {
+        const t = clamp01(x);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      }
+
+      function easeOutCubic(x) {
+        const t = clamp01(x);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function lerp(a, b, u) {
+        return a + (b - a) * u;
+      }
+
+      function smoothRange(frame, startFrame, endFrame, easeFn = easeInOutCubic) {
+        if (endFrame <= startFrame) return frame >= endFrame ? 1 : 0;
+        return easeFn((frame - startFrame) / (endFrame - startFrame));
+      }
+
+      function formatTimeClock(secondsFloat) {
+        const clamped = Math.max(0, Math.min(TOTAL_DURATION, secondsFloat));
+        const totalSecs = Math.floor(clamped);
+        const mins = Math.floor(totalSecs / 60);
+        const secs = totalSecs % 60;
+        const mm = String(mins).padStart(2, "0");
+        const ss = String(secs).padStart(2, "0");
+        return `${mm}:${ss}`;
+      }
+
+      // Draw a subtle engineering background grid
+      function drawBackgroundGrid(offsetX = 0, offsetY = 0, alphaScale = 1) {
+        const grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, COLORS.bgTop);
+        grad.addColorStop(1, COLORS.bgBottom);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        const step = 40;
+        ctx.save();
+        ctx.lineWidth = 1;
+
+        const startX = ((offsetX % step) + step) % step;
+        const startY = ((offsetY % step) + step) % step;
+
+        for (let x = startX; x <= LOGICAL_WIDTH; x += step) {
+          const isMajor = Math.round((x - offsetX) / step) % 4 === 0;
+          ctx.strokeStyle = isMajor ? COLORS.gridMajor : COLORS.grid;
+          ctx.globalAlpha = alphaScale;
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, LOGICAL_HEIGHT);
+          ctx.stroke();
+        }
+
+        for (let y = startY; y <= LOGICAL_HEIGHT; y += step) {
+          const isMajor = Math.round((y - offsetY) / step) % 4 === 0;
+          ctx.strokeStyle = isMajor ? COLORS.gridMajor : COLORS.grid;
+          ctx.globalAlpha = alphaScale;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(LOGICAL_WIDTH, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Top HUD: Progress bar, elapsed/total timer (00:00 / 01:00), and topic title
+      function drawTopHeader(frame, t) {
+        const marginX = 40;
+        const barY = 46;
+        const barH = 5;
+        const barW = LOGICAL_WIDTH - marginX * 2;
+        const progress = clamp01(frame / TOTAL_FRAMES);
+
+        ctx.save();
+
+        // Progress track
+        ctx.fillStyle = COLORS.progressTrack;
+        ctx.beginPath();
+        ctx.roundRect(marginX, barY, barW, barH, 3);
+        ctx.fill();
+
+        // Progress fill gradient
+        const pGrad = ctx.createLinearGradient(marginX, 0, marginX + barW, 0);
+        pGrad.addColorStop(0, COLORS.cyan);
+        pGrad.addColorStop(0.55, COLORS.blue);
+        pGrad.addColorStop(1, COLORS.violet);
+        ctx.fillStyle = pGrad;
+        ctx.beginPath();
+        ctx.roundRect(marginX, barY, barW * progress, barH, 3);
+        ctx.fill();
+
+        // Timer readout strictly formatted as 00:00 / 01:00
+        const elapsedStr = formatTimeClock(t);
+        const timerText = `${elapsedStr} / 01:00`;
+        ctx.font = "600 16px 'Inter', monospace";
+        ctx.fillStyle = COLORS.textSecondary;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(timerText, LOGICAL_WIDTH - marginX, barY + 14);
+
+        // Topic title at top-left
+        ctx.font = "700 22px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("Signal & System Transforms", marginX, barY + 12);
+
+        // Subtle formula strip under header
+        ctx.font = "500 13px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textMuted;
+        ctx.fillText("Laplace  ·  Fourier  ·  Z-Transform", marginX, barY + 39);
+
+        // Subtle divider line below header
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(marginX, 112);
+        ctx.lineTo(LOGICAL_WIDTH - marginX, 112);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Bottom subtitle area: At most 2-3 short lines within safe margins, never overlapping center diagrams
+      function drawSubtitles(lines, accentColor = COLORS.cyan, alpha = 1) {
+        if (!lines || lines.length === 0 || alpha <= 0.01) return;
+        const clampedLines = lines.slice(0, 3);
+        const baseY = 1095;
+        const lineHeight = 32;
+
+        ctx.save();
+        ctx.globalAlpha = clamp01(alpha);
+
+        // Subtle horizontal accent rule above subtitles
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(LOGICAL_WIDTH / 2 - 28, baseY - 18);
+        ctx.lineTo(LOGICAL_WIDTH / 2 + 28, baseY - 18);
+        ctx.stroke();
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        clampedLines.forEach((line, idx) => {
+          ctx.font = idx === 0
+            ? "600 22px 'Inter', sans-serif"
+            : "400 19px 'Inter', sans-serif";
+          ctx.fillStyle = idx === 0 ? COLORS.textPrimary : COLORS.textSecondary;
+          ctx.fillText(line, LOGICAL_WIDTH / 2, baseY + idx * lineHeight);
+        });
+
+        ctx.restore();
+      }
+
+      // Helper: Draw a composite signal x(t) = 0.65*sin(2*pi*1.5*t) + 0.35*sin(2*pi*4.0*t)
+      function sampleCompositeSignal(tau, phaseShift = 0) {
+        return (
+          0.62 * Math.sin(2 * Math.PI * 1.4 * tau + phaseShift) +
+          0.38 * Math.sin(2 * Math.PI * 3.8 * tau + phaseShift * 0.7)
+        );
+      }
+
+      // Helper: Draw an arrow between two points
+      function drawArrow(x1, y1, x2, y2, color, width = 2.5, headSize = 10) {
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(
+          x2 - headSize * Math.cos(angle - Math.PI / 6),
+          y2 - headSize * Math.sin(angle - Math.PI / 6)
+        );
+        ctx.lineTo(
+          x2 - headSize * Math.cos(angle + Math.PI / 6),
+          y2 - headSize * Math.sin(angle + Math.PI / 6)
+        );
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Helper: Draw a pole 'X' marker at (x, y)
+      function drawPoleX(x, y, color, radius = 8, lineWidth = 2.6) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x - radius, y - radius);
+        ctx.lineTo(x + radius, y + radius);
+        ctx.moveTo(x + radius, y - radius);
+        ctx.lineTo(x - radius, y + radius);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Helper: Draw a zero 'O' marker at (x, y)
+      function drawZeroO(x, y, color, radius = 8, lineWidth = 2.4) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // SCENE 1 (00–05s | Frames 0–120): Introduce Signal Transforms Visually
+      // Converting a continuous time signal into a frequency/complex domain view
+      // =====================================================================
+      function renderScene1(frame, t) {
+        const localF = frame; // 0..120
+        const fadeIn = smoothRange(localF, 0, 18, easeOutCubic);
+        const morphU = smoothRange(localF, 42, 96, easeInOutQuint);
+
+        drawBackgroundGrid(-t * 14, 0, fadeIn);
+
+        ctx.save();
+        ctx.globalAlpha = fadeIn;
+
+        // Section tag
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "center";
+        ctx.fillText("SCENE 01 · TIME TO FREQUENCY / COMPLEX DOMAIN", LOGICAL_WIDTH / 2, 142);
+
+        // Top half: Continuous Time Signal x(t)
+        const timeBoxY = 290;
+        const boxLeft = 70;
+        const boxRight = LOGICAL_WIDTH - 70;
+        const boxW = boxRight - boxLeft;
+        const amp = 78;
+
+        // Time axis
+        ctx.strokeStyle = COLORS.axis;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(boxLeft, timeBoxY);
+        ctx.lineTo(boxRight, timeBoxY);
+        ctx.moveTo(boxLeft, timeBoxY - 105);
+        ctx.lineTo(boxLeft, timeBoxY + 105);
+        ctx.stroke();
+
+        ctx.font = "600 15px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "left";
+        ctx.fillText("x(t) — Time Domain", boxLeft + 10, timeBoxY - 114);
+        ctx.textAlign = "right";
+        ctx.fillStyle = COLORS.textMuted;
+        ctx.fillText("t →", boxRight, timeBoxY + 18);
+
+        // Draw continuous wave
+        ctx.strokeStyle = COLORS.cyan;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        const steps = 180;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = boxLeft + u * boxW;
+          const val = sampleCompositeSignal(u * 2.2 - t * 0.65);
+          const y = timeBoxY - val * amp;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Moving probe dot along x(t)
+        const probeU = ((t * 0.35) % 1 + 1) % 1;
+        const probeX = boxLeft + probeU * boxW;
+        const probeVal = sampleCompositeSignal(probeU * 2.2 - t * 0.65);
+        const probeY = timeBoxY - probeVal * amp;
+
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.beginPath();
+        ctx.arc(probeX, probeY, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Transform prism / operator in center (y ~ 505)
+        const prismY = 505;
+        const prismScale = 0.85 + 0.15 * Math.sin(t * 3.5);
+        ctx.save();
+        ctx.translate(LOGICAL_WIDTH / 2, prismY);
+        ctx.scale(prismScale, prismScale);
+
+        const glow = ctx.createRadialGradient(0, 0, 8, 0, 0, 74);
+        glow.addColorStop(0, "rgba(34, 211, 238, 0.35)");
+        glow.addColorStop(0.6, "rgba(167, 139, 250, 0.15)");
+        glow.addColorStop(1, "rgba(167, 139, 250, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 74, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Diamond transform core
+        ctx.strokeStyle = COLORS.violet;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -34);
+        ctx.lineTo(44, 0);
+        ctx.lineTo(0, 34);
+        ctx.lineTo(-44, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = "700 18px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("T { }", 0, 1);
+        ctx.restore();
+
+        // Flow arrows from time domain into transform core and down to spectrum/plane
+        drawArrow(LOGICAL_WIDTH / 2, timeBoxY + 95, LOGICAL_WIDTH / 2, prismY - 42, COLORS.cyan, 2.2);
+        drawArrow(LOGICAL_WIDTH / 2, prismY + 42, LOGICAL_WIDTH / 2, 625, COLORS.violet, 2.2);
+
+        // Bottom half: Frequency / Complex Domain view morphing into clean spectral & pole peaks
+        const domCenterY = 795;
+        ctx.strokeStyle = COLORS.axis;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(boxLeft, domCenterY);
+        ctx.lineTo(boxRight, domCenterY);
+        ctx.moveTo(boxLeft + 90, domCenterY - 115);
+        ctx.lineTo(boxLeft + 90, domCenterY + 115);
+        ctx.stroke();
+
+        ctx.font = "600 15px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.violet;
+        ctx.textAlign = "left";
+        ctx.fillText("Frequency / Complex Domain", boxLeft + 102, domCenterY - 122);
+        ctx.textAlign = "right";
+        ctx.fillStyle = COLORS.textMuted;
+        ctx.fillText("f  or  s / z", boxRight, domCenterY + 18);
+
+        // Two dominant spectral components (1.4 Hz and 3.8 Hz) + complex pole hint
+        const peaks = [
+          { x: boxLeft + 215, h: 118, color: COLORS.cyan, label: "f₁" },
+          { x: boxLeft + 385, h: 76, color: COLORS.orange, label: "f₂" }
+        ];
+
+        peaks.forEach((pk, idx) => {
+          const animH = pk.h * lerp(0.35, 1.0, morphU) * (0.94 + 0.06 * Math.sin(t * 4 + idx));
+          const topY = domCenterY - animH;
+
+          // Stem
+          ctx.strokeStyle = pk.color;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(pk.x, domCenterY);
+          ctx.lineTo(pk.x, topY);
+          ctx.stroke();
+
+          // Peak marker
+          ctx.fillStyle = pk.color;
+          ctx.beginPath();
+          ctx.arc(pk.x, topY, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "600 14px 'Inter', sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(pk.label, pk.x, topY - 16);
+        });
+
+        // Complex pole indicator on right side of lower plot
+        const poleX = boxLeft + 485;
+        const poleY = domCenterY - 46 + 10 * Math.sin(t * 2.5);
+        ctx.globalAlpha = fadeIn * lerp(0.25, 1.0, morphU);
+        drawPoleX(poleX, poleY, COLORS.violet, 8, 2.5);
+        ctx.font = "600 13px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.violet;
+        ctx.textAlign = "center";
+        ctx.fillText("pole", poleX, poleY + 20);
+
+        ctx.restore();
+
+        drawSubtitles(
+          [
+            "Transforms map signals from time",
+            "into frequency or complex coordinates."
+          ],
+          COLORS.cyan,
+          fadeIn
+        );
+      }
+
+      // =====================================================================
+      // SCENE 2 (05–15s | Frames 120–360): Core Concept
+      // Time-domain waves vs. frequency/complex poles & spectrum
+      // =====================================================================
+      function renderScene2(frame, t) {
+        const localF = frame - 120; // 0..240
+        const fadeIn = smoothRange(localF, 0, 20, easeOutCubic);
+        const splitU = smoothRange(localF, 35, 105, easeInOutCubic);
+        const pulsePhase = t * 2.6;
+
+        drawBackgroundGrid(-t * 10, t * 6, fadeIn);
+
+        ctx.save();
+        ctx.globalAlpha = fadeIn;
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.blue;
+        ctx.textAlign = "center";
+        ctx.fillText("SCENE 02 · TIME WAVES VS. SPECTRUM & POLES", LOGICAL_WIDTH / 2, 142);
+
+        // Left / Upper panel: Sum of two time waves -> composite waveform
+        const w1Y = 250;
+        const w2Y = 365;
+        const wSumY = 505;
+        const leftX = 75;
+        const width = LOGICAL_WIDTH - 150;
+
+        // Wave 1 (low frequency)
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(leftX, w1Y);
+        ctx.lineTo(leftX + width, w1Y);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.cyan;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let i = 0; i <= 140; i++) {
+          const u = i / 140;
+          const x = leftX + u * width;
+          const y = w1Y - 34 * Math.sin(2 * Math.PI * 1.5 * u - pulsePhase);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        ctx.font = "600 13px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "left";
+        ctx.fillText("Slow wave (f₁)", leftX, w1Y - 46);
+
+        // Wave 2 (higher frequency)
+        ctx.strokeStyle = "rgba(251, 146, 60, 0.35)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(leftX, w2Y);
+        ctx.lineTo(leftX + width, w2Y);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.orange;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let i = 0; i <= 140; i++) {
+          const u = i / 140;
+          const x = leftX + u * width;
+          const y = w2Y - 26 * Math.sin(2 * Math.PI * 4.2 * u - pulsePhase * 1.4);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.orange;
+        ctx.fillText("Fast wave (f₂)", leftX, w2Y - 38);
+
+        // Composite time signal x(t)
+        ctx.strokeStyle = COLORS.axis;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(leftX, wSumY);
+        ctx.lineTo(leftX + width, wSumY);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.textPrimary;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let i = 0; i <= 160; i++) {
+          const u = i / 160;
+          const x = leftX + u * width;
+          const y1 = 36 * Math.sin(2 * Math.PI * 1.5 * u - pulsePhase);
+          const y2 = 24 * Math.sin(2 * Math.PI * 4.2 * u - pulsePhase * 1.4);
+          const y = wSumY - (y1 + y2);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.fillText("x(t) = combined time signal", leftX, wSumY - 68);
+
+        // Lower half: Side-by-side Spectrum (left) and Complex Poles (right)
+        const lowBaseY = 860;
+        const specLeft = 75;
+        const specW = 265;
+
+        // Spectrum axes
+        ctx.strokeStyle = COLORS.axis;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(specLeft, lowBaseY);
+        ctx.lineTo(specLeft + specW, lowBaseY);
+        ctx.moveTo(specLeft + 24, lowBaseY - 145);
+        ctx.lineTo(specLeft + 24, lowBaseY + 25);
+        ctx.stroke();
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "left";
+        ctx.fillText("Spectrum |X(f)|", specLeft + 34, lowBaseY - 152);
+
+        const bar1H = (65 + 55 * splitU);
+        const bar2H = (42 + 38 * splitU);
+        const b1x = specLeft + 92;
+        const b2x = specLeft + 195;
+
+        // Spectral spike 1
+        ctx.strokeStyle = COLORS.cyan;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(b1x, lowBaseY);
+        ctx.lineTo(b1x, lowBaseY - bar1H);
+        ctx.stroke();
+        ctx.fillStyle = COLORS.cyan;
+        ctx.beginPath();
+        ctx.arc(b1x, lowBaseY - bar1H, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Spectral spike 2
+        ctx.strokeStyle = COLORS.orange;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(b2x, lowBaseY);
+        ctx.lineTo(b2x, lowBaseY - bar2H);
+        ctx.stroke();
+        ctx.fillStyle = COLORS.orange;
+        ctx.beginPath();
+        ctx.arc(b2x, lowBaseY - bar2H, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Right sub-panel: Complex Plane Poles & Zeros
+        const planeCX = 525;
+        const planeCY = lowBaseY - 58;
+        const planeR = 82;
+
+        // Subtle circle boundary
+        ctx.strokeStyle = "rgba(167, 139, 250, 0.25)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(planeCX, planeCY, planeR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Cross axes
+        ctx.strokeStyle = COLORS.axis;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(planeCX - planeR - 18, planeCY);
+        ctx.lineTo(planeCX + planeR + 18, planeCY);
+        ctx.moveTo(planeCX, planeCY - planeR - 18);
+        ctx.lineTo(planeCX, planeCY + planeR + 18);
+        ctx.stroke();
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.violet;
+        ctx.textAlign = "center";
+        ctx.fillText("Complex Poles & Zeros", planeCX, lowBaseY - 152);
+
+        // Conjugate poles & zero gently breathing
+        const dy = 34 + 6 * Math.sin(t * 2.2);
+        const px = planeCX - 34;
+        drawPoleX(px, planeCY - dy, COLORS.violet, 7.5, 2.5);
+        drawPoleX(px, planeCY + dy, COLORS.violet, 7.5, 2.5);
+        drawZeroO(planeCX + 38, planeCY, COLORS.cyan, 7.5, 2.4);
+
+        ctx.font = "500 12px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textSecondary;
+        ctx.fillText("poles (×)", px, planeCY + dy + 22);
+        ctx.fillText("zero (○)", planeCX + 38, planeCY + 22);
+
+        ctx.restore();
+
+        drawSubtitles(
+          [
+            "Time waves blend frequencies together;",
+            "spectra and poles reveal their structure."
+          ],
+          COLORS.blue,
+          fadeIn
+        );
+      }
+
+      // =====================================================================
+      // SCENE 3 (15–30s | Frames 360–720): How Transforms Work
+      // Fourier winding/spectrum, Laplace s-plane damping & poles,
+      // and Z-plane discrete samples & unit circle
+      // =====================================================================
+      function renderScene3(frame, t) {
+        const localF = frame - 360; // 0..360 (15 seconds)
+        const fadeIn = smoothRange(localF, 0, 18, easeOutCubic);
+
+        // Sub-phases within Scene 3:
+        // 0..120 (15-20s): Fourier winding & spectrum
+        // 120..240 (20-25s): Laplace s-plane damping & poles
+        // 240..360 (25-30s): Z-plane discrete samples & unit circle
+        const pFourier = smoothRange(localF, 0, 28, easeOutCubic) * (1 - smoothRange(localF, 102, 122, easeInOutCubic));
+        const pLaplace = smoothRange(localF, 112, 138, easeOutCubic) * (1 - smoothRange(localF, 222, 242, easeInOutCubic));
+        const pZPlane = smoothRange(localF, 232, 258, easeOutCubic) * (1 - smoothRange(localF, 342, 360, easeInOutCubic));
+
+        drawBackgroundGrid(0, 0, fadeIn);
+
+        ctx.save();
+        ctx.globalAlpha = fadeIn;
+
+        // Three-mode indicator pill bar at top of scene
+        const modes = [
+          { label: "1. Fourier", active: localF < 120, color: COLORS.cyan, x: 165 },
+          { label: "2. Laplace (s)", active: localF >= 120 && localF < 240, color: COLORS.violet, x: 360 },
+          { label: "3. Z-Plane (z)", active: localF >= 240, color: COLORS.orange, x: 555 }
+        ];
+
+        modes.forEach((m) => {
+          ctx.font = m.active ? "700 15px 'Inter', sans-serif" : "500 14px 'Inter', sans-serif";
+          ctx.fillStyle = m.active ? m.color : COLORS.textMuted;
+          ctx.textAlign = "center";
+          ctx.fillText(m.label, m.x, 146);
+
+          if (m.active) {
+            ctx.strokeStyle = m.color;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(m.x - 46, 166);
+            ctx.lineTo(m.x + 46, 166);
+            ctx.stroke();
+          }
+        });
+
+        // --- PART A: FOURIER WINDING & SPECTRUM ---
+        if (pFourier > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = fadeIn * pFourier;
+
+          const windCX = 230;
+          const windCY = 435;
+          const windR = 115;
+
+          // Winding polar grid
+          ctx.strokeStyle = "rgba(34, 211, 238, 0.22)";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(windCX, windCY, windR, 0, Math.PI * 2);
+          ctx.arc(windCX, windCY, windR * 0.5, 0, Math.PI * 2);
+          ctx.moveTo(windCX - windR - 16, windCY);
+          ctx.lineTo(windCX + windR + 16, windCY);
+          ctx.moveTo(windCX, windCY - windR - 16);
+          ctx.lineTo(windCX, windCY + windR + 16);
+          ctx.stroke();
+
+          // Winding frequency sweeps smoothly through resonant frequency
+          const windFreq = 1.2 + 2.8 * (0.5 + 0.5 * Math.sin(t * 1.4));
+          const samples = 220;
+          let sumX = 0;
+          let sumY = 0;
+
+          ctx.strokeStyle = COLORS.cyan;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          for (let i = 0; i <= samples; i++) {
+            const tau = i / samples;
+            const amp = 0.65 + 0.35 * Math.cos(2 * Math.PI * 2.0 * tau);
+            const theta = -2 * Math.PI * windFreq * tau * 2.2 + t * 2.0;
+            const r = amp * windR * 0.72;
+            const px = windCX + r * Math.cos(theta);
+            const py = windCY + r * Math.sin(theta);
+            sumX += px;
+            sumY += py;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+
+          // Center of mass (integral average)
+          const comX = sumX / (samples + 1);
+          const comY = sumY / (samples + 1);
+          const distFromOrigin = Math.hypot(comX - windCX, comY - windCY);
+
+          ctx.strokeStyle = COLORS.amber;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(windCX, windCY);
+          ctx.lineTo(comX, comY);
+          ctx.stroke();
+
+          ctx.fillStyle = COLORS.amber;
+          ctx.beginPath();
+          ctx.arc(comX, comY, 7, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = "600 14px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.cyan;
+          ctx.textAlign = "center";
+          ctx.fillText("Winding x(t)·e^(-j2πft)", windCX, windCY + windR + 42);
+          ctx.fillStyle = COLORS.amber;
+          ctx.fillText(`wind f = ${windFreq.toFixed(1)} Hz`, windCX, windCY + windR + 64);
+
+          // Right side: Resulting |X(f)| magnitude plot
+          const spLeft = 415;
+          const spBaseY = 535;
+          const spW = 230;
+          const spH = 190;
+
+          ctx.strokeStyle = COLORS.axis;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(spLeft, spBaseY);
+          ctx.lineTo(spLeft + spW, spBaseY);
+          ctx.moveTo(spLeft, spBaseY - spH);
+          ctx.lineTo(spLeft, spBaseY + 15);
+          ctx.stroke();
+
+          ctx.font = "600 14px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.textPrimary;
+          ctx.textAlign = "left";
+          ctx.fillText("Magnitude |X(f)|", spLeft + 8, spBaseY - spH - 12);
+
+          // Spectrum curve + live scan marker
+          ctx.strokeStyle = COLORS.cyan;
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          for (let i = 0; i <= 100; i++) {
+            const u = i / 100;
+            const fVal = 1.0 + u * 3.2;
+            const mag =
+              0.9 * Math.exp(-Math.pow((fVal - 2.0) / 0.35, 2)) +
+              0.45 * Math.exp(-Math.pow((fVal - 3.3) / 0.35, 2));
+            const x = spLeft + u * spW;
+            const y = spBaseY - mag * (spH - 25);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+
+          const scanU = clamp01((windFreq - 1.2) / 2.8);
+          const scanX = spLeft + scanU * spW;
+          const scanMag = Math.min(1, distFromOrigin / 36);
+          const scanY = spBaseY - scanMag * (spH - 25);
+
+          ctx.fillStyle = COLORS.amber;
+          ctx.beginPath();
+          ctx.arc(scanX, scanY, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Damped exponential time wave below
+          const expY = 795;
+          const sigma = -0.35 + 0.7 * (0.5 + 0.5 * Math.sin(t * 1.5)); // negative = decaying, positive = growing
+          ctx.strokeStyle = COLORS.axis;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(90, expY);
+          ctx.lineTo(630, expY);
+          ctx.stroke();
+
+          ctx.strokeStyle = sigma <= 0 ? COLORS.emerald : COLORS.rose;
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          for (let i = 0; i <= 140; i++) {
+            const u = i / 140;
+            const x = 90 + u * 540;
+            const env = Math.exp(sigma * u * 3.2);
+            const boundedEnv = Math.min(1.6, env);
+            const y = expY - boundedEnv * 52 * Math.cos(2 * Math.PI * 2.5 * u - t * 3);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+
+          ctx.font = "600 14px 'Inter', sans-serif";
+          ctx.fillStyle = sigma <= 0 ? COLORS.emerald : COLORS.rose;
+          ctx.textAlign = "center";
+          ctx.fillText(
+            sigma <= 0 ? "Re(s) < 0 : Damped & Stable" : "Re(s) > 0 : Growing & Unstable",
+            LOGICAL_WIDTH / 2,
+            expY + 98
+          );
+
+          ctx.restore();
+        }
+
+        // --- PART B: LAPLACE s-PLANE DAMPING & POLES ---
+        if (pLaplace > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = fadeIn * pLaplace;
+
+          const sCX = LOGICAL_WIDTH / 2;
+          const sCY = 445;
+          const halfW = 240;
+          const halfH = 195;
+
+          // Left-half plane (stable) vs Right-half plane (unstable) shading
+          ctx.fillStyle = "rgba(52, 211, 153, 0.06)";
+          ctx.fillRect(sCX - halfW, sCY - halfH, halfW, halfH * 2);
+          ctx.fillStyle = "rgba(251, 113, 133, 0.06)";
+          ctx.fillRect(sCX, sCY - halfH, halfW, halfH * 2);
+
+          // s-plane axes: Re(s) horizontal, jw vertical
+          ctx.strokeStyle = COLORS.axis;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(sCX - halfW, sCY);
+          ctx.lineTo(sCX + halfW, sCY);
+          ctx.moveTo(sCX, sCY - halfH);
+          ctx.lineTo(sCX, sCY + halfH);
+          ctx.stroke();
+
+          ctx.font = "600 14px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.textSecondary;
+          ctx.textAlign = "right";
+          ctx.fillText("Re(s) — damping", sCX + halfW - 6, sCY + 20);
+          ctx.textAlign = "left";
+          ctx.fillStyle = COLORS.violet;
+          ctx.fillText("jω (oscillation)", sCX + 12, sCY - halfH + 14);
+
+          // Animated pole moving horizontally across jw axis
+          const poleReNorm = 0.55 * Math.sin(t * 1.4); // negative = left half, positive = right half
+          const poleX = sCX + poleReNorm * (halfW - 45);
+          const omegaOffset = 78;
+
+          drawPoleX(poleX, sCY - omegaOffset, COLORS.violet, 8.5, 2.8);
+          drawPoleX(poleX, sCY + omegaOffset, COLORS.violet, 8.5, 2.8);
+
+          // Dashed damping guide line from pole to jw axis
+          ctx.strokeStyle = "rgba(167, 139, 250, 0.45)";
+          ctx.setLineDash([5, 5]);
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(poleX, sCY - omegaOffset);
+          ctx.lineTo(sCX, sCY - omegaOffset);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Corresponding time response e^(sigma*t)*cos(wt) below
+          const trY = 815;
+          ctx.strokeStyle = COLORS.axis;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(90, trY);
+          ctx.lineTo(630, trY);
+          ctx.stroke();
+
+          const isStable = poleReNorm <= 0;
+          ctx.strokeStyle = isStable ? COLORS.cyan : COLORS.rose;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          for (let i = 0; i <= 160; i++) {
+            const u = i / 160;
+            const x = 90 + u * 540;
+            const env = Math.exp(poleReNorm * 2.2 * u);
+            const clampedEnv = Math.min(1.55, env);
+            const y = trY - clampedEnv * 58 * Math.cos(2 * Math.PI * 3.0 * u - t * 3.5);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+
+          ctx.font = "600 15px 'Inter', sans-serif";
+          ctx.fillStyle = isStable ? COLORS.emerald : COLORS.rose;
+          ctx.textAlign = "center";
+          ctx.fillText(
+            isStable
+              ? "Left-Half s-Plane: Response decays to zero"
+              : "Right-Half s-Plane: Response grows unbounded",
+            LOGICAL_WIDTH / 2,
+            trY + 106
+          );
+
+          ctx.restore();
+        }
+
+        // --- PART C: Z-PLANE DISCRETE SAMPLES & UNIT CIRCLE ---
+        if (pZPlane > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = fadeIn * pZPlane;
+
+          // Top: Discrete time samples x[n]
+          const dBaseY = 295;
+          const dLeft = 80;
+          const dW = LOGICAL_WIDTH - 160;
+          const numSamples = 16;
+
+          ctx.strokeStyle = COLORS.axis;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(dLeft, dBaseY);
+          ctx.lineTo(dLeft + dW, dBaseY);
+          ctx.stroke();
+
+          ctx.font = "600 14px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.orange;
+          ctx.textAlign = "left";
+          ctx.fillText("Discrete Sequence x[n] = aⁿ cos(ωn)", dLeft, dBaseY - 96);
+
+          const decayFactor = 0.88 + 0.08 * Math.sin(t * 1.8);
+          for (let n = 0; n < numSamples; n++) {
+            const u = n / (numSamples - 1);
+            const sx = dLeft + u * dW;
+            const val = Math.pow(decayFactor, n) * Math.cos(0.65 * n - t * 2.5);
+            const sy = dBaseY - val * 68;
+
+            ctx.strokeStyle = COLORS.orange;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(sx, dBaseY);
+            ctx.lineTo(sx, sy);
+            ctx.stroke();
+
+            ctx.fillStyle = COLORS.orange;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Bottom: Z-Plane & Unit Circle |z| = 1
+          const zCX = LOGICAL_WIDTH / 2;
+          const zCY = 685;
+          const unitR = 135;
+
+          // Axes
+          ctx.strokeStyle = COLORS.axis;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(zCX - unitR - 55, zCY);
+          ctx.lineTo(zCX + unitR + 55, zCY);
+          ctx.moveTo(zCX, zCY - unitR - 55);
+          ctx.lineTo(zCX, zCY + unitR + 55);
+          ctx.stroke();
+
+          // Unit circle |z| = 1
+          ctx.strokeStyle = COLORS.cyan;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(zCX, zCY, unitR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.font = "600 13px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.cyan;
+          ctx.textAlign = "left";
+          ctx.fillText("|z| = 1 (Unit Circle)", zCX + unitR * 0.72, zCY - unitR * 0.72 - 8);
+
+          // Poles inside/near unit circle
+          const poleRadiusNorm = 0.76 + 0.16 * Math.sin(t * 2.0);
+          const angle = 0.58;
+          const zp1x = zCX + poleRadiusNorm * unitR * Math.cos(angle);
+          const zp1y = zCY - poleRadiusNorm * unitR * Math.sin(angle);
+          const zp2x = zCX + poleRadiusNorm * unitR * Math.cos(-angle);
+          const zp2y = zCY - poleRadiusNorm * unitR * Math.sin(-angle);
+
+          drawPoleX(zp1x, zp1y, COLORS.orange, 8, 2.6);
+          drawPoleX(zp2x, zp2y, COLORS.orange, 8, 2.6);
+
+          ctx.font = "600 14px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.emerald;
+          ctx.textAlign = "center";
+          ctx.fillText(
+            poleRadiusNorm < 1
+              ? "Poles inside |z| = 1 → Stable discrete system"
+              : "Poles outside |z| = 1 → Unstable",
+            zCX,
+            zCY + unitR + 48
+          );
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // Subtitle adapts smoothly across the three sub-demonstrations
+        let subLines = [
+          "Fourier winds waves to find frequencies;",
+          "Laplace & Z map damping and stability."
+        ];
+        let subAccent = COLORS.cyan;
+        if (localF >= 120 && localF < 240) {
+          subLines = [
+            "Laplace s-plane tracks decay & oscillation;",
+            "left-half poles mean natural stability."
+          ];
+          subAccent = COLORS.violet;
+        } else if (localF >= 240) {
+          subLines = [
+            "Z-transform samples discrete steps in time;",
+            "poles inside the unit circle stay bounded."
+          ];
+          subAccent = COLORS.orange;
+        }
+
+        drawSubtitles(subLines, subAccent, fadeIn);
+      }
+
+      // =====================================================================
+      // SCENE 4 (30–45s | Frames 720–1080): Real-World Application
+      // Audio / circuit filtering and stability check in a live signal/system flow
+      // =====================================================================
+      function renderScene4(frame, t) {
+        const localF = frame - 720; // 0..360 (15 seconds)
+        const fadeIn = smoothRange(localF, 0, 20, easeOutCubic);
+        const filterSweep = 0.5 + 0.5 * Math.sin(t * 1.1); // sweeps cutoff frequency
+
+        drawBackgroundGrid(t * 8, 0, fadeIn);
+
+        ctx.save();
+        ctx.globalAlpha = fadeIn;
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.orange;
+        ctx.textAlign = "center";
+        ctx.fillText("SCENE 04 · AUDIO & CIRCUIT LOW-PASS FILTERING", LOGICAL_WIDTH / 2, 142);
+
+        // 1. Input noisy / multi-tone signal x(t)
+        const inY = 265;
+        const leftX = 75;
+        const width = LOGICAL_WIDTH - 150;
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "left";
+        ctx.fillText("Input Signal x(t)  (Bass + High-Freq Noise)", leftX, inY - 62);
+
+        ctx.strokeStyle = COLORS.cyan;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        for (let i = 0; i <= 160; i++) {
+          const u = i / 160;
+          const x = leftX + u * width;
+          const bass = 34 * Math.sin(2 * Math.PI * 1.5 * u - t * 3.0);
+          const hiss = 16 * Math.sin(2 * Math.PI * 9.5 * u - t * 7.0);
+          const y = inY - (bass + hiss);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // 2. Circuit / Transfer Function H(s) block in center
+        const blkX = 155;
+        const blkY = 365;
+        const blkW = LOGICAL_WIDTH - 310;
+        const blkH = 92;
+
+        drawArrow(LOGICAL_WIDTH / 2, inY + 56, LOGICAL_WIDTH / 2, blkY - 4, COLORS.textSecondary, 2.2);
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+        ctx.strokeStyle = COLORS.orange;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.roundRect(blkX, blkY, blkW, blkH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        // Resistor + Capacitor schematic motif inside block
+        ctx.strokeStyle = COLORS.amber;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        // Resistor zig-zag
+        const rStart = blkX + 38;
+        const rMidY = blkY + 34;
+        ctx.moveTo(rStart - 18, rMidY);
+        ctx.lineTo(rStart - 10, rMidY);
+        ctx.lineTo(rStart - 5, rMidY - 8);
+        ctx.lineTo(rStart + 5, rMidY + 8);
+        ctx.lineTo(rStart + 15, rMidY - 8);
+        ctx.lineTo(rStart + 22, rMidY);
+        ctx.lineTo(rStart + 42, rMidY);
+        // Capacitor plates to ground
+        const capX = rStart + 42;
+        ctx.moveTo(capX - 12, rMidY + 14);
+        ctx.lineTo(capX + 12, rMidY + 14);
+        ctx.moveTo(capX - 12, rMidY + 22);
+        ctx.lineTo(capX + 12, rMidY + 22);
+        ctx.stroke();
+
+        ctx.font = "700 17px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.textAlign = "left";
+        ctx.fillText("H(s) = ωc / (s + ωc)", blkX + 128, blkY + 38);
+
+        ctx.font = "500 13px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.emerald;
+        ctx.fillText("Pole at s = -ωc < 0  [Stable]", blkX + 128, blkY + 64);
+
+        // 3. Frequency response |H(jω)| cutoff curve
+        const respBaseY = 665;
+        const respLeft = 115;
+        const respW = LOGICAL_WIDTH - 230;
+        const respH = 125;
+
+        drawArrow(LOGICAL_WIDTH / 2, blkY + blkH + 4, LOGICAL_WIDTH / 2, respBaseY - respH - 28, COLORS.orange, 2.2);
+
+        ctx.strokeStyle = COLORS.axis;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(respLeft, respBaseY);
+        ctx.lineTo(respLeft + respW, respBaseY);
+        ctx.moveTo(respLeft, respBaseY - respH);
+        ctx.lineTo(respLeft, respBaseY + 14);
+        ctx.stroke();
+
+        const cutoffU = 0.28 + 0.44 * filterSweep;
+        const cutoffX = respLeft + cutoffU * respW;
+
+        // Passband shading
+        ctx.fillStyle = "rgba(34, 211, 238, 0.10)";
+        ctx.fillRect(respLeft, respBaseY - respH + 10, cutoffX - respLeft, respH - 10);
+
+        // Frequency response curve 1 / sqrt(1 + (f/fc)^2)
+        ctx.strokeStyle = COLORS.orange;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let i = 0; i <= 140; i++) {
+          const u = i / 140;
+          const ratio = u / Math.max(0.08, cutoffU);
+          const mag = 1 / Math.sqrt(1 + ratio * ratio);
+          const x = respLeft + u * respW;
+          const y = respBaseY - mag * (respH - 18);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Cutoff line
+        ctx.strokeStyle = COLORS.amber;
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cutoffX, respBaseY - respH + 6);
+        ctx.lineTo(cutoffX, respBaseY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.font = "600 13px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.amber;
+        ctx.textAlign = "center";
+        ctx.fillText("Cutoff fc", cutoffX, respBaseY + 20);
+
+        // 4. Clean filtered output signal y(t)
+        const outY = 895;
+        const hissAtten = Math.max(0.08, 1 - filterSweep * 0.85);
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.emerald;
+        ctx.textAlign = "left";
+        ctx.fillText("Filtered Output y(t)  (Smooth Low-Freq)", leftX, outY - 56);
+
+        ctx.strokeStyle = COLORS.emerald;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let i = 0; i <= 160; i++) {
+          const u = i / 160;
+          const x = leftX + u * width;
+          const bass = 34 * Math.sin(2 * Math.PI * 1.5 * u - t * 3.0);
+          const hiss = 16 * hissAtten * Math.sin(2 * Math.PI * 9.5 * u - t * 7.0);
+          const y = outY - (bass + hiss);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        ctx.restore();
+
+        drawSubtitles(
+          [
+            "Filters shape frequency bands while",
+            "pole locations verify system stability."
+          ],
+          COLORS.orange,
+          fadeIn
+        );
+      }
+
+      // =====================================================================
+      // SCENE 5 (45–55s | Frames 1080–1320): Core Scientific Principle
+      // Changing domain turns hard calculus (convolution / differential eqs)
+      // into simpler algebraic operations
+      // =====================================================================
+      function renderScene5(frame, t) {
+        const localF = frame - 1080; // 0..240 (10 seconds)
+        const fadeIn = smoothRange(localF, 0, 20, easeOutCubic);
+        const shiftU = smoothRange(localF, 35, 115, easeInOutQuint);
+
+        drawBackgroundGrid(0, -t * 8, fadeIn);
+
+        ctx.save();
+        ctx.globalAlpha = fadeIn;
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.violet;
+        ctx.textAlign = "center";
+        ctx.fillText("SCENE 05 · CALCULUS BECOMES ALGEBRA", LOGICAL_WIDTH / 2, 142);
+
+        // Top Card: Time Domain (Harder Convolution / Differential Calculus)
+        const topCardY = 215;
+        const cardX = 65;
+        const cardW = LOGICAL_WIDTH - 130;
+        const cardH = 250;
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.strokeStyle = lerp(1, 0.35, shiftU) > 0.6 ? COLORS.cyan : "rgba(148, 163, 184, 0.25)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(cardX, topCardY, cardW, cardH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = "700 15px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "left";
+        ctx.fillText("TIME DOMAIN  ·  CONVOLUTION & DERIVATIVES", cardX + 24, topCardY + 34);
+
+        ctx.font = "600 22px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.fillText("y(t) = (x * h)(t) = ∫ x(τ) h(t − τ) dτ", cardX + 24, topCardY + 84);
+
+        ctx.font = "500 16px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textSecondary;
+        ctx.fillText("Flip, shift, multiply & integrate continuously", cardX + 24, topCardY + 122);
+
+        // Visual sliding window animation inside top card
+        const winY = topCardY + 188;
+        const winLeft = cardX + 24;
+        const winW = cardW - 48;
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(winLeft, winY);
+        ctx.lineTo(winLeft + winW, winY);
+        ctx.stroke();
+
+        const slidePos = 0.5 + 0.5 * Math.sin(t * 2.2);
+        const boxCenterX = winLeft + 60 + slidePos * (winW - 120);
+
+        ctx.fillStyle = "rgba(34, 211, 238, 0.16)";
+        ctx.strokeStyle = COLORS.cyan;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(boxCenterX - 48, winY - 26, 96, 52, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = "600 13px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "center";
+        ctx.fillText("∫ sliding window", boxCenterX, winY + 4);
+
+        // Center Bridge: Transform shortcut
+        const midY = 545;
+        drawArrow(LOGICAL_WIDTH / 2 - 120, topCardY + cardH + 8, LOGICAL_WIDTH / 2 - 120, midY + 45, COLORS.violet, 2.5);
+        drawArrow(LOGICAL_WIDTH / 2 + 120, midY + 45, LOGICAL_WIDTH / 2 + 120, topCardY + cardH + 8, COLORS.emerald, 2.5);
+
+        ctx.font = "700 18px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.violet;
+        ctx.textAlign = "center";
+        ctx.fillText("Transform  ⇌  Inverse Transform", LOGICAL_WIDTH / 2, midY + 16);
+
+        // Bottom Card: Transform Domain (Simple Multiplication!)
+        const botCardY = 615;
+        const botCardH = 260;
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+        ctx.strokeStyle = COLORS.emerald;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.roundRect(cardX, botCardY, cardW, botCardH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = "700 15px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.emerald;
+        ctx.textAlign = "left";
+        ctx.fillText("FREQUENCY / s / z DOMAIN  ·  ALGEBRA", cardX + 24, botCardY + 36);
+
+        ctx.font = "700 26px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.fillText("Y(s) = X(s) · H(s)", cardX + 24, botCardY + 92);
+
+        ctx.font = "600 20px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.amber;
+        ctx.fillText("Y(z) = X(z) · H(z)    |    d/dt  →  s", cardX + 24, botCardY + 138);
+
+        // Clean algebraic multiplication visual blocks
+        const multY = botCardY + 202;
+        const pulseScale = 1 + 0.04 * Math.sin(t * 4);
+        ctx.save();
+        ctx.translate(cardX + 90, multY);
+        ctx.scale(pulseScale, pulseScale);
+        ctx.fillStyle = COLORS.cyanSoft;
+        ctx.strokeStyle = COLORS.cyan;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(-55, -20, 110, 40, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = "700 15px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Input X(s)", 0, 1);
+        ctx.restore();
+
+        ctx.font = "700 22px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("×", cardX + 175, multY + 1);
+
+        ctx.save();
+        ctx.translate(cardX + 260, multY);
+        ctx.scale(pulseScale, pulseScale);
+        ctx.fillStyle = COLORS.orangeSoft;
+        ctx.strokeStyle = COLORS.orange;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(-55, -20, 110, 40, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = "700 15px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.orange;
+        ctx.fillText("System H(s)", 0, 1);
+        ctx.restore();
+
+        ctx.fillText("=", cardX + 345, multY + 1);
+
+        ctx.fillStyle = "rgba(52, 211, 153, 0.16)";
+        ctx.strokeStyle = COLORS.emerald;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(cardX + 375, multY - 20, 185, 40, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = "700 15px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.emerald;
+        ctx.fillText("Output Y(s)", cardX + 467, multY + 1);
+
+        ctx.restore();
+
+        drawSubtitles(
+          [
+            "Convolution and derivatives in time",
+            "turn into simple multiplication in transform space."
+          ],
+          COLORS.emerald,
+          fadeIn
+        );
+      }
+
+      // =====================================================================
+      // SCENE 6 (55–60s | Frames 1320–1440): Clear Visual Takeaway
+      // Time Signal -> Transform Domain -> System Analysis & Synthesis
+      // =====================================================================
+      function renderScene6(frame, t) {
+        const localF = frame - 1320; // 0..120 (5 seconds)
+        const fadeIn = smoothRange(localF, 0, 18, easeOutCubic);
+        const loopEaseOut = 1 - smoothRange(localF, 104, 120, easeInOutCubic);
+
+        drawBackgroundGrid(-t * 6, 0, fadeIn * loopEaseOut);
+
+        ctx.save();
+        ctx.globalAlpha = fadeIn * loopEaseOut;
+
+        ctx.font = "600 14px 'Inter', sans-serif";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.textAlign = "center";
+        ctx.fillText("SCENE 06 · COMPLETE SIGNAL & SYSTEM LOOP", LOGICAL_WIDTH / 2, 142);
+
+        const nodes = [
+          {
+            y: 270,
+            title: "1. TIME SIGNAL",
+            sub: "x(t) or x[n]  ·  Real-world waves & samples",
+            color: COLORS.cyan,
+            bg: COLORS.cyanSoft
+          },
+          {
+            y: 515,
+            title: "2. TRANSFORM DOMAIN",
+            sub: "Fourier (f) · Laplace (s) · Z-Plane (z)",
+            color: COLORS.violet,
+            bg: COLORS.violetSoft
+          },
+          {
+            y: 760,
+            title: "3. ANALYSIS & SYNTHESIS",
+            sub: "Y = X · H  ·  Filter, stabilize & reconstruct",
+            color: COLORS.emerald,
+            bg: "rgba(52, 211, 153, 0.14)"
+          }
+        ];
+
+        const boxX = 85;
+        const boxW = LOGICAL_WIDTH - 170;
+        const boxH = 126;
+
+        // Animated energy pulse traveling down the pipeline
+        const pulseProg = ((t * 0.45) % 1 + 1) % 1;
+        const pulseY = 270 + pulseProg * 490;
+
+        // Vertical spine behind cards
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(LOGICAL_WIDTH / 2, 270);
+        ctx.lineTo(LOGICAL_WIDTH / 2, 760);
+        ctx.stroke();
+
+        // Glowing packet moving along spine
+        ctx.fillStyle = COLORS.amber;
+        ctx.beginPath();
+        ctx.arc(LOGICAL_WIDTH / 2, pulseY, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        nodes.forEach((n, idx) => {
+          const appear = smoothRange(localF, idx * 12, idx * 12 + 24, easeOutCubic);
+          ctx.save();
+          ctx.globalAlpha = fadeIn * loopEaseOut * appear;
+
+          ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+          ctx.strokeStyle = n.color;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.roundRect(boxX, n.y - boxH / 2, boxW, boxH, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          // Left accent bar
+          ctx.fillStyle = n.color;
+          ctx.beginPath();
+          ctx.roundRect(boxX + 16, n.y - 34, 6, 68, 3);
+          ctx.fill();
+
+          ctx.font = "700 20px 'Inter', sans-serif";
+          ctx.fillStyle = n.color;
+          ctx.textAlign = "left";
+          ctx.fillText(n.title, boxX + 38, n.y - 12);
+
+          ctx.font = "500 15px 'Inter', sans-serif";
+          ctx.fillStyle = COLORS.textSecondary;
+          ctx.fillText(n.sub, boxX + 38, n.y + 18);
+
+          ctx.restore();
+        });
+
+        // Arrows between cards
+        drawArrow(LOGICAL_WIDTH / 2, 338, LOGICAL_WIDTH / 2, 446, COLORS.violet, 2.4);
+        drawArrow(LOGICAL_WIDTH / 2, 583, LOGICAL_WIDTH / 2, 691, COLORS.emerald, 2.4);
+
+        ctx.restore();
+
+        drawSubtitles(
+          [
+            "Time Signal → Transform Domain →",
+            "System Analysis & Synthesis."
+          ],
+          COLORS.cyan,
+          fadeIn * loopEaseOut
+        );
+      }
+
+      // -------------------- Master Frame Renderer --------------------
+      function renderFrame(frame) {
+        const safeFrame = ((frame % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const t = safeFrame / FPS;
+
+        ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Route to one of the six timed scenes:
+        // 1: 00-05s (0..120), 2: 05-15s (120..360), 3: 15-30s (360..720)
+        // 4: 30-45s (720..1080), 5: 45-55s (1080..1320), 6: 55-60s (1320..1440)
+        if (safeFrame < 120) {
+          renderScene1(safeFrame, t);
+        } else if (safeFrame < 360) {
+          renderScene2(safeFrame, t);
+        } else if (safeFrame < 720) {
+          renderScene3(safeFrame, t);
+        } else if (safeFrame < 1080) {
+          renderScene4(safeFrame, t);
+        } else if (safeFrame < 1320) {
+          renderScene5(safeFrame, t);
+        } else {
+          renderScene6(safeFrame, t);
+        }
+
+        // Top HUD always rendered cleanly on top
+        drawTopHeader(safeFrame, t);
+      }
+
+      // Immediately render frame 0 (t = 0.00s) on load
+      renderFrame(0);
+
+      // Smooth deterministic playback via requestAnimationFrame locked to 24 FPS
+      let startTimestamp = null;
+
+      function tick(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+        const elapsedSeconds = (timestamp - startTimestamp) / 1000;
+        const currentFrame = Math.floor(elapsedSeconds * FPS) % TOTAL_FRAMES;
+
+        renderFrame(currentFrame);
+        window.requestAnimationFrame(tick);
+      }
+
+      window.requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

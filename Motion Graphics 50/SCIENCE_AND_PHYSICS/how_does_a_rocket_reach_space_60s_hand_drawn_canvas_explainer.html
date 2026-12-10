@@ -1,0 +1,1528 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How does a rocket reach space? — Hand-Drawn Explainer</title>
+  <style>
+    /* Reset and clean paper-matched full-viewport centering with zero UI chrome */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #E5DFD0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      box-shadow: 0 18px 48px rgba(36, 35, 33, 0.14);
+    }
+  </style>
+</head>
+<body>
+  <!-- Single self-contained 720x1280 (9:16) HTML5 Canvas -->
+  <canvas id="explainerCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * DETERMINISTIC CONFIGURATION & EXACT PALETTE
+       * ============================================================================
+       */
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames (0 .. 1439)
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      const PALETTE = {
+        paperCenter: "#F3EFE4",
+        paperVignette: "#DFD9C9",
+        ink: "#242321",
+        subjectFill: "#FAF9F5",
+        cobalt: "#2B5CE6",
+        amber: "#F59B23",
+        amberDeep: "#D97719",
+        mutedLight: "#B5AEA0",
+        mutedDark: "#8C857B",
+        clockText: "#6E685F"
+      };
+
+      const canvas = document.getElementById("explainerCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Ensure crisp high-DPI scaling while keeping logical 720x1280 coordinate space
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = WIDTH * dpr;
+      canvas.height = HEIGHT * dpr;
+      ctx.scale(dpr, dpr);
+
+      /**
+       * ============================================================================
+       * DETERMINISTIC PSEUDO-RANDOM & EASING UTILITIES
+       * ============================================================================
+       */
+      function fract(x) {
+        return x - Math.floor(x);
+      }
+
+      // Deterministic hash based on coordinates and boil index (12fps boil = floor(frame/2))
+      function hash2(a, b) {
+        return fract(Math.sin(a * 127.1 + b * 311.7) * 43758.5453123);
+      }
+
+      function signedNoise(seed, boilStep) {
+        return (hash2(seed, boilStep) - 0.5) * 2;
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      // Progress between startFrame and endFrame clamped [0, 1]
+      function segProgress(frame, startFrame, endFrame) {
+        if (frame <= startFrame) return 0;
+        if (frame >= endFrame) return 1;
+        return (frame - startFrame) / (endFrame - startFrame);
+      }
+
+      function easeOutCubic(t) {
+        const p = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - p, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const p = clamp(t, 0, 1);
+        return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        const p = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+      }
+
+      /**
+       * ============================================================================
+       * PROCEDURAL WARM PAPER TEXTURE BUFFER (GENERATED ONCE DETERMINISTICALLY)
+       * ============================================================================
+       */
+      const paperBuffer = document.createElement("canvas");
+      paperBuffer.width = WIDTH;
+      paperBuffer.height = HEIGHT;
+      const pCtx = paperBuffer.getContext("2d");
+
+      function buildPaperTexture() {
+        // Radial warm cream paper gradient
+        const grad = pCtx.createRadialGradient(
+          WIDTH * 0.5,
+          HEIGHT * 0.46,
+          120,
+          WIDTH * 0.5,
+          HEIGHT * 0.5,
+          HEIGHT * 0.72
+        );
+        grad.addColorStop(0, PALETTE.paperCenter);
+        grad.addColorStop(0.68, "#ECE6D8");
+        grad.addColorStop(1, PALETTE.paperVignette);
+        pCtx.fillStyle = grad;
+        pCtx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Fine organic paper tooth speckles & subtle fiber flecks
+        for (let i = 0; i < 6500; i++) {
+          const x = hash2(i, 1.3) * WIDTH;
+          const y = hash2(i, 7.9) * HEIGHT;
+          const r = 0.5 + hash2(i, 3.1) * 1.15;
+          const isDark = hash2(i, 5.7) > 0.35;
+          pCtx.fillStyle = isDark
+            ? "rgba(140, 133, 123, 0.065)"
+            : "rgba(255, 253, 248, 0.16)";
+          pCtx.beginPath();
+          pCtx.arc(x, y, r, 0, Math.PI * 2);
+          pCtx.fill();
+        }
+
+        // Subtle organic paper fibers
+        pCtx.strokeStyle = "rgba(181, 174, 160, 0.11)";
+        pCtx.lineWidth = 0.8;
+        for (let i = 0; i < 160; i++) {
+          const x = hash2(i, 11.2) * WIDTH;
+          const y = hash2(i, 19.4) * HEIGHT;
+          const ang = hash2(i, 23.8) * Math.PI * 2;
+          const len = 6 + hash2(i, 29.1) * 14;
+          pCtx.beginPath();
+          pCtx.moveTo(x, y);
+          pCtx.quadraticCurveTo(
+            x + Math.cos(ang + 0.3) * len * 0.5,
+            y + Math.sin(ang + 0.3) * len * 0.5,
+            x + Math.cos(ang) * len,
+            y + Math.sin(ang) * len
+          );
+          pCtx.stroke();
+        }
+      }
+      buildPaperTexture();
+
+      /**
+       * ============================================================================
+       * HAND-DRAWN SKETCH PRIMITIVES (12FPS BOILING INK & HATCHING)
+       * ============================================================================
+       */
+      function configureInk(color = PALETTE.ink, width = 3.0) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+      }
+
+      // Draw an organic slightly jittered line segment with partial draw ratio [0..1]
+      function sketchLine(x1, y1, x2, y2, boilStep, seed = 1, jitter = 1.4, drawRatio = 1) {
+        if (drawRatio <= 0) return;
+        const ex = lerp(x1, x2, drawRatio);
+        const ey = lerp(y1, y2, drawRatio);
+        const mx = (x1 + ex) * 0.5 + signedNoise(seed, boilStep) * jitter;
+        const my = (y1 + ey) * 0.5 + signedNoise(seed + 13.7, boilStep) * jitter;
+        ctx.beginPath();
+        ctx.moveTo(
+          x1 + signedNoise(seed + 2.1, boilStep) * (jitter * 0.45),
+          y1 + signedNoise(seed + 4.3, boilStep) * (jitter * 0.45)
+        );
+        ctx.quadraticCurveTo(
+          mx,
+          my,
+          ex + signedNoise(seed + 8.9, boilStep) * (jitter * 0.45),
+          ey + signedNoise(seed + 17.2, boilStep) * (jitter * 0.45)
+        );
+        ctx.stroke();
+      }
+
+      // Loose hand-drawn double-stroke underline
+      function sketchUnderline(x, y, width, boilStep, color = PALETTE.cobalt, progress = 1, doubleLine = true) {
+        if (progress <= 0) return;
+        ctx.save();
+        configureInk(color, 3.2);
+        const p1 = clamp(progress * 1.25, 0, 1);
+        sketchLine(x, y, x + width, y - 1.5, boilStep, 101, 1.8, p1);
+        if (doubleLine && progress > 0.25) {
+          const p2 = clamp((progress - 0.25) / 0.75, 0, 1);
+          configureInk(color, 2.2);
+          sketchLine(x + 6, y + 6.5, x + width - 4, y + 5, boilStep, 202, 1.6, p2);
+        }
+        ctx.restore();
+      }
+
+      // Hand-drawn curved arrow with sketchy arrowhead
+      function sketchArrow(points, boilStep, color = PALETTE.ink, width = 3.0, progress = 1, seed = 10) {
+        if (progress <= 0 || points.length < 2) return;
+        ctx.save();
+        configureInk(color, width);
+
+        // Subdivide polyline for smooth partial reveal
+        const totalSegs = points.length - 1;
+        const activeExact = progress * totalSegs;
+        const fullSegs = Math.floor(activeExact);
+        const partial = activeExact - fullSegs;
+
+        ctx.beginPath();
+        const p0 = points[0];
+        ctx.moveTo(
+          p0[0] + signedNoise(seed, boilStep) * 1.1,
+          p0[1] + signedNoise(seed + 1, boilStep) * 1.1
+        );
+
+        let lastX = p0[0];
+        let lastY = p0[1];
+        let prevX = p0[0];
+        let prevY = p0[1];
+
+        for (let i = 0; i < totalSegs; i++) {
+          if (i > fullSegs) break;
+          const a = points[i];
+          const b = points[i + 1];
+          const t = i < fullSegs ? 1 : partial;
+          if (t <= 0) break;
+          prevX = lastX;
+          prevY = lastY;
+          lastX = lerp(a[0], b[0], t) + signedNoise(seed + i * 7.1, boilStep) * 1.2;
+          lastY = lerp(a[1], b[1], t) + signedNoise(seed + i * 9.3, boilStep) * 1.2;
+          ctx.lineTo(lastX, lastY);
+        }
+        ctx.stroke();
+
+        // Draw arrowhead when nearly complete
+        if (progress > 0.72) {
+          const headAlpha = clamp((progress - 0.72) / 0.28, 0, 1);
+          const angle = Math.atan2(lastY - prevY, lastX - prevX);
+          const headLen = 14 * headAlpha;
+          const spread = 0.48;
+          ctx.beginPath();
+          ctx.moveTo(
+            lastX - Math.cos(angle - spread) * headLen,
+            lastY - Math.sin(angle - spread) * headLen
+          );
+          ctx.lineTo(lastX, lastY);
+          ctx.lineTo(
+            lastX - Math.cos(angle + spread) * headLen,
+            lastY - Math.sin(angle + spread) * headLen
+          );
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Hand-sketched parallel hatch marks for depth/shading
+      function sketchHatch(x, y, w, h, angleRad, spacing, boilStep, color = PALETTE.mutedLight) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+        configureInk(color, 1.5);
+        const diag = Math.hypot(w, h);
+        const cx = x + w * 0.5;
+        const cy = y + h * 0.5;
+        const cos = Math.cos(angleRad);
+        const sin = Math.sin(angleRad);
+        const perpX = -sin;
+        const perpY = cos;
+        let idx = 0;
+        for (let d = -diag * 0.5; d <= diag * 0.5; d += spacing) {
+          const sx = cx + perpX * d - cos * diag * 0.6;
+          const sy = cy + perpY * d - sin * diag * 0.6;
+          const ex = cx + perpX * d + cos * diag * 0.6;
+          const ey = cy + perpY * d + sin * diag * 0.6;
+          sketchLine(sx, sy, ex, ey, boilStep, 500 + idx * 3, 0.9, 1);
+          idx++;
+        }
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * HERO ROCKET ILLUSTRATION (MATCHING REFERENCE AESTHETIC)
+       * ============================================================================
+       * Local coordinate system:
+       *   (0, 0) = center of rocket fuselage
+       *   Pointing UP along negative Y axis (0, -1), exhaust down (+Y)
+       */
+      function drawHeroRocket(opts) {
+        const {
+          x,
+          y,
+          angle = 0.72, // ~41 deg diagonal pointing upper-right like reference image
+          scale = 1,
+          boilStep = 0,
+          flamePower = 1,
+          smokeVisible = true,
+          stageSplit = 0, // 0 = intact, >0 = lower booster detaches & drifts
+          alpha = 1
+        } = opts;
+
+        if (alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.scale(scale, scale);
+
+        const j = (s, amt = 1.3) => signedNoise(s, boilStep) * amt;
+
+        // 1. Loose double-line exhaust motion/smoke trails trailing behind flame
+        if (smokeVisible && flamePower > 0.05) {
+          ctx.save();
+          configureInk(PALETTE.amberDeep, 1.8);
+          for (let t = -1; t <= 1; t++) {
+            const ox = t * 11;
+            const len = (110 + Math.abs(t) * -18) * flamePower;
+            sketchLine(ox, 165, ox + t * 8 + j(30 + t, 3), 165 + len, boilStep, 40 + t * 5, 2.2, 1);
+          }
+
+          // Hand-drawn billowing smoke loops around engine skirt
+          configureInk(PALETTE.mutedLight, 2.1);
+          const puffOffsets = [
+            [-26, 114, 22],
+            [26, 116, 20],
+            [-18, 134, 26],
+            [18, 132, 24],
+            [0, 122, 28]
+          ];
+          puffOffsets.forEach((p, idx) => {
+            ctx.beginPath();
+            const px = p[0] + j(70 + idx, 2.4);
+            const py = p[1] + j(80 + idx, 2.4);
+            const pr = p[2] * (0.85 + 0.15 * flamePower) + j(90 + idx, 1.8);
+            ctx.arc(px, py, Math.max(4, pr), 0, Math.PI * 2);
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+
+        // 2. Boiling Warm Amber Exhaust Flame
+        if (flamePower > 0.02) {
+          const fLen = (118 + signedNoise(15, boilStep) * 14) * flamePower;
+          const fWid = (25 + signedNoise(16, boilStep) * 3) * Math.min(1.15, 0.5 + flamePower * 0.6);
+
+          // Outer flame (#F59B23)
+          ctx.save();
+          ctx.fillStyle = PALETTE.amber;
+          configureInk(PALETTE.ink, 2.8);
+          ctx.beginPath();
+          ctx.moveTo(-fWid * 0.72, 108);
+          ctx.bezierCurveTo(
+            -fWid * 1.25 + j(21, 3),
+            108 + fLen * 0.35,
+            -fWid * 0.65 + j(22, 3),
+            108 + fLen * 0.75,
+            j(23, 4),
+            108 + fLen
+          );
+          ctx.bezierCurveTo(
+            fWid * 0.65 + j(24, 3),
+            108 + fLen * 0.75,
+            fWid * 1.25 + j(25, 3),
+            108 + fLen * 0.35,
+            fWid * 0.72,
+            108
+          );
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Inner hot core (#FAF9F5 / light amber highlight)
+          ctx.fillStyle = "#FFD173";
+          ctx.beginPath();
+          ctx.moveTo(-fWid * 0.36, 108);
+          ctx.quadraticCurveTo(-fWid * 0.42, 108 + fLen * 0.42, j(26, 2), 108 + fLen * 0.62);
+          ctx.quadraticCurveTo(fWid * 0.42, 108 + fLen * 0.42, fWid * 0.36, 108);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 3. Lower Booster Stage (can separate when stageSplit > 0)
+        ctx.save();
+        if (stageSplit > 0) {
+          ctx.translate(stageSplit * 18, stageSplit * 95);
+          ctx.rotate(stageSplit * 0.28);
+          ctx.globalAlpha = Math.max(0, 1 - stageSplit * 0.65);
+        }
+
+        // Engine Nozzle Bell
+        ctx.fillStyle = PALETTE.mutedDark;
+        configureInk(PALETTE.ink, 3.0);
+        ctx.beginPath();
+        ctx.moveTo(-18, 92);
+        ctx.lineTo(-24, 109 + j(31, 1));
+        ctx.lineTo(24, 109 + j(32, 1));
+        ctx.lineTo(18, 92);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Left & Right Cobalt Swept Fins
+        // Left Fin
+        ctx.fillStyle = PALETTE.cobalt;
+        ctx.beginPath();
+        ctx.moveTo(-36, 42);
+        ctx.lineTo(-76 + j(33, 1.5), 96 + j(34, 1.5));
+        ctx.lineTo(-34, 84);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Right Fin
+        ctx.beginPath();
+        ctx.moveTo(36, 42);
+        ctx.lineTo(76 + j(35, 1.5), 96 + j(36, 1.5));
+        ctx.lineTo(34, 84);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Lower Stage Skirts / Band
+        ctx.fillStyle = PALETTE.subjectFill;
+        ctx.beginPath();
+        ctx.moveTo(-36, 36);
+        ctx.lineTo(-34, 92);
+        ctx.lineTo(34, 92);
+        ctx.lineTo(36, 36);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Sketched hatch shading on right side of lower stage
+        sketchHatch(12, 38, 22, 52, 0.55, 6, boilStep, PALETTE.mutedLight);
+
+        // Center Fin edge line
+        configureInk(PALETTE.ink, 2.8);
+        sketchLine(0, 56, 0, 96, boilStep, 37, 1.0, 1);
+        ctx.restore();
+
+        // 4. Upper Fuselage & Cobalt Nose Cone
+        ctx.save();
+        // Main crisp off-white fuselage body (#FAF9F5)
+        ctx.fillStyle = PALETTE.subjectFill;
+        configureInk(PALETTE.ink, 3.2);
+        ctx.beginPath();
+        ctx.moveTo(-34, -58);
+        ctx.bezierCurveTo(-40, -14, -39, 16, -36, 36);
+        ctx.lineTo(36, 36);
+        ctx.bezierCurveTo(39, 16, 40, -14, 34, -58);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Cobalt Blue Ogive Nose Cone (#2B5CE6)
+        ctx.fillStyle = PALETTE.cobalt;
+        ctx.beginPath();
+        ctx.moveTo(-34, -58);
+        ctx.bezierCurveTo(-28, -98, -12, -124, j(41, 1.2), -136 + j(42, 1.2));
+        ctx.bezierCurveTo(12, -124, 28, -98, 34, -58);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Subtle right-side sketch shading along fuselage
+        sketchHatch(14, -54, 22, 88, 0.55, 6.5, boilStep, PALETTE.mutedLight);
+
+        // Panel seam lines & rivet ticks
+        configureInk(PALETTE.ink, 2.2);
+        sketchLine(-34, -58, 34, -58, boilStep, 43, 1.0, 1);
+        sketchLine(-36, 36, 36, 36, boilStep, 44, 1.0, 1);
+
+        // Circular Porthole Window
+        ctx.fillStyle = PALETTE.mutedDark;
+        ctx.beginPath();
+        ctx.arc(0, -18, 17, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.cobalt;
+        ctx.beginPath();
+        ctx.arc(0, -18, 10.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Crisp glint inside porthole
+        ctx.fillStyle = PALETTE.subjectFill;
+        ctx.beginPath();
+        ctx.arc(-3.5, -21.5, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Technical ruler ticks along left flank (matching reference sketch detail)
+        configureInk(PALETTE.mutedDark, 1.8);
+        for (let ty = -40; ty <= 24; ty += 12) {
+          sketchLine(-36, ty, -29, ty, boilStep, 50 + ty, 0.6, 1);
+        }
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * TYPOGRAPHY & TOP HUD (FIXED TITLE, PROGRESS BAR, 00:00 / 01:00 CLOCK)
+       * ============================================================================
+       */
+      function drawTopHUD(frame, boilStep) {
+        // 1. Ultra-thin #2B5CE6 progress bar along absolute top edge (y=0, height=4px)
+        const progress = frame / (TOTAL_FRAMES - 1);
+        ctx.fillStyle = "rgba(181, 174, 160, 0.35)";
+        ctx.fillRect(0, 0, WIDTH, 4);
+        ctx.fillStyle = PALETTE.cobalt;
+        ctx.fillRect(0, 0, WIDTH * progress, 4);
+
+        // 2. Monospace Clock Readout `00:00 / 01:00` in upper-right safe zone
+        // Ensure frame 1439 lands strictly on 01:00 / 01:00
+        const elapsedSec =
+          frame >= TOTAL_FRAMES - 1 ? 60 : Math.floor(frame / FPS);
+        const mins = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+        const secs = String(elapsedSec % 60).padStart(2, "0");
+        const clockStr = `${mins}:${secs} / 01:00`;
+
+        ctx.save();
+        ctx.font = '600 20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = PALETTE.clockText;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(clockStr, WIDTH - 44, 28);
+        ctx.restore();
+
+        // 3. Fixed Top Title: "How does a rocket reach space?"
+        // Inks in smoothly during frames 0..36, remains anchored cleanly in upper safe zone
+        const titleReveal = easeOutCubic(segProgress(frame, 0, 34));
+        const underlineReveal = easeOutCubic(segProgress(frame, 18, 52));
+
+        ctx.save();
+        ctx.globalAlpha = titleReveal;
+        const slideY = (1 - titleReveal) * 14;
+        const baseX = 56;
+        const baseY = 74 + slideY;
+
+        ctx.font = '800 42px "Trebuchet MS", "Arial Rounded MT Bold", "Segoe UI", sans-serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+
+        // Line 1: "How does a " in #242321 + "rocket" in #2B5CE6
+        const part1 = "How does a ";
+        const keyword = "rocket";
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText(part1, baseX, baseY);
+
+        const part1W = ctx.measureText(part1).width;
+        ctx.fillStyle = PALETTE.cobalt;
+        ctx.fillText(keyword, baseX + part1W, baseY);
+        const keywordW = ctx.measureText(keyword).width;
+
+        // Hand-drawn cobalt underline under "rocket"
+        sketchUnderline(
+          baseX + part1W - 2,
+          baseY + 8,
+          keywordW + 4,
+          boilStep,
+          PALETTE.cobalt,
+          underlineReveal,
+          true
+        );
+
+        // Line 2: "reach space?"
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("reach space?", baseX, baseY + 50);
+        ctx.restore();
+      }
+
+      // Helper for floating borderless subtopic headings & callouts
+      function drawFloatingHeading(text, highlightWord, x, y, alpha, boilStep, underlineProg = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = '800 34px "Trebuchet MS", "Arial Rounded MT Bold", "Segoe UI", sans-serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+
+        if (highlightWord && text.includes(highlightWord)) {
+          const idx = text.indexOf(highlightWord);
+          const before = text.slice(0, idx);
+          const after = text.slice(idx + highlightWord.length);
+
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(before, x, y);
+          const wBefore = ctx.measureText(before).width;
+
+          ctx.fillStyle = PALETTE.cobalt;
+          ctx.fillText(highlightWord, x + wBefore, y);
+          const wKey = ctx.measureText(highlightWord).width;
+
+          sketchUnderline(
+            x + wBefore - 2,
+            y + 7,
+            wKey + 4,
+            boilStep,
+            PALETTE.cobalt,
+            underlineProg,
+            true
+          );
+
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(after, x + wBefore + wKey, y);
+        } else {
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(text, x, y);
+        }
+        ctx.restore();
+      }
+
+      function drawFloatingBody(lines, x, y, alpha, color = PALETTE.ink, fontSize = 25, lineHeight = 34) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = `600 ${fontSize}px "Trebuchet MS", "Segoe UI", sans-serif`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+        lines.forEach((line, i) => {
+          ctx.fillText(line, x, y + i * lineHeight);
+        });
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * SCENE-SPECIFIC SKETCH DIAGRAMS (SUBTOPICS 1 TO 5)
+       * ============================================================================
+       */
+
+      // Subtopic 2 (Frames 312..527): Cutaway Propellant & Oxidizer Tanks + Combustion
+      function drawCutawayEngineDiagram(x, y, buildProg, burnProg, alpha, boilStep) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+
+        const j = (s, amt = 1.3) => signedNoise(s, boilStep) * amt;
+
+        // Outer rocket cutaway silhouette
+        ctx.fillStyle = PALETTE.subjectFill;
+        configureInk(PALETTE.ink, 3.0);
+
+        if (buildProg > 0.05) {
+          ctx.beginPath();
+          ctx.moveTo(-64, -190);
+          ctx.quadraticCurveTo(0, -255, 64, -190);
+          ctx.lineTo(64, 110);
+          ctx.lineTo(-64, 110);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Fuel Tank (Top Chamber - Cobalt Blue liquid level)
+        const tank1P = easeOutCubic(clamp(buildProg * 1.4, 0, 1));
+        if (tank1P > 0) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(-44, -155, 88, 92, 22);
+          ctx.fillStyle = "#EAE5D8";
+          ctx.fill();
+          ctx.clip();
+
+          // Liquid Fuel fill
+          const fillH = 66 * tank1P;
+          ctx.fillStyle = PALETTE.cobalt;
+          ctx.fillRect(-46, -63 - fillH, 92, fillH + 4);
+          ctx.restore();
+
+          configureInk(PALETTE.ink, 2.5);
+          ctx.beginPath();
+          ctx.roundRect(-44, -155, 88, 92, 22);
+          ctx.stroke();
+
+          // Floating label inside tank
+          ctx.fillStyle = PALETTE.subjectFill;
+          ctx.font = '800 18px "Trebuchet MS", sans-serif';
+          ctx.textAlign = "center";
+          ctx.fillText("FUEL (H₂)", 0, -92);
+        }
+
+        // Oxidizer Tank (Middle Chamber - Amber/Cream liquid)
+        const tank2P = easeOutCubic(clamp((buildProg - 0.25) * 1.4, 0, 1));
+        if (tank2P > 0) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(-44, -44, 88, 92, 22);
+          ctx.fillStyle = "#EAE5D8";
+          ctx.fill();
+          ctx.clip();
+
+          const fillH = 68 * tank2P;
+          ctx.fillStyle = "#5D87F5";
+          ctx.fillRect(-46, 48 - fillH, 92, fillH + 4);
+          ctx.restore();
+
+          configureInk(PALETTE.ink, 2.5);
+          ctx.beginPath();
+          ctx.roundRect(-44, -44, 88, 92, 22);
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.subjectFill;
+          ctx.font = '800 18px "Trebuchet MS", sans-serif';
+          ctx.textAlign = "center";
+          ctx.fillText("OXIDIZER (O₂)", 0, 18);
+        }
+
+        // Feed Pipes leading into Combustion Chamber
+        if (buildProg > 0.5) {
+          configureInk(PALETTE.ink, 2.6);
+          sketchLine(-22, -63, -16, 72, boilStep, 301, 1.0, 1);
+          sketchLine(22, 48, 16, 72, boilStep, 302, 1.0, 1);
+        }
+
+        // Combustion Chamber & Bell Nozzle
+        if (buildProg > 0.45) {
+          ctx.fillStyle = burnProg > 0.05 ? PALETTE.amber : PALETTE.mutedLight;
+          configureInk(PALETTE.ink, 3.0);
+          ctx.beginPath();
+          ctx.moveTo(-26, 68);
+          ctx.lineTo(26, 68);
+          ctx.lineTo(18, 112);
+          ctx.lineTo(44, 168);
+          ctx.lineTo(-44, 168);
+          ctx.lineTo(-18, 112);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Warm Amber Combustion Energy Strokes & Boiling Exhaust Jet (Frames 432..527)
+        if (burnProg > 0.02) {
+          // Swirl energy sparks inside chamber
+          configureInk(PALETTE.subjectFill, 2.4);
+          ctx.beginPath();
+          ctx.arc(j(310, 4), 88 + j(311, 3), 10 * burnProg, 0, Math.PI * 1.6);
+          ctx.stroke();
+
+          // High-velocity amber exhaust plume
+          const jetLen = (150 + signedNoise(315, boilStep) * 18) * burnProg;
+          ctx.fillStyle = PALETTE.amber;
+          configureInk(PALETTE.ink, 2.8);
+          ctx.beginPath();
+          ctx.moveTo(-34, 168);
+          ctx.quadraticCurveTo(-48 + j(316, 4), 168 + jetLen * 0.45, j(317, 5), 168 + jetLen);
+          ctx.quadraticCurveTo(48 + j(318, 4), 168 + jetLen * 0.45, 34, 168);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Kinetic energy streaks beside plume
+          configureInk(PALETTE.amberDeep, 2.2);
+          sketchLine(-56, 185, -66, 185 + jetLen * 0.65, boilStep, 320, 2.0, burnProg);
+          sketchLine(56, 185, 66, 185 + jetLen * 0.65, boilStep, 321, 2.0, burnProg);
+        }
+
+        ctx.restore();
+      }
+
+      // Subtopic 3 (Frames 528..743): Earth Horizon Arc + Escape Velocity Trajectory
+      function drawEarthEscapeDiagram(alpha, arcProg, detailProg, boilStep) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const earthCx = WIDTH * 0.5;
+        const earthCy = 1540;
+        const earthR = 590;
+
+        // Earth Curved Horizon (#FAF9F5 with #2B5CE6 atmosphere rim & continent sketches)
+        ctx.save();
+        // Subtle blue atmosphere glow ring
+        ctx.strokeStyle = "rgba(43, 92, 230, 0.24)";
+        ctx.lineWidth = 18;
+        ctx.beginPath();
+        ctx.arc(earthCx, earthCy, earthR + 10, Math.PI * 1.18, Math.PI * 1.82);
+        ctx.stroke();
+
+        // Earth surface body
+        ctx.fillStyle = PALETTE.subjectFill;
+        configureInk(PALETTE.ink, 3.2);
+        ctx.beginPath();
+        ctx.arc(earthCx, earthCy, earthR, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.lineTo(WIDTH + 60, HEIGHT + 60);
+        ctx.lineTo(-60, HEIGHT + 60);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Hand-drawn cobalt ocean / landmass sketch accents on Earth
+        ctx.fillStyle = "rgba(43, 92, 230, 0.16)";
+        ctx.beginPath();
+        ctx.ellipse(240, 1070, 95, 36, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(510, 1095, 110, 42, 0.18, 0, Math.PI * 2);
+        ctx.fill();
+
+        sketchHatch(170, 1055, 140, 45, 0.5, 8, boilStep, PALETTE.mutedLight);
+        sketchHatch(430, 1080, 150, 45, 0.5, 8, boilStep, PALETTE.mutedLight);
+        ctx.restore();
+
+        // Dashed Escape Trajectory Arc soaring away from Earth
+        if (arcProg > 0.01) {
+          ctx.save();
+          configureInk(PALETTE.cobalt, 3.2);
+          ctx.setLineDash([12, 10]);
+          ctx.beginPath();
+          const steps = 36;
+          const maxStep = Math.floor(steps * arcProg);
+          for (let i = 0; i <= maxStep; i++) {
+            const t = i / steps;
+            const px = lerp(175, 575, t);
+            const py = 955 - Math.sin(t * Math.PI * 0.55) * 535;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Gravity Pull Arrows (#8C857B) & "11.2 km/s" Callout
+        if (detailProg > 0.01) {
+          // Three downward gravity pull arrows near Earth surface
+          const gxList = [210, 360, 510];
+          gxList.forEach((gx, idx) => {
+            const p = clamp((detailProg - idx * 0.15) / 0.7, 0, 1);
+            sketchArrow(
+              [
+                [gx, 875],
+                [gx, 932]
+              ],
+              boilStep,
+              PALETTE.mutedDark,
+              2.6,
+              p,
+              410 + idx * 10
+            );
+          });
+
+          drawFloatingBody(
+            ["Gravity pulls down"],
+            255,
+            855,
+            detailProg,
+            PALETTE.mutedDark,
+            22,
+            28
+          );
+
+          // Highlighted Escape Velocity readout
+          drawFloatingHeading(
+            "11.2 km/s",
+            "11.2 km/s",
+            425,
+            405,
+            detailProg,
+            boilStep,
+            detailProg
+          );
+          drawFloatingBody(
+            ["Escape velocity", "breaks Earth's grip"],
+            425,
+            444,
+            detailProg,
+            PALETTE.ink,
+            22,
+            28
+          );
+        }
+
+        ctx.restore();
+      }
+
+      // Subtopic 4 (Frames 744..959): Heavy Single-Stage vs. Multi-Stage Comparison
+      function drawStagingComparison(alpha, drawProg, splitProg, boilStep) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Left Column: Heavy Single-Stage Rocket (struggling / weighed down)
+        const leftAlpha = easeOutCubic(clamp(drawProg * 1.4, 0, 1));
+        if (leftAlpha > 0) {
+          ctx.save();
+          ctx.globalAlpha = alpha * leftAlpha;
+          // Draw bulky oversized single-stage rocket on left
+          drawHeroRocket({
+            x: 195,
+            y: 745 + Math.sin(boilStep * 0.6) * 2,
+            angle: 0,
+            scale: 0.92,
+            boilStep,
+            flamePower: 0.65,
+            smokeVisible: true,
+            stageSplit: 0,
+            alpha: 1
+          });
+
+          // Downward weight arrows showing dead mass burden
+          sketchArrow(
+            [
+              [125, 735],
+              [125, 815]
+            ],
+            boilStep,
+            PALETTE.mutedDark,
+            2.6,
+            leftAlpha,
+            510
+          );
+          sketchArrow(
+            [
+              [265, 735],
+              [265, 815]
+            ],
+            boilStep,
+            PALETTE.mutedDark,
+            2.6,
+            leftAlpha,
+            520
+          );
+
+          drawFloatingBody(
+            ["Single Stage", "Carries heavy", "empty tanks"],
+            115,
+            980,
+            leftAlpha,
+            PALETTE.mutedDark,
+            22,
+            28
+          );
+          ctx.restore();
+        }
+
+        // Center Divider Sketch Line
+        if (drawProg > 0.25) {
+          configureInk(PALETTE.mutedLight, 2.0);
+          ctx.save();
+          ctx.setLineDash([8, 10]);
+          sketchLine(360, 480, 360, 1040, boilStep, 530, 1.0, clamp((drawProg - 0.25) / 0.75, 0, 1));
+          ctx.restore();
+        }
+
+        // Right Column: Lightweight Multi-Stage Rocket (sheds booster & surges higher)
+        const rightAlpha = easeOutCubic(clamp((drawProg - 0.2) * 1.4, 0, 1));
+        if (rightAlpha > 0) {
+          ctx.save();
+          ctx.globalAlpha = alpha * rightAlpha;
+          const climbBoost = easeInOutCubic(splitProg) * 135;
+
+          drawHeroRocket({
+            x: 525,
+            y: 745 - climbBoost,
+            angle: 0,
+            scale: 0.92,
+            boilStep,
+            flamePower: 0.95 + splitProg * 0.35,
+            smokeVisible: true,
+            stageSplit: splitProg,
+            alpha: 1
+          });
+
+          // Upward acceleration arrow when staging occurs
+          if (splitProg > 0.1) {
+            sketchArrow(
+              [
+                [605, 650 - climbBoost * 0.5],
+                [605, 515 - climbBoost * 0.5]
+              ],
+              boilStep,
+              PALETTE.cobalt,
+              3.2,
+              clamp(splitProg * 1.4, 0, 1),
+              540
+            );
+          }
+
+          drawFloatingBody(
+            ["Multi-Stage", "Drops dead weight", "to accelerate fast"],
+            420,
+            980,
+            rightAlpha,
+            PALETTE.ink,
+            22,
+            28
+          );
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // Subtopic 5 (Frames 960..1175): Gravity Turn & Horizontal Orbital Insertion
+      function drawGravityTurnOrbit(alpha, turnProg, insightProg, boilStep) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Curved Earth Limb along lower-left to lower-right
+        const earthCx = 240;
+        const earthCy = 1520;
+        const earthR = 560;
+
+        ctx.fillStyle = PALETTE.subjectFill;
+        configureInk(PALETTE.ink, 3.0);
+        ctx.beginPath();
+        ctx.arc(earthCx, earthCy, earthR, Math.PI * 1.15, Math.PI * 1.92);
+        ctx.lineTo(WIDTH + 80, HEIGHT + 80);
+        ctx.lineTo(-80, HEIGHT + 80);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Atmosphere boundary dashed arc
+        ctx.save();
+        configureInk(PALETTE.mutedDark, 2.0);
+        ctx.setLineDash([10, 10]);
+        ctx.beginPath();
+        ctx.arc(earthCx, earthCy, earthR + 95, Math.PI * 1.22, Math.PI * 1.88);
+        ctx.stroke();
+        ctx.restore();
+
+        drawFloatingBody(
+          ["Atmosphere (~100 km)"],
+          95,
+          895,
+          alpha * 0.9,
+          PALETTE.mutedDark,
+          20,
+          26
+        );
+
+        // Diagonal Gravity Turn Path: starts vertical at (130, 880) and curves smoothly horizontal to (585, 520)
+        const p0 = { x: 135, y: 890 };
+        const p1 = { x: 175, y: 585 };
+        const p2 = { x: 585, y: 525 };
+
+        function evalBezier(t) {
+          const mt = 1 - t;
+          return {
+            x: mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
+            y: mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y
+          };
+        }
+
+        function evalTangent(t) {
+          const dx = 2 * (1 - t) * (p1.x - p0.x) + 2 * t * (p2.x - p1.x);
+          const dy = 2 * (1 - t) * (p1.y - p0.y) + 2 * t * (p2.y - p1.y);
+          // Rocket local 0 rad points straight up (0, -1), so angle = atan2(dy, dx) + PI/2
+          return Math.atan2(dy, dx) + Math.PI * 0.5;
+        }
+
+        // Draw cobalt trajectory curve up to turnProg
+        ctx.save();
+        configureInk(PALETTE.cobalt, 3.5);
+        ctx.beginPath();
+        const maxSteps = Math.max(1, Math.floor(40 * turnProg));
+        for (let i = 0; i <= maxSteps; i++) {
+          const pt = evalBezier((i / 40) * turnProg);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Rocket riding along the gravity turn arc
+        const pos = evalBezier(turnProg);
+        const rot = evalTangent(turnProg);
+        drawHeroRocket({
+          x: pos.x,
+          y: pos.y,
+          angle: rot,
+          scale: 0.78,
+          boilStep,
+          flamePower: 1.05,
+          smokeVisible: true,
+          stageSplit: 0,
+          alpha: 1
+        });
+
+        // Peak Insight Callout & Kinetic Motion Trails (Frames 1080..1175)
+        if (insightProg > 0.01) {
+          // Kinetic horizontal speed streaks
+          configureInk(PALETTE.amber, 2.8);
+          sketchLine(360, 465, 540, 455, boilStep, 601, 1.5, insightProg);
+          sketchLine(390, 585, 575, 572, boilStep, 602, 1.5, insightProg);
+
+          // Crisp ink emphasis rays around orbital rocket
+          configureInk(PALETTE.ink, 2.6);
+          sketchLine(615, 455, 642, 438, boilStep, 603, 1.0, insightProg);
+          sketchLine(630, 515, 662, 512, boilStep, 604, 1.0, insightProg);
+          sketchLine(615, 575, 642, 592, boilStep, 605, 1.0, insightProg);
+
+          drawFloatingHeading(
+            "28,000 km/h sideways",
+            "28,000 km/h",
+            175,
+            375,
+            insightProg,
+            boilStep,
+            insightProg
+          );
+          drawFloatingBody(
+            ["Falling around Earth faster", "than gravity pulls it down"],
+            175,
+            415,
+            insightProg,
+            PALETTE.ink,
+            23,
+            30
+          );
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER FRAME RENDERER (DETERMINISTIC FOR ANY FRAME 0..1439)
+       * ============================================================================
+       */
+      function renderFrame(frameIndex) {
+        const f = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+        // 12 FPS hand-drawn boiling seed (updates every 2 frames at 24 FPS)
+        const boilStep = Math.floor(f / 2);
+
+        // 0. Draw warm textured paper background
+        ctx.drawImage(paperBuffer, 0, 0);
+
+        // 1. Top HUD: progress bar, clock `00:00 / 01:00`, and fixed top title
+        drawTopHUD(f, boilStep);
+
+        // ========================================================================
+        // SCENE TIMELINE & DETERMINISTIC STATE INTERPOLATION (24 FPS, 1440 FRAMES)
+        // ========================================================================
+
+        // --- HERO ROCKET STATE (Active in Intro, Subtopic 1, Subtopic 3, Conclusion) ---
+        let heroVisible = false;
+        let heroX = 365;
+        let heroY = 670;
+        let heroAngle = 0.72; // Diagonal upper-right matching reference image
+        let heroScale = 1.24;
+        let heroAlpha = 1;
+        let heroFlame = 1;
+        let heroUnderline = 0;
+
+        // 00:00–00:04 (Frames 0–95): Hero rocket pops onto center paper with hand-drawn underline
+        if (f <= 95) {
+          heroVisible = true;
+          const pop = easeOutBack(segProgress(f, 8, 38));
+          heroScale = 1.24 * pop;
+          heroAlpha = clamp(segProgress(f, 6, 22), 0, 1);
+          heroY = 670 + Math.sin(f * 0.14) * 5;
+          heroX = 365 + Math.cos(f * 0.14) * 3;
+          heroUnderline = easeOutCubic(segProgress(f, 24, 58));
+        }
+        // 00:04–00:13 (Frames 96–311): Subtopic 1 — Newton's Third Law
+        else if (f <= 311) {
+          heroVisible = true;
+          const shift = easeInOutCubic(segProgress(f, 96, 132));
+          const exitFade = 1 - easeInOutCubic(segProgress(f, 292, 311));
+          heroX = lerp(365, 395, shift);
+          heroY = lerp(670, 725, shift) + Math.sin(f * 0.16) * 4;
+          heroAngle = lerp(0.72, 0.56, shift);
+          heroScale = lerp(1.24, 1.15, shift);
+          heroAlpha = exitFade;
+          heroFlame = 1.0 + 0.25 * easeOutCubic(segProgress(f, 216, 250));
+          heroUnderline = 1 - shift;
+        }
+        // 00:22–00:31 (Frames 528–743): Subtopic 3 — Escape Velocity (Rocket ascends along arc)
+        else if (f >= 528 && f <= 743) {
+          heroVisible = true;
+          const enter = easeOutCubic(segProgress(f, 528, 558));
+          const exit = 1 - easeInOutCubic(segProgress(f, 722, 743));
+          const climb = easeInOutCubic(segProgress(f, 540, 725));
+          heroX = lerp(225, 495, climb);
+          heroY = lerp(890, 515, climb);
+          heroAngle = lerp(0.42, 0.85, climb);
+          heroScale = 0.76;
+          heroAlpha = enter * exit;
+          heroFlame = 1.1;
+        }
+        // 00:49–01:00 (Frames 1176–1439): Conclusion — Hero rocket recenters & holds steady
+        else if (f >= 1176) {
+          heroVisible = true;
+          const recenter = easeOutCubic(segProgress(f, 1176, 1228));
+          heroX = lerp(460, 365, recenter) + Math.cos(f * 0.12) * 3;
+          heroY = lerp(610, 710, recenter) + Math.sin(f * 0.12) * 5;
+          heroAngle = lerp(1.05, 0.72, recenter);
+          heroScale = lerp(0.95, 1.24, recenter);
+          heroAlpha = recenter;
+          heroFlame = 1.05;
+          heroUnderline = easeOutCubic(segProgress(f, 1215, 1265));
+        }
+
+        // --- SUBTOPIC 1: 00:04–00:13 (Frames 96–311) — Newton's Third Law ---
+        if (f >= 96 && f <= 311) {
+          const s1In = easeOutCubic(segProgress(f, 96, 126));
+          const s1Out = 1 - easeInOutCubic(segProgress(f, 292, 311));
+          const s1Alpha = s1In * s1Out;
+
+          drawFloatingHeading(
+            "1. Newton's Third Law",
+            "Third Law",
+            56,
+            235,
+            s1Alpha,
+            boilStep,
+            easeOutCubic(segProgress(f, 110, 148))
+          );
+          drawFloatingBody(
+            ["Every action has an equal", "and opposite reaction."],
+            56,
+            278,
+            s1Alpha,
+            PALETTE.ink,
+            24,
+            32
+          );
+
+          // Frames 216–311: Action (downward amber exhaust) & Reaction (upward cobalt thrust)
+          const arrowProg = easeOutCubic(segProgress(f, 216, 268));
+          if (arrowProg > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = s1Alpha;
+
+            // Downward Action Arrow (#F59B23)
+            sketchArrow(
+              [
+                [315, 865],
+                [225, 1025]
+              ],
+              boilStep,
+              PALETTE.amberDeep,
+              4.0,
+              arrowProg,
+              110
+            );
+            drawFloatingBody(
+              ["ACTION", "Hot gas blasted down"],
+              75,
+              1065,
+              arrowProg,
+              PALETTE.amberDeep,
+              22,
+              28
+            );
+
+            // Upward Reaction Arrow (#2B5CE6)
+            sketchArrow(
+              [
+                [470, 565],
+                [565, 400]
+              ],
+              boilStep,
+              PALETTE.cobalt,
+              4.0,
+              arrowProg,
+              120
+            );
+            drawFloatingBody(
+              ["REACTION", "Rocket pushed up"],
+              455,
+              345,
+              arrowProg,
+              PALETTE.cobalt,
+              22,
+              28
+            );
+            ctx.restore();
+          }
+        }
+
+        // --- SUBTOPIC 2: 00:13–00:22 (Frames 312–527) — Propellant & Combustion ---
+        if (f >= 312 && f <= 527) {
+          const s2In = easeOutCubic(segProgress(f, 312, 342));
+          const s2Out = 1 - easeInOutCubic(segProgress(f, 506, 527));
+          const s2Alpha = s2In * s2Out;
+
+          drawFloatingHeading(
+            "2. Propellant & Combustion",
+            "Combustion",
+            56,
+            235,
+            s2Alpha,
+            boilStep,
+            easeOutCubic(segProgress(f, 326, 364))
+          );
+
+          drawFloatingBody(
+            [
+              "Space has no oxygen,",
+              "so rockets carry both",
+              "liquid fuel and oxidizer.",
+              "",
+              "Mixing and igniting them",
+              "creates extreme pressure",
+              "and superheated exhaust."
+            ],
+            56,
+            310,
+            s2Alpha,
+            PALETTE.ink,
+            23,
+            32
+          );
+
+          const buildProg = easeOutCubic(segProgress(f, 324, 420));
+          const burnProg = easeOutCubic(segProgress(f, 432, 480));
+          drawCutawayEngineDiagram(515, 650, buildProg, burnProg, s2Alpha, boilStep);
+        }
+
+        // --- SUBTOPIC 3: 00:22–00:31 (Frames 528–743) — Escape Velocity ---
+        if (f >= 528 && f <= 743) {
+          const s3In = easeOutCubic(segProgress(f, 528, 558));
+          const s3Out = 1 - easeInOutCubic(segProgress(f, 722, 743));
+          const s3Alpha = s3In * s3Out;
+
+          drawFloatingHeading(
+            "3. Escape Velocity",
+            "Escape Velocity",
+            56,
+            235,
+            s3Alpha,
+            boilStep,
+            easeOutCubic(segProgress(f, 540, 580))
+          );
+
+          const arcProg = easeOutCubic(segProgress(f, 540, 645));
+          const detailProg = easeOutCubic(segProgress(f, 648, 695));
+          drawEarthEscapeDiagram(s3Alpha, arcProg, detailProg, boilStep);
+        }
+
+        // --- SUBTOPIC 4: 00:31–00:40 (Frames 744–959) — Multi-Stage Shedding ---
+        if (f >= 744 && f <= 959) {
+          const s4In = easeOutCubic(segProgress(f, 744, 774));
+          const s4Out = 1 - easeInOutCubic(segProgress(f, 938, 959));
+          const s4Alpha = s4In * s4Out;
+
+          drawFloatingHeading(
+            "4. Multi-Stage Shedding",
+            "Shedding",
+            56,
+            235,
+            s4Alpha,
+            boilStep,
+            easeOutCubic(segProgress(f, 756, 792))
+          );
+
+          const drawProg = easeOutCubic(segProgress(f, 756, 845));
+          const splitProg = easeInOutCubic(segProgress(f, 864, 930));
+          drawStagingComparison(s4Alpha, drawProg, splitProg, boilStep);
+
+          // Highlight key keyword "staging" in #2B5CE6 with double-stroke underline (Frames 864..959)
+          const tagProg = easeOutCubic(segProgress(f, 864, 902));
+          if (tagProg > 0.01) {
+            drawFloatingHeading(
+              "Smart staging saves fuel!",
+              "staging",
+              165,
+              325,
+              s4Alpha * tagProg,
+              boilStep,
+              tagProg
+            );
+          }
+        }
+
+        // --- SUBTOPIC 5: 00:40–00:49 (Frames 960–1175) — Gravity Turn & Orbit ---
+        if (f >= 960 && f <= 1175) {
+          const s5In = easeOutCubic(segProgress(f, 960, 990));
+          const s5Out = 1 - easeInOutCubic(segProgress(f, 1154, 1175));
+          const s5Alpha = s5In * s5Out;
+
+          drawFloatingHeading(
+            "5. Gravity Turn & Orbit",
+            "Orbit",
+            56,
+            235,
+            s5Alpha,
+            boilStep,
+            easeOutCubic(segProgress(f, 972, 1008))
+          );
+
+          const turnProg = easeInOutCubic(segProgress(f, 975, 1085));
+          const insightProg = easeOutCubic(segProgress(f, 1080, 1125));
+          drawGravityTurnOrbit(s5Alpha, turnProg, insightProg, boilStep);
+        }
+
+        // --- CONCLUSION / TAKEAWAY: 00:49–01:00 (Frames 1176–1439) ---
+        if (f >= 1176) {
+          const textProg = easeOutCubic(segProgress(f, 1296, 1344));
+          const uProg = easeOutCubic(segProgress(f, 1320, 1365));
+
+          drawFloatingHeading(
+            "Thrust, staging & horizontal speed",
+            "horizontal speed",
+            56,
+            245,
+            textProg,
+            boilStep,
+            uProg
+          );
+          drawFloatingBody(
+            ["work together to overcome gravity", "and reach orbit above Earth."],
+            56,
+            292,
+            textProg,
+            PALETTE.ink,
+            26,
+            34
+          );
+        }
+
+        // --- DRAW HERO ROCKET LAYER & HAND-DRAWN GROUND UNDERLINE ---
+        if (heroVisible && heroAlpha > 0.01) {
+          drawHeroRocket({
+            x: heroX,
+            y: heroY,
+            angle: heroAngle,
+            scale: heroScale,
+            boilStep,
+            flamePower: heroFlame,
+            smokeVisible: true,
+            stageSplit: 0,
+            alpha: heroAlpha
+          });
+
+          if (heroUnderline > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = heroAlpha;
+            sketchUnderline(
+              235,
+              905,
+              250,
+              boilStep,
+              PALETTE.mutedDark,
+              heroUnderline,
+              true
+            );
+            ctx.restore();
+          }
+        }
+      }
+
+      /**
+       * ============================================================================
+       * DETERMINISTIC 24 FPS PLAYBACK ENGINE (FRAME 0 TO 1439, LANDING ON 01:00)
+       * ============================================================================
+       */
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+        const elapsed = now - startTime;
+        // Compute exact frame index at 24 FPS, clamping at frame 1439 (01:00 / 01:00)
+        const targetFrame = Math.min(
+          TOTAL_FRAMES - 1,
+          Math.floor(elapsed / FRAME_DURATION_MS)
+        );
+
+        if (targetFrame !== lastRenderedFrame) {
+          renderFrame(targetFrame);
+          lastRenderedFrame = targetFrame;
+        }
+
+        if (targetFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Render initial frame 0 synchronously, then start deterministic 24 FPS loop
+      renderFrame(0);
+      lastRenderedFrame = 0;
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

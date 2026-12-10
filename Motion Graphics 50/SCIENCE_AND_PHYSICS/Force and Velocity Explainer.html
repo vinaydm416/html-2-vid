@@ -1,0 +1,1093 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Force &amp; Velocity — Animated Science Explainer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Full-bleed dark backdrop with zero scrollbars or extra UI chrome */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #050811;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+
+    /* Strict 9:16 vertical stage scaled cleanly inside any viewport */
+    #stage-container {
+      position: relative;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background: #070B14;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(56, 189, 248, 0.16);
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-container">
+    <canvas id="explainer-canvas"></canvas>
+  </div>
+
+  <script>
+    /**
+     * FORCE & VELOCITY — 60s Deterministic 24 FPS Canvas Explainer
+     * Logical space: 720 x 1280 (9:16)
+     * Total frames: 1440 (currentFrame = 0 .. 1439), t = frame / 24
+     * Every frame is deterministically computed from `frame` and `t` so scrubbing,
+     * high-refresh monitors, throttled tabs, and loop resets never drift or go blank.
+     */
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("explainer-canvas");
+      const stage = document.getElementById("stage-container");
+      const ctx = canvas.getContext("2d");
+
+      // Logical 9:16 coordinate space
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+
+      // Deterministic 24 FPS timeline constants
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds * 24 fps
+      const DURATION = TOTAL_FRAMES / FPS; // 60.0s
+
+      // Required physics & engineering color palette
+      const COLORS = {
+        bgTop: "#070B14",
+        bgBot: "#0E172A",
+        blue: "#38BDF8",      // Electric blue (velocity & motion)
+        purple: "#A855F7",    // Glowing purple (force vectors & energy)
+        cyan: "#22D3EE",      // Cyan energy highlights & trails
+        metal: "#94A3B8",     // Metallic grey chassis & rails
+        metalDark: "#1E293B",
+        metalDeep: "#0F172A",
+        orange: "#F97316",    // Engineering/mechanical accents & exhaust/brakes
+        emerald: "#34D399",   // Steady/balanced indicator
+        textPrimary: "#F8FAFC",
+        textSecondary: "#CBD5E1",
+        gridMinor: "rgba(56, 189, 248, 0.06)",
+        gridMajor: "rgba(168, 85, 247, 0.11)"
+      };
+
+      // Safe numeric & interpolation helpers (zero NaN guarantee)
+      function num(v, fallback = 0) {
+        return Number.isFinite(v) ? v : fallback;
+      }
+
+      function clamp(v, min, max) {
+        const val = num(v, min);
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, u) {
+        const t = clamp(u, 0, 1);
+        return num(a) + (num(b) - num(a)) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        if (edge1 === edge0) return x >= edge1 ? 1 : 0;
+        const t = clamp((num(x) - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeOutCubic(u) {
+        const t = clamp(u, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(u) {
+        const t = clamp(u, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeInOutQuad(u) {
+        const t = clamp(u, 0, 1);
+        return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      }
+
+      // Deterministic pseudo-random helper for repeatable particles
+      function hash1(n) {
+        const x = Math.sin(num(n) * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      // Format elapsed seconds strictly as MM:SS up to 01:00
+      function formatTimer(elapsedSec) {
+        const clamped = clamp(Math.floor(num(elapsedSec) + 1e-6), 0, 60);
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")} / 01:00`;
+      }
+
+      // Configure crisp high-DPI canvas scaling while preserving 720x1280 logical units
+      let currentDpr = 1;
+      function syncCanvasDPR() {
+        const rect = stage.getBoundingClientRect();
+        const cssW = Math.max(1, rect.width);
+        const cssH = Math.max(1, rect.height);
+        const dpr = clamp(window.devicePixelRatio || 1, 1, 3);
+
+        const targetW = Math.round(LOGICAL_W * dpr);
+        const targetH = Math.round(LOGICAL_H * dpr);
+
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        currentDpr = canvas.width / LOGICAL_W;
+        ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
+      }
+
+      // Pre-seeded ambient field particles
+      const FIELD_PARTICLES = Array.from({ length: 36 }, (_, i) => ({
+        baseX: hash1(i * 4 + 1) * LOGICAL_W,
+        baseY: hash1(i * 4 + 2) * LOGICAL_H,
+        r: 1.4 + hash1(i * 4 + 3) * 2.2,
+        vx: (hash1(i * 4 + 4) - 0.5) * 22,
+        vy: (hash1(i * 4 + 5) - 0.5) * 14,
+        phase: hash1(i * 4 + 6) * Math.PI * 2,
+        color: i % 3 === 0 ? COLORS.blue : i % 3 === 1 ? COLORS.purple : COLORS.cyan
+      }));
+
+      // =========================================================================
+      // SHARED DRAWING PRIMITIVES
+      // =========================================================================
+
+      function drawBackground(t, panX, panY, zoom) {
+        ctx.save();
+
+        // Deep dark slate/navy gradient backdrop
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, LOGICAL_H);
+        bgGrad.addColorStop(0, COLORS.bgTop);
+        bgGrad.addColorStop(1, COLORS.bgBot);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Soft center energy aura
+        const glow = ctx.createRadialGradient(
+          LOGICAL_W * 0.5,
+          LOGICAL_H * 0.5,
+          30,
+          LOGICAL_W * 0.5,
+          LOGICAL_H * 0.5,
+          540
+        );
+        glow.addColorStop(0, "rgba(56, 189, 248, 0.085)");
+        glow.addColorStop(0.55, "rgba(168, 85, 247, 0.045)");
+        glow.addColorStop(1, "rgba(7, 11, 20, 0)");
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Parallax grid & subtle depth particles
+        ctx.save();
+        ctx.translate(LOGICAL_W / 2, LOGICAL_H / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-LOGICAL_W / 2 + panX * 0.4, -LOGICAL_H / 2 + panY * 0.4);
+
+        const step = 48;
+        const shiftX = ((t * 12) % step + step) % step;
+        const shiftY = ((t * 5) % step + step) % step;
+
+        ctx.lineWidth = 1;
+        for (let x = -step * 2; x <= LOGICAL_W + step * 2; x += step) {
+          const idx = Math.round((x + shiftX) / step);
+          ctx.strokeStyle = idx % 4 === 0 ? COLORS.gridMajor : COLORS.gridMinor;
+          ctx.beginPath();
+          ctx.moveTo(x - shiftX, -step * 2);
+          ctx.lineTo(x - shiftX, LOGICAL_H + step * 2);
+          ctx.stroke();
+        }
+
+        for (let y = -step * 2; y <= LOGICAL_H + step * 2; y += step) {
+          const idx = Math.round((y + shiftY) / step);
+          ctx.strokeStyle = idx % 4 === 0 ? COLORS.gridMajor : COLORS.gridMinor;
+          ctx.beginPath();
+          ctx.moveTo(-step * 2, y - shiftY);
+          ctx.lineTo(LOGICAL_W + step * 2, y - shiftY);
+          ctx.stroke();
+        }
+
+        for (const p of FIELD_PARTICLES) {
+          const px = (((p.baseX + p.vx * t) % LOGICAL_W) + LOGICAL_W) % LOGICAL_W;
+          const py = (((p.baseY + p.vy * t) % LOGICAL_H) + LOGICAL_H) % LOGICAL_H;
+          const pulse = 0.45 + 0.55 * Math.sin(t * 2.2 + p.phase);
+          ctx.globalAlpha = pulse * 0.55;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(px, py, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // Draw a precision metallic physics rail with orange/cyan alignment accents
+      function drawTrack(x1, x2, y, accent = COLORS.blue) {
+        ctx.save();
+
+        const railGrad = ctx.createLinearGradient(0, y - 6, 0, y + 12);
+        railGrad.addColorStop(0, COLORS.metal);
+        railGrad.addColorStop(0.45, COLORS.metalDark);
+        railGrad.addColorStop(1, COLORS.metalDeep);
+
+        ctx.fillStyle = railGrad;
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.4)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(x1, y, x2 - x1, 10, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        // Glowing top guide strip
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x1 + 12, y + 2);
+        ctx.lineTo(x2 - 12, y + 2);
+        ctx.stroke();
+
+        // Orange end-stop bumpers for engineering detail
+        ctx.globalAlpha = 0.9;
+        ctx.fillStyle = COLORS.orange;
+        ctx.fillRect(x1 - 4, y - 6, 8, 22);
+        ctx.fillRect(x2 - 4, y - 6, 8, 22);
+
+        // Distance tick marks
+        ctx.globalAlpha = 0.28;
+        ctx.strokeStyle = COLORS.metal;
+        ctx.lineWidth = 1.5;
+        for (let tx = x1 + 48; tx <= x2 - 48; tx += 64) {
+          ctx.beginPath();
+          ctx.moveTo(tx, y + 10);
+          ctx.lineTo(tx, y + 18);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Draw a metallic mass block / glider with optional mass label
+      function drawMassBlock(cx, cy, w, h, label = "", accent = COLORS.blue, angle = 0) {
+        ctx.save();
+        ctx.translate(num(cx), num(cy));
+        ctx.rotate(num(angle));
+
+        ctx.shadowColor = accent;
+        ctx.shadowBlur = 16;
+
+        const bodyGrad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+        bodyGrad.addColorStop(0, "#475569");
+        bodyGrad.addColorStop(0.5, COLORS.metalDark);
+        bodyGrad.addColorStop(1, COLORS.metalDeep);
+
+        ctx.fillStyle = bodyGrad;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+
+        // Top metallic specular edge
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.3)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-w / 2 + 10, -h / 2 + 2.5);
+        ctx.lineTo(w / 2 - 10, -h / 2 + 2.5);
+        ctx.stroke();
+
+        // Orange mechanical bearing pads underneath
+        ctx.fillStyle = COLORS.orange;
+        ctx.fillRect(-w * 0.34, h / 2 - 2, w * 0.22, 5);
+        ctx.fillRect(w * 0.12, h / 2 - 2, w * 0.22, 5);
+
+        if (label) {
+          ctx.fillStyle = COLORS.textPrimary;
+          ctx.font = "700 20px Inter, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, 0, 1);
+        }
+
+        ctx.restore();
+      }
+
+      // Draw a glowing vector arrow (dx, dy) with clean non-overlapping label
+      function drawVector(x, y, dx, dy, color, label = "", yOffset = -22, xOffset = 0, width = 5) {
+        const vx = num(dx);
+        const vy = num(dy);
+        const mag = Math.hypot(vx, vy);
+        if (mag < 3) return;
+
+        const ang = Math.atan2(vy, vx);
+        const headLen = clamp(mag * 0.28, 12, 22);
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 14;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        const tipX = num(x) + vx;
+        const tipY = num(y) + vy;
+        const shaftX = tipX - Math.cos(ang) * (headLen * 0.72);
+        const shaftY = tipY - Math.sin(ang) * (headLen * 0.72);
+
+        ctx.beginPath();
+        ctx.moveTo(num(x), num(y));
+        ctx.lineTo(shaftX, shaftY);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(
+          tipX - Math.cos(ang - Math.PI / 6) * headLen,
+          tipY - Math.sin(ang - Math.PI / 6) * headLen
+        );
+        ctx.lineTo(
+          tipX - Math.cos(ang + Math.PI / 6) * headLen,
+          tipY - Math.sin(ang + Math.PI / 6) * headLen
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        if (label) {
+          ctx.shadowBlur = 0;
+          ctx.font = "700 15px Inter, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const lx = clamp(num(x) + vx * 0.5 + xOffset, 95, LOGICAL_W - 95);
+          const ly = clamp(num(y) + vy * 0.5 + yOffset, 105, 960);
+
+          // Crisp pill backing so labels never clash with trails or grids
+          const metrics = ctx.measureText(label);
+          const pw = metrics.width + 14;
+          const ph = 22;
+          ctx.fillStyle = "rgba(7, 11, 20, 0.78)";
+          ctx.beginPath();
+          ctx.roundRect(lx - pw / 2, ly - ph / 2, pw, ph, 6);
+          ctx.fill();
+
+          ctx.fillStyle = COLORS.textPrimary;
+          ctx.fillText(label, lx, ly + 0.5);
+        }
+
+        ctx.restore();
+      }
+
+      // Draw animated force pulse chevrons pushing along direction (+1 right, -1 left)
+      function drawForcePulses(anchorX, anchorY, dir, t, color = COLORS.purple) {
+        const sign = dir >= 0 ? 1 : -1;
+        const count = 3;
+        const spacing = 22;
+        const travel = ((t * 68) % spacing + spacing) % spacing;
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        for (let i = 0; i < count; i++) {
+          const px = anchorX - sign * (42 + i * spacing) + sign * travel;
+          const alpha = clamp(1 - i / (count + 0.3), 0.2, 0.95);
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.moveTo(px - sign * 9, anchorY - 12);
+          ctx.lineTo(px + sign * 4, anchorY);
+          ctx.lineTo(px - sign * 9, anchorY + 12);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Draw deterministic speed/energy particles along a path
+      function drawSpeedParticles(seedBase, xStart, xEnd, yBase, count, t, color = COLORS.cyan) {
+        ctx.save();
+        for (let i = 0; i < count; i++) {
+          const r1 = hash1(seedBase + i * 7 + 1);
+          const r2 = hash1(seedBase + i * 7 + 2);
+          const prog = ((r1 + t * (0.45 + r2 * 0.45)) % 1 + 1) % 1;
+          const px = lerp(xStart, xEnd, prog);
+          const py = yBase + (r2 - 0.5) * 44;
+          const alpha = Math.sin(prog * Math.PI) * 0.85;
+
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(px, py, 2 + r1 * 2.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Draw motion trail along a function x(s), y(s) for recent lookback window
+      function drawPathTrail(fnPos, tNow, windowSec, color, maxWidth = 13) {
+        const steps = 28;
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        for (let i = 1; i <= steps; i++) {
+          const f0 = (i - 1) / steps;
+          const f1 = i / steps;
+          const t0 = Math.max(0, tNow - (1 - f0) * windowSec);
+          const t1 = Math.max(0, tNow - (1 - f1) * windowSec);
+          const p0 = fnPos(t0);
+          const p1 = fnPos(t1);
+
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = f1 * 0.58;
+          ctx.lineWidth = Math.max(1.5, f1 * maxWidth);
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Bottom caption block (strictly 2-3 short lines inside safe margin)
+      function drawCaption(lines) {
+        const clean = (Array.isArray(lines) ? lines : [String(lines)]).slice(0, 3);
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "600 20px Inter, sans-serif";
+
+        const lineH = 30;
+        const boxW = LOGICAL_W - 96;
+        const boxH = clean.length * lineH + 26;
+        const centerY = 1095;
+
+        ctx.fillStyle = "rgba(7, 11, 20, 0.78)";
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.roundRect((LOGICAL_W - boxW) / 2, centerY - boxH / 2, boxW, boxH, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        clean.forEach((txt, idx) => {
+          const y = centerY - ((clean.length - 1) * lineH) / 2 + idx * lineH;
+          ctx.fillStyle = idx === 0 ? COLORS.textPrimary : COLORS.textSecondary;
+          ctx.fillText(txt, LOGICAL_W / 2, y);
+        });
+
+        ctx.restore();
+      }
+
+      // Top HUD: thin progress bar + live timer ("00:00 / 01:00") + title ("FORCE & VELOCITY")
+      function drawTopHUD(elapsedSec) {
+        const progress = clamp(num(elapsedSec) / DURATION, 0, 1);
+
+        ctx.save();
+
+        // Thin minimal progress bar across very top
+        const barH = 6;
+        ctx.fillStyle = "rgba(148, 163, 184, 0.18)";
+        ctx.fillRect(0, 0, LOGICAL_W, barH);
+
+        const grad = ctx.createLinearGradient(0, 0, LOGICAL_W * Math.max(progress, 0.01), 0);
+        grad.addColorStop(0, COLORS.blue);
+        grad.addColorStop(0.55, COLORS.cyan);
+        grad.addColorStop(1, COLORS.purple);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, barH);
+
+        // Topic title on left
+        const headerY = 44;
+        ctx.font = "800 24px Inter, sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.fillText("FORCE & VELOCITY", 34, headerY);
+
+        // Accent bar under title
+        ctx.strokeStyle = COLORS.blue;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(34, headerY + 18);
+        ctx.lineTo(132, headerY + 18);
+        ctx.stroke();
+
+        // Live timer on right: 00:00 / 01:00
+        ctx.font = "700 18px Inter, sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.fillText(formatTimer(elapsedSec), LOGICAL_W - 34, headerY);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SCENE 1 (00 - 05s): Topic Intro
+      // =========================================================================
+      function renderScene1(t, localT) {
+        const railY = 650;
+        drawTrack(68, LOGICAL_W - 68, railY, COLORS.blue);
+
+        // Rests briefly (0..0.9s) then glides smoothly along track
+        const moveU = easeInOutCubic(clamp((localT - 0.9) / 3.7, 0, 1));
+        const gliderX = lerp(175, 485, moveU);
+        const gliderY = railY - 34;
+
+        // Sweeping electric blue & purple intro vector ribbons across stage
+        const sweepA = lerp(-240, LOGICAL_W + 120, clamp(localT / 3.2, 0, 1));
+        const sweepB = lerp(LOGICAL_W + 220, -140, clamp((localT - 0.4) / 3.4, 0, 1));
+
+        ctx.save();
+        ctx.globalAlpha = 0.22 * (1 - smoothstep(3.2, 4.9, localT));
+        ctx.strokeStyle = COLORS.blue;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(sweepA - 120, 360);
+        ctx.lineTo(sweepA + 120, 420);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.purple;
+        ctx.beginPath();
+        ctx.moveTo(sweepB + 120, 860);
+        ctx.lineTo(sweepB - 120, 800);
+        ctx.stroke();
+        ctx.restore();
+
+        // Motion trail once moving
+        if (localT > 0.9) {
+          drawPathTrail(
+            (s) => ({
+              x: lerp(175, 485, easeInOutCubic(clamp((s - 0.9) / 3.7, 0, 1))),
+              y: gliderY
+            }),
+            localT,
+            1.4,
+            COLORS.cyan,
+            12
+          );
+          drawSpeedParticles(101, 160, gliderX, gliderY, 10, localT, COLORS.cyan);
+        }
+
+        // Force & velocity vectors on glider
+        const fShow = smoothstep(0.6, 1.5, localT);
+        const vShow = smoothstep(1.1, 2.0, localT);
+
+        if (fShow > 0.02) {
+          drawForcePulses(gliderX - 46, gliderY, 1, localT, COLORS.purple);
+          drawVector(gliderX - 145, gliderY + 42, 92 * fShow, 0, COLORS.purple, "FORCE", 24, 0, 5);
+        }
+
+        if (vShow > 0.02) {
+          const vLen = (35 + 85 * moveU) * vShow;
+          drawVector(gliderX + 52, gliderY - 6, vLen, 0, COLORS.blue, "VELOCITY", -24, 0, 5);
+        }
+
+        drawMassBlock(gliderX, gliderY, 92, 54, "m", COLORS.blue, 0);
+
+        drawCaption([
+          "Force pushes or pulls an object.",
+          "Velocity shows how fast and which way it moves."
+        ]);
+      }
+
+      // =========================================================================
+      // SCENE 2 (05 - 15s): Main Concept — Force vs Velocity contrast
+      // =========================================================================
+      function renderScene2(t, localT) {
+        const railY = 650;
+        drawTrack(64, LOGICAL_W - 64, railY, COLORS.cyan);
+
+        // First 5s: steady motion on rail; next 5s: purple/orange force pulse deflects & speeds up
+        const deflectStart = 4.8;
+        const isDeflected = localT >= deflectStart;
+
+        const posAt = (s) => {
+          if (s < deflectStart) {
+            return {
+              x: lerp(140, 420, s / deflectStart),
+              y: railY - 34
+            };
+          }
+          const dtAfter = s - deflectStart;
+          const u = easeOutCubic(clamp(dtAfter / 3.2, 0, 1));
+          return {
+            x: clamp(420 + dtAfter * 46, 140, 580),
+            y: clamp(railY - 34 - u * 140 - Math.max(0, dtAfter - 3.2) * 18, 370, railY - 34)
+          };
+        };
+
+        const cur = posAt(localT);
+
+        // Trails for before and after force pulse
+        drawPathTrail(posAt, Math.min(localT, deflectStart), 3.5, COLORS.blue, 11);
+        if (isDeflected) {
+          drawPathTrail(posAt, localT, 3.8, COLORS.purple, 13);
+        }
+
+        // Force push arrow with purple & orange mechanical energy
+        if (localT >= 1.2 && localT <= deflectStart + 1.6) {
+          const pulse = 0.85 + 0.15 * Math.sin(localT * 8);
+          if (!isDeflected) {
+            drawForcePulses(cur.x - 46, cur.y, 1, localT, COLORS.orange);
+            drawVector(cur.x - 148, cur.y + 44, 96 * pulse, 0, COLORS.purple, "FORCE", 24, 0, 5);
+          } else {
+            const fade = 1 - smoothstep(deflectStart + 0.6, deflectStart + 1.6, localT);
+            drawVector(420, railY - 165, 0, 92 * fade, COLORS.orange, "FORCE", -24, 18, 5);
+          }
+        }
+
+        // Velocity vector showing speed & direction
+        const angle = isDeflected ? -0.34 * easeOutCubic((localT - deflectStart) / 1.5) : 0;
+        const vMag = isDeflected ? 132 : 95;
+        drawVector(
+          cur.x + Math.cos(angle) * 48,
+          cur.y + Math.sin(angle) * 48 - 10,
+          Math.cos(angle) * vMag,
+          Math.sin(angle) * vMag,
+          COLORS.blue,
+          "VELOCITY",
+          -26,
+          10,
+          5
+        );
+
+        drawMassBlock(cur.x, cur.y, 90, 54, "m", isDeflected ? COLORS.purple : COLORS.blue, angle);
+
+        drawCaption([
+          "Force is the push or pull acting on a body.",
+          "Velocity tracks both speed and direction."
+        ]);
+      }
+
+      // =========================================================================
+      // SCENE 3 (15 - 30s): How It Works — Live Demonstration (0..15s localT)
+      // 15..22.5s (0..7.5s): Steady forward force accelerates block & grows velocity
+      // 22.5..30s (7.5..15s): Opposing force pushes back, slowing & reversing velocity
+      // =========================================================================
+      function renderScene3(t, localT) {
+        const railY = 665;
+        drawTrack(64, LOGICAL_W - 64, railY, COLORS.blue);
+
+        // Physics state computed deterministically from localT in [0, 15]
+        // Phase 1 (0..7.5s): forward acceleration a1 = +28 px/s^2 from v0 = 15 px/s
+        // Phase 2 (7.5..15s): opposing force decelerates with a2 = -56 px/s^2
+        const half = 7.5;
+        const a1 = 26;
+        const v0 = 15;
+        const x0 = 155;
+
+        let x, v, fDir;
+        if (localT <= half) {
+          v = v0 + a1 * localT;
+          x = x0 + v0 * localT + 0.5 * a1 * localT * localT;
+          fDir = 1;
+        } else {
+          const dt2 = localT - half;
+          const vAtHalf = v0 + a1 * half; // 210
+          const xAtHalf = x0 + v0 * half + 0.5 * a1 * half * half; // ~1447 -> mapped cleanly onto track
+          const a2 = -52;
+          v = vAtHalf + a2 * dt2;
+          // Keep motion comfortably inside visible track [145, 575]
+          const rawX = 525 + vAtHalf * dt2 * 0.48 + 0.5 * a2 * 0.48 * dt2 * dt2;
+          x = clamp(rawX, 145, 575);
+          fDir = -1;
+        }
+
+        if (localT <= half) {
+          x = clamp(x0 + (localT / half) * 370, 145, 575);
+        }
+
+        // Motion trail & speed particles
+        drawPathTrail(
+          (s) => {
+            if (s <= half) {
+              return { x: clamp(x0 + (s / half) * 370, 145, 575), y: railY - 34 };
+            }
+            const dt2 = s - half;
+            const rawX = 525 + 210 * dt2 * 0.48 + 0.5 * (-52) * 0.48 * dt2 * dt2;
+            return { x: clamp(rawX, 145, 575), y: railY - 34 };
+          },
+          localT,
+          2.2,
+          v >= 0 ? COLORS.cyan : COLORS.orange,
+          13
+        );
+
+        const speedMag = Math.abs(v);
+        const particleCount = Math.round(clamp(speedMag / 14, 4, 22));
+        drawSpeedParticles(303, 140, 580, railY - 34, particleCount, localT, v >= 0 ? COLORS.cyan : COLORS.orange);
+
+        // Force chevrons & force vector
+        const forceColor = fDir > 0 ? COLORS.purple : COLORS.orange;
+        drawForcePulses(x - fDir * 48, railY - 34, fDir, localT, forceColor);
+        drawVector(
+          x - fDir * 95,
+          railY + 44,
+          fDir * 105,
+          0,
+          forceColor,
+          fDir > 0 ? "FORCE (+)" : "OPPOSING FORCE",
+          24,
+          0,
+          5
+        );
+
+        // Velocity vector lengthens during acceleration, shortens & flips during opposing force
+        const vArrowLen = clamp(v * 0.78, -145, 165);
+        if (Math.abs(vArrowLen) > 5) {
+          drawVector(
+            x,
+            railY - 82,
+            vArrowLen,
+            0,
+            COLORS.blue,
+            "VELOCITY",
+            -24,
+            0,
+            5
+          );
+        }
+
+        drawMassBlock(x, railY - 34, 92, 54, "m", fDir > 0 ? COLORS.blue : COLORS.orange, 0);
+
+        if (localT <= half) {
+          drawCaption([
+            "Steady forward force speeds the block up.",
+            "Velocity grows as motion particles quicken."
+          ]);
+        } else {
+          drawCaption([
+            "Opposing force slows and reverses velocity.",
+            "Force always drives changes in motion."
+          ]);
+        }
+      }
+
+      // =========================================================================
+      // SCENE 4 (30 - 45s): Real-World Application (0..15s localT)
+      // Two real-world engineering examples:
+      // - Thruster / rocket craft accelerating along a launch trajectory
+      // - Vehicle braking & turning into a curved lane (direction change)
+      // =========================================================================
+      function renderScene4(t, localT) {
+        // Upper zone (y ~ 470): Thruster craft accelerating forward with exhaust plume
+        const upperTrackY = 485;
+        drawTrack(68, LOGICAL_W - 68, upperTrackY, COLORS.orange);
+
+        const accelU = easeInOutCubic(clamp(localT / 13.5, 0, 1));
+        const craftX = lerp(150, 565, accelU);
+        const craftY = upperTrackY - 26;
+
+        // Exhaust plume & force pulses
+        const plumeLen = 28 + 38 * accelU + 8 * Math.sin(localT * 18);
+        ctx.save();
+        const plumeGrad = ctx.createLinearGradient(craftX - 36, craftY, craftX - 36 - plumeLen, craftY);
+        plumeGrad.addColorStop(0, COLORS.orange);
+        plumeGrad.addColorStop(0.55, COLORS.purple);
+        plumeGrad.addColorStop(1, "rgba(168, 85, 247, 0)");
+        ctx.fillStyle = plumeGrad;
+        ctx.beginPath();
+        ctx.moveTo(craftX - 34, craftY - 11);
+        ctx.lineTo(craftX - 34 - plumeLen, craftY);
+        ctx.lineTo(craftX - 34, craftY + 11);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        drawSpeedParticles(401, 120, craftX, craftY, 14, localT, COLORS.orange);
+        drawMassBlock(craftX, craftY, 74, 42, "THRUST", COLORS.blue, 0);
+        drawVector(craftX + 42, craftY - 34, 65 + 75 * accelU, 0, COLORS.blue, "VELOCITY", -22, 12, 4.5);
+        drawVector(craftX - 118, craftY + 34, 82, 0, COLORS.purple, "FORCE", 22, 0, 4);
+
+        // Lower zone (y ~ 790): Braking & turning car changing velocity direction
+        const lowerBaseY = 795;
+        const turnU = easeInOutCubic(clamp((localT - 1.0) / 12.5, 0, 1));
+
+        // Curved engineering test road path
+        const carPosAt = (s) => {
+          const u = easeInOutCubic(clamp((s - 1.0) / 12.5, 0, 1));
+          const x = lerp(150, 555, u);
+          const curve = Math.sin(u * Math.PI * 0.85) * 95;
+          const y = lowerBaseY - curve;
+          return { x, y, u };
+        };
+
+        const curCar = carPosAt(localT);
+        const nextCar = carPosAt(localT + 0.15);
+        const carAngle = Math.atan2(nextCar.y - curCar.y, nextCar.x - curCar.x);
+
+        // Draw curved track guide
+        ctx.save();
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+        ctx.lineWidth = 8;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        for (let i = 0; i <= 32; i++) {
+          const p = carPosAt(1.0 + (i / 32) * 12.5);
+          if (i === 0) ctx.moveTo(p.x, p.y + 24);
+          else ctx.lineTo(p.x, p.y + 24);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        drawPathTrail(carPosAt, localT, 2.5, COLORS.cyan, 11);
+
+        // Draw vehicle block oriented along velocity direction
+        drawMassBlock(curCar.x, curCar.y, 76, 42, "CAR", COLORS.orange, carAngle);
+
+        // Velocity vector along tangent + lateral steering/braking force vector
+        drawVector(
+          curCar.x + Math.cos(carAngle) * 44,
+          curCar.y + Math.sin(carAngle) * 44 - 8,
+          Math.cos(carAngle) * 95,
+          Math.sin(carAngle) * 95,
+          COLORS.blue,
+          "VELOCITY",
+          -24,
+          0,
+          4.5
+        );
+
+        // Lateral turning / braking force vector
+        const latX = -Math.sin(carAngle) * 62;
+        const latY = Math.cos(carAngle) * 62;
+        drawVector(curCar.x, curCar.y + 28, latX, latY, COLORS.purple, "FORCE", 24, 10, 4);
+
+        drawCaption([
+          "Engines push vehicles forward to build speed.",
+          "Steering and braking forces turn or slow velocity."
+        ]);
+      }
+
+      // =========================================================================
+      // SCENE 5 (45 - 55s): Key Scientific Principle — F = m · a (0..10s localT)
+      // Compare light mass (small m -> big acceleration) vs heavy mass (large m -> smaller a)
+      // under equal force
+      // =========================================================================
+      function renderScene5(t, localT) {
+        const topRailY = 515;
+        const botRailY = 795;
+
+        drawTrack(68, LOGICAL_W - 68, topRailY, COLORS.cyan);
+        drawTrack(68, LOGICAL_W - 68, botRailY, COLORS.purple);
+
+        // Formula header badge cleanly positioned above top rail
+        ctx.save();
+        ctx.font = "800 22px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.fillText("F = m · a   (EQUAL FORCE)", LOGICAL_W / 2, 395);
+        ctx.restore();
+
+        // Same force applied to both; light mass accelerates rapidly, heavy mass slowly
+        const lightU = easeOutCubic(clamp(localT / 6.5, 0, 1));
+        const heavyU = easeInOutQuad(clamp(localT / 9.2, 0, 1));
+
+        const lightX = lerp(155, 575, lightU);
+        const heavyX = lerp(155, 345, heavyU);
+
+        // Top: Light mass (1m) -> large acceleration & long velocity arrow
+        drawPathTrail(
+          (s) => ({ x: lerp(155, 575, easeOutCubic(clamp(s / 6.5, 0, 1))), y: topRailY - 28 }),
+          localT,
+          2.2,
+          COLORS.cyan,
+          11
+        );
+        drawForcePulses(lightX - 42, topRailY - 28, 1, localT, COLORS.purple);
+        drawMassBlock(lightX, topRailY - 28, 76, 46, "1m", COLORS.cyan, 0);
+        drawVector(lightX + 44, topRailY - 28, 118, 0, COLORS.blue, "FAST Δv", -24, 0, 4.5);
+
+        ctx.save();
+        ctx.font = "700 14px Inter, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillStyle = COLORS.cyan;
+        ctx.fillText("LIGHT MASS  →  BIG ACCELERATION", 76, topRailY - 72);
+        ctx.restore();
+
+        // Bottom: Heavy mass (3m) -> smaller acceleration & shorter velocity arrow
+        drawPathTrail(
+          (s) => ({ x: lerp(155, 345, easeInOutQuad(clamp(s / 9.2, 0, 1))), y: botRailY - 36 }),
+          localT,
+          2.2,
+          COLORS.orange,
+          11
+        );
+        drawForcePulses(heavyX - 58, botRailY - 36, 1, localT, COLORS.purple);
+        drawMassBlock(heavyX, botRailY - 36, 112, 62, "3m", COLORS.orange, 0);
+        drawVector(heavyX + 62, botRailY - 36, 48, 0, COLORS.blue, "SLOW Δv", -24, 14, 4.5);
+
+        ctx.save();
+        ctx.font = "700 14px Inter, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillStyle = COLORS.orange;
+        ctx.fillText("HEAVY MASS  →  SMALL ACCELERATION", 76, botRailY - 82);
+        ctx.restore();
+
+        drawCaption([
+          "F = m · a: equal force moves light mass faster.",
+          "More mass resists acceleration for the same force."
+        ]);
+      }
+
+      // =========================================================================
+      // SCENE 6 (55 - 60s): Visual Takeaway & Seamless Loop (0..5s localT)
+      // =========================================================================
+      function renderScene6(t, localT) {
+        const settle = easeInOutCubic(clamp(localT / 4.5, 0, 1));
+        const railY = 640;
+
+        drawTrack(84, LOGICAL_W - 84, railY, COLORS.blue);
+
+        // Smooth convergence toward center equilibrium with balanced forces & steady velocity
+        const gx = lerp(360 + Math.sin(localT * 2.2) * 65, 360, settle);
+        const gy = railY - 34;
+
+        // Converging summary rings
+        ctx.save();
+        ctx.strokeStyle = COLORS.blue;
+        ctx.globalAlpha = 0.25 * (1 - settle * 0.4);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(gx, gy, lerp(155, 112, settle), 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.purple;
+        ctx.beginPath();
+        ctx.arc(gx, gy, lerp(195, 142, settle), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        drawMassBlock(gx, gy, 96, 56, "m", COLORS.blue, 0);
+
+        // Steady velocity vector
+        drawVector(gx + 54, gy - 8, 112, 0, COLORS.blue, "VELOCITY", -26, 0, 5);
+
+        // Balanced left/right forces showing steady velocity when net force is zero
+        drawVector(gx - 115, gy + 44, 56, 0, COLORS.purple, "+F", 24, -10, 4);
+        drawVector(gx + 115, gy + 44, -56, 0, COLORS.orange, "-F", 24, 10, 4);
+
+        ctx.save();
+        ctx.font = "700 16px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = COLORS.emerald;
+        ctx.fillText("FORCE CHANGES VELOCITY (SPEED & DIRECTION)", LOGICAL_W / 2, railY + 108);
+        ctx.restore();
+
+        drawCaption([
+          "Force changes velocity—speed, direction, or both.",
+          "Balanced forces keep velocity steady."
+        ]);
+      }
+
+      // =========================================================================
+      // MASTER DETERMINISTIC FRAME RENDERER (frame = 0 .. 1439)
+      // =========================================================================
+      function renderFrame(frame) {
+        syncCanvasDPR();
+
+        const safeFrame = ((Math.floor(num(frame)) % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const t = safeFrame / FPS; // 0.00s .. 59.9583s
+        // Display 01:00 cleanly on final frame or at 60.0s boundary
+        const displayElapsed = safeFrame === TOTAL_FRAMES - 1 ? DURATION : t;
+
+        // Smooth camera choreography across the 60s timeline
+        const panX = Math.sin(t * 0.35) * 14;
+        const panY = Math.cos(t * 0.28) * 10;
+        const zoom = t >= 55 ? lerp(1.03, 0.98, easeInOutCubic((t - 55) / 5)) : 1.0 + Math.sin(t * 0.22) * 0.015;
+
+        drawBackground(t, panX, panY, zoom);
+
+        ctx.save();
+        ctx.translate(LOGICAL_W / 2, LOGICAL_H / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-LOGICAL_W / 2 + panX, -LOGICAL_H / 2 + panY);
+
+        if (t < 5) {
+          renderScene1(t, t);
+        } else if (t < 15) {
+          renderScene2(t, t - 5);
+        } else if (t < 30) {
+          renderScene3(t, t - 15);
+        } else if (t < 45) {
+          renderScene4(t, t - 30);
+        } else if (t < 55) {
+          renderScene5(t, t - 45);
+        } else {
+          renderScene6(t, t - 55);
+        }
+
+        ctx.restore();
+
+        // Top HUD always crisp and unobstructed
+        drawTopHUD(displayElapsed);
+      }
+
+      // =========================================================================
+      // DETERMINISTIC 24 FPS CLOCK LOOP (t = frame / 24)
+      // =========================================================================
+      let currentFrame = 0;
+      let startTimestamp = null;
+
+      // Render frame 0 immediately on script evaluation
+      renderFrame(0);
+
+      function stepClock(timestamp) {
+        if (startTimestamp === null) {
+          startTimestamp = timestamp;
+        }
+
+        const elapsedWallSec = Math.max(0, (timestamp - startTimestamp) / 1000);
+        const targetFrame = Math.floor(elapsedWallSec * FPS) % TOTAL_FRAMES;
+
+        if (targetFrame !== currentFrame) {
+          currentFrame = targetFrame;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(stepClock);
+      }
+
+      window.addEventListener("resize", function () {
+        renderFrame(currentFrame);
+      });
+
+      window.addEventListener("load", function () {
+        renderFrame(currentFrame);
+        requestAnimationFrame(stepClock);
+      });
+
+      requestAnimationFrame(stepClock);
+    })();
+  </script>
+</body>
+</html>

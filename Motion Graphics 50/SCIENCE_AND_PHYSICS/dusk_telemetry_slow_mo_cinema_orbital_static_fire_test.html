@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dusk Telemetry Slow-Mo Cinema — Orbital Static Fire Test</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #0B0A0E;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      background-color: #131117;
+    }
+  </style>
+</head>
+<body>
+  <!-- Strict 720 x 1280 (9:16) 2D Canvas -->
+  <canvas id="cinemaCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('cinemaCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Core Resolution & Deterministic 24fps Timeline Constants
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames exact
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      // Exact Color Palette
+      const PALETTE = {
+        skyTop: '#131117',
+        skyMid: '#3A1E3E',
+        skyHorizon: '#9E3C6B',
+        groundSilhouette: '#110E13',
+        latticeTower: '#1B1720',
+        vesselShadow: '#332E3B',
+        metallicMid: '#5E5966',
+        specularRim: '#8C8594',
+        magentaAccent: '#E26DA6',
+        warmIvory: '#F5F2EB',
+        coreWhite: '#FFF8E7',
+        pureWhite: '#FFFFFF',
+        amberCore: '#FFB84D',
+        orangeExhaust: '#E86A33',
+        roseExhaust: '#C83E7D',
+        lavenderBeam: '#D8B8E8',
+        beaconRed: '#FF3B5C'
+      };
+
+      // Typography Stacks
+      const FONT_SERIF = 'Georgia, "Times New Roman", serif';
+      const FONT_SANS = 'Inter, "Helvetica Neue", system-ui, -apple-system, sans-serif';
+      const FONT_MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+      // 5-Beat Editorial Headlines
+      const HEADLINE_BEATS = [
+        {
+          start: 0.0,
+          end: 8.0,
+          line1: 'Twilight Pad',
+          line2: 'Ignition Sequence',
+          caption: 'Cryogenic propellant load complete at T-minus zero.'
+        },
+        {
+          start: 8.0,
+          end: 20.0,
+          line1: 'Turbopump',
+          line2: 'Spin-Up',
+          caption: 'Main oxidizer valves open under full hold-down restraint.'
+        },
+        {
+          start: 20.0,
+          end: 35.0,
+          line1: 'Sustained',
+          line2: 'Mainstage Burn',
+          caption: 'Three hundred bar chamber pressure locked on the test stand.'
+        },
+        {
+          start: 35.0,
+          end: 50.0,
+          line1: 'Peak Thrust',
+          line2: 'Telemetry',
+          caption: 'Structural load harmonics verified across all airframe sensors.'
+        },
+        {
+          start: 50.0,
+          end: 60.0,
+          line1: 'Nominal',
+          line2: 'Shutdown',
+          caption: 'Full-duration static fire complete. Vehicle cleared for flight.'
+        }
+      ];
+
+      // Deterministic PRNG (Mulberry32) for consistent stars, grass, and plume particles
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6D2B79F5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // Deterministic Math & Easing Helpers
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeOutQuint(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 5);
+      }
+
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      function formatTimeMMSS(seconds) {
+        const whole = Math.min(DURATION_SEC, Math.floor(seconds + 1e-6));
+        const mins = Math.floor(whole / 60);
+        const secs = whole % 60;
+        return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+      }
+
+      // Pre-generate deterministic stars and foreground grass blades
+      const rand = mulberry32(20261210);
+      const STARS = [];
+      for (let i = 0; i < 64; i++) {
+        STARS.push({
+          x: rand() * WIDTH,
+          y: 65 + rand() * 440,
+          r: 0.6 + rand() * 1.35,
+          baseAlpha: 0.18 + rand() * 0.55,
+          freq: 0.8 + rand() * 2.2,
+          phase: rand() * Math.PI * 2
+        });
+      }
+
+      const GRASS_BLADES = [];
+      for (let i = 0; i < 150; i++) {
+        GRASS_BLADES.push({
+          x: (i / 149) * (WIDTH + 40) - 20 + (rand() - 0.5) * 14,
+          height: 18 + rand() * 36,
+          width: 2.0 + rand() * 2.4,
+          lean: (rand() - 0.5) * 14,
+          freq: 1.1 + rand() * 1.4,
+          phase: rand() * Math.PI * 2
+        });
+      }
+
+      // Deterministic Engine & Test State Calculator at Time t
+      function getSimulationState(t) {
+        // Sparkler / Torch Igniter Envelope (t = 10s -> 21.5s)
+        const sparkOn = smoothstep(10.0, 11.2, t);
+        const sparkOff = 1.0 - smoothstep(20.2, 21.8, t);
+        const sparklerIntensity = sparkOn * sparkOff;
+
+        // Mainstage Thrust Envelope:
+        // Ramps up at t=20s..22.5s, steps up to peak at t=35s..37s, shuts down at t=53.5s..54.8s
+        const mainIgnition = smoothstep(20.0, 22.4, t);
+        const peakBoost = smoothstep(35.0, 37.2, t) * 0.24;
+        const shutdownDrop = 1.0 - smoothstep(53.4, 54.6, t);
+        const thrustLevel = clamp((mainIgnition * 0.82 + peakBoost) * shutdownDrop, 0, 1.06);
+
+        // Residual Nozzle Glow after shutdown (t = 53.5s..60s)
+        const postShutdown = smoothstep(53.5, 54.5, t);
+        const residualHeat = postShutdown * Math.exp(-(t - 54.0) * 0.22);
+
+        // Camera Framing (1.0x wide -> 1.45x push-in around engine cluster & flame trench -> 1.0x pull-back)
+        const pushIn = easeInOutCubic(clamp((t - 8.0) / 11.5, 0, 1));
+        const pullBack = easeInOutCubic(clamp((t - 50.0) / 8.5, 0, 1));
+        const zoomFactor = 1.0 + 0.45 * (pushIn - pullBack);
+
+        // Acoustic Camera Micro-Vibration during active firing
+        const vibAmp = (thrustLevel * 2.2 + (thrustLevel > 0.9 ? 1.3 : 0)) * zoomFactor;
+        const vibX = Math.sin(t * 73.0) * vibAmp * 0.65 + Math.cos(t * 119.0) * vibAmp * 0.35;
+        const vibY = Math.cos(t * 89.0) * vibAmp * 0.7 + Math.sin(t * 137.0) * vibAmp * 0.3;
+
+        // Telemetry Values
+        let chamberBar = 1.0 + sparklerIntensity * 14.0;
+        if (thrustLevel > 0.001) {
+          const flutter = Math.sin(t * 23.0) * 1.4 + Math.cos(t * 41.0) * 0.8;
+          chamberBar = 1.0 + thrustLevel * 296.0 + flutter * thrustLevel;
+        } else if (postShutdown > 0.1) {
+          chamberBar = 1.0 + residualHeat * 4.2;
+        }
+
+        const thrustKN = thrustLevel > 0.001
+          ? thrustLevel * 7420 + Math.sin(t * 31.0) * 28 * thrustLevel
+          : 0;
+
+        const flowKgS = thrustLevel > 0.001
+          ? thrustLevel * 2410 + Math.cos(t * 27.0) * 9 * thrustLevel
+          : sparklerIntensity * 68;
+
+        let statusText = 'T-00:10 // LOX CHILLDOWN';
+        if (t >= 8.0 && t < 10.0) statusText = 'TURBOPUMP PURGE ACTIVE';
+        else if (t >= 10.0 && t < 20.0) statusText = 'IGNITER TORCH // SPIN-UP';
+        else if (t >= 20.0 && t < 35.0) statusText = 'MAINSTAGE STATIC FIRE';
+        else if (t >= 35.0 && t < 50.0) statusText = 'PEAK THROTTLE // 104%';
+        else if (t >= 50.0 && t < 54.2) statusText = 'THROTTLE DOWN SEQUENCE';
+        else if (t >= 54.2) statusText = 'ENGINE SHUTDOWN // NOMINAL';
+
+        return {
+          sparklerIntensity,
+          thrustLevel,
+          residualHeat,
+          zoomFactor,
+          vibX,
+          vibY,
+          chamberBar,
+          thrustKN,
+          flowKgS,
+          statusText
+        };
+      }
+
+      // Layer 1: Twilight Sky Gradient, Twinkling Stars & Dynamic Horizon Glow
+      function drawSkyAndStars(t, state) {
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, 960);
+        skyGrad.addColorStop(0.0, PALETTE.skyTop);
+        skyGrad.addColorStop(0.46, PALETTE.skyMid);
+        skyGrad.addColorStop(0.88, PALETTE.skyHorizon);
+        skyGrad.addColorStop(1.0, '#6E264B');
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Twinkling upper-sky stars
+        ctx.save();
+        for (let i = 0; i < STARS.length; i++) {
+          const s = STARS[i];
+          const twinkle = 0.65 + 0.35 * Math.sin(t * s.freq + s.phase);
+          ctx.fillStyle = 'rgba(245, 242, 235, ' + (s.baseAlpha * twinkle).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Horizon atmospheric illumination boosted by engine plume output
+        const plumeHorizonBoost = state.thrustLevel * 0.55 + state.sparklerIntensity * 0.12;
+        if (plumeHorizonBoost > 0.01) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          const horizonGlow = ctx.createRadialGradient(360, 910, 20, 360, 860, 560);
+          horizonGlow.addColorStop(0.0, 'rgba(255, 184, 77, ' + (0.34 * plumeHorizonBoost).toFixed(3) + ')');
+          horizonGlow.addColorStop(0.38, 'rgba(232, 106, 51, ' + (0.32 * plumeHorizonBoost).toFixed(3) + ')');
+          horizonGlow.addColorStop(0.75, 'rgba(200, 62, 125, ' + (0.28 * plumeHorizonBoost).toFixed(3) + ')');
+          horizonGlow.addColorStop(1.0, 'rgba(58, 30, 62, 0)');
+          ctx.fillStyle = horizonGlow;
+          ctx.fillRect(0, 320, WIDTH, 680);
+          ctx.restore();
+        }
+      }
+
+      // Helper: Hairline Cross-Braced Lattice Tower
+      function drawLatticeTower(x, topY, bottomY, topWidth, bottomWidth, bays, beaconPhase, t) {
+        ctx.save();
+        ctx.strokeStyle = PALETTE.latticeTower;
+        ctx.lineCap = 'round';
+
+        const totalH = bottomY - topY;
+        const bayH = totalH / bays;
+
+        // Main vertical/tapered corner legs (2.2px)
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(x - topWidth * 0.5, topY);
+        ctx.lineTo(x - bottomWidth * 0.5, bottomY);
+        ctx.moveTo(x + topWidth * 0.5, topY);
+        ctx.lineTo(x + bottomWidth * 0.5, bottomY);
+        ctx.stroke();
+
+        // Hairline horizontal girts and X-bracing (1.1px)
+        ctx.lineWidth = 1.15;
+        for (let i = 0; i < bays; i++) {
+          const p0 = i / bays;
+          const p1 = (i + 1) / bays;
+          const y0 = topY + i * bayH;
+          const y1 = topY + (i + 1) * bayH;
+          const w0 = lerp(topWidth, bottomWidth, p0) * 0.5;
+          const w1 = lerp(topWidth, bottomWidth, p1) * 0.5;
+
+          ctx.beginPath();
+          // Horizontal strut
+          ctx.moveTo(x - w0, y0);
+          ctx.lineTo(x + w0, y0);
+          // Cross braces
+          ctx.moveTo(x - w0, y0);
+          ctx.lineTo(x + w1, y1);
+          ctx.moveTo(x + w0, y0);
+          ctx.lineTo(x - w1, y1);
+          ctx.stroke();
+        }
+
+        // Lightning mast & pulsing red warning beacon (#FF3B5C)
+        const mastTopY = topY - 34;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, topY);
+        ctx.lineTo(x, mastTopY);
+        ctx.stroke();
+
+        const pulse = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(t * 3.4 + beaconPhase), 2);
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        const beaconGlow = ctx.createRadialGradient(x, mastTopY, 1, x, mastTopY, 22);
+        beaconGlow.addColorStop(0, 'rgba(255, 59, 92, ' + (0.95 * pulse).toFixed(3) + ')');
+        beaconGlow.addColorStop(0.45, 'rgba(255, 59, 92, ' + (0.38 * pulse).toFixed(3) + ')');
+        beaconGlow.addColorStop(1, 'rgba(255, 59, 92, 0)');
+        ctx.fillStyle = beaconGlow;
+        ctx.beginPath();
+        ctx.arc(x, mastTopY, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.fillStyle = PALETTE.beaconRed;
+        ctx.beginPath();
+        ctx.arc(x, mastTopY, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Layer 2: Launch Complex Towers, Secondary Propellant Spheres, Orbital Booster & Test Stand
+      function drawLaunchComplexAndBooster(t, state) {
+        const cx = 360;
+        const groundY = 932;
+
+        // 1. Left & Right Flanking Hairline Cross-Braced Lattice Towers
+        drawLatticeTower(164, 345, groundY, 28, 54, 15, 0.0, t);
+        drawLatticeTower(556, 365, groundY, 26, 50, 14, 2.3, t);
+
+        // Umbilical Swing Arms connecting Left Tower to Booster
+        ctx.save();
+        ctx.strokeStyle = PALETTE.latticeTower;
+        ctx.lineWidth = 1.4;
+        const armHeights = [435, 560, 685];
+        for (let a = 0; a < armHeights.length; a++) {
+          const ay = armHeights[a];
+          const armEndX = cx - 34;
+          const armStartX = 182;
+          ctx.beginPath();
+          ctx.moveTo(armStartX, ay);
+          ctx.lineTo(armEndX, ay);
+          ctx.moveTo(armStartX, ay + 14);
+          ctx.lineTo(armEndX, ay + 10);
+          // Diagonal truss web
+          for (let sx = armStartX; sx < armEndX - 16; sx += 22) {
+            ctx.moveTo(sx, ay);
+            ctx.lineTo(sx + 22, ay + 12);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 2. Secondary Cryogenic Propellant Storage Spheres & Ground Piping (Right & Left Background)
+        // Right LOX Sphere
+        const sphereX = 636;
+        const sphereY = 868;
+        const sphereR = 34;
+
+        ctx.save();
+        // Support legs
+        ctx.strokeStyle = PALETTE.latticeTower;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(sphereX - 24, sphereY + 18);
+        ctx.lineTo(sphereX - 28, groundY);
+        ctx.moveTo(sphereX + 24, sphereY + 18);
+        ctx.lineTo(sphereX + 28, groundY);
+        ctx.moveTo(sphereX, sphereY + 30);
+        ctx.lineTo(sphereX, groundY);
+        ctx.stroke();
+
+        // Metallic spherical vessel shading
+        const sphereGrad = ctx.createRadialGradient(
+          sphereX - 12,
+          sphereY - 12,
+          4,
+          sphereX,
+          sphereY,
+          sphereR
+        );
+        sphereGrad.addColorStop(0.0, PALETTE.specularRim);
+        sphereGrad.addColorStop(0.45, PALETTE.metallicMid);
+        sphereGrad.addColorStop(1.0, PALETTE.vesselShadow);
+        ctx.fillStyle = sphereGrad;
+        ctx.beginPath();
+        ctx.arc(sphereX, sphereY, sphereR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Left Horizontal Cryo Tank & Transfer Pipe
+        const tankX = 62;
+        const tankY = 884;
+        const tankW = 74;
+        const tankH = 26;
+        const tankGrad = ctx.createLinearGradient(0, tankY, 0, tankY + tankH);
+        tankGrad.addColorStop(0, PALETTE.specularRim);
+        tankGrad.addColorStop(0.4, PALETTE.metallicMid);
+        tankGrad.addColorStop(1, PALETTE.vesselShadow);
+        ctx.fillStyle = tankGrad;
+        ctx.beginPath();
+        ctx.roundRect(tankX, tankY, tankW, tankH, 13);
+        ctx.fill();
+
+        // Ground cryogenic feed lines leading toward test stand
+        ctx.strokeStyle = PALETTE.vesselShadow;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(tankX + tankW, tankY + 16);
+        ctx.lineTo(275, tankY + 16);
+        ctx.moveTo(sphereX - sphereR, sphereY + 16);
+        ctx.lineTo(445, sphereY + 16);
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Hero Orbital Booster Stage (Center Stage x = 360)
+        const boosterW = 64;
+        const boosterLeft = cx - boosterW * 0.5;
+        const noseTipY = 278;
+        const bodyTopY = 342;
+        const bodyBottomY = 824;
+        const bodyH = bodyBottomY - bodyTopY;
+
+        ctx.save();
+
+        // Cylindrical metallic shading gradient across booster diameter
+        const cylGrad = ctx.createLinearGradient(boosterLeft, 0, boosterLeft + boosterW, 0);
+        cylGrad.addColorStop(0.0, PALETTE.specularRim);
+        cylGrad.addColorStop(0.18, PALETTE.metallicMid);
+        cylGrad.addColorStop(0.62, PALETTE.vesselShadow);
+        cylGrad.addColorStop(0.92, '#231E29');
+        cylGrad.addColorStop(1.0, PALETTE.metallicMid);
+
+        // Ogive / Interstage Nose Cone
+        ctx.fillStyle = cylGrad;
+        ctx.beginPath();
+        ctx.moveTo(cx, noseTipY);
+        ctx.quadraticCurveTo(boosterLeft + 4, noseTipY + 34, boosterLeft, bodyTopY);
+        ctx.lineTo(boosterLeft + boosterW, bodyTopY);
+        ctx.quadraticCurveTo(boosterLeft + boosterW - 4, noseTipY + 34, cx, noseTipY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Main Cylindrical Booster Tank Body
+        ctx.fillStyle = cylGrad;
+        ctx.fillRect(boosterLeft, bodyTopY, boosterW, bodyH);
+
+        // Warm plume bounce light on lower hull during firing
+        const hullBounce = state.thrustLevel * 0.65 + state.sparklerIntensity * 0.18;
+        if (hullBounce > 0.01) {
+          const bounceGrad = ctx.createLinearGradient(0, bodyBottomY - 190, 0, bodyBottomY);
+          bounceGrad.addColorStop(0, 'rgba(232, 106, 51, 0)');
+          bounceGrad.addColorStop(0.65, 'rgba(232, 106, 51, ' + (0.28 * hullBounce).toFixed(3) + ')');
+          bounceGrad.addColorStop(1, 'rgba(255, 184, 77, ' + (0.52 * hullBounce).toFixed(3) + ')');
+          ctx.fillStyle = bounceGrad;
+          ctx.fillRect(boosterLeft, bodyBottomY - 190, boosterW, 190);
+        }
+
+        // Structural Stringer Seams, Interstage Band & Grid Fins
+        ctx.fillStyle = PALETTE.latticeTower;
+        ctx.fillRect(boosterLeft, bodyTopY + 36, boosterW, 14); // Interstage band
+        ctx.fillRect(boosterLeft, bodyTopY + 235, boosterW, 5); // Tank bulkhead ring
+        ctx.fillRect(boosterLeft - 3, bodyBottomY - 18, boosterW + 6, 18); // Aft thrust skirt
+
+        // Folded Hypersonic Grid Fins near upper interstage
+        ctx.fillStyle = '#25202B';
+        ctx.fillRect(boosterLeft - 11, bodyTopY + 46, 11, 24);
+        ctx.fillRect(boosterLeft + boosterW, bodyTopY + 46, 11, 24);
+
+        // Crisp left specular rim highlight along airframe
+        ctx.strokeStyle = 'rgba(216, 184, 232, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(boosterLeft + 1, bodyTopY);
+        ctx.lineTo(boosterLeft + 1, bodyBottomY);
+        ctx.stroke();
+
+        // 4. Exposed Multi-Nozzle Engine Bell Cluster (5 visible regenerative bells)
+        const nozzleTopY = bodyBottomY;
+        const nozzleH = 28;
+        const nozzleSpecs = [
+          { dx: -21, wTop: 12, wBot: 18, h: 25, back: true },
+          { dx: 21, wTop: 12, wBot: 18, h: 25, back: true },
+          { dx: -12, wTop: 13, wBot: 20, h: 28, back: false },
+          { dx: 12, wTop: 13, wBot: 20, h: 28, back: false },
+          { dx: 0, wTop: 14, wBot: 22, h: 30, back: false }
+        ];
+
+        for (let n = 0; n < nozzleSpecs.length; n++) {
+          const nz = nozzleSpecs[n];
+          const nx = cx + nz.dx;
+          const nGrad = ctx.createLinearGradient(nx - nz.wBot * 0.5, 0, nx + nz.wBot * 0.5, 0);
+          nGrad.addColorStop(0.0, nz.back ? '#4A4552' : PALETTE.specularRim);
+          nGrad.addColorStop(0.45, PALETTE.vesselShadow);
+          nGrad.addColorStop(1.0, '#18141D');
+
+          ctx.fillStyle = nGrad;
+          ctx.beginPath();
+          ctx.moveTo(nx - nz.wTop * 0.5, nozzleTopY);
+          ctx.lineTo(nx + nz.wTop * 0.5, nozzleTopY);
+          ctx.lineTo(nx + nz.wBot * 0.5, nozzleTopY + nz.h);
+          ctx.lineTo(nx - nz.wBot * 0.5, nozzleTopY + nz.h);
+          ctx.closePath();
+          ctx.fill();
+
+          // Incandescent / Residual Heat Glow at Nozzle Exit Lip
+          const bellHeat = clamp(state.thrustLevel + state.residualHeat * 0.65 + state.sparklerIntensity * 0.25, 0, 1);
+          if (bellHeat > 0.02) {
+            ctx.fillStyle = 'rgba(255, 184, 77, ' + (0.85 * bellHeat).toFixed(3) + ')';
+            ctx.fillRect(nx - nz.wBot * 0.44, nozzleTopY + nz.h - 2.5, nz.wBot * 0.88, 2.5);
+          }
+        }
+
+        // 5. Heavy Orbital Test Stand & Deflected Flame Trench Channel
+        const standTopY = 824;
+        const trenchFloorY = groundY;
+
+        // Left & Right Concrete/Steel Support Buttresses framing the open flame trench
+        ctx.fillStyle = PALETTE.latticeTower;
+        // Left pier & hydraulic hold-down clamp arm
+        ctx.beginPath();
+        ctx.moveTo(255, groundY);
+        ctx.lineTo(286, standTopY + 12);
+        ctx.lineTo(318, standTopY + 12);
+        ctx.lineTo(318, standTopY + 26);
+        ctx.lineTo(327, standTopY + 20); // Clamp claw gripping aft skirt
+        ctx.lineTo(327, standTopY + 34);
+        ctx.lineTo(314, standTopY + 42);
+        ctx.lineTo(306, groundY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right pier & hydraulic hold-down clamp arm
+        ctx.beginPath();
+        ctx.moveTo(465, groundY);
+        ctx.lineTo(434, standTopY + 12);
+        ctx.lineTo(402, standTopY + 12);
+        ctx.lineTo(402, standTopY + 26);
+        ctx.lineTo(393, standTopY + 20); // Clamp claw gripping aft skirt
+        ctx.lineTo(393, standTopY + 34);
+        ctx.lineTo(406, standTopY + 42);
+        ctx.lineTo(414, groundY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Angled Flame Trench Deflector Ramp at base (y = 892 -> 932)
+        ctx.fillStyle = '#18141D';
+        ctx.beginPath();
+        ctx.moveTo(312, trenchFloorY);
+        ctx.lineTo(360, 896);
+        ctx.lineTo(408, trenchFloorY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Layer 3: Sparkler Igniters, Mainstage Supersonic Exhaust Plume, Shock Diamonds & Deflected Vapor
+      function drawEnginePlumeAndVapor(t, state) {
+        const cx = 360;
+        const nozzleExitY = 852;
+        const deflectorY = 918;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+
+        // 1. Continuous Cryogenic LOX Venting Vapor Clouds (Always active, drifting upward/outward)
+        const ventAlpha = lerp(0.24, 0.08, state.thrustLevel);
+        for (let v = 0; v < 14; v++) {
+          const cycle = ((t * 0.22) + v / 14) % 1;
+          const side = v % 2 === 0 ? -1 : 1;
+          const vx = cx + side * (36 + cycle * 95 + Math.sin(t * 1.4 + v) * 14);
+          const vy = 640 - cycle * 165 + Math.cos(t * 1.1 + v) * 10;
+          const vr = 18 + cycle * 44;
+          const a = Math.sin(cycle * Math.PI) * ventAlpha;
+
+          const vGrad = ctx.createRadialGradient(vx, vy, 2, vx, vy, vr);
+          vGrad.addColorStop(0, 'rgba(216, 184, 232, ' + a.toFixed(3) + ')');
+          vGrad.addColorStop(1, 'rgba(216, 184, 232, 0)');
+          ctx.fillStyle = vGrad;
+          ctx.beginPath();
+          ctx.arc(vx, vy, vr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 2. Sparkler Shower & Pre-Burner Torch Flare (t = 10s -> 21.8s)
+        if (state.sparklerIntensity > 0.01) {
+          const sp = state.sparklerIntensity;
+
+          // Torch glow beneath nozzles
+          const torchGrad = ctx.createRadialGradient(cx, nozzleExitY + 18, 2, cx, nozzleExitY + 24, 68);
+          torchGrad.addColorStop(0, 'rgba(255, 248, 231, ' + (0.85 * sp).toFixed(3) + ')');
+          torchGrad.addColorStop(0.4, 'rgba(255, 184, 77, ' + (0.55 * sp).toFixed(3) + ')');
+          torchGrad.addColorStop(1, 'rgba(232, 106, 51, 0)');
+          ctx.fillStyle = torchGrad;
+          ctx.beginPath();
+          ctx.arc(cx, nozzleExitY + 24, 68, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Deterministic radial ignition sparks
+          for (let s = 0; s < 26; s++) {
+            const p = ((t * 1.65) + s * 0.137) % 1;
+            const angle = Math.PI * 0.5 + Math.sin(s * 4.1) * 0.95;
+            const dist = p * 76;
+            const sx = cx + Math.cos(angle) * dist + Math.sin(t * 18 + s) * 3;
+            const sy = nozzleExitY + 6 + Math.sin(angle) * dist * 0.85;
+            const alpha = (1 - p) * sp * 0.9;
+
+            ctx.strokeStyle = 'rgba(255, 184, 77, ' + alpha.toFixed(3) + ')';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx - Math.cos(angle) * 8, sy - Math.sin(angle) * 8);
+            ctx.stroke();
+          }
+        }
+
+        // 3. Full Mainstage Supersonic Exhaust Plume & Deflected Trench Clouds
+        if (state.thrustLevel > 0.005) {
+          const th = state.thrustLevel;
+          const flicker = 0.96 + 0.04 * Math.sin(t * 53.0);
+
+          // Wide Rose-Magenta & Orange Plume Halo
+          const outerPlume = ctx.createRadialGradient(cx, nozzleExitY + 46, 12, cx, nozzleExitY + 55, 175 * th * flicker);
+          outerPlume.addColorStop(0.0, 'rgba(255, 184, 77, ' + (0.65 * th).toFixed(3) + ')');
+          outerPlume.addColorStop(0.35, 'rgba(232, 106, 51, ' + (0.48 * th).toFixed(3) + ')');
+          outerPlume.addColorStop(0.72, 'rgba(200, 62, 125, ' + (0.30 * th).toFixed(3) + ')');
+          outerPlume.addColorStop(1.0, 'rgba(200, 62, 125, 0)');
+          ctx.fillStyle = outerPlume;
+          ctx.beginPath();
+          ctx.arc(cx, nozzleExitY + 55, 175 * th * flicker, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Concentrated Vertical Exhaust Column (Nozzle exit -> Flame Trench Deflector)
+          const colWTop = 36 * clamp(th * 1.2, 0.3, 1.05);
+          const colWBot = 62 * clamp(th * 1.2, 0.4, 1.15) * flicker;
+
+          const colGrad = ctx.createLinearGradient(0, nozzleExitY, 0, deflectorY + 12);
+          colGrad.addColorStop(0.0, 'rgba(255, 255, 255, ' + (0.98 * th).toFixed(3) + ')');
+          colGrad.addColorStop(0.35, 'rgba(255, 248, 231, ' + (0.95 * th).toFixed(3) + ')');
+          colGrad.addColorStop(0.72, 'rgba(255, 184, 77, ' + (0.88 * th).toFixed(3) + ')');
+          colGrad.addColorStop(1.0, 'rgba(232, 106, 51, ' + (0.72 * th).toFixed(3) + ')');
+
+          ctx.fillStyle = colGrad;
+          ctx.beginPath();
+          ctx.moveTo(cx - colWTop * 0.5, nozzleExitY);
+          ctx.lineTo(cx + colWTop * 0.5, nozzleExitY);
+          ctx.lineTo(cx + colWBot * 0.5, deflectorY + 10);
+          ctx.lineTo(cx - colWBot * 0.5, deflectorY + 10);
+          ctx.closePath();
+          ctx.fill();
+
+          // Supersonic Mach Shock Diamonds inside exhaust core
+          const diamondCount = 4;
+          for (let d = 0; d < diamondCount; d++) {
+            const dy = nozzleExitY + 12 + d * 15 + Math.sin(t * 47.0 + d) * 1.2;
+            const dw = (14 - d * 1.8) * th * flicker;
+            const dh = 7.5 * th;
+
+            ctx.fillStyle = 'rgba(255, 255, 255, ' + (0.92 * th).toFixed(3) + ')';
+            ctx.beginPath();
+            ctx.moveTo(cx, dy - dh);
+            ctx.lineTo(cx + dw, dy);
+            ctx.lineTo(cx, dy + dh);
+            ctx.lineTo(cx - dw, dy);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Deflected Horizontal Flame Trench Exhaust Jets (Left & Right)
+          for (let dir = -1; dir <= 1; dir += 2) {
+            const jetLen = (230 + th * 115) * flicker;
+            const jetGrad = ctx.createLinearGradient(cx, deflectorY, cx + dir * jetLen, deflectorY - 35);
+            jetGrad.addColorStop(0.0, 'rgba(255, 248, 231, ' + (0.92 * th).toFixed(3) + ')');
+            jetGrad.addColorStop(0.24, 'rgba(255, 184, 77, ' + (0.78 * th).toFixed(3) + ')');
+            jetGrad.addColorStop(0.58, 'rgba(232, 106, 51, ' + (0.52 * th).toFixed(3) + ')');
+            jetGrad.addColorStop(0.85, 'rgba(200, 62, 125, ' + (0.26 * th).toFixed(3) + ')');
+            jetGrad.addColorStop(1.0, 'rgba(200, 62, 125, 0)');
+
+            ctx.fillStyle = jetGrad;
+            ctx.beginPath();
+            ctx.moveTo(cx, deflectorY - 12);
+            ctx.lineTo(cx + dir * jetLen, deflectorY - 78);
+            ctx.lineTo(cx + dir * (jetLen * 0.92), deflectorY + 12);
+            ctx.lineTo(cx, deflectorY + 12);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Billowing Illuminated Exhaust Clouds rolling outward along ground plane
+          const cloudCount = 28;
+          for (let c = 0; c < cloudCount; c++) {
+            const side = c % 2 === 0 ? -1 : 1;
+            const speed = 0.34 + (c % 5) * 0.04;
+            const p = ((t * speed) + c / cloudCount) % 1;
+            const distX = 48 + Math.pow(p, 0.85) * 340;
+            const liftY = Math.pow(p, 1.35) * (95 + (c % 4) * 26);
+            const px = cx + side * distX;
+            const py = deflectorY - 6 - liftY + Math.sin(t * 2.4 + c) * 6;
+            const pr = (22 + p * 68) * (0.65 + 0.35 * th);
+            const fade = Math.sin(p * Math.PI) * th * 0.42;
+
+            const cGrad = ctx.createRadialGradient(px, py, 2, px, py, pr);
+            if (p < 0.32) {
+              cGrad.addColorStop(0, 'rgba(255, 184, 77, ' + fade.toFixed(3) + ')');
+              cGrad.addColorStop(0.6, 'rgba(232, 106, 51, ' + (fade * 0.6).toFixed(3) + ')');
+              cGrad.addColorStop(1, 'rgba(200, 62, 125, 0)');
+            } else {
+              cGrad.addColorStop(0, 'rgba(200, 62, 125, ' + (fade * 0.85).toFixed(3) + ')');
+              cGrad.addColorStop(0.6, 'rgba(216, 184, 232, ' + (fade * 0.42).toFixed(3) + ')');
+              cGrad.addColorStop(1, 'rgba(58, 30, 62, 0)');
+            }
+            ctx.fillStyle = cGrad;
+            ctx.beginPath();
+            ctx.arc(px, py, pr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // 4. Residual Glowing Heat & Post-Shutdown Vapor Trails (t = 53.5s -> 60s)
+        if (state.residualHeat > 0.01) {
+          const rh = state.residualHeat;
+          const resGlow = ctx.createRadialGradient(cx, nozzleExitY + 8, 2, cx, nozzleExitY + 14, 54);
+          resGlow.addColorStop(0, 'rgba(255, 184, 77, ' + (0.65 * rh).toFixed(3) + ')');
+          resGlow.addColorStop(0.5, 'rgba(232, 106, 51, ' + (0.32 * rh).toFixed(3) + ')');
+          resGlow.addColorStop(1, 'rgba(200, 62, 125, 0)');
+          ctx.fillStyle = resGlow;
+          ctx.beginPath();
+          ctx.arc(cx, nozzleExitY + 14, 54, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // Layer 4: Volumetric Screen-Blended Floodlight Cones & Lens Flares
+      function drawVolumetricFloodlights(t, state) {
+        const boosterTargetY = 610 + Math.sin(t * 0.32) * 28;
+        const lights = [
+          {
+            originX: 112,
+            originY: 912,
+            targetX: 356,
+            targetY: boosterTargetY,
+            spread: 118,
+            alpha: 0.24
+          },
+          {
+            originX: 608,
+            originY: 912,
+            targetX: 364,
+            targetY: boosterTargetY + 35,
+            spread: 118,
+            alpha: 0.24
+          }
+        ];
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+
+        for (let i = 0; i < lights.length; i++) {
+          const l = lights[i];
+          const shimmer = 0.92 + 0.08 * Math.sin(t * 1.8 + i * 2.1);
+          const a = l.alpha * shimmer;
+
+          const beamGrad = ctx.createLinearGradient(l.originX, l.originY, l.targetX, l.targetY - 140);
+          beamGrad.addColorStop(0.0, 'rgba(255, 248, 231, ' + (a * 1.45).toFixed(3) + ')');
+          beamGrad.addColorStop(0.35, 'rgba(216, 184, 232, ' + a.toFixed(3) + ')');
+          beamGrad.addColorStop(1.0, 'rgba(216, 184, 232, 0)');
+
+          ctx.fillStyle = beamGrad;
+          ctx.beginPath();
+          ctx.moveTo(l.originX - 5, l.originY);
+          ctx.lineTo(l.originX + 5, l.originY);
+          ctx.lineTo(l.targetX + l.spread, l.targetY - 140);
+          ctx.lineTo(l.targetX - l.spread, l.targetY - 140);
+          ctx.closePath();
+          ctx.fill();
+
+          // Incandescent Floodlight Source Flare
+          const flareGrad = ctx.createRadialGradient(l.originX, l.originY, 1, l.originX, l.originY, 26);
+          flareGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+          flareGrad.addColorStop(0.35, 'rgba(255, 248, 231, 0.55)');
+          flareGrad.addColorStop(1.0, 'rgba(216, 184, 232, 0)');
+          ctx.fillStyle = flareGrad;
+          ctx.beginPath();
+          ctx.arc(l.originX, l.originY, 26, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // Layer 5: Dark Ground Silhouette Plane & Gently Swaying Foreground Grass Blades
+      function drawGroundAndGrass(t, state) {
+        const groundY = 932;
+
+        ctx.save();
+        ctx.fillStyle = PALETTE.groundSilhouette;
+        ctx.fillRect(0, groundY, WIDTH, HEIGHT - groundY);
+
+        // Gently swaying foreground grass blades along horizon line
+        const windGust = state.thrustLevel * 6.5;
+        for (let i = 0; i < GRASS_BLADES.length; i++) {
+          const g = GRASS_BLADES[i];
+          const sway = Math.sin(t * g.freq + g.phase) * (4.5 + windGust) + g.lean * 0.4;
+          const tipX = g.x + sway;
+          const tipY = groundY - g.height;
+
+          ctx.beginPath();
+          ctx.moveTo(g.x - g.width * 0.5, groundY + 2);
+          ctx.quadraticCurveTo(g.x + sway * 0.4, groundY - g.height * 0.55, tipX, tipY);
+          ctx.quadraticCurveTo(g.x + sway * 0.4 + g.width * 0.5, groundY - g.height * 0.55, g.x + g.width * 0.5, groundY + 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // Layer 6: Floating Borderless Editorial Headlines (Upper Sky Safe Zone y >= 110px)
+      function drawEditorialHeadlines(t) {
+        const leftX = 48;
+        const maxW = WIDTH - 96; // >= 48px horizontal margins
+
+        for (let i = 0; i < HEADLINE_BEATS.length; i++) {
+          const beat = HEADLINE_BEATS[i];
+          if (t < beat.start || t > beat.end + 0.05) continue;
+
+          const fadeIn = easeOutQuint(clamp((t - beat.start) / 0.85, 0, 1));
+          const fadeOut = i === HEADLINE_BEATS.length - 1
+            ? 1.0
+            : 1.0 - smoothstep(beat.end - 0.65, beat.end, t);
+          const alpha = fadeIn * fadeOut;
+
+          if (alpha <= 0.002) continue;
+
+          const slideY = (1 - fadeIn) * 16;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+
+          // Line 1: Bold Upright High-Contrast Editorial Serif (700, 42px, #F5F2EB)
+          ctx.font = '700 42px ' + FONT_SERIF;
+          ctx.fillStyle = PALETTE.warmIvory;
+          ctx.fillText(beat.line1, leftX, 114 + slideY, maxW);
+
+          // Line 2: Italic Editorial Serif (italic 600, 44px, #E26DA6)
+          ctx.font = 'italic 600 44px ' + FONT_SERIF;
+          ctx.fillStyle = PALETTE.magentaAccent;
+          ctx.fillText(beat.line2, leftX, 164 + slideY, maxW);
+
+          // Line 3: Smaller Italic Editorial Serif Caption (italic 400, 20px, rgba(245,242,235,0.82))
+          ctx.font = 'italic 400 20px ' + FONT_SERIF;
+          ctx.fillStyle = 'rgba(245, 242, 235, 0.82)';
+          ctx.fillText(beat.caption, leftX, 224 + slideY, maxW);
+
+          ctx.restore();
+        }
+      }
+
+      // Layer 7: Floating Borderless Lower Telemetry Readouts (y <= 1170px, side margins >= 48px)
+      function drawLowerTelemetry(t, state) {
+        const leftX = 48;
+        const rightX = WIDTH - 48;
+        const row1LabelY = 1044;
+        const row1ValY = 1064;
+        const row2LabelY = 1122;
+        const row2ValY = 1142;
+
+        ctx.save();
+        ctx.textBaseline = 'top';
+
+        // Subtle hairline divider rule separating horizon silhouette and lower telemetry
+        ctx.strokeStyle = 'rgba(140, 133, 148, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(leftX, 1020);
+        ctx.lineTo(rightX, 1020);
+        ctx.stroke();
+
+        // Top-Left Telemetry: CHAMBER PRESSURE
+        ctx.font = '500 13px ' + FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PALETTE.specularRim;
+        ctx.fillText('CHAMBER PRESSURE', leftX, row1LabelY);
+
+        ctx.font = '600 14px ' + FONT_MONO;
+        ctx.fillStyle = PALETTE.warmIvory;
+        ctx.fillText(state.chamberBar.toFixed(1).padStart(5, '0') + ' BAR', leftX, row1ValY);
+
+        // Top-Right Telemetry: THRUST OUTPUT
+        ctx.font = '500 13px ' + FONT_MONO;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.specularRim;
+        ctx.fillText('THRUST OUTPUT', rightX, row1LabelY);
+
+        ctx.font = '600 14px ' + FONT_MONO;
+        ctx.fillStyle = state.thrustLevel > 0.1 ? PALETTE.magentaAccent : PALETTE.warmIvory;
+        ctx.fillText(Math.round(state.thrustKN).toLocaleString('en-US') + ' kN', rightX, row1ValY);
+
+        // Bottom-Left Telemetry: LOX / CH4 FLOW
+        ctx.font = '500 13px ' + FONT_MONO;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PALETTE.specularRim;
+        ctx.fillText('LOX / CH4 FLOW', leftX, row2LabelY);
+
+        ctx.font = '600 14px ' + FONT_MONO;
+        ctx.fillStyle = PALETTE.warmIvory;
+        ctx.fillText(Math.round(state.flowKgS).toLocaleString('en-US') + ' KG/S', leftX, row2ValY);
+
+        // Bottom-Right Telemetry: STAGE STATUS
+        ctx.font = '500 13px ' + FONT_MONO;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.specularRim;
+        ctx.fillText('STAGE STATUS', rightX, row2LabelY);
+
+        ctx.font = '600 14px ' + FONT_MONO;
+        ctx.fillStyle = PALETTE.warmIvory;
+        ctx.fillText(state.statusText, rightX, row2ValY);
+
+        ctx.restore();
+      }
+
+      // Layer 8: Minimal Canvas Chrome (Top Progress Bar, Fixed Topic Title, 00:00 / 01:00 Clock)
+      function drawMinimalChrome(frame, t) {
+        const progress = clamp(frame / TOTAL_FRAMES, 0, 1);
+
+        // 1. Ultra-thin 3px progress bar along absolute top edge (y = 0)
+        const barH = 3;
+        ctx.fillStyle = 'rgba(245, 242, 235, 0.14)';
+        ctx.fillRect(0, 0, WIDTH, barH);
+
+        if (progress > 0) {
+          ctx.fillStyle = PALETTE.magentaAccent;
+          ctx.fillRect(0, 0, WIDTH * progress, barH);
+        }
+
+        // 2. Fixed Minimal Topic Title at top-left (x = 48, y = 34)
+        ctx.save();
+        ctx.textBaseline = 'middle';
+        ctx.font = '600 13px ' + FONT_SANS;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = 'rgba(245, 242, 235, 0.72)';
+
+        // Render with exact 2px letter spacing
+        const titleStr = 'ORBITAL STATIC FIRE TEST';
+        let cursorX = 48;
+        for (let i = 0; i < titleStr.length; i++) {
+          const ch = titleStr[i];
+          ctx.fillText(ch, cursorX, 34);
+          cursorX += ctx.measureText(ch).width + 2;
+        }
+
+        // 3. Timeline-synchronized duration readout at top-right (x = 672, y = 34)
+        const elapsed = formatTimeMMSS(t);
+        const total = '01:00';
+        ctx.font = '500 13px ' + FONT_MONO;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = 'rgba(245, 242, 235, 0.78)';
+        ctx.fillText(elapsed + ' / ' + total, 672, 34);
+
+        ctx.restore();
+      }
+
+      // Master Deterministic Frame Renderer
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(Math.round(frameIndex), 0, TOTAL_FRAMES);
+        const t = clampedFrame / FPS; // Exact deterministic seconds (0.0 -> 60.0)
+        const state = getSimulationState(t);
+
+        ctx.clearRect(0, 0, WIDTH, HEIGHT);
+
+        // Background Sky & Twinkling Stars
+        drawSkyAndStars(t, state);
+
+        // World Camera Transform (Push-in toward focal engine cluster & flame trench at 360, 865)
+        ctx.save();
+        const pivotX = 360;
+        const pivotY = 865;
+        ctx.translate(pivotX + state.vibX, pivotY + state.vibY);
+        ctx.scale(state.zoomFactor, state.zoomFactor);
+        ctx.translate(-pivotX, -pivotY);
+
+        drawLaunchComplexAndBooster(t, state);
+        drawEnginePlumeAndVapor(t, state);
+        drawVolumetricFloodlights(t, state);
+        drawGroundAndGrass(t, state);
+
+        ctx.restore();
+
+        // Screen-Space Borderless Editorial Headlines, Lower Telemetry & Minimal Chrome
+        drawEditorialHeadlines(t);
+        drawLowerTelemetry(t, state);
+        drawMinimalChrome(clampedFrame, t);
+      }
+
+      // Deterministic 24fps Playback Loop (performance.now() delta accumulation, stops cleanly at frame 1440 / 01:00)
+      let currentFrame = 0;
+      let lastTimeMs = null;
+      let accumulatorMs = 0;
+
+      function animate(nowMs) {
+        if (lastTimeMs === null) {
+          lastTimeMs = nowMs;
+        }
+
+        const deltaMs = nowMs - lastTimeMs;
+        lastTimeMs = nowMs;
+        accumulatorMs += deltaMs;
+
+        if (accumulatorMs >= FRAME_DURATION_MS) {
+          const steps = Math.floor(accumulatorMs / FRAME_DURATION_MS);
+          accumulatorMs -= steps * FRAME_DURATION_MS;
+          currentFrame = Math.min(TOTAL_FRAMES, currentFrame + steps);
+          renderFrame(currentFrame);
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          window.requestAnimationFrame(animate);
+        } else {
+          // Guarantee exact final frame 1440 (t = 60.0s -> 01:00 / 01:00) is held cleanly
+          renderFrame(TOTAL_FRAMES);
+        }
+      }
+
+      // Render Frame 0 immediately and initiate 24fps playback
+      renderFrame(0);
+      window.requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

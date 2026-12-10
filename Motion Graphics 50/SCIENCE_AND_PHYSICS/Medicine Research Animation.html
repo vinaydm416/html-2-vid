@@ -1,0 +1,1519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Medicine Research — How New Drugs Are Discovered & Tested</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #11161C;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Logical 9:16 coordinate system (720 x 1280)
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds exact
+
+      // Playback state (supports subtle tap to pause/play and top-bar scrubbing without any UI chrome)
+      let isPaused = false;
+      let startTimestamp = null;
+      let pausedAtSeconds = 0;
+      let currentFrame = 0;
+
+      // Color Palette (Clean, high-contrast scientific tones on plain solid backgrounds)
+      const COLORS = {
+        bg1: [247, 249, 250], // #F7F9FA - Clinical off-white
+        bg2: [238, 243, 246], // #EEF3F6 - Soft lab slate
+        bg3: [242, 247, 245], // #F2F7F5 - Sterile mint-tint
+        ink: '#0F172A',       // Deep slate primary text
+        muted: '#64748B',     // Secondary slate labels
+        subtle: '#CBD5E1',    // Structural hairlines
+        surface: '#E2E8F0',   // Clean neutral fills
+        primary: '#0284C7',   // Medical sky blue
+        primaryDark: '#0369A1',
+        teal: '#0D9488',      // Therapeutic emerald/teal
+        tealLight: '#CCFBF1',
+        amber: '#D97706',     // Biological warning / target signal
+        coral: '#E11D48',     // Abnormal target / over-dose marker
+        indigo: '#4F46E5'     // Molecular / analytical accent
+      };
+
+      // Stage definitions (each exactly 240 frames = 10.0 seconds)
+      const STAGES = [
+        {
+          start: 0,
+          end: 240,
+          bg: COLORS.bg1,
+          subtitle: "1. Target Discovery: Finding the disease protein"
+        },
+        {
+          start: 240,
+          end: 480,
+          bg: COLORS.bg2,
+          subtitle: "2. Preclinical Lab: Testing safety in cells"
+        },
+        {
+          start: 480,
+          end: 720,
+          bg: COLORS.bg1,
+          subtitle: "3. Phase 1 Trial: Checking safety in small groups"
+        },
+        {
+          start: 720,
+          end: 960,
+          bg: COLORS.bg3,
+          subtitle: "4. Phase 2 Trial: Testing effectiveness in patients"
+        },
+        {
+          start: 960,
+          end: 1200,
+          bg: COLORS.bg2,
+          subtitle: "5. Phase 3 Trial: Double-blind comparison at scale"
+        },
+        {
+          start: 1200,
+          end: 1440,
+          bg: COLORS.bg1,
+          subtitle: "6. Approval & Production: Safe medicine reaches patients"
+        }
+      ];
+
+      // Utility Math & Easing Functions
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const easeInOutCubic = (t) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+      const easeOutBack = (t) => {
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+      const smoothRange = (f, start, end) => clamp((f - start) / (end - start), 0, 1);
+
+      function lerpRGB(c1, c2, t) {
+        const r = Math.round(lerp(c1[0], c2[0], t));
+        const g = Math.round(lerp(c1[1], c2[1], t));
+        const b = Math.round(lerp(c1[2], c2[2], t));
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      // High-DPI Canvas Setup
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        renderFrame(currentFrame);
+      }
+      window.addEventListener('resize', resizeCanvas);
+
+      // Interactive Play/Pause & Progress Bar Scrubbing (Zero UI chrome)
+      function handlePointer(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const x = ((clientX - rect.left) / rect.width) * W;
+        const y = ((clientY - rect.top) / rect.height) * H;
+
+        // Top 65px allows direct timeline scrubbing
+        if (y <= 65) {
+          const ratio = clamp(x / W, 0, 0.9999);
+          pausedAtSeconds = ratio * 60;
+          currentFrame = Math.floor(pausedAtSeconds * FPS) % TOTAL_FRAMES;
+          if (!isPaused) {
+            startTimestamp = performance.now() - pausedAtSeconds * 1000;
+          }
+          renderFrame(currentFrame);
+        } else {
+          isPaused = !isPaused;
+          if (isPaused) {
+            pausedAtSeconds = currentFrame / FPS;
+          } else {
+            startTimestamp = performance.now() - pausedAtSeconds * 1000;
+          }
+          renderFrame(currentFrame);
+        }
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        handlePointer(e.clientX, e.clientY);
+      });
+
+      // Deterministic pseudo-random helper for consistent trajectories
+      function seededRand(seed) {
+        const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      // Rounded rectangle helper
+      function roundRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+      }
+
+      // Format MM:SS
+      function formatTime(sec) {
+        const s = Math.floor(sec);
+        const mins = String(Math.floor(s / 60)).padStart(2, '0');
+        const secs = String(s % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      // Draw Plain Solid Background with smooth inter-stage color transitions
+      function drawBackground(frame) {
+        let stageIdx = Math.min(5, Math.floor(frame / 240));
+        const stage = STAGES[stageIdx];
+        const localF = frame - stage.start;
+
+        let bgColor = `rgb(${stage.bg[0]}, ${stage.bg[1]}, ${stage.bg[2]})`;
+        if (localF < 18 && stageIdx > 0) {
+          const prevBg = STAGES[stageIdx - 1].bg;
+          bgColor = lerpRGB(prevBg, stage.bg, easeInOutCubic(localF / 18));
+        }
+
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      // Draw Top Progress Bar, Title, Timer, and Progressive-Highlight Subtitle (y = 0 to 215)
+      function drawHeaderAndSubtitle(frame) {
+        const progress = frame / (TOTAL_FRAMES - 1);
+        const elapsedSec = Math.min(60, Math.floor(frame / FPS));
+        const stageIdx = Math.min(5, Math.floor(frame / 240));
+        const stage = STAGES[stageIdx];
+        const localF = frame - stage.start;
+
+        // 1. Minimal Progress Line at very top (y = 0 to y = 6)
+        ctx.fillStyle = '#DCE4EC';
+        ctx.fillRect(0, 0, W, 6);
+        ctx.fillStyle = COLORS.primary;
+        ctx.fillRect(0, 0, W * progress, 6);
+
+        // 2. Topic Title & Elapsed / Total Time (y = 24 to y = 55)
+        const marginX = 44;
+        ctx.textBaseline = 'middle';
+
+        ctx.font = '700 20px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.textAlign = 'left';
+        ctx.fillText('MEDICINE RESEARCH', marginX, 40);
+
+        ctx.font = '700 20px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.ink;
+        ctx.textAlign = 'right';
+        ctx.fillText(`${formatTime(elapsedSec)} / 01:00`, W - marginX, 40);
+
+        // Subtle top divider line at y = 64
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(marginX, 64);
+        ctx.lineTo(W - marginX, 64);
+        ctx.stroke();
+
+        // 3. Top Subtitle with Progressive Word Highlighting (y = 85 to y = 195)
+        const words = stage.subtitle.split(' ');
+        const highlightProgress = clamp(localF / 110, 0, 1);
+        const activeWordCount = Math.ceil(highlightProgress * words.length);
+
+        ctx.font = '700 32px "Inter", sans-serif';
+        const maxWidth = W - marginX * 2;
+        const lineHeight = 42;
+
+        // Wrap words into max 2-3 short lines
+        const lines = [];
+        let currentLine = [];
+        let currentLineWidth = 0;
+
+        words.forEach((word, idx) => {
+          const wWidth = ctx.measureText(word + ' ').width;
+          if (currentLineWidth + wWidth > maxWidth && currentLine.length > 0) {
+            lines.push(currentLine);
+            currentLine = [{ text: word, index: idx }];
+            currentLineWidth = wWidth;
+          } else {
+            currentLine.push({ text: word, index: idx });
+            currentLineWidth += wWidth;
+          }
+        });
+        if (currentLine.length > 0) lines.push(currentLine);
+
+        // Entrance fade-in for stage subtitle
+        const subAlpha = clamp(localF / 12, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = subAlpha;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        lines.forEach((line, lineIdx) => {
+          let cursorX = marginX;
+          const cursorY = 86 + lineIdx * lineHeight;
+          line.forEach((wObj) => {
+            const isHighlighted = wObj.index < activeWordCount;
+            ctx.fillStyle = isHighlighted ? COLORS.ink : '#94A3B8';
+            ctx.fillText(wObj.text, cursorX, cursorY);
+            cursorX += ctx.measureText(wObj.text + ' ').width;
+          });
+        });
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // STAGE 1 (Frames 0–240): Target Identification & Molecular Screening
+      // =========================================================================
+      function drawStage1(frame) {
+        const f = frame; // 0..240
+        const enterT = easeOutCubic(smoothRange(f, 0, 22));
+        const exitT = easeInOutCubic(smoothRange(f, 215, 240));
+        const scale = lerp(0.92, 1.0, enterT) * lerp(1.0, 0.72, exitT);
+        const alpha = lerp(0, 1, enterT) * lerp(1, 0, exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2, 740);
+        ctx.scale(scale, scale);
+        ctx.translate(-W / 2, -740);
+
+        // Cell Membrane Cross-Section (Lower arc structure)
+        const memY = 930;
+        ctx.fillStyle = '#E2E8F0';
+        roundRect(60, memY, 600, 38, 19);
+        ctx.fill();
+
+        // Phospholipid bilayer schematic dots
+        for (let x = 84; x <= 636; x += 28) {
+          ctx.fillStyle = '#94A3B8';
+          ctx.beginPath();
+          ctx.arc(x, memY + 10, 5, 0, Math.PI * 2);
+          ctx.arc(x, memY + 28, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Labels for Cell Membrane & Intracellular Signal
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.textAlign = 'left';
+        ctx.fillText('CELL MEMBRANE', 64, memY + 62);
+
+        // Abnormal Signal Output below membrane (stops when key molecule binds around f=145)
+        const bindT = easeOutBack(smoothRange(f, 130, 158));
+        const signalStopped = clamp(smoothRange(f, 148, 175), 0, 1);
+
+        // Downstream signal pathway arrow
+        const sigColor = signalStopped > 0.5 ? COLORS.teal : COLORS.coral;
+        ctx.strokeStyle = sigColor;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([8, 8]);
+        ctx.lineDashOffset = -f * 1.5 * (1 - signalStopped);
+        ctx.beginPath();
+        ctx.moveTo(360, memY + 48);
+        ctx.lineTo(360, 1110);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Signal status pill
+        const pillW = 310;
+        const pillH = 44;
+        ctx.fillStyle = signalStopped > 0.5 ? '#CCFBF1' : '#FFE4E6';
+        roundRect(360 - pillW / 2, 1120, pillW, pillH, 22);
+        ctx.fill();
+        ctx.font = '700 18px "Inter", sans-serif';
+        ctx.fillStyle = signalStopped > 0.5 ? '#0F766E' : '#BE123C';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          signalStopped > 0.5 ? '✓ ABNORMAL SIGNAL BLOCKED' : '⚠ OVERACTIVE DISEASE SIGNAL',
+          360,
+          1143
+        );
+
+        // Target Receptor / Enzyme Protein anchored in membrane (x=360, y=730..935)
+        const pulse = Math.sin(f * 0.14) * (1 - signalStopped) * 4;
+        ctx.save();
+        ctx.translate(360, 825);
+
+        // Protein body with custom geometric active binding pocket at top
+        ctx.fillStyle = signalStopped > 0.5 ? '#0F766E' : '#1E293B';
+        ctx.beginPath();
+        ctx.moveTo(-115 - pulse, 105);
+        ctx.bezierCurveTo(-135, 30, -125, -75, -75, -105);
+        // Active site pocket (trapezoid + triangular notch)
+        ctx.lineTo(-42, -105);
+        ctx.lineTo(-28, -48);
+        ctx.lineTo(0, -28);
+        ctx.lineTo(28, -48);
+        ctx.lineTo(42, -105);
+        ctx.lineTo(75, -105);
+        ctx.bezierCurveTo(125, -75, 135, 30, 115 + pulse, 105);
+        ctx.closePath();
+        ctx.fill();
+
+        // Active site inner highlight outline
+        ctx.strokeStyle = signalStopped > 0.5 ? '#5EEAD4' : '#38BDF8';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-42, -105);
+        ctx.lineTo(-28, -48);
+        ctx.lineTo(0, -28);
+        ctx.lineTo(28, -48);
+        ctx.lineTo(42, -105);
+        ctx.stroke();
+
+        // Protein structural domain details
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.beginPath();
+        ctx.arc(-65, 15, 22, 0, Math.PI * 2);
+        ctx.arc(68, 25, 18, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = '700 17px "Inter", sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.fillText('TARGET PROTEIN', 0, 74);
+        ctx.restore();
+
+        // Active Pocket Callout Label
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.primaryDark;
+        ctx.textAlign = 'left';
+        ctx.fillText('ACTIVE BINDING SITE', 455, 705);
+        ctx.strokeStyle = COLORS.primaryDark;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(448, 705);
+        ctx.lineTo(405, 735);
+        ctx.stroke();
+
+        // Candidate Molecules Screening Stream (y ~ 340..660)
+        // Mismatched candidate molecules approach pocket, test fit, and bounce away cleanly
+        const candidates = [
+          { startF: 10, hitF: 48, type: 'circle', color: '#94A3B8', dir: -1 },
+          { startF: 36, hitF: 74, type: 'square', color: '#64748B', dir: 1 },
+          { startF: 62, hitF: 100, type: 'hex', color: '#94A3B8', dir: -1 },
+          { startF: 88, hitF: 124, type: 'wide', color: '#64748B', dir: 1 }
+        ];
+
+        candidates.forEach((c) => {
+          if (f < c.startF || f > c.hitF + 45) return;
+          let mx, my, rot = 0, mAlpha = 1;
+          if (f <= c.hitF) {
+            const t = easeOutCubic((f - c.startF) / (c.hitF - c.startF));
+            mx = lerp(360 + c.dir * 260, 360 + c.dir * 16, t);
+            my = lerp(340, 665, t);
+            rot = lerp(-0.4 * c.dir, 0, t);
+          } else {
+            const t = easeOutCubic((f - c.hitF) / 45);
+            mx = lerp(360 + c.dir * 16, 360 + c.dir * 320, t);
+            my = lerp(665, 520, t);
+            rot = t * 1.4 * c.dir;
+            mAlpha = 1 - t;
+          }
+
+          ctx.save();
+          ctx.globalAlpha = alpha * mAlpha;
+          ctx.translate(mx, my);
+          ctx.rotate(rot);
+          ctx.fillStyle = c.color;
+          if (c.type === 'circle') {
+            ctx.beginPath();
+            ctx.arc(0, 0, 26, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (c.type === 'square') {
+            roundRect(-24, -24, 48, 48, 8);
+            ctx.fill();
+          } else if (c.type === 'hex') {
+            ctx.beginPath();
+            for (let i = 0; i < 6; i++) {
+              const a = (i * Math.PI) / 3;
+              const px = Math.cos(a) * 28;
+              const py = Math.sin(a) * 28;
+              i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            roundRect(-36, -16, 72, 32, 10);
+            ctx.fill();
+          }
+          ctx.restore();
+        });
+
+        // Matching Key Drug Molecule (enters at f=105, locks precisely into pocket at f=150)
+        if (f >= 102) {
+          const approachT = easeOutCubic(smoothRange(f, 102, 134));
+          const lockT = easeOutBack(smoothRange(f, 134, 154));
+
+          let kx = lerp(140, 360, approachT);
+          let ky = lerp(330, 675, approachT);
+          if (f > 134) {
+            ky = lerp(675, 720, lockT);
+          }
+
+          ctx.save();
+          ctx.translate(kx, ky);
+
+          // Complementary key geometry matching pocket (-42..-28..0..28..42)
+          ctx.fillStyle = COLORS.primary;
+          ctx.beginPath();
+          // Top handle of drug molecule
+          ctx.arc(0, -16, 26, Math.PI, 0, false);
+          ctx.lineTo(39, 15);
+          // Bottom wedge matching active site pocket
+          ctx.lineTo(26, 56);
+          ctx.lineTo(0, 75);
+          ctx.lineTo(-26, 56);
+          ctx.lineTo(-39, 15);
+          ctx.closePath();
+          ctx.fill();
+
+          // Inner molecular ring detail
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, -8, 11, 0, Math.PI * 2);
+          ctx.stroke();
+
+          if (f >= 145) {
+            ctx.font = '700 18px "Inter", sans-serif';
+            ctx.fillStyle = COLORS.primaryDark;
+            ctx.textAlign = 'center';
+            ctx.fillText('MATCHING COMPOUND LOCKED', 0, -56);
+          }
+          ctx.restore();
+        }
+
+        // Top-of-stage screening counter metric (y=280)
+        const screenedCount = Math.min(10000, Math.floor(smoothRange(f, 0, 135) * 10000));
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.textAlign = 'left';
+        ctx.fillText('MOLECULES SCREENED', 64, 275);
+        ctx.font = '700 28px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText(screenedCount.toLocaleString(), 64, 308);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // STAGE 2 (Frames 240–480): Preclinical Lab & Cell Testing
+      // =========================================================================
+      function drawStage2(frame) {
+        const f = frame - 240; // 0..240
+        const enterT = easeOutCubic(smoothRange(f, 0, 22));
+        const exitT = easeInOutCubic(smoothRange(f, 215, 240));
+        const alpha = lerp(0, 1, enterT) * lerp(1, 0, exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Lab Assay Readout Bar (y = 265..335)
+        const assayProgress = easeOutCubic(smoothRange(f, 45, 195));
+        const toxicityPct = Math.round(lerp(42, 4, assayProgress));
+        const efficacyPct = Math.round(lerp(18, 91, assayProgress));
+
+        ctx.textAlign = 'left';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('CELL VIABILITY (SAFETY)', 64, 275);
+        ctx.font = '700 28px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.teal;
+        ctx.fillText(`${100 - toxicityPct}% SAFE`, 64, 308);
+
+        ctx.textAlign = 'right';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('TARGET ACTIVITY', W - 64, 275);
+        ctx.font = '700 28px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.primary;
+        ctx.fillText(`${efficacyPct}% ACTIVE`, W - 64, 308);
+
+        // Multi-well laboratory microplate schematic (upper-mid stage, y = 375..525)
+        const plateX = 110;
+        const plateY = 385;
+        const plateW = 500;
+        const plateH = 136;
+
+        ctx.fillStyle = '#FFFFFF';
+        roundRect(plateX, plateY, plateW, plateH, 16);
+        ctx.fill();
+        ctx.strokeStyle = '#CBD5E1';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        // 8 x 2 wells inside plate
+        const activeWellCol = Math.min(7, Math.floor(smoothRange(f, 15, 130) * 8));
+        for (let row = 0; row < 2; row++) {
+          for (let col = 0; col < 8; col++) {
+            const wx = plateX + 46 + col * 58;
+            const wy = plateY + 42 + row * 52;
+            const wellIndex = row * 8 + col;
+            const filled = f > 20 + wellIndex * 6;
+
+            ctx.beginPath();
+            ctx.arc(wx, wy, 17, 0, Math.PI * 2);
+            ctx.fillStyle = filled ? (col > 4 ? '#CCFBF1' : '#E0F2FE') : '#F1F5F9';
+            ctx.fill();
+            ctx.strokeStyle = filled ? (col > 4 ? COLORS.teal : COLORS.primary) : '#CBD5E1';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          }
+        }
+
+        // Precision Micropipette moving across wells and dispensing droplet into zoomed Petri Dish
+        const pipMoveT = easeInOutCubic(smoothRange(f, 10, 75));
+        const pipX = lerp(220, 360, pipMoveT);
+        const pipDip = Math.sin(smoothRange(f, 55, 85) * Math.PI) * 32;
+        const pipY = 235 + pipDip;
+
+        // Micropipette shaft & disposable sterile tip
+        ctx.fillStyle = '#334155';
+        roundRect(pipX - 11, pipY, 22, 110, 6);
+        ctx.fill();
+        ctx.fillStyle = COLORS.primary;
+        roundRect(pipX - 14, pipY + 25, 28, 18, 4);
+        ctx.fill();
+
+        // Translucent pipette tip
+        ctx.fillStyle = '#93C5FD';
+        ctx.beginPath();
+        ctx.moveTo(pipX - 8, pipY + 110);
+        ctx.lineTo(pipX + 8, pipY + 110);
+        ctx.lineTo(pipX + 2.5, pipY + 185);
+        ctx.lineTo(pipX - 2.5, pipY + 185);
+        ctx.closePath();
+        ctx.fill();
+
+        // Falling measured drug droplet (f = 75 to 105)
+        if (f >= 72 && f <= 106) {
+          const dropT = easeInCubic(smoothRange(f, 72, 105));
+          const dy = lerp(pipY + 188, 820, dropT);
+          ctx.fillStyle = COLORS.primary;
+          ctx.beginPath();
+          ctx.arc(360, dy, 9, 0, Math.PI * 2);
+          ctx.moveTo(351, dy);
+          ctx.lineTo(360, dy - 18);
+          ctx.lineTo(369, dy);
+          ctx.fill();
+        }
+
+        // Magnified Circular Petri Dish View (Center-lower stage: cx=360, cy=835, r=230)
+        const dishCX = 360;
+        const dishCY = 835;
+        const dishR = 230;
+
+        // Outer glass rim
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(dishCX, dishCY, dishR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#94A3B8';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+
+        // Culture medium interior
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.arc(dishCX, dishCY, dishR - 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ripple ring when droplet hits medium (f = 104..138)
+        if (f >= 104 && f <= 142) {
+          const ripT = easeOutCubic(smoothRange(f, 104, 142));
+          ctx.strokeStyle = `rgba(2, 132, 199, ${1 - ripT})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(dishCX, dishCY, lerp(12, 195, ripT), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Living Cells inside Petri Dish transitioning from stressed (coral/amber) to healthy (teal)
+        const healT = easeInOutCubic(smoothRange(f, 108, 190));
+        const cells = [
+          { x: -95, y: -75, r: 34, sick: true },
+          { x: 85, y: -80, r: 32, sick: false },
+          { x: -115, y: 45, r: 36, sick: true },
+          { x: 0, y: -15, r: 38, sick: true },
+          { x: 105, y: 55, r: 35, sick: true },
+          { x: -30, y: 115, r: 33, sick: false },
+          { x: 55, y: 120, r: 30, sick: true },
+          { x: -10, y: -125, r: 31, sick: false }
+        ];
+
+        cells.forEach((cell, idx) => {
+          const wobbleX = Math.sin(f * 0.08 + idx) * 3;
+          const wobbleY = Math.cos(f * 0.07 + idx * 1.4) * 3;
+          const cx = dishCX + cell.x + wobbleX;
+          const cy = dishCY + cell.y + wobbleY;
+
+          // Cell membrane
+          const isHealed = !cell.sick || healT > 0.55;
+          ctx.fillStyle = isHealed ? '#CCFBF1' : '#FFE4E6';
+          ctx.strokeStyle = isHealed ? COLORS.teal : COLORS.coral;
+          ctx.lineWidth = 3;
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, cell.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Cell nucleus
+          ctx.fillStyle = isHealed ? '#0F766E' : '#BE123C';
+          ctx.beginPath();
+          ctx.arc(cx + 4, cy - 3, cell.r * 0.34, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Bottom Petri Dish Legend
+        ctx.font = '700 18px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        ctx.textAlign = 'center';
+        ctx.fillText('HUMAN CELL CULTURE ASSAY (IN VITRO)', 360, 1115);
+
+        ctx.font = '500 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('Verifies biological activity & zero cell toxicity before human trials', 360, 1146);
+
+        ctx.restore();
+      }
+
+      function easeInCubic(t) {
+        return t * t * t;
+      }
+
+      // Helper: Minimal, crisp human figure icon
+      function drawHumanIcon(x, y, scale, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+        ctx.fillStyle = color;
+
+        // Head
+        ctx.beginPath();
+        ctx.arc(0, -28, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Shoulders & Torso
+        roundRect(-14, -14, 28, 36, 9);
+        ctx.fill();
+
+        // Legs
+        roundRect(-11, 18, 9, 24, 4);
+        ctx.fill();
+        roundRect(2, 18, 9, 24, 4);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // STAGE 3 (Frames 480–720): Phase 1 Clinical Trial (Safety & Dosage)
+      // =========================================================================
+      function drawStage3(frame) {
+        const f = frame - 480; // 0..240
+        const enterT = easeOutCubic(smoothRange(f, 0, 22));
+        const exitT = easeInOutCubic(smoothRange(f, 215, 240));
+        const alpha = lerp(0, 1, enterT) * lerp(1, 0, exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Phase 1 Metrics
+        ctx.textAlign = 'left';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('PARTICIPANTS', 64, 275);
+        ctx.font = '700 28px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText('20–80 VOLUNTEERS', 64, 308);
+
+        ctx.textAlign = 'right';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('PRIMARY GOAL', W - 64, 275);
+        ctx.font = '700 28px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.teal;
+        ctx.fillText('SAFETY & DOSE', W - 64, 308);
+
+        // Central Anatomical Silhouette & Absorption Pathway (x = 240, y = 650)
+        const bodyX = 230;
+        const bodyY = 665;
+
+        // Clean outer silhouette
+        ctx.fillStyle = '#E2E8F0';
+        // Head
+        ctx.beginPath();
+        ctx.arc(bodyX, bodyY - 210, 44, 0, Math.PI * 2);
+        ctx.fill();
+        // Torso
+        roundRect(bodyX - 78, bodyY - 152, 156, 255, 44);
+        ctx.fill();
+        // Legs
+        roundRect(bodyX - 62, bodyY + 90, 50, 175, 22);
+        ctx.fill();
+        roundRect(bodyX + 12, bodyY + 90, 50, 175, 22);
+        ctx.fill();
+
+        // Internal Digestive / Bloodstream Absorption Pathway
+        ctx.strokeStyle = '#94A3B8';
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(bodyX, bodyY - 185);
+        ctx.lineTo(bodyX, bodyY - 60);
+        ctx.quadraticCurveTo(bodyX + 35, bodyY - 35, bodyX, bodyY - 10);
+        ctx.stroke();
+
+        // Circulatory distribution lines inside torso
+        const absorbT = easeInOutCubic(smoothRange(f, 45, 165));
+        ctx.strokeStyle = COLORS.primary;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(bodyX, bodyY - 40);
+        ctx.lineTo(bodyX - 45 * absorbT, bodyY - 95 * absorbT);
+        ctx.moveTo(bodyX, bodyY - 40);
+        ctx.lineTo(bodyX + 45 * absorbT, bodyY - 95 * absorbT);
+        ctx.moveTo(bodyX, bodyY - 20);
+        ctx.lineTo(bodyX - 38 * absorbT, bodyY + 55 * absorbT);
+        ctx.moveTo(bodyX, bodyY - 20);
+        ctx.lineTo(bodyX + 38 * absorbT, bodyY + 55 * absorbT);
+        ctx.stroke();
+
+        // Animated Oral Capsule entering pathway (f = 15..65)
+        const capT = easeOutCubic(smoothRange(f, 15, 65));
+        const capY = lerp(370, bodyY - 65, capT);
+        const capAlpha = 1 - smoothRange(f, 60, 80);
+        if (capAlpha > 0) {
+          ctx.save();
+          ctx.globalAlpha = alpha * capAlpha;
+          ctx.translate(bodyX, capY);
+          ctx.fillStyle = COLORS.primary;
+          roundRect(-10, -20, 20, 20, [10, 10, 0, 0]);
+          ctx.fill();
+          ctx.fillStyle = COLORS.teal;
+          roundRect(-10, 0, 20, 20, [0, 0, 10, 10]);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Right Side: Stepped Dose Escalation & Vital Sign Clearance (x = 390..660)
+        const doses = [
+          { label: 'COHORT A · 10 mg', start: 40, status: 'CLEARED' },
+          { label: 'COHORT B · 25 mg', start: 95, status: 'CLEARED' },
+          { label: 'COHORT C · 50 mg', start: 150, status: 'CLEARED' }
+        ];
+
+        doses.forEach((d, idx) => {
+          const rowY = 460 + idx * 145;
+          const rowT = easeOutCubic(smoothRange(f, d.start, d.start + 35));
+          const checkT = easeOutBack(smoothRange(f, d.start + 25, d.start + 45));
+
+          ctx.font = '700 19px "JetBrains Mono", monospace';
+          ctx.fillStyle = rowT > 0.1 ? COLORS.ink : '#94A3B8';
+          ctx.textAlign = 'left';
+          ctx.fillText(d.label, 385, rowY);
+
+          // Dosage bar track
+          ctx.fillStyle = '#E2E8F0';
+          roundRect(385, rowY + 14, 265, 16, 8);
+          ctx.fill();
+
+          // Active dose fill
+          const targetW = (idx + 1) * 82 * rowT;
+          ctx.fillStyle = COLORS.primary;
+          roundRect(385, rowY + 14, targetW, 16, 8);
+          ctx.fill();
+
+          // Vital-sign ECG pulse line + safety clearance badge
+          ctx.font = '700 17px "Inter", sans-serif';
+          ctx.fillStyle = checkT > 0.5 ? COLORS.teal : '#94A3B8';
+          ctx.fillText(
+            checkT > 0.5 ? `✓ VITALS NORMAL · ${d.status}` : 'MONITORING VITALS...',
+            385,
+            rowY + 54
+          );
+        });
+
+        // Bottom Small Volunteer Cohort Row (24 clean icons)
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.textAlign = 'center';
+        ctx.fillText('SMALL HEALTHY VOLUNTEER COHORT', 360, 1005);
+
+        for (let i = 0; i < 12; i++) {
+          const vx = 108 + i * 46;
+          const active = f > 30 + i * 10;
+          drawHumanIcon(vx, 1075, 0.72, active ? COLORS.teal : '#CBD5E1');
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // STAGE 4 (Frames 720–960): Phase 2 Clinical Trial (Efficacy & Optimal Dose)
+      // =========================================================================
+      function drawStage4(frame) {
+        const f = frame - 720; // 0..240
+        const enterT = easeOutCubic(smoothRange(f, 0, 22));
+        const exitT = easeInOutCubic(smoothRange(f, 215, 240));
+        const alpha = lerp(0, 1, enterT) * lerp(1, 0, exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Phase 2 Metrics
+        ctx.textAlign = 'left';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('PATIENT COHORT', 64, 275);
+        ctx.font = '700 28px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText('100–300 PATIENTS', 64, 308);
+
+        ctx.textAlign = 'right';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('OPTIMAL WINDOW', W - 64, 275);
+        ctx.font = '700 28px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.teal;
+        ctx.fillText('50 mg DOSE', W - 64, 308);
+
+        // Three Dose Comparison Columns (Low 25mg, Optimal 50mg, High 100mg)
+        const baseLineY = 850;
+        const maxBarH = 380;
+        const animT = easeOutCubic(smoothRange(f, 25, 155));
+        const highlightOptimal = easeOutCubic(smoothRange(f, 135, 175));
+
+        // Horizontal baseline
+        ctx.strokeStyle = '#CBD5E1';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(75, baseLineY);
+        ctx.lineTo(645, baseLineY);
+        ctx.stroke();
+
+        const groups = [
+          {
+            name: 'LOW DOSE',
+            dose: '25 mg',
+            efficacy: 0.36,
+            sideEffects: 0.08,
+            color: '#64748B',
+            note: 'Weak Effect'
+          },
+          {
+            name: 'OPTIMAL DOSE',
+            dose: '50 mg',
+            efficacy: 0.86,
+            sideEffects: 0.14,
+            color: COLORS.teal,
+            note: 'Best Balance',
+            optimal: true
+          },
+          {
+            name: 'HIGH DOSE',
+            dose: '100 mg',
+            efficacy: 0.89,
+            sideEffects: 0.56,
+            color: COLORS.primary,
+            note: 'More Side Effects'
+          }
+        ];
+
+        groups.forEach((g, idx) => {
+          const cx = 175 + idx * 185;
+          const effH = maxBarH * g.efficacy * animT;
+          const sideH = maxBarH * g.sideEffects * animT;
+
+          // Subtle highlight column behind Optimal Dose once identified
+          if (g.optimal && highlightOptimal > 0) {
+            ctx.fillStyle = `rgba(13, 148, 136, ${0.10 * highlightOptimal})`;
+            roundRect(cx - 74, baseLineY - maxBarH - 55, 148, maxBarH + 145, 16);
+            ctx.fill();
+          }
+
+          // Efficacy Bar (Left of pair)
+          ctx.fillStyle = g.color;
+          roundRect(cx - 46, baseLineY - effH, 40, effH, [8, 8, 0, 0]);
+          ctx.fill();
+
+          // Side-Effect Bar (Right of pair)
+          ctx.fillStyle = g.sideEffects > 0.4 ? COLORS.coral : '#94A3B8';
+          roundRect(cx + 6, baseLineY - sideH, 40, sideH, [8, 8, 0, 0]);
+          ctx.fill();
+
+          // Percentage values above bars
+          ctx.font = '700 18px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = g.color;
+          ctx.fillText(`${Math.round(g.efficacy * 100 * animT)}%`, cx - 26, baseLineY - effH - 12);
+
+          ctx.fillStyle = g.sideEffects > 0.4 ? COLORS.coral : COLORS.muted;
+          ctx.fillText(`${Math.round(g.sideEffects * 100 * animT)}%`, cx + 26, baseLineY - sideH - 12);
+
+          // Group Labels below baseline
+          ctx.font = '700 18px "Inter", sans-serif';
+          ctx.fillStyle = g.optimal ? COLORS.teal : COLORS.ink;
+          ctx.fillText(g.name, cx, baseLineY + 32);
+
+          ctx.font = '600 17px "JetBrains Mono", monospace';
+          ctx.fillStyle = COLORS.muted;
+          ctx.fillText(g.dose, cx, baseLineY + 58);
+
+          ctx.font = '600 16px "Inter", sans-serif';
+          ctx.fillStyle = g.optimal ? COLORS.teal : (g.sideEffects > 0.4 ? COLORS.coral : COLORS.muted);
+          ctx.fillText(g.note, cx, baseLineY + 84);
+        });
+
+        // Legend for Bar Pairs (y = 995)
+        ctx.fillStyle = COLORS.teal;
+        roundRect(145, 985, 18, 18, 4);
+        ctx.fill();
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        ctx.textAlign = 'left';
+        ctx.fillText('TARGET RECOVERY', 172, 995);
+
+        ctx.fillStyle = COLORS.coral;
+        roundRect(410, 985, 18, 18, 4);
+        ctx.fill();
+        ctx.fillText('SIDE EFFECTS', 437, 995);
+
+        // Patient Grid Representation at bottom (30 patients)
+        for (let i = 0; i < 15; i++) {
+          const px = 98 + i * 37.5;
+          const recovered = f > 40 + i * 8;
+          drawHumanIcon(px, 1085, 0.62, recovered ? COLORS.teal : '#94A3B8');
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // STAGE 5 (Frames 960–1200): Phase 3 Randomized Controlled Trial
+      // =========================================================================
+      function drawStage5(frame) {
+        const f = frame - 960; // 0..240
+        const enterT = easeOutCubic(smoothRange(f, 0, 22));
+        const exitT = easeInOutCubic(smoothRange(f, 215, 240));
+        const alpha = lerp(0, 1, enterT) * lerp(1, 0, exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Phase 3 Metrics
+        ctx.textAlign = 'left';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('GLOBAL TRIAL SCALE', 64, 275);
+        ctx.font = '700 28px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText('3,000+ PATIENTS', 64, 308);
+
+        ctx.textAlign = 'right';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('PROTOCOL', W - 64, 275);
+        ctx.font = '700 28px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.primary;
+        ctx.fillText('DOUBLE-BLIND', W - 64, 308);
+
+        // Top-Half: Double-Blind Randomization Split Diagram (y = 365..620)
+        // Incoming population node -> Randomizer -> Two Arms (Active Medicine vs Placebo)
+        ctx.font = '700 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.ink;
+        ctx.textAlign = 'center';
+        ctx.fillText('RANDOMIZED 1:1 ALLOCATION', 360, 385);
+
+        // Branching lines from center (360, 405) to Left Arm (195, 515) and Right Arm (525, 515)
+        const branchT = easeOutCubic(smoothRange(f, 10, 65));
+        ctx.strokeStyle = '#94A3B8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(360, 405);
+        ctx.lineTo(lerp(360, 195, branchT), lerp(405, 505, branchT));
+        ctx.moveTo(360, 405);
+        ctx.lineTo(lerp(360, 525, branchT), lerp(405, 505, branchT));
+        ctx.stroke();
+
+        // Moving participant dots splitting into the two arms (f = 15..110)
+        for (let i = 0; i < 14; i++) {
+          const dotStart = 12 + i * 6;
+          const dotT = easeInOutCubic(smoothRange(f, dotStart, dotStart + 36));
+          if (dotT <= 0 || dotT >= 1) continue;
+          const goLeft = i % 2 === 0;
+          const dx = lerp(360, goLeft ? 195 : 525, dotT);
+          const dy = lerp(405, 505, dotT);
+          ctx.fillStyle = goLeft ? COLORS.teal : '#64748B';
+          ctx.beginPath();
+          ctx.arc(dx, dy, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Left Cohort Header: Active Medicine
+        ctx.fillStyle = '#CCFBF1';
+        roundRect(64, 515, 262, 74, 14);
+        ctx.fill();
+        ctx.font = '700 19px "Inter", sans-serif';
+        ctx.fillStyle = '#0F766E';
+        ctx.fillText('ACTIVE MEDICINE', 195, 543);
+        ctx.font = '600 17px "JetBrains Mono", monospace';
+        ctx.fillText('n = 1,500', 195, 571);
+
+        // Right Cohort Header: Placebo Control
+        ctx.fillStyle = '#E2E8F0';
+        roundRect(394, 515, 262, 74, 14);
+        ctx.fill();
+        ctx.font = '700 19px "Inter", sans-serif';
+        ctx.fillStyle = '#334155';
+        ctx.fillText('PLACEBO CONTROL', 525, 543);
+        ctx.font = '600 17px "JetBrains Mono", monospace';
+        ctx.fillText('n = 1,500', 525, 571);
+
+        // Lower-Half: Live Comparative Recovery Curve (y = 665..1075)
+        const chartL = 96;
+        const chartR = 640;
+        const chartT = 685;
+        const chartB = 1045;
+        const chartW = chartR - chartL;
+        const chartH = chartB - chartT;
+
+        // Horizontal grid lines (0%, 50%, 100%)
+        ctx.font = '600 16px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.muted;
+        ctx.textAlign = 'right';
+        [0, 0.5, 1].forEach((lvl) => {
+          const gy = chartB - lvl * chartH;
+          ctx.strokeStyle = lvl === 0 ? '#94A3B8' : '#E2E8F0';
+          ctx.lineWidth = lvl === 0 ? 2.5 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(chartL, gy);
+          ctx.lineTo(chartR, gy);
+          ctx.stroke();
+          ctx.fillText(`${Math.round(lvl * 100)}%`, chartL - 12, gy + 5);
+        });
+
+        // X-axis label
+        ctx.textAlign = 'center';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillText('RECOVERY RATE OVER 12 MONTHS', (chartL + chartR) / 2, chartB + 38);
+
+        // Plot diverging recovery curves smoothly from f = 45 to f = 200
+        const curveProgress = easeInOutCubic(smoothRange(f, 45, 200));
+        const steps = 60;
+        const activeSteps = Math.floor(steps * curveProgress);
+
+        if (activeSteps > 1) {
+          // Placebo Curve (plateaus around 31%)
+          ctx.strokeStyle = '#64748B';
+          ctx.lineWidth = 5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          for (let s = 0; s <= activeSteps; s++) {
+            const t = s / steps;
+            const px = chartL + t * chartW;
+            const val = 0.08 + 0.23 * (1 - Math.exp(-3.2 * t));
+            const py = chartB - val * chartH;
+            s === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+
+          // Active Medicine Curve (climbs steadily to 88%)
+          ctx.strokeStyle = COLORS.teal;
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          for (let s = 0; s <= activeSteps; s++) {
+            const t = s / steps;
+            const px = chartL + t * chartW;
+            const val = 0.08 + 0.80 * (1 - Math.exp(-2.6 * t));
+            const py = chartB - val * chartH;
+            s === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+
+          // Live endpoint callout dots & percentages
+          const endT = activeSteps / steps;
+          const endX = chartL + endT * chartW;
+          const actVal = 0.08 + 0.80 * (1 - Math.exp(-2.6 * endT));
+          const plcVal = 0.08 + 0.23 * (1 - Math.exp(-3.2 * endT));
+          const actY = chartB - actVal * chartH;
+          const plcY = chartB - plcVal * chartH;
+
+          ctx.fillStyle = COLORS.teal;
+          ctx.beginPath();
+          ctx.arc(endX, actY, 8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#64748B';
+          ctx.beginPath();
+          ctx.arc(endX, plcY, 7, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = '700 20px "JetBrains Mono", monospace';
+          ctx.textAlign = 'left';
+          ctx.fillStyle = COLORS.teal;
+          ctx.fillText(`${Math.round(actVal * 100)}%`, Math.min(endX + 12, W - 75), actY + 6);
+
+          ctx.fillStyle = '#64748B';
+          ctx.fillText(`${Math.round(plcVal * 100)}%`, Math.min(endX + 12, W - 75), plcY + 6);
+        }
+
+        // Statistical significance badge near end of stage
+        if (f > 165) {
+          const badgeT = easeOutBack(smoothRange(f, 165, 190));
+          ctx.save();
+          ctx.globalAlpha = alpha * badgeT;
+          ctx.fillStyle = '#CCFBF1';
+          roundRect(140, 1110, 440, 48, 24);
+          ctx.fill();
+          ctx.font = '700 18px "Inter", sans-serif';
+          ctx.fillStyle = '#0F766E';
+          ctx.textAlign = 'center';
+          ctx.fillText('✓ PROVEN EFFICACY & SAFETY (p < 0.001)', 360, 1135);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // STAGE 6 (Frames 1200–1440): Regulatory Review, Approval & Patient Delivery
+      // =========================================================================
+      function drawStage6(frame) {
+        const f = frame - 1200; // 0..240
+        const enterT = easeOutCubic(smoothRange(f, 0, 22));
+        const alpha = enterT;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Stage Metrics
+        ctx.textAlign = 'left';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('CLINICAL DOSSIER', 64, 275);
+        ctx.font = '700 28px "JetBrains Mono", monospace';
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText('100% VERIFIED', 64, 308);
+
+        ctx.textAlign = 'right';
+        ctx.font = '600 17px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.muted;
+        ctx.fillText('REGULATORY STATUS', W - 64, 275);
+        ctx.font = '700 28px "Inter", sans-serif';
+        ctx.fillStyle = COLORS.teal;
+        ctx.fillText('APPROVED', W - 64, 308);
+
+        // Phase A (f = 0..105): Three Phase Data Dossiers Converging into Regulatory Seal
+        const convergeT = easeInOutCubic(smoothRange(f, 20, 80));
+        const morphOutT = easeInOutCubic(smoothRange(f, 95, 130));
+
+        if (morphOutT < 1) {
+          ctx.save();
+          ctx.globalAlpha = alpha * (1 - morphOutT);
+
+          const dossiers = [
+            { label: 'PHASE 1 DATA', sub: 'Safety Verified', startX: 145, startY: 435 },
+            { label: 'PHASE 2 DATA', sub: 'Optimal Dose', startX: 360, startY: 405 },
+            { label: 'PHASE 3 DATA', sub: 'Scale Efficacy', startX: 575, startY: 435 }
+          ];
+
+          dossiers.forEach((doc) => {
+            const dx = lerp(doc.startX, 360, convergeT);
+            const dy = lerp(doc.startY, 645, convergeT);
+            const docScale = lerp(1, 0.55, convergeT);
+
+            ctx.save();
+            ctx.translate(dx, dy);
+            ctx.scale(docScale, docScale);
+
+            ctx.fillStyle = '#FFFFFF';
+            roundRect(-82, -52, 164, 104, 14);
+            ctx.fill();
+            ctx.strokeStyle = COLORS.primary;
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            ctx.font = '700 17px "Inter", sans-serif';
+            ctx.fillStyle = COLORS.ink;
+            ctx.textAlign = 'center';
+            ctx.fillText(doc.label, 0, -10);
+
+            ctx.font = '600 15px "Inter", sans-serif';
+            ctx.fillStyle = COLORS.teal;
+            ctx.fillText(`✓ ${doc.sub}`, 0, 20);
+            ctx.restore();
+          });
+
+          // Central Regulatory Approval Seal (appears as dossiers converge)
+          const sealScale = easeOutBack(smoothRange(f, 58, 92));
+          if (sealScale > 0) {
+            ctx.save();
+            ctx.translate(360, 665);
+            ctx.scale(sealScale, sealScale);
+
+            // Outer badge ring
+            ctx.fillStyle = COLORS.teal;
+            ctx.beginPath();
+            ctx.arc(0, 0, 108, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(0, 0, 92, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Crisp Checkmark
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 11;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(-34, 2);
+            ctx.lineTo(-10, 26);
+            ctx.lineTo(38, -24);
+            ctx.stroke();
+
+            ctx.font = '700 22px "Inter", sans-serif';
+            ctx.fillStyle = COLORS.ink;
+            ctx.textAlign = 'center';
+            ctx.fillText('REGULATORY APPROVAL GRANTED', 0, 148);
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+
+        // Phase B (f = 100..240): Smooth Transformation into Precision Medicine Vial & Blister Pack
+        const prodT = easeOutBack(smoothRange(f, 102, 145));
+        if (prodT > 0) {
+          const gentleFloat = Math.sin((f - 140) * 0.08) * 5;
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp(smoothRange(f, 102, 125), 0, 1);
+          ctx.translate(360, 650 + (f > 140 ? gentleFloat : 0));
+          ctx.scale(prodT, prodT);
+
+          // Left Product: Precision Sterile Medicine Vial
+          ctx.save();
+          ctx.translate(-125, 0);
+
+          // Glass vial body
+          ctx.fillStyle = '#FFFFFF';
+          roundRect(-64, -95, 128, 220, 22);
+          ctx.fill();
+          ctx.strokeStyle = '#94A3B8';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+
+          // Vial neck & metallic crimped cap
+          ctx.fillStyle = '#E2E8F0';
+          roundRect(-38, -125, 76, 30, 6);
+          ctx.fill();
+          ctx.fillStyle = COLORS.primary;
+          roundRect(-44, -144, 88, 24, 8);
+          ctx.fill();
+
+          // Clinical Label on Vial
+          ctx.fillStyle = '#F0FDFA';
+          roundRect(-58, -45, 116, 130, 8);
+          ctx.fill();
+          ctx.fillStyle = COLORS.teal;
+          roundRect(-58, -45, 116, 26, [8, 8, 0, 0]);
+          ctx.fill();
+
+          ctx.font = '700 14px "Inter", sans-serif';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.textAlign = 'center';
+          ctx.fillText('APPROVED RX', 0, -31);
+
+          ctx.font = '700 22px "JetBrains Mono", monospace';
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText('50 mg', 0, 18);
+
+          ctx.font = '600 14px "Inter", sans-serif';
+          ctx.fillStyle = COLORS.muted;
+          ctx.fillText('STERILE DOSE', 0, 48);
+          ctx.restore();
+
+          // Right Product: Precision Capsule Blister Pack (2 x 3 capsules)
+          ctx.save();
+          ctx.translate(120, 10);
+
+          ctx.fillStyle = '#FFFFFF';
+          roundRect(-92, -110, 184, 220, 20);
+          ctx.fill();
+          ctx.strokeStyle = '#94A3B8';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+
+          for (let row = 0; row < 3; row++) {
+            for (let col = 0; col < 2; col++) {
+              const cx = -42 + col * 84;
+              const cy = -65 + row * 65;
+
+              // Blister pocket
+              ctx.fillStyle = '#F1F5F9';
+              roundRect(cx - 28, cy - 18, 56, 36, 18);
+              ctx.fill();
+
+              // Two-tone capsule inside pocket
+              ctx.fillStyle = COLORS.primary;
+              roundRect(cx - 22, cy - 12, 22, 24, [12, 0, 0, 12]);
+              ctx.fill();
+              ctx.fillStyle = COLORS.teal;
+              roundRect(cx, cy - 12, 22, 24, [0, 12, 12, 0]);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+
+          ctx.restore();
+        }
+
+        // Bottom Patient Delivery Pipeline Bar (y = 920..1120)
+        const pipeT = easeOutCubic(smoothRange(f, 120, 195));
+        if (pipeT > 0) {
+          ctx.save();
+          ctx.globalAlpha = alpha * pipeT;
+
+          const steps = [
+            { x: 140, title: 'LAB DISCOVERY', done: true },
+            { x: 360, title: 'CLINICAL TRIALS', done: true },
+            { x: 580, title: 'SAFE TREATMENT', done: true }
+          ];
+
+          // Connecting pipeline line
+          ctx.strokeStyle = COLORS.teal;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(140, 965);
+          ctx.lineTo(lerp(140, 580, pipeT), 965);
+          ctx.stroke();
+
+          steps.forEach((st) => {
+            ctx.fillStyle = COLORS.teal;
+            ctx.beginPath();
+            ctx.arc(st.x, 965, 22, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(st.x - 8, 965);
+            ctx.lineTo(st.x - 2, 971);
+            ctx.lineTo(st.x + 9, 959);
+            ctx.stroke();
+
+            ctx.font = '700 16px "Inter", sans-serif';
+            ctx.fillStyle = COLORS.ink;
+            ctx.textAlign = 'center';
+            ctx.fillText(st.title, st.x, 1012);
+          });
+
+          // Final summary banner
+          ctx.fillStyle = '#CCFBF1';
+          roundRect(110, 1065, 500, 54, 27);
+          ctx.fill();
+          ctx.font = '700 20px "Inter", sans-serif';
+          ctx.fillStyle = '#0F766E';
+          ctx.textAlign = 'center';
+          ctx.fillText('EVIDENCE-BASED MEDICINE FOR PATIENTS', 360, 1093);
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // Master Deterministic Render Function for any Frame (0..1439)
+      function renderFrame(frame) {
+        const clampedFrame = Math.max(0, Math.min(TOTAL_FRAMES - 1, frame));
+
+        // 1. Plain solid background
+        drawBackground(clampedFrame);
+
+        // 2. Main visual demonstration stage (strictly below y = 230)
+        if (clampedFrame < 240) {
+          drawStage1(clampedFrame);
+        } else if (clampedFrame < 480) {
+          drawStage2(clampedFrame);
+        } else if (clampedFrame < 720) {
+          drawStage3(clampedFrame);
+        } else if (clampedFrame < 960) {
+          drawStage4(clampedFrame);
+        } else if (clampedFrame < 1200) {
+          drawStage5(clampedFrame);
+        } else {
+          drawStage6(clampedFrame);
+        }
+
+        // 3. Top progress indicator, timer, title, and progressive subtitles (y = 0..215)
+        drawHeaderAndSubtitle(clampedFrame);
+      }
+
+      // 24 FPS Animation Loop
+      function tick(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+
+        if (!isPaused) {
+          const elapsedSeconds = (now - startTimestamp) / 1000;
+          const nextFrame = Math.floor(elapsedSeconds * FPS) % TOTAL_FRAMES;
+          if (nextFrame !== currentFrame) {
+            currentFrame = nextFrame;
+            renderFrame(currentFrame);
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Initialize immediately on load (draws Frame 0 cleanly before animation starts)
+      window.addEventListener('load', () => {
+        resizeCanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+
+      // Fallback immediate setup in case script runs after load
+      resizeCanvas();
+      renderFrame(0);
+    })();
+  </script>
+</body>
+</html>

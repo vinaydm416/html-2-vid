@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cellular Hydration</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #030914;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      object-fit: contain;
+      background-color: #040A14;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="videoCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & DETERMINISTIC 24 FPS VIDEO CONFIGURATION
+      // =========================================================================
+      const canvas = document.getElementById('videoCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      // Safe margin & vertical layout geometry (strictly collision-free)
+      const MARGIN_X = 64;
+      const CONTENT_WIDTH = WIDTH - MARGIN_X * 2; // 592px
+      const TOP_BAR_HEIGHT = 4;
+      const TIME_Y = 36;
+      const TITLE_Y = 92;
+      const DIVIDER_Y = 122;
+      const SUBTITLE_START_Y = 186;
+      const SUBTITLE_LINE_HEIGHT = 52;
+      const STAGE_CENTER_X = WIDTH / 2; // 360
+      const STAGE_CENTER_Y = 820;       // Bounded cleanly in [450, 1180]
+
+      // =========================================================================
+      // 2. HARMONIOUS OCEAN BLUE PALETTE (SINGLE CONSISTENT THEME)
+      // =========================================================================
+      const PALETTE = {
+        bgTop: '#040A14',
+        bgMid: '#071326',
+        bgBottom: '#0B1E3B',
+        royalBlue: '#1D4ED8',
+        royalBright: '#2563EB',
+        cyan: '#38BDF8',
+        cyanSoft: 'rgba(56, 189, 248, 0.22)',
+        cyanTrack: 'rgba(56, 189, 248, 0.14)',
+        coolWhite: '#F0F7FF',
+        wordInactive: 'rgba(186, 214, 247, 0.34)',
+        wordSpoken: '#F0F7FF',
+        wordActive: '#38BDF8',
+        timeMuted: 'rgba(224, 242, 254, 0.72)'
+      };
+
+      const FONT_SANS = "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+      const FONT_MONO = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+      // =========================================================================
+      // 3. 60-SECOND NARRATIVE SCRIPT (10 SEGMENTS × 6.0 SECONDS = 60.0 SECONDS)
+      // =========================================================================
+      const SEGMENTS = [
+        {
+          start: 0.0,
+          end: 6.0,
+          text: "True hydration begins not in your glass, but inside every living human cell.",
+          visualMode: 0
+        },
+        {
+          start: 6.0,
+          end: 12.0,
+          text: "Each water molecule carries a natural electrical polarity that guides biological motion.",
+          visualMode: 1
+        },
+        {
+          start: 12.0,
+          end: 18.0,
+          text: "To enter a cell, water must cross a selective double-layered lipid membrane.",
+          visualMode: 2
+        },
+        {
+          start: 18.0,
+          end: 24.0,
+          text: "Microscopic protein channels called aquaporins escort billions of molecules per second.",
+          visualMode: 3
+        },
+        {
+          start: 24.0,
+          end: 30.0,
+          text: "Essential electrolytes like sodium and potassium create the osmotic pull for absorption.",
+          visualMode: 4
+        },
+        {
+          start: 30.0,
+          end: 36.0,
+          text: "Without mineral balance, plain water passes through without deeply hydrating tissue.",
+          visualMode: 5
+        },
+        {
+          start: 36.0,
+          end: 42.0,
+          text: "Inside hydrated cells, mitochondria synthesize clean energy with far higher efficiency.",
+          visualMode: 6
+        },
+        {
+          start: 42.0,
+          end: 48.0,
+          text: "Optimal intracellular fluid preserves protein structure and accelerates metabolic waste removal.",
+          visualMode: 7
+        },
+        {
+          start: 48.0,
+          end: 54.0,
+          text: "Even mild two percent dehydration slows neural signaling and clouds mental clarity.",
+          visualMode: 8
+        },
+        {
+          start: 54.0,
+          end: 60.0,
+          text: "Sip steadily with trace minerals to keep every cell resilient, energized, and balanced.",
+          visualMode: 9
+        }
+      ];
+
+      // =========================================================================
+      // 4. PRE-COMPUTED KARAOKE WORD LAYOUT (2–3 LINES, ZERO OVERFLOW)
+      // =========================================================================
+      function buildSubtitleLayouts() {
+        ctx.save();
+        ctx.font = `700 36px ${FONT_SANS}`;
+
+        const layouts = SEGMENTS.map((seg) => {
+          const rawWords = seg.text.split(/\s+/);
+          const spaceWidth = ctx.measureText(' ').width;
+          const lines = [];
+          let currentLine = [];
+          let currentWidth = 0;
+
+          rawWords.forEach((word) => {
+            const wordWidth = ctx.measureText(word).width;
+            const projected = currentLine.length === 0
+              ? wordWidth
+              : currentWidth + spaceWidth + wordWidth;
+
+            if (projected <= CONTENT_WIDTH || currentLine.length === 0) {
+              currentLine.push({ text: word, width: wordWidth });
+              currentWidth = projected;
+            } else {
+              lines.push(currentLine);
+              currentLine = [{ text: word, width: wordWidth }];
+              currentWidth = wordWidth;
+            }
+          });
+          if (currentLine.length > 0) {
+            lines.push(currentLine);
+          }
+
+          // Compute exact word timing weights based on character length + punctuation pause
+          const positionedWords = [];
+          let totalWeight = 0;
+
+          lines.forEach((lineWords, lineIdx) => {
+            let cursorX = MARGIN_X;
+            lineWords.forEach((wObj) => {
+              const hasPause = /[.,;:!?]$/.test(wObj.text);
+              const weight = Math.max(2, wObj.text.length) + (hasPause ? 2.5 : 0);
+              positionedWords.push({
+                text: wObj.text,
+                x: cursorX,
+                y: SUBTITLE_START_Y + lineIdx * SUBTITLE_LINE_HEIGHT,
+                width: wObj.width,
+                weight: weight,
+                startTime: 0,
+                endTime: 0
+              });
+              totalWeight += weight;
+              cursorX += wObj.width + spaceWidth;
+            });
+          });
+
+          // Leave a slight breathing buffer at the start and end of each 6s segment
+          const segDuration = seg.end - seg.start;
+          const activeWindow = segDuration - 0.35;
+          let accumulatedTime = seg.start + 0.12;
+
+          positionedWords.forEach((pw) => {
+            const wordDur = (pw.weight / totalWeight) * activeWindow;
+            pw.startTime = accumulatedTime;
+            pw.endTime = accumulatedTime + wordDur;
+            accumulatedTime += wordDur;
+          });
+
+          return {
+            start: seg.start,
+            end: seg.end,
+            visualMode: seg.visualMode,
+            words: positionedWords
+          };
+        });
+
+        ctx.restore();
+        return layouts;
+      }
+
+      const SUBTITLE_LAYOUTS = buildSubtitleLayouts();
+
+      // =========================================================================
+      // 5. DETERMINISTIC HELPER FUNCTIONS
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutSine(t) {
+        return -(Math.cos(Math.PI * t) - 1) / 2;
+      }
+
+      function mixRgba(c1, c2, t) {
+        const r = Math.round(lerp(c1[0], c2[0], t));
+        const g = Math.round(lerp(c1[1], c2[1], t));
+        const b = Math.round(lerp(c1[2], c2[2], t));
+        const a = lerp(c1[3], c2[3], t).toFixed(3);
+        return `rgba(${r}, ${g}, ${b}, ${a})`;
+      }
+
+      function formatTime(seconds) {
+        const whole = Math.min(DURATION_SEC, Math.max(0, Math.floor(seconds)));
+        const mins = String(Math.floor(whole / 60)).padStart(2, '0');
+        const secs = String(whole % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      // Deterministic pseudo-random generator for clean particle distributions
+      function pseudoRand(seed) {
+        const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      // =========================================================================
+      // 6. MINIMALIST OCEAN BLUE VECTOR MOTION GRAPHICS (LOWER STAGE)
+      // =========================================================================
+      function drawLowerVisual(t, segmentIndex, localProgress) {
+        const cx = STAGE_CENTER_X;
+        const cy = STAGE_CENTER_Y;
+
+        // Subtle ambient radial halo centered in the lower visual stage
+        const halo = ctx.createRadialGradient(cx, cy, 20, cx, cy, 310);
+        halo.addColorStop(0, 'rgba(29, 78, 216, 0.22)');
+        halo.addColorStop(0.55, 'rgba(56, 189, 248, 0.06)');
+        halo.addColorStop(1, 'rgba(4, 10, 20, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 310, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle architectural reference reticle rings
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.11)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 240, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.setLineDash([4, 8]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 175, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Smooth cross-fade envelope within each 6-second chapter
+        const fadeIn = clamp(localProgress / 0.1, 0, 1);
+        const fadeOut = clamp((1 - localProgress) / 0.1, 0, 1);
+        const alpha = easeInOutSine(Math.min(fadeIn, fadeOut));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        switch (segmentIndex) {
+          case 0: {
+            // Chapter 1: Living Cell Boundary & Internal Hydration Pulse
+            const pulse = Math.sin(t * 2.2) * 10;
+            for (let r = 0; r < 3; r++) {
+              const radius = 95 + r * 48 + pulse * (1 - r * 0.2);
+              ctx.strokeStyle = r === 0 ? PALETTE.cyan : `rgba(56, 189, 248, ${0.45 - r * 0.12})`;
+              ctx.lineWidth = r === 0 ? 3 : 1.5;
+              ctx.beginPath();
+              for (let a = 0; a <= 64; a++) {
+                const ang = (a / 64) * Math.PI * 2;
+                const wave = Math.sin(ang * 4 + t * 2.4 + r) * 5;
+                const px = cx + Math.cos(ang) * (radius + wave);
+                const py = cy + Math.sin(ang) * (radius + wave);
+                if (a === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+              }
+              ctx.closePath();
+              ctx.stroke();
+            }
+
+            // Inner nucleus & water droplets converging smoothly
+            const coreGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 62);
+            coreGrad.addColorStop(0, 'rgba(56, 189, 248, 0.45)');
+            coreGrad.addColorStop(1, 'rgba(29, 78, 216, 0.08)');
+            ctx.fillStyle = coreGrad;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 62, 0, Math.PI * 2);
+            ctx.fill();
+
+            for (let i = 0; i < 12; i++) {
+              const ang = (i / 12) * Math.PI * 2 + t * 0.35;
+              const dist = 230 - ((localProgress * 150 + i * 19) % 155);
+              const px = cx + Math.cos(ang) * dist;
+              const py = cy + Math.sin(ang) * dist;
+              ctx.fillStyle = PALETTE.cyan;
+              ctx.beginPath();
+              ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            break;
+          }
+
+          case 1: {
+            // Chapter 2: H2O Molecular Dipole Geometry (104.5° Bond Angle)
+            const tilt = Math.sin(t * 1.8) * 0.28;
+            const bondLen = 115;
+            const halfAngle = (104.5 * Math.PI) / 360;
+
+            ctx.save();
+            ctx.translate(cx, cy + 15);
+            ctx.rotate(tilt);
+
+            const h1x = Math.sin(halfAngle) * bondLen;
+            const h1y = -Math.cos(halfAngle) * bondLen;
+            const h2x = -Math.sin(halfAngle) * bondLen;
+            const h2y = -Math.cos(halfAngle) * bondLen;
+
+            // Polarity field arcs
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(0, 0, 165, -Math.PI * 0.8, -Math.PI * 0.2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(0, 0, 165, Math.PI * 0.2, Math.PI * 0.8);
+            ctx.stroke();
+
+            // Covalent bond lines
+            ctx.strokeStyle = PALETTE.cyan;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(h1x, h1y);
+            ctx.moveTo(0, 0);
+            ctx.lineTo(h2x, h2y);
+            ctx.stroke();
+
+            // Oxygen atom (negative pole)
+            ctx.fillStyle = PALETTE.royalBlue;
+            ctx.strokeStyle = PALETTE.cyan;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, 38, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Hydrogen atoms (positive poles)
+            [ [h1x, h1y], [h2x, h2y] ].forEach(([hx, hy]) => {
+              ctx.fillStyle = PALETTE.coolWhite;
+              ctx.beginPath();
+              ctx.arc(hx, hy, 20, 0, Math.PI * 2);
+              ctx.fill();
+            });
+
+            // Clean atomic labels
+            ctx.fillStyle = PALETTE.coolWhite;
+            ctx.font = `700 20px ${FONT_SANS}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('O⁻', 0, 1);
+
+            ctx.fillStyle = PALETTE.bgTop;
+            ctx.font = `700 15px ${FONT_SANS}`;
+            ctx.fillText('H⁺', h1x, h1y + 1);
+            ctx.fillText('H⁺', h2x, h2y + 1);
+
+            ctx.restore();
+            break;
+          }
+
+          case 2: {
+            // Chapter 3: Selective Double-Layered Lipid Bilayer
+            const leftX = cx - 220;
+            const rightX = cx + 220;
+            const cols = 13;
+            const step = (rightX - leftX) / (cols - 1);
+
+            for (let i = 0; i < cols; i++) {
+              const bx = leftX + i * step;
+              const waveY = Math.sin(t * 2.5 + i * 0.55) * 8;
+              const topY = cy - 42 + waveY;
+              const botY = cy + 42 + waveY;
+
+              // Hydrophobic lipid tails
+              ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(bx - 4, topY + 11);
+              ctx.lineTo(bx - 4, cy - 5 + waveY);
+              ctx.moveTo(bx + 4, topY + 11);
+              ctx.lineTo(bx + 4, cy - 5 + waveY);
+              ctx.moveTo(bx - 4, botY - 11);
+              ctx.lineTo(bx - 4, cy + 5 + waveY);
+              ctx.moveTo(bx + 4, botY - 11);
+              ctx.lineTo(bx + 4, cy + 5 + waveY);
+              ctx.stroke();
+
+              // Hydrophilic phospholipid heads
+              ctx.fillStyle = PALETTE.cyan;
+              ctx.beginPath();
+              ctx.arc(bx, topY, 9, 0, Math.PI * 2);
+              ctx.arc(bx, botY, 9, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            // Approaching water molecules rebounding gently off closed bilayer
+            for (let p = 0; p < 5; p++) {
+              const px = cx - 140 + p * 70;
+              const cycle = (localProgress * 2.2 + p * 0.2) % 1;
+              const py = cy - 175 + Math.sin(cycle * Math.PI) * 105;
+              ctx.fillStyle = PALETTE.coolWhite;
+              ctx.beginPath();
+              ctx.arc(px, py, 6, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            break;
+          }
+
+          case 3: {
+            // Chapter 4: Aquaporin Channel Escorting Water Molecules Single-File
+            const leftX = cx - 220;
+            const rightX = cx + 220;
+            const cols = 13;
+            const step = (rightX - leftX) / (cols - 1);
+
+            for (let i = 0; i < cols; i++) {
+              if (i >= 5 && i <= 7) continue; // Open channel gap in center
+              const bx = leftX + i * step;
+              const waveY = Math.sin(t * 2.2 + i * 0.5) * 5;
+              ctx.fillStyle = 'rgba(56, 189, 248, 0.55)';
+              ctx.beginPath();
+              ctx.arc(bx, cy - 42 + waveY, 8.5, 0, Math.PI * 2);
+              ctx.arc(bx, cy + 42 + waveY, 8.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            // Aquaporin protein channel walls
+            ctx.strokeStyle = PALETTE.cyan;
+            ctx.lineWidth = 4;
+            [-36, 36].forEach((offsetX) => {
+              ctx.beginPath();
+              ctx.moveTo(cx + offsetX * 1.4, cy - 72);
+              ctx.quadraticCurveTo(cx + offsetX * 0.75, cy, cx + offsetX * 1.4, cy + 72);
+              ctx.stroke();
+            });
+
+            // Single-file high-speed water stream through the aquaporin pore
+            for (let m = 0; m < 8; m++) {
+              const flow = (localProgress * 3.2 + m / 8) % 1;
+              const my = lerp(cy - 210, cy + 210, flow);
+              const funnelX = cx + Math.sin(flow * Math.PI * 2 + m) * (Math.abs(my - cy) < 75 ? 4 : 38);
+              ctx.fillStyle = Math.abs(my - cy) < 75 ? PALETTE.coolWhite : PALETTE.cyan;
+              ctx.beginPath();
+              ctx.arc(funnelX, my, 7.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            break;
+          }
+
+          case 4: {
+            // Chapter 5: Electrolytes (Na+ / K+) Creating Osmotic Gradient Pull
+            // Semi-permeable vertical divider
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - 190);
+            ctx.lineTo(cx, cy + 190);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Electrolytes on right side pulling water molecules across
+            const ions = [
+              { x: cx + 95, y: cy - 85, label: 'Na⁺' },
+              { x: cx + 135, y: cy + 15, label: 'K⁺' },
+              { x: cx + 85, y: cy + 105, label: 'Mg²⁺' }
+            ];
+
+            ions.forEach((ion, idx) => {
+              const bob = Math.sin(t * 2.4 + idx * 1.7) * 8;
+              ctx.strokeStyle = PALETTE.cyan;
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.arc(ion.x, ion.y + bob, 26 + Math.sin(t * 3 + idx) * 3, 0, Math.PI * 2);
+              ctx.stroke();
+
+              ctx.fillStyle = PALETTE.royalBlue;
+              ctx.beginPath();
+              ctx.arc(ion.x, ion.y + bob, 20, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.fillStyle = PALETTE.coolWhite;
+              ctx.font = `700 14px ${FONT_SANS}`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(ion.label, ion.x, ion.y + bob + 1);
+            });
+
+            // Water molecules migrating left -> right toward ions
+            for (let w = 0; w < 9; w++) {
+              const p = (localProgress * 1.6 + w / 9) % 1;
+              const wx = lerp(cx - 190, cx + 65, easeInOutSine(p));
+              const wy = cy - 130 + (w % 3) * 125 + Math.sin(p * Math.PI * 2 + w) * 14;
+              ctx.fillStyle = PALETTE.cyan;
+              ctx.beginPath();
+              ctx.arc(wx, wy, 6.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            break;
+          }
+
+          case 5: {
+            // Chapter 6: Unbalanced Water Bypassing vs Balanced Retention
+            // Left: Bypassing stream; Right: Cellular retention ring
+            const bypassY = lerp(cy - 185, cy + 185, (localProgress * 1.8) % 1);
+            ctx.strokeStyle = 'rgba(186, 214, 247, 0.25)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(cx - 110, cy - 180);
+            ctx.quadraticCurveTo(cx - 165, cy, cx - 110, cy + 180);
+            ctx.stroke();
+
+            ctx.fillStyle = 'rgba(186, 214, 247, 0.55)';
+            ctx.beginPath();
+            ctx.arc(cx - 137, bypassY, 7, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Balanced cell core on right retaining hydration
+            const fillRatio = clamp(localProgress * 1.35, 0, 1);
+            ctx.strokeStyle = PALETTE.cyan;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(cx + 85, cy, 88, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+            ctx.beginPath();
+            ctx.arc(cx + 85, cy, 82 * fillRatio, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = PALETTE.coolWhite;
+            ctx.beginPath();
+            ctx.arc(cx + 85, cy, 10, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+
+          case 6: {
+            // Chapter 7: Mitochondrial ATP Energy Synthesis
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(-0.22);
+
+            // Outer mitochondrial capsule
+            ctx.strokeStyle = PALETTE.cyan;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(-165, -78, 330, 156, 78);
+            ctx.stroke();
+
+            // Inner folded cristae wave
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            for (let x = -130; x <= 130; x += 4) {
+              const y = Math.sin(x * 0.095) * 44;
+              if (x === -130) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+
+            // Radiant ATP energy nodes pulsing outward
+            for (let k = 0; k < 6; k++) {
+              const ang = (k / 6) * Math.PI * 2 + t * 0.9;
+              const dist = 105 + ((localProgress * 95 + k * 15) % 85);
+              const px = Math.cos(ang) * dist;
+              const py = Math.sin(ang) * dist * 0.72;
+              ctx.fillStyle = PALETTE.coolWhite;
+              ctx.beginPath();
+              ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+            break;
+          }
+
+          case 7: {
+            // Chapter 8: Protein Folding & Metabolic Clearance
+            // Smooth helical protein ribbon stabilizing
+            const stability = easeOutCubic(clamp(localProgress * 1.4, 0, 1));
+            for (let strand = 0; strand < 2; strand++) {
+              ctx.strokeStyle = strand === 0 ? PALETTE.cyan : PALETTE.royalBright;
+              ctx.lineWidth = 3.5;
+              ctx.beginPath();
+              for (let i = 0; i <= 80; i++) {
+                const u = i / 80;
+                const x = lerp(cx - 180, cx + 180, u);
+                const jitter = (1 - stability) * Math.sin(i * 1.7 + t * 8) * 18;
+                const y = cy + Math.sin(u * Math.PI * 4 + t * 2.2 + strand * Math.PI) * 58 + jitter;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              ctx.stroke();
+            }
+
+            // Clearing particles drifting cleanly outward
+            for (let c = 0; c < 8; c++) {
+              const p = (localProgress * 1.5 + c * 0.125) % 1;
+              const px = lerp(cx - 120 + c * 32, cx + 220, p);
+              const py = cy + (c % 2 === 0 ? -115 : 115) * (0.6 + p * 0.5);
+              ctx.fillStyle = `rgba(56, 189, 248, ${(1 - p) * 0.8})`;
+              ctx.beginPath();
+              ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            break;
+          }
+
+          case 8: {
+            // Chapter 9: Neural Signaling & Cognitive Wave Coherence
+            for (let w = 0; w < 3; w++) {
+              ctx.strokeStyle = w === 0 ? PALETTE.coolWhite : (w === 1 ? PALETTE.cyan : 'rgba(56, 189, 248, 0.35)');
+              ctx.lineWidth = w === 0 ? 3 : 2;
+              ctx.beginPath();
+              for (let i = 0; i <= 100; i++) {
+                const u = i / 100;
+                const x = lerp(cx - 210, cx + 210, u);
+                const envelope = Math.sin(u * Math.PI);
+                const y = cy + Math.sin(u * Math.PI * (4 + w) - t * 3.4 + w) * 68 * envelope;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+              }
+              ctx.stroke();
+            }
+
+            // Traveling synaptic pulse dot along main wave
+            const pulseU = (localProgress * 2.0) % 1;
+            const pulseX = lerp(cx - 210, cx + 210, pulseU);
+            const pulseY = cy + Math.sin(pulseU * Math.PI * 4 - t * 3.4) * 68 * Math.sin(pulseU * Math.PI);
+            ctx.fillStyle = PALETTE.cyan;
+            ctx.beginPath();
+            ctx.arc(pulseX, pulseY, 8, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+
+          case 9:
+          default: {
+            // Chapter 10: Harmonious Cellular Equilibrium & Vitality
+            const breath = Math.sin(t * 2.0) * 6;
+            const rings = 4;
+            for (let r = 0; r < rings; r++) {
+              const rad = 55 + r * 44 + breath;
+              ctx.strokeStyle = r === rings - 1 ? PALETTE.cyan : `rgba(56, 189, 248, ${0.3 + r * 0.16})`;
+              ctx.lineWidth = r === rings - 1 ? 3 : 1.8;
+              ctx.beginPath();
+              ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            // 12 orbital mineral & water nodes in harmonic symmetry
+            for (let n = 0; n < 12; n++) {
+              const ang = (n / 12) * Math.PI * 2 + t * 0.45;
+              const rad = 143 + breath;
+              const nx = cx + Math.cos(ang) * rad;
+              const ny = cy + Math.sin(ang) * rad;
+              ctx.fillStyle = n % 2 === 0 ? PALETTE.coolWhite : PALETTE.cyan;
+              ctx.beginPath();
+              ctx.arc(nx, ny, 5.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            // Central luminous core
+            ctx.fillStyle = PALETTE.coolWhite;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 14 + breath * 0.3, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. MAIN DETERMINISTIC FRAME RENDERER (720 × 1280, 24 FPS)
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const currentTime = clampedFrame / FPS;
+        const progress = clamp(currentTime / DURATION_SEC, 0, 1);
+
+        // 1. Rich Midnight-to-Deep-Ocean Vertical Background
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        bgGrad.addColorStop(0, PALETTE.bgTop);
+        bgGrad.addColorStop(0.5, PALETTE.bgMid);
+        bgGrad.addColorStop(1, PALETTE.bgBottom);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // 2. Top Minimal Progress Bar (y = 0, height = 4px)
+        ctx.fillStyle = PALETTE.cyanTrack;
+        ctx.fillRect(0, 0, WIDTH, TOP_BAR_HEIGHT);
+
+        ctx.fillStyle = PALETTE.cyan;
+        ctx.fillRect(0, 0, WIDTH * progress, TOP_BAR_HEIGHT);
+
+        // 3. Elapsed Time / Total Duration (00:00 / 01:00)
+        ctx.save();
+        ctx.font = `600 18px ${FONT_MONO}`;
+        ctx.fillStyle = PALETTE.timeMuted;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${formatTime(currentTime)} / 01:00`, WIDTH - MARGIN_X, TIME_Y);
+        ctx.restore();
+
+        // 4. Topic Title at Top (Collision-free inside safe margins)
+        ctx.save();
+        ctx.font = `700 24px ${FONT_SANS}`;
+        ctx.fillStyle = PALETTE.cyan;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.letterSpacing = '3px';
+        ctx.fillText('CELLULAR HYDRATION', MARGIN_X, TITLE_Y);
+
+        // Subtle horizontal divider rule separating Title from Subtitles
+        ctx.strokeStyle = PALETTE.cyanSoft;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(MARGIN_X, DIVIDER_Y);
+        ctx.lineTo(WIDTH - MARGIN_X, DIVIDER_Y);
+        ctx.stroke();
+        ctx.restore();
+
+        // 5. Active Subtitle Segment & Karaoke Word-by-Word Kinetic Typography
+        let activeIdx = SUBTITLE_LAYOUTS.findIndex(
+          (seg) => currentTime >= seg.start && currentTime < seg.end
+        );
+        if (activeIdx === -1) {
+          activeIdx = SUBTITLE_LAYOUTS.length - 1;
+        }
+        const activeSeg = SUBTITLE_LAYOUTS[activeIdx];
+        const segProgress = clamp(
+          (currentTime - activeSeg.start) / (activeSeg.end - activeSeg.start),
+          0,
+          1
+        );
+
+        // Smooth phrase entrance/exit opacity
+        const phraseIn = clamp((currentTime - activeSeg.start) / 0.22, 0, 1);
+        const phraseOut = clamp((activeSeg.end - currentTime) / 0.22, 0, 1);
+        const phraseAlpha = easeInOutSine(Math.min(phraseIn, phraseOut));
+
+        ctx.save();
+        ctx.globalAlpha = phraseAlpha;
+        ctx.font = `700 36px ${FONT_SANS}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        const inactiveRgba = [186, 214, 247, 0.34];
+        const activeRgba = [56, 189, 248, 1.0];
+        const spokenRgba = [240, 247, 255, 1.0];
+
+        activeSeg.words.forEach((word) => {
+          const wDur = Math.max(0.05, word.endTime - word.startTime);
+          const speakT = clamp((currentTime - word.startTime) / wDur, 0, 1);
+          const isCurrentlyActive = currentTime >= word.startTime && currentTime <= word.endTime;
+          const isSpoken = currentTime > word.endTime;
+
+          let fillStyle = PALETTE.wordInactive;
+          let liftY = 0;
+
+          if (isCurrentlyActive) {
+            const smoothT = easeOutCubic(speakT);
+            fillStyle = mixRgba(inactiveRgba, activeRgba, smoothT);
+            liftY = -2.5 * Math.sin(speakT * Math.PI);
+          } else if (isSpoken) {
+            const settleT = clamp((currentTime - word.endTime) / 0.18, 0, 1);
+            fillStyle = mixRgba(activeRgba, spokenRgba, settleT);
+          }
+
+          ctx.fillStyle = fillStyle;
+          ctx.fillText(word.text, word.x, word.y + liftY);
+        });
+        ctx.restore();
+
+        // 6. Lower-Half Synchronized Minimalist Motion Graphics
+        drawLowerVisual(currentTime, activeIdx, segProgress);
+      }
+
+      // =========================================================================
+      // 8. DETERMINISTIC 24 FPS PLAYBACK ENGINE (EXACT 60.0s DURATION)
+      // =========================================================================
+      let startTimestamp = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+
+        const elapsedMs = now - startTimestamp;
+        // Loop seamlessly after exact 60.0s completion (or clamp to final frame)
+        const loopElapsedMs = elapsedMs % (DURATION_SEC * 1000);
+        const targetFrame = Math.min(
+          TOTAL_FRAMES - 1,
+          Math.floor(loopElapsedMs / FRAME_DURATION_MS)
+        );
+
+        if (targetFrame !== lastRenderedFrame) {
+          renderFrame(targetFrame);
+          lastRenderedFrame = targetFrame;
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render Frame 0 immediately on load and start deterministic 24 FPS loop
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Single-Engine Booster Landing Physics</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #F9FAFB;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="diagram" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * SINGLE-ENGINE BOOSTER LANDING PHYSICS
+     * Technical Engineering Cutaway & Physics Diagram Motion Graphics
+     * Format: 720 x 1280 (9:16), deterministic 24 FPS over exact 60.0s (1440 frames: 0..1439)
+     * Architecture: Single self-contained HTML5 <canvas> 2D document, zero external dependencies
+     */
+    (function () {
+      const canvas = document.getElementById("diagram");
+      const ctx = canvas.getContext("2d");
+
+      // Deterministic Canvas & Timeline Constants
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames (0 .. 1439)
+
+      // Exact Color Palette
+      const PALETTE = {
+        sheetBg: "#F9FAFB",
+        inkPrimary: "#1E242B",
+        greyMid: "#A8B2BD",
+        greyDark: "#7D8894",
+        greyLight: "#E2E7EC",
+        crimson: "#C93B3B",
+        cobalt: "#3A66B8",
+        thermalOrange: "#F29938",
+        thermalGold: "#F7C67E",
+        fluidBlue: "#6BA3D6",
+        mutedInk: "#5C6672"
+      };
+
+      // Editorial & Technical Typography Stacks
+      const FONT_SERIF = 'Georgia, "Times New Roman", Times, serif';
+      const FONT_MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+
+      // -----------------------------------------------------------------------
+      // Deterministic Math, Easing & Window Envelopes
+      // -----------------------------------------------------------------------
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function progress(frame, startF, endF) {
+        return clamp((frame - startF) / Math.max(1, endF - startF), 0, 1);
+      }
+
+      function envelope(frame, startF, inEndF, outStartF, endF) {
+        if (frame < startF || frame > endF) return 0;
+        if (frame < inEndF) {
+          return easeInOutCubic((frame - startF) / Math.max(1, inEndF - startF));
+        }
+        if (frame > outStartF) {
+          return 1 - easeInOutCubic((frame - outStartF) / Math.max(1, endF - outStartF));
+        }
+        return 1;
+      }
+
+      function formatClock(frame) {
+        if (frame >= TOTAL_FRAMES - 1) {
+          return "01:00 / 01:00";
+        }
+        const elapsedSec = Math.floor(frame / FPS);
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+        const ss = String(elapsedSec % 60).padStart(2, "0");
+        return `${mm}:${ss} / 01:00`;
+      }
+
+      // Deterministic pseudo-random for subtle drafting paper grain
+      function hash2(x, y) {
+        const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+        return s - Math.floor(s);
+      }
+
+      // -----------------------------------------------------------------------
+      // Vector Engineering Drawing Utilities
+      // -----------------------------------------------------------------------
+      function drawVectorArrow(x1, y1, x2, y2, color, shaftW, headLen, headW, alpha = 1) {
+        if (alpha <= 0.002) return;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 2) return;
+
+        const ux = dx / len;
+        const uy = dy / len;
+        const px = -uy;
+        const py = ux;
+
+        const actualHeadLen = Math.min(headLen, len * 0.45);
+        const bx = x2 - ux * actualHeadLen;
+        const by = y2 - uy * actualHeadLen;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x1 + px * (shaftW * 0.5), y1 + py * (shaftW * 0.5));
+        ctx.lineTo(bx + px * (shaftW * 0.5), by + py * (shaftW * 0.5));
+        ctx.lineTo(bx + px * (headW * 0.5), by + py * (headW * 0.5));
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(bx - px * (headW * 0.5), by - py * (headW * 0.5));
+        ctx.lineTo(bx - px * (shaftW * 0.5), by - py * (shaftW * 0.5));
+        ctx.lineTo(x1 - px * (shaftW * 0.5), y1 - py * (shaftW * 0.5));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawLeaderCallout(points, labelLines, align, alpha, fontSize = 14) {
+        if (alpha <= 0.002 || points.length < 2) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Hairline leader polyline
+        ctx.strokeStyle = PALETTE.mutedInk;
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) {
+          ctx.lineTo(points[i].x, points[i].y);
+        }
+        ctx.stroke();
+
+        // Precision anchor dot at component target
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.beginPath();
+        ctx.arc(points[0].x, points[0].y, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Borderless floating annotation text
+        const endPt = points[points.length - 1];
+        const padX = align === "left" ? 6 : align === "right" ? -6 : 0;
+        ctx.fillStyle = PALETTE.mutedInk;
+        ctx.font = `400 ${fontSize}px ${FONT_SERIF}`;
+        ctx.textAlign = align;
+        ctx.textBaseline = "middle";
+
+        labelLines.forEach((line, idx) => {
+          const offsetY = (idx - (labelLines.length - 1) * 0.5) * (fontSize + 4);
+          ctx.fillText(line, endPt.x + padX, endPt.y + offsetY);
+        });
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtle Drafting Sheet Background & Micro-Texture
+      // -----------------------------------------------------------------------
+      function drawDraftingSheet() {
+        ctx.fillStyle = PALETTE.sheetBg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Ultra-subtle drafting paper tooth (deterministic speckles)
+        ctx.save();
+        ctx.fillStyle = "rgba(30, 36, 43, 0.022)";
+        for (let x = 16; x < W - 16; x += 22) {
+          for (let y = 24; y < H - 24; y += 22) {
+            const h = hash2(x, y);
+            if (h > 0.55) {
+              ctx.fillRect(x + (h - 0.5) * 12, y + (hash2(y, x) - 0.5) * 12, 1.3, 1.3);
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Hero Assembly: Falcon-Class Booster Elevation & Landing Pad Cutaway
+      // -----------------------------------------------------------------------
+      function drawHeroBoosterAndPad(frame, opts) {
+        const {
+          cx,
+          padY,
+          scale,
+          alpha,
+          tankFillRatio, // 0.08 to 0.34
+          plumeIntensity,
+          showCallouts,
+          calloutAlpha
+        } = opts;
+
+        if (alpha <= 0.002) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, padY);
+        ctx.scale(scale, scale);
+
+        // --- 1. Concrete Landing Pad / Autonomous Deck Structure ---
+        // Left & right deck towers / blast walls
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.7;
+
+        // Deck concrete base slab
+        ctx.fillStyle = PALETTE.greyLight;
+        ctx.fillRect(-255, 0, 510, 44);
+        ctx.strokeRect(-255, 0, 510, 44);
+
+        // Sub-deck structural shadow band
+        ctx.fillStyle = PALETTE.greyMid;
+        ctx.fillRect(-255, 44, 510, 12);
+        ctx.strokeRect(-255, 44, 510, 12);
+
+        // Perspective landing target ellipse on pad surface
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 14, 158, 17, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.greyDark;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.ellipse(0, 14, 158, 17, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Equipment enclosures & telemetry mast on deck
+        ctx.fillStyle = PALETTE.greyMid;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.4;
+        [
+          { x: -215, y: -22, w: 38, h: 22 },
+          { x: -172, y: -22, w: 38, h: 22 },
+          { x: 108, y: -20, w: 46, h: 20 }
+        ].forEach((b) => {
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+          ctx.strokeRect(b.x, b.y, b.w, b.h);
+        });
+
+        // Left anemometer pole & right radar mast
+        ctx.beginPath();
+        ctx.moveTo(-234, 0);
+        ctx.lineTo(-234, -36);
+        ctx.stroke();
+        ctx.fillStyle = PALETTE.greyDark;
+        ctx.beginPath();
+        ctx.arc(-234, -38, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.moveTo(192, 0);
+        ctx.lineTo(192, -64);
+        ctx.moveTo(176, -54);
+        ctx.lineTo(208, -54);
+        ctx.moveTo(180, -40);
+        ctx.lineTo(204, -40);
+        ctx.stroke();
+
+        // --- 2. Living Warm Thermal Exhaust Plume (#F29938 & #F7C67E) ---
+        if (plumeIntensity > 0.01) {
+          const flicker = Math.sin(frame * 0.65) * 0.08 + Math.cos(frame * 1.1) * 0.05;
+          const pScale = plumeIntensity * (1 + flicker);
+
+          // Ground radial thermal splash across landing circle
+          const splashGrad = ctx.createRadialGradient(0, 14, 4, 0, 14, 108 * pScale);
+          splashGrad.addColorStop(0, "rgba(247, 198, 126, 0.92)");
+          splashGrad.addColorStop(0.45, "rgba(242, 153, 56, 0.58)");
+          splashGrad.addColorStop(1, "rgba(242, 153, 56, 0)");
+          ctx.fillStyle = splashGrad;
+          ctx.beginPath();
+          ctx.ellipse(0, 14, 108 * pScale, 15 * pScale, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Core vertical exhaust cone from center Merlin nozzle (y = -24 to y = 14)
+          const coneGrad = ctx.createLinearGradient(0, -24, 0, 15);
+          coneGrad.addColorStop(0, "#FFF3D1");
+          coneGrad.addColorStop(0.35, PALETTE.thermalGold);
+          coneGrad.addColorStop(0.85, PALETTE.thermalOrange);
+          coneGrad.addColorStop(1, "rgba(242, 153, 56, 0)");
+          ctx.fillStyle = coneGrad;
+          ctx.beginPath();
+          ctx.moveTo(-7, -24);
+          ctx.lineTo(7, -24);
+          ctx.lineTo(26 * pScale, 14);
+          ctx.lineTo(-26 * pScale, 14);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // --- 3. Rocket Booster Airframe Elevation (Total Height ~ 370px) ---
+        const bodyW = 30;
+        const halfW = bodyW * 0.5;
+        const topY = -376;
+        const interstageBottomY = -316;
+        const loxTopY = -302;
+        const loxBottomY = -170;
+        const rp1TopY = -164;
+        const rp1BottomY = -44;
+        const octawebBottomY = -32;
+
+        // Interstage (Carbon-black #1E242B with subtle metallic rim)
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.fillRect(-halfW, topY, bodyW, interstageBottomY - topY);
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(-halfW, topY, bodyW, interstageBottomY - topY);
+
+        // Deployed Titanium Grid Fins (Left & Right at y = -318)
+        [-1, 1].forEach((side) => {
+          ctx.fillStyle = PALETTE.greyDark;
+          ctx.strokeStyle = PALETTE.inkPrimary;
+          ctx.lineWidth = 1.4;
+          const gx = side === -1 ? -halfW - 15 : halfW;
+          ctx.fillRect(gx, -323, 15, 11);
+          ctx.strokeRect(gx, -323, 15, 11);
+          // Grid lattice lines
+          ctx.beginPath();
+          ctx.moveTo(gx + 5, -323);
+          ctx.lineTo(gx + 5, -312);
+          ctx.moveTo(gx + 10, -323);
+          ctx.lineTo(gx + 10, -312);
+          ctx.stroke();
+        });
+
+        // Main Fuselage Outer Wall (Crisp white-grey #F9FAFB / #E2E7EC)
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(-halfW, interstageBottomY, bodyW, octawebBottomY - interstageBottomY);
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(-halfW, interstageBottomY, bodyW, octawebBottomY - interstageBottomY);
+
+        // External Raceway Fairings & COPV Tank Outlines in Upper Tank
+        ctx.strokeStyle = PALETTE.greyDark;
+        ctx.lineWidth = 1.1;
+        [-7, 0, 7].forEach((cxOff) => {
+          ctx.fillStyle = PALETTE.greyLight;
+          ctx.beginPath();
+          ctx.roundRect(cxOff - 2.6, -288, 5.2, 34, 2.5);
+          ctx.fill();
+          ctx.stroke();
+        });
+
+        // --- 4. Internal Propellant Tank Cutaway (LOX Upper + RP-1 Lower) ---
+        // Upper LOX Tank Cutaway Window
+        ctx.fillStyle = PALETTE.sheetBg;
+        ctx.fillRect(-halfW + 4, loxTopY, bodyW - 8, loxBottomY - loxTopY);
+        ctx.strokeStyle = PALETTE.greyDark;
+        ctx.lineWidth = 1.0;
+        ctx.strokeRect(-halfW + 4, loxTopY, bodyW - 8, loxBottomY - loxTopY);
+
+        // Remaining LOX fluid at bottom of upper tank (#6BA3D6)
+        const loxH = (loxBottomY - loxTopY) * clamp(tankFillRatio * 0.85, 0.05, 0.45);
+        ctx.fillStyle = PALETTE.fluidBlue;
+        ctx.fillRect(-halfW + 4.5, loxBottomY - loxH, bodyW - 9, loxH);
+
+        // Meniscus wave on LOX surface
+        ctx.strokeStyle = PALETTE.cobalt;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-halfW + 4.5, loxBottomY - loxH);
+        ctx.lineTo(halfW - 4.5, loxBottomY - loxH);
+        ctx.stroke();
+
+        // Common Bulkhead Dome separating LOX and RP-1
+        ctx.fillStyle = PALETTE.greyMid;
+        ctx.fillRect(-halfW + 2, loxBottomY, bodyW - 4, rp1TopY - loxBottomY);
+
+        // Lower RP-1 Fuel Tank Cutaway Window
+        ctx.fillStyle = PALETTE.sheetBg;
+        ctx.fillRect(-halfW + 4, rp1TopY, bodyW - 8, rp1BottomY - rp1TopY);
+        ctx.strokeStyle = PALETTE.greyDark;
+        ctx.lineWidth = 1.0;
+        ctx.strokeRect(-halfW + 4, rp1TopY, bodyW - 8, rp1BottomY - rp1TopY);
+
+        // Central LOX Transfer Tube running vertically through RP-1 tank
+        ctx.fillStyle = PALETTE.fluidBlue;
+        ctx.fillRect(-2.6, rp1TopY, 5.2, rp1BottomY - rp1TopY);
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.0;
+        ctx.strokeRect(-2.6, rp1TopY, 5.2, rp1BottomY - rp1TopY);
+
+        // Remaining RP-1 fuel at bottom of lower tank (#F7C67E)
+        const rp1H = (rp1BottomY - rp1TopY) * clamp(tankFillRatio * 0.95, 0.06, 0.45);
+        ctx.fillStyle = PALETTE.thermalGold;
+        ctx.fillRect(-halfW + 4.5, rp1BottomY - rp1H, halfW - 7.1, rp1H);
+        ctx.fillRect(2.6, rp1BottomY - rp1H, halfW - 7.1, rp1H);
+
+        // Octaweb Engine Skirt (#1E242B)
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.fillRect(-halfW - 1, rp1BottomY, bodyW + 2, octawebBottomY - rp1BottomY);
+
+        // Center Lit Merlin Bell Nozzle (y = -32 to y = -22)
+        ctx.fillStyle = PALETTE.greyDark;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-5, octawebBottomY);
+        ctx.lineTo(5, octawebBottomY);
+        ctx.lineTo(8, -22);
+        ctx.lineTo(-8, -22);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // --- 5. Four Deployed Carbon-Composite Telescoping Landing Legs ---
+        // Left & Right primary foreground legs + central foreshortened legs
+        [-1, 1].forEach((side) => {
+          // Outer primary leg strut from lower fuselage (side*15, -72) to pad foot (side*76, 12)
+          ctx.strokeStyle = PALETTE.inkPrimary;
+          ctx.lineWidth = 4.6;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(side * halfW, -68);
+          ctx.lineTo(side * 76, 12);
+          ctx.stroke();
+
+          // Inner metallic highlight core on primary leg
+          ctx.strokeStyle = PALETTE.greyMid;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(side * halfW, -68);
+          ctx.lineTo(side * 76, 12);
+          ctx.stroke();
+
+          // Upper telescoping A-frame deployment piston from (side*15, -138) to mid-leg (side*48, -24)
+          ctx.strokeStyle = PALETTE.inkPrimary;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(side * halfW, -138);
+          ctx.lineTo(side * 48, -24);
+          ctx.stroke();
+
+          // Articulated landing footpad on concrete deck
+          ctx.fillStyle = PALETTE.inkPrimary;
+          ctx.beginPath();
+          ctx.ellipse(side * 76, 13, 8, 3, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Foreshortened rear/front diagonal leg pair
+          ctx.strokeStyle = PALETTE.greyDark;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(side * 8, -56);
+          ctx.lineTo(side * 34, 15);
+          ctx.stroke();
+        });
+
+        ctx.restore();
+
+        // --- 6. Hairline Leader Callouts (Subtopic 1: 00:09–00:13) ---
+        if (showCallouts && calloutAlpha > 0.002) {
+          const sx = (lx) => cx + lx * scale;
+          const sy = (ly) => padY + ly * scale;
+
+          // Callout 1: "tanks nearly empty" pointing to both LOX & RP-1 residual levels
+          drawLeaderCallout(
+            [
+              { x: sx(11), y: sy(-176) },
+              { x: sx(78), y: sy(-195) },
+              { x: sx(98), y: sy(-195) }
+            ],
+            ["tanks nearly empty"],
+            "left",
+            calloutAlpha,
+            14
+          );
+
+          // Callout 2: "one engine lit" pointing to active central Merlin nozzle
+          drawLeaderCallout(
+            [
+              { x: sx(-7), y: sy(-25) },
+              { x: sx(-118), y: sy(-72) },
+              { x: sx(-134), y: sy(-72) }
+            ],
+            ["one engine lit"],
+            "right",
+            calloutAlpha,
+            14
+          );
+
+          // Callout 3: "landing legs deployed" pointing to right telescoping strut
+          drawLeaderCallout(
+            [
+              { x: sx(54), y: sy(-16) },
+              { x: sx(94), y: sy(-48) },
+              { x: sx(112), y: sy(-48) }
+            ],
+            ["landing legs deployed"],
+            "left",
+            calloutAlpha,
+            14
+          );
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 1 & 3: Opposing Thrust (#C93B3B) & Weight (#3A66B8) Vectors
+      // -----------------------------------------------------------------------
+      function drawForceVectors(frame, cx, padY, scale, alpha, sub3ResizeT) {
+        if (alpha <= 0.002) return;
+
+        // Grow in smoothly during Subtopic 1 (00:04–00:09, frames 96–170)
+        const growT = easeOutCubic(progress(frame, 96, 165));
+
+        // Base vector lengths (Thrust = 340 kN, Weight = 301 kN -> Thrust is 13% longer)
+        const baseThrustLen = 126 * scale * growT;
+        const baseWeightLen = 111 * scale * growT;
+
+        // During Subtopic 3 (00:27–00:31), vectors pulse/accentuate their 39 kN difference
+        const emphasize = sub3ResizeT * (1 + Math.sin(frame * 0.25) * 0.06);
+        const thrustLen = baseThrustLen * (1 + emphasize * 0.14);
+        const weightLen = baseWeightLen * (1 - emphasize * 0.04);
+
+        const thrustX = cx - 64 * scale;
+        const thrustBaseY = padY - 178 * scale;
+
+        const weightX = cx - 96 * scale;
+        const weightTopY = padY - 224 * scale;
+
+        // Upward Crimson Thrust Vector (#C93B3B)
+        drawVectorArrow(
+          thrustX,
+          thrustBaseY,
+          thrustX,
+          thrustBaseY - thrustLen,
+          PALETTE.crimson,
+          7 * scale,
+          18 * scale,
+          17 * scale,
+          alpha
+        );
+
+        // Downward Cobalt Weight Vector (#3A66B8)
+        drawVectorArrow(
+          weightX,
+          weightTopY,
+          weightX,
+          weightTopY + weightLen,
+          PALETTE.cobalt,
+          7 * scale,
+          18 * scale,
+          17 * scale,
+          alpha
+        );
+
+        // Clean borderless kN magnitude labels beside arrows
+        if (growT > 0.35) {
+          const lblAlpha = alpha * clamp((growT - 0.35) / 0.45, 0, 1);
+          ctx.save();
+          ctx.globalAlpha = lblAlpha;
+          ctx.font = `600 14px ${FONT_SERIF}`;
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+
+          ctx.fillStyle = PALETTE.crimson;
+          ctx.fillText("340 kN", thrustX - 11, thrustBaseY - thrustLen * 0.52);
+
+          ctx.fillStyle = PALETTE.cobalt;
+          ctx.fillText("301 kN", weightX - 11, weightTopY + weightLen * 0.52);
+          ctx.restore();
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 2 (00:13–00:22, Frames 312–528): Circular Thrust Dial Gauge
+      // -----------------------------------------------------------------------
+      function drawThrustDialGauge(frame) {
+        const env = envelope(frame, 312, 348, 496, 528);
+        if (env <= 0.002) return;
+
+        // Sweep into position on upper right
+        const enterT = easeOutCubic(progress(frame, 312, 366));
+        const cx = lerp(635, 586, enterT);
+        const cy = 345;
+        const R = 86;
+
+        // Gauge angular mapping: 0 kN at 135 deg (bottom-left) -> 800 kN at 405 deg (bottom-right)
+        // Total sweep = 270 deg (1.5 * Math.PI rad)
+        const startAng = Math.PI * 0.75; // 135 deg
+        const sweepAng = Math.PI * 1.5;  // 270 deg
+        const valueToAngle = (kN) => startAng + (clamp(kN, 0, 800) / 800) * sweepAng;
+
+        ctx.save();
+        ctx.globalAlpha = env;
+
+        // Outer metallic bezel & crisp dark ink ring
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner dial track ring
+        ctx.strokeStyle = PALETTE.greyMid;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R - 7, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Lowest Throttle Zone Arc (40% of 845 kN ≈ 338–420 kN highlighted in warm amber/crimson)
+        const lowMinAng = valueToAngle(338);
+        const lowMaxAng = valueToAngle(465);
+        ctx.strokeStyle = PALETTE.thermalGold;
+        ctx.lineWidth = 9;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R - 11.5, lowMinAng, lowMaxAng);
+        ctx.stroke();
+
+        // Precision Crimson Lower Bound Line at 340 kN ("lowest setting · 40%")
+        ctx.strokeStyle = PALETTE.crimson;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(lowMinAng) * (R - 17), cy + Math.sin(lowMinAng) * (R - 17));
+        ctx.lineTo(cx + Math.cos(lowMinAng) * (R - 5), cy + Math.sin(lowMinAng) * (R - 5));
+        ctx.stroke();
+
+        // Cobalt Weight Threshold Tick at 301 kN
+        const weightAng = valueToAngle(301);
+        ctx.strokeStyle = PALETTE.cobalt;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(weightAng) * (R - 20), cy + Math.sin(weightAng) * (R - 20));
+        ctx.lineTo(cx + Math.cos(weightAng) * (R - 3), cy + Math.sin(weightAng) * (R - 3));
+        ctx.stroke();
+
+        // Scale Ticks (0 to 800 kN every 50 kN; major ticks & numbers every 200 kN)
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.font = `400 13px ${FONT_SERIF}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        for (let val = 0; val <= 800; val += 50) {
+          const a = valueToAngle(val);
+          const isMajor = val % 200 === 0;
+          const rOuter = R - 7;
+          const rInner = isMajor ? R - 17 : R - 12;
+
+          ctx.strokeStyle = PALETTE.inkPrimary;
+          ctx.lineWidth = isMajor ? 1.6 : 1.0;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * rInner, cy + Math.sin(a) * rInner);
+          ctx.lineTo(cx + Math.cos(a) * rOuter, cy + Math.sin(a) * rOuter);
+          ctx.stroke();
+
+          if (isMajor) {
+            const rText = R - 29;
+            ctx.fillText(String(val), cx + Math.cos(a) * rText, cy + Math.sin(a) * rText);
+          }
+        }
+
+        // Dial Face Title: "thrust kN" in crimson serif
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.font = `600 15px ${FONT_SERIF}`;
+        ctx.fillText("thrust kN", cx, cy + 44);
+
+        // Sweeping & Gently Oscillating Indicator Needle -> settles on 340 kN
+        const sweepT = easeInOutCubic(progress(frame, 326, 430));
+        const settleOsc =
+          frame >= 430 ? Math.sin((frame - 430) * 0.24) * 14 * Math.exp(-(frame - 430) * 0.04) : 0;
+        const currentThrust = lerp(760, 340, sweepT) + settleOsc;
+        const needleAng = valueToAngle(currentThrust);
+
+        // Crimson needle shaft
+        ctx.strokeStyle = PALETTE.crimson;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(needleAng) * 14, cy - Math.sin(needleAng) * 14);
+        ctx.lineTo(cx + Math.cos(needleAng) * (R - 14), cy + Math.sin(needleAng) * (R - 14));
+        ctx.stroke();
+
+        // Center pivot cap
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+
+        // Borderless Floating Labels & Hairline Callouts for Subtopic 2
+        const labelEnv = envelope(frame, 336, 368, 496, 528);
+        const noteEnv = envelope(frame, 432, 458, 496, 528);
+
+        // "lowest setting · 40%" above top arc
+        drawLeaderCallout(
+          [
+            { x: cx + Math.cos(lowMinAng) * (R - 4), y: cy + Math.sin(lowMinAng) * (R - 4) },
+            { x: cx + 10, y: cy - R - 18 }
+          ],
+          ["lowest setting · 40%"],
+          "center",
+          labelEnv,
+          14
+        );
+
+        // "weight · 301 kN" in cobalt blue on upper-left of dial
+        ctx.save();
+        ctx.globalAlpha = labelEnv;
+        ctx.strokeStyle = PALETTE.cobalt;
+        ctx.lineWidth = 1.15;
+        const wx = cx + Math.cos(weightAng) * R;
+        const wy = cy + Math.sin(weightAng) * R;
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(cx - R - 14, wy - 12);
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.cobalt;
+        ctx.font = `600 14px ${FONT_SERIF}`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText("weight · 301 kN", cx - R - 18, wy - 12);
+        ctx.restore();
+
+        // Explanatory floating note during 00:18–00:22
+        if (noteEnv > 0.002) {
+          ctx.save();
+          ctx.globalAlpha = noteEnv;
+          ctx.fillStyle = PALETTE.inkPrimary;
+          ctx.font = `italic 15px ${FONT_SERIF}`;
+          ctx.textAlign = "center";
+          ctx.fillText("Engine cannot throttle below 340 kN", cx - 18, cy + R + 24);
+          ctx.restore();
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 3 (00:22–00:31, Frames 528–744): Color-Coded Editorial Equations
+      // -----------------------------------------------------------------------
+      function drawEditorialEquations(frame) {
+        const env = envelope(frame, 528, 562, 718, 744);
+        if (env <= 0.002) return;
+
+        // Line 1 reveals 00:22–00:27; Line 2 & highlight reveal 00:27–00:31
+        const line1Reveal = easeOutCubic(progress(frame, 528, 608));
+        const line2Reveal = easeOutCubic(progress(frame, 648, 696));
+
+        const eqY1 = 626;
+        const eqY2 = 668;
+
+        ctx.save();
+        ctx.globalAlpha = env;
+
+        // Subtle horizontal hairline divider separating upper elevation from lower schematics
+        ctx.strokeStyle = PALETTE.greyLight;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(46, 594);
+        ctx.lineTo(W - 46, 594);
+        ctx.stroke();
+
+        // --- Line 1: "Thrust 340 kN − weight 301 kN = 39 kN up" ---
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, eqY1 - 24, W * line1Reveal, 48);
+        ctx.clip();
+
+        const segs1 = [
+          { text: "Thrust ", color: PALETTE.inkPrimary, bold: false },
+          { text: "340 kN", color: PALETTE.crimson, bold: true },
+          { text: "  −  weight ", color: PALETTE.inkPrimary, bold: false },
+          { text: "301 kN", color: PALETTE.cobalt, bold: true },
+          { text: "  =  ", color: PALETTE.inkPrimary, bold: false },
+          { text: "39 kN", color: PALETTE.crimson, bold: true },
+          { text: " up", color: PALETTE.inkPrimary, bold: true }
+        ];
+
+        drawRichTextLine(segs1, W * 0.5, eqY1, 25);
+        ctx.restore();
+
+        // --- Line 2: "39 kN ÷ 30.1 t = 1.3 m/s² of slowing" ---
+        if (line2Reveal > 0.002) {
+          ctx.save();
+          ctx.globalAlpha = env * line2Reveal;
+
+          const segs2 = [
+            { text: "39 kN", color: PALETTE.crimson, bold: true },
+            { text: "  ÷  30.1 t  =  ", color: PALETTE.inkPrimary, bold: false },
+            { text: "1.3 m/s²", color: PALETTE.inkPrimary, bold: true },
+            { text: " of slowing", color: PALETTE.mutedInk, bold: false }
+          ];
+
+          drawRichTextLine(segs2, W * 0.5, eqY2, 22);
+
+          // Subtle crimson underline beneath "1.3 m/s²" to highlight net upward acceleration
+          ctx.strokeStyle = PALETTE.crimson;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(352, eqY2 + 16);
+          ctx.lineTo(436, eqY2 + 16);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function drawRichTextLine(segments, centerX, y, fontSize) {
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+
+        // Measure total width first
+        let totalW = 0;
+        const widths = segments.map((s) => {
+          ctx.font = `${s.bold ? "700" : "400"} ${fontSize}px ${FONT_SERIF}`;
+          const w = ctx.measureText(s.text).width;
+          totalW += w;
+          return w;
+        });
+
+        let curX = centerX - totalW * 0.5;
+        segments.forEach((s, i) => {
+          ctx.font = `${s.bold ? "700" : "400"} ${fontSize}px ${FONT_SERIF}`;
+          ctx.fillStyle = s.color;
+          ctx.fillText(s.text, curX, y);
+          curX += widths[i];
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 4 (00:31–00:40, Frames 744–960): Turbopump & Chamber Cutaway
+      // -----------------------------------------------------------------------
+      function drawEngineCutaway(frame) {
+        const env = envelope(frame, 744, 782, 1148, 1176);
+        if (env <= 0.002) return;
+
+        // Progressive build-in during 00:31–00:36 (frames 744–840)
+        const buildT = easeOutCubic(progress(frame, 744, 835));
+        const slideX = lerp(-24, 0, buildT);
+
+        // Origin at top-left of lower-left cutaway zone (no outer bounding box!)
+        const ox = 46 + slideX;
+        const oy = 718;
+
+        ctx.save();
+        ctx.globalAlpha = env;
+        ctx.translate(ox, oy);
+
+        // --- 1. Propellant Feed Pipes (RP-1 Gold & LOX Blue) ---
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+
+        // Left RP-1 feed conduit from top
+        ctx.fillStyle = PALETTE.thermalGold;
+        ctx.fillRect(68, 0, 12, 48);
+        ctx.strokeRect(68, 0, 12, 48);
+
+        // Right LOX feed conduit from top
+        ctx.fillStyle = PALETTE.fluidBlue;
+        ctx.fillRect(148, 0, 12, 48);
+        ctx.strokeRect(148, 0, 12, 48);
+
+        // --- 2. Guidance Throttle Valve (40% Open) ---
+        // Borderless label: "guidance 40%"
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.font = `600 13px ${FONT_SERIF}`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText("guidance · 40%", 4, 4);
+
+        // Valve linkage rod & circular rotary actuator
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(28, 26);
+        ctx.lineTo(28, 114);
+        ctx.lineTo(54, 114);
+        ctx.stroke();
+
+        // Circular rotary throttle valve housing at (28, 114)
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(28, 114, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Butterfly throttle flapper angled at 40% flow
+        const flapAng = -0.68 + Math.sin(frame * 0.14) * 0.04;
+        ctx.strokeStyle = PALETTE.crimson;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(28 - Math.cos(flapAng) * 11, 114 - Math.sin(flapAng) * 11);
+        ctx.lineTo(28 + Math.cos(flapAng) * 11, 114 + Math.sin(flapAng) * 11);
+        ctx.stroke();
+
+        // Hairline label "throttle valve"
+        ctx.fillStyle = PALETTE.mutedInk;
+        ctx.font = `400 13px ${FONT_SERIF}`;
+        ctx.fillText("throttle", 2, 74);
+        ctx.fillText("valve", 2, 90);
+
+        // --- 3. Dual-Impeller Turbopump Assembly ---
+        // Central vertical turbine drive shaft
+        ctx.fillStyle = PALETTE.greyDark;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(102, 34, 12, 168);
+        ctx.strokeRect(102, 34, 12, 168);
+
+        // Three stacked impeller housings: Upper RP-1 Pump, Middle LOX Pump, Lower Gas Generator Turbine
+        const stages = [
+          { y: 48, h: 36, fill: PALETTE.fluidBlue, core: PALETTE.greyLight },
+          { y: 98, h: 38, fill: PALETTE.thermalGold, core: PALETTE.greyMid },
+          { y: 150, h: 42, fill: PALETTE.greyMid, core: PALETTE.greyDark }
+        ];
+
+        stages.forEach((st, idx) => {
+          // Outer volute casing
+          ctx.fillStyle = PALETTE.greyLight;
+          ctx.strokeStyle = PALETTE.inkPrimary;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.roundRect(62, st.y, 92, st.h, 12);
+          ctx.fill();
+          ctx.stroke();
+
+          // Internal impeller chamber & spinning rotor blades
+          ctx.fillStyle = st.fill;
+          ctx.beginPath();
+          ctx.ellipse(108, st.y + st.h * 0.5, 32, st.h * 0.36, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Animated rotor vane lines
+          const phase = (frame * (0.35 + idx * 0.12)) % (Math.PI * 2);
+          ctx.strokeStyle = PALETTE.inkPrimary;
+          ctx.lineWidth = 1.2;
+          for (let k = -2; k <= 2; k++) {
+            const vx = 108 + Math.sin(phase + k * 0.8) * 24;
+            ctx.beginPath();
+            ctx.moveTo(vx, st.y + 7);
+            ctx.lineTo(vx, st.y + st.h - 7);
+            ctx.stroke();
+          }
+        });
+
+        // Turbine exhaust duct exiting downward left
+        ctx.fillStyle = PALETTE.greyDark;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(86, 192);
+        ctx.lineTo(102, 192);
+        ctx.lineTo(94, 246);
+        ctx.lineTo(78, 246);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Soft grey gas-generator exhaust wisp
+        const ggGrad = ctx.createLinearGradient(0, 246, 0, 290);
+        ggGrad.addColorStop(0, "rgba(125, 136, 148, 0.55)");
+        ggGrad.addColorStop(1, "rgba(125, 136, 148, 0)");
+        ctx.fillStyle = ggGrad;
+        ctx.fillRect(76, 246, 20, 44);
+
+        // Label "turbopump"
+        ctx.fillStyle = PALETTE.mutedInk;
+        ctx.font = `400 13px ${FONT_SERIF}`;
+        ctx.fillText("turbopump", 2, 178);
+
+        // High-pressure transfer manifolds feeding Main Combustion Chamber
+        ctx.fillStyle = PALETTE.fluidBlue;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(154, 60, 42, 10);
+        ctx.strokeRect(154, 60, 42, 10);
+
+        ctx.fillStyle = PALETTE.thermalGold;
+        ctx.fillRect(154, 112, 42, 10);
+        ctx.strokeRect(154, 112, 42, 10);
+
+        // --- 4. Main Combustion Chamber & Regenerative Bell Nozzle Cutaway ---
+        const chCx = 228;
+
+        // Injector dome & pintle assembly at top (y = 26..52)
+        ctx.fillStyle = PALETTE.greyMid;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(chCx, 46, 32, Math.PI, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Top gimbal actuator strut
+        ctx.fillStyle = PALETTE.greyDark;
+        ctx.fillRect(chCx - 6, 10, 12, 20);
+        ctx.strokeRect(chCx - 6, 10, 12, 20);
+
+        // Left half: Open Internal Combustion Cutaway; Right half: Regeneratively Cooled Outer Wall
+        // Combustion interior profile path (chamber -> throat -> diverging bell)
+        function traceNozzleInterior() {
+          ctx.beginPath();
+          ctx.moveTo(chCx - 30, 46);
+          ctx.lineTo(chCx - 30, 122);
+          ctx.bezierCurveTo(chCx - 30, 144, chCx - 16, 152, chCx - 16, 166);
+          ctx.bezierCurveTo(chCx - 16, 188, chCx - 42, 232, chCx - 50, 272);
+          ctx.lineTo(chCx + 50, 272);
+          ctx.bezierCurveTo(chCx + 42, 232, chCx + 16, 188, chCx + 16, 166);
+          ctx.bezierCurveTo(chCx + 16, 152, chCx + 30, 144, chCx + 30, 122);
+          ctx.lineTo(chCx + 30, 46);
+          ctx.closePath();
+        }
+
+        // Warm thermal gradient fill inside chamber & nozzle
+        const chamberGrad = ctx.createLinearGradient(0, 46, 0, 272);
+        chamberGrad.addColorStop(0, PALETTE.thermalGold);
+        chamberGrad.addColorStop(0.45, PALETTE.thermalOrange);
+        chamberGrad.addColorStop(1, "#F9B866");
+        traceNozzleInterior();
+        ctx.fillStyle = chamberGrad;
+        ctx.fill();
+
+        // Animated propellant atomization droplets & hot gas particles inside cutaway
+        ctx.save();
+        traceNozzleInterior();
+        ctx.clip();
+        for (let p = 0; p < 28; p++) {
+          const seed = hash2(p, 19);
+          const speed = 2.6 + hash2(p, 43) * 2.2;
+          const py = 50 + ((frame * speed + seed * 220) % 220);
+          const spread = py < 145 ? 24 : lerp(13, 44, (py - 145) / 127);
+          const px = chCx - spread + hash2(p, 71) * (spread * 1.15);
+          ctx.fillStyle = py < 95 ? "rgba(30, 36, 43, 0.45)" : "rgba(255, 250, 230, 0.65)";
+          ctx.beginPath();
+          ctx.arc(px, py, py < 95 ? 1.8 : 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Right-half exterior metallic jacket & horizontal regenerative cooling ribs
+        ctx.fillStyle = PALETTE.greyLight;
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(chCx, 46);
+        ctx.lineTo(chCx + 32, 46);
+        ctx.lineTo(chCx + 32, 122);
+        ctx.bezierCurveTo(chCx + 32, 144, chCx + 18, 152, chCx + 18, 166);
+        ctx.bezierCurveTo(chCx + 18, 188, chCx + 45, 232, chCx + 53, 272);
+        ctx.lineTo(chCx, 272);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Regenerative cooling bands on right exterior
+        ctx.strokeStyle = PALETTE.greyDark;
+        ctx.lineWidth = 1.1;
+        for (let ry = 176; ry <= 264; ry += 11) {
+          const tBand = (ry - 166) / 106;
+          const rightEdge = lerp(18, 52, Math.pow(tBand, 0.85));
+          ctx.beginPath();
+          ctx.moveTo(chCx, ry);
+          ctx.lineTo(chCx + rightEdge, ry);
+          ctx.stroke();
+        }
+
+        // Left wall outline
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        ctx.moveTo(chCx - 30, 46);
+        ctx.lineTo(chCx - 30, 122);
+        ctx.bezierCurveTo(chCx - 30, 144, chCx - 16, 152, chCx - 16, 166);
+        ctx.bezierCurveTo(chCx - 16, 188, chCx - 42, 232, chCx - 50, 272);
+        ctx.stroke();
+
+        // --- 5. Chamber Pressure Dial Gauge & Label ---
+        const pgX = 304;
+        const pgY = 66;
+        ctx.fillStyle = "#FFFFFF";
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(pgX, pgY, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Hairline tap into combustion chamber
+        ctx.beginPath();
+        ctx.moveTo(chCx + 32, pgY);
+        ctx.lineTo(pgX - 20, pgY);
+        ctx.stroke();
+
+        // Pressure needle (oscillating subtly at nominal chamber pressure)
+        const pAng = -0.55 + Math.sin(frame * 0.28) * 0.06;
+        ctx.strokeStyle = PALETTE.crimson;
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(pgX, pgY);
+        ctx.lineTo(pgX + Math.cos(pAng) * 14, pgY + Math.sin(pAng) * 14);
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.mutedInk;
+        ctx.font = `400 13px ${FONT_SERIF}`;
+        ctx.textAlign = "center";
+        ctx.fillText("chamber", pgX, pgY + 32);
+
+        // --- 6. Warm Exhaust Plume Below Nozzle + Upward Thrust Arrow ---
+        const plumeFlicker = 1 + Math.sin(frame * 0.55) * 0.05;
+        const plumeGrad = ctx.createLinearGradient(0, 272, 0, 392 * plumeFlicker);
+        plumeGrad.addColorStop(0, PALETTE.thermalGold);
+        plumeGrad.addColorStop(0.45, PALETTE.thermalOrange);
+        plumeGrad.addColorStop(1, "rgba(242, 153, 56, 0)");
+
+        ctx.fillStyle = plumeGrad;
+        ctx.beginPath();
+        ctx.moveTo(chCx - 48, 272);
+        ctx.bezierCurveTo(
+          chCx - 66,
+          320,
+          chCx - 38,
+          368,
+          chCx,
+          392 * plumeFlicker
+        );
+        ctx.bezierCurveTo(
+          chCx + 38,
+          368,
+          chCx + 66,
+          320,
+          chCx + 48,
+          272
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        // Crimson upward thrust reaction vector next to exhaust plume
+        drawVectorArrow(
+          312,
+          362,
+          312,
+          304,
+          PALETTE.crimson,
+          4.5,
+          12,
+          11,
+          env
+        );
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 5 (00:40–00:49, Frames 960–1176): Hoverslam Kinematic X/Y Graph
+      // -----------------------------------------------------------------------
+      function drawHoverslamGraph(frame) {
+        const env = envelope(frame, 960, 996, 1148, 1176);
+        if (env <= 0.002) return;
+
+        // Progressive curve trace during 00:40–00:46 (frames 960–1104)
+        const traceT = easeInOutCubic(progress(frame, 960, 1104));
+        // Callout emphasis during 00:45–00:49 (frames 1080–1176)
+        const calloutT = envelope(frame, 1080, 1108, 1148, 1176);
+
+        // Origin of X/Y axes on lower-right open sheet (borderless, zero card box!)
+        const ox = 434;
+        const oy = 1044;
+        const axisW = 236;
+        const axisH = 278;
+
+        ctx.save();
+        ctx.globalAlpha = env;
+
+        // --- 1. Clean X & Y Coordinate Axes ---
+        ctx.strokeStyle = PALETTE.inkPrimary;
+        ctx.lineWidth = 1.6;
+
+        // Vertical Y-axis (Speed: -10 to +65 m/s)
+        ctx.beginPath();
+        ctx.moveTo(ox, oy + 46);
+        ctx.lineTo(ox, oy - axisH);
+        ctx.stroke();
+
+        // Y-axis top arrowhead
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy - axisH - 4);
+        ctx.lineTo(ox - 4, oy - axisH + 6);
+        ctx.lineTo(ox + 4, oy - axisH + 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Horizontal X-axis (Height / Altitude: 0 to 220 m)
+        ctx.beginPath();
+        ctx.moveTo(ox - 14, oy);
+        ctx.lineTo(ox + axisW, oy);
+        ctx.stroke();
+
+        // X-axis right arrowhead
+        ctx.beginPath();
+        ctx.moveTo(ox + axisW + 4, oy);
+        ctx.lineTo(ox + axisW - 6, oy - 4);
+        ctx.lineTo(ox + axisW - 6, oy + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Axis Ticks & Labels
+        ctx.fillStyle = PALETTE.mutedInk;
+        ctx.font = `400 13px ${FONT_SERIF}`;
+
+        // Y-axis ticks (0, 30, 60 m/s)
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        [0, 30, 60].forEach((spd) => {
+          const py = oy - (spd / 60) * 232;
+          if (spd > 0) {
+            ctx.beginPath();
+            ctx.moveTo(ox - 4, py);
+            ctx.lineTo(ox + 4, py);
+            ctx.stroke();
+          }
+          ctx.fillText(String(spd), ox - 8, py);
+        });
+        ctx.fillText("up", ox - 8, oy + 36);
+
+        // X-axis ticks (100 m, 200 m)
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        [100, 200].forEach((alt) => {
+          const px = ox + (alt / 200) * 196;
+          ctx.beginPath();
+          ctx.moveTo(px, oy - 4);
+          ctx.lineTo(px, oy + 4);
+          ctx.stroke();
+          ctx.fillText(String(alt), px, oy + 8);
+        });
+
+        // Axis Titles
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.font = `400 14px ${FONT_SERIF}`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText("speed down ", ox + 10, oy - axisH + 4);
+        const lblW = ctx.measureText("speed down ").width;
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.font = `600 14px ${FONT_SERIF}`;
+        ctx.fillText("1.3 m/s²", ox + 10 + lblW, oy - axisH + 4);
+
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.font = `400 14px ${FONT_SERIF}`;
+        ctx.textAlign = "right";
+        ctx.fillText("height ", ox + axisW - 34, oy + 32);
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.font = `600 14px ${FONT_SERIF}`;
+        ctx.fillText("0.6 m", ox + axisW + 4, oy + 32);
+
+        // --- 2. Dashed Reference Curve: Lit Too High (Zero Speed at 40 m -> Climbs Back Up) ---
+        ctx.save();
+        ctx.strokeStyle = PALETTE.greyDark;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        const maxRefSteps = Math.floor(60 * traceT);
+        for (let i = 0; i <= maxRefSteps; i++) {
+          const s = i / 60; // 0 = high altitude (205m, 60m/s) -> 1 = zero speed at 40m
+          const alt = lerp(205, 40, Math.pow(s, 0.78));
+          const spd = 60 * (1 - s);
+          const px = ox + (alt / 200) * 196;
+          const py = oy - (spd / 60) * 232;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // Post-zero-velocity climb branch ("lit too high" reverses upward!)
+        if (traceT > 0.85) {
+          const climbT = (traceT - 0.85) / 0.15;
+          ctx.beginPath();
+          const xZero = ox + (40 / 200) * 196;
+          ctx.moveTo(xZero, oy);
+          ctx.quadraticCurveTo(
+            xZero + 32 * climbT,
+            oy + 24 * climbT,
+            xZero + 96 * climbT,
+            oy + 38 * climbT
+          );
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // --- 3. Solid Crimson Hoverslam Curve (#C93B3B): v = sqrt(2 * a * h) -> (0 m, 0 m/s) ---
+        ctx.strokeStyle = PALETTE.crimson;
+        ctx.lineWidth = 2.8;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        const maxCurveSteps = Math.floor(72 * traceT);
+        let tipX = ox + (170 / 200) * 196;
+        let tipY = oy - 232;
+
+        for (let i = 0; i <= maxCurveSteps; i++) {
+          const s = i / 72; // 0 = top-right entry (170 m, 60 m/s) -> 1 = precise touchdown (0 m, 0 m/s)
+          const spd = 60 * (1 - s);
+          const alt = 170 * Math.pow(1 - s, 1.55);
+          const px = ox + (alt / 200) * 196;
+          const py = oy - (spd / 60) * 232;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+          tipX = px;
+          tipY = py;
+        }
+        ctx.stroke();
+
+        // Touchdown Origin Node (0 m, 0 m/s)
+        if (traceT > 0.1) {
+          ctx.fillStyle = PALETTE.crimson;
+          ctx.beginPath();
+          ctx.arc(tipX, tipY, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Early-ignition zero-crossing marker at 40 m
+        if (traceT > 0.78) {
+          const xEarly = ox + (40 / 200) * 196;
+          ctx.fillStyle = "#FFFFFF";
+          ctx.strokeStyle = PALETTE.inkPrimary;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(xEarly, oy, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.mutedInk;
+          ctx.font = `400 13px ${FONT_SERIF}`;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "bottom";
+          ctx.fillText("lit too high", xEarly + 14, oy - 8);
+        }
+
+        ctx.restore();
+
+        // Hairline callout annotating the Hoverslam Touchdown Threshold (00:45–00:49)
+        if (calloutT > 0.002) {
+          drawLeaderCallout(
+            [
+              { x: ox + 3, y: oy - 3 },
+              { x: ox + 46, y: oy - 58 },
+              { x: ox + 62, y: oy - 58 }
+            ],
+            ["hoverslam point", "0 m/s at 0 m"],
+            "left",
+            calloutT,
+            13
+          );
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Master Deterministic Frame Renderer (Frames 0 .. 1439)
+      // -----------------------------------------------------------------------
+      function renderFrame(frame) {
+        const f = clamp(Math.floor(frame), 0, TOTAL_FRAMES - 1);
+
+        // 1. Crisp Drafting-White Sheet (#F9FAFB)
+        drawDraftingSheet();
+
+        // 2. Ultra-Thin Top Crimson Progress Bar (y = 0, height = 3px, #C93B3B)
+        const ratio = f / (TOTAL_FRAMES - 1);
+        ctx.fillStyle = PALETTE.greyLight;
+        ctx.fillRect(0, 0, W, 3);
+        ctx.fillStyle = PALETTE.crimson;
+        ctx.fillRect(0, 0, W * ratio, 3);
+
+        // 3. Fixed Top Safe-Zone Editorial Header & Deterministic Clock
+        const headerAlpha = easeOutCubic(progress(f, 0, 28));
+        ctx.save();
+        ctx.globalAlpha = headerAlpha;
+
+        // Deterministic Tabular Clock in Upper-Right Safe Margin ("00:00 / 01:00")
+        ctx.fillStyle = PALETTE.mutedInk;
+        ctx.font = `500 15px ${FONT_MONO}`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(formatClock(f), W - 44, 34);
+
+        // Subtle Left Engineering Sheet Identifier
+        ctx.textAlign = "left";
+        ctx.fillText("FIG. 01 · TERMINAL DESCENT DYNAMICS", 44, 34);
+
+        // Main Classic Editorial Serif Title ("Single-Engine Booster Landing Physics")
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.font = `400 35px ${FONT_SERIF}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("Single-Engine Booster Landing Physics", W * 0.5, 68);
+
+        // Technical Specification Subtitle Line
+        ctx.fillStyle = PALETTE.mutedInk;
+        ctx.font = `400 15.5px ${FONT_SERIF}`;
+        ctx.fillText(
+          "Falcon-class first stage  ·  845 kN max thrust  ·  40% minimum throttle",
+          W * 0.5,
+          114
+        );
+        ctx.restore();
+
+        // 4. Compute Hero Booster Elevation & Pad Choreography
+        // Active throughout, shifting left slightly during Subtopic 2 (dial gauge)
+        // and centering cleanly during Intro & Conclusion.
+        let heroCx = 360;
+        let heroPadY = 532;
+        let heroScale = 1.0;
+        let heroAlpha = 1.0;
+        let tankFill = 0.24;
+        let showCallouts = false;
+        let calloutAlpha = 0;
+
+        if (f < 96) {
+          // 00:00–00:04: Hero booster & landing pad settle cleanly into upper-center field
+          const enterT = easeOutCubic(progress(f, 0, 42));
+          heroAlpha = enterT;
+          heroPadY = lerp(552, 532, enterT);
+        } else if (f < 312) {
+          // 00:04–00:13: Subtopic 1 (Force vectors + propellant drain + leader callouts)
+          const shiftT = easeInOutCubic(progress(f, 96, 138));
+          heroCx = lerp(360, 326, shiftT);
+          // Tank drains smoothly during 00:09–00:13
+          const drainT = easeInOutCubic(progress(f, 216, 288));
+          tankFill = lerp(0.26, 0.08, drainT);
+          showCallouts = true;
+          calloutAlpha = envelope(f, 216, 244, 290, 312);
+        } else if (f < 528) {
+          // 00:13–00:22: Subtopic 2 (Dial gauge on right; booster shifts left to balance)
+          const tIn = easeInOutCubic(progress(f, 312, 352));
+          const tOut = easeInOutCubic(progress(f, 496, 528));
+          const active = tIn * (1 - tOut);
+          heroCx = lerp(326, 265, active);
+          tankFill = 0.08;
+        } else if (f < 1176) {
+          // 00:22–00:49: Subtopics 3, 4 & 5 (Upper elevation stays clean above lower schematics)
+          heroCx = 336;
+          tankFill = 0.08;
+        } else {
+          // 00:49–01:00: Conclusion (Booster recenters smoothly to x = 360, padY = 595)
+          const recenterT = easeInOutCubic(progress(f, 1176, 1236));
+          heroCx = lerp(336, 360, recenterT);
+          heroPadY = lerp(532, 610, recenterT);
+          heroScale = lerp(1.0, 1.12, recenterT);
+          tankFill = 0.08;
+        }
+
+        // Draw Primary Booster & Landing Pad Elevation
+        drawHeroBoosterAndPad(f, {
+          cx: heroCx,
+          padY: heroPadY,
+          scale: heroScale,
+          alpha: heroAlpha,
+          tankFillRatio: tankFill,
+          plumeIntensity: 1.0,
+          showCallouts,
+          calloutAlpha
+        });
+
+        // 5. Opposing Crimson Thrust & Cobalt Weight Vectors (00:04–01:00)
+        const vecAlpha = clamp(progress(f, 96, 134), 0, 1);
+        const sub3ResizeT = envelope(f, 648, 676, 720, 744);
+        drawForceVectors(f, heroCx, heroPadY, heroScale, vecAlpha, sub3ResizeT);
+
+        // 6. Subtopic 2: Circular 0–800 kN Thrust Dial Gauge (00:13–00:22)
+        drawThrustDialGauge(f);
+
+        // 7. Subtopic 3: Color-Coded Editorial Equations (00:22–00:31)
+        drawEditorialEquations(f);
+
+        // 8. Subtopic 4: Turbopump & Combustion Chamber Cutaway (00:31–00:49)
+        drawEngineCutaway(f);
+
+        // 9. Subtopic 5: Hoverslam Kinematic X/Y Graph (00:40–00:49)
+        drawHoverslamGraph(f);
+
+        // 10. Conclusion Takeaway (00:49–01:00, Frames 1176–1439)
+        if (f >= 1176) {
+          const concEnv = easeOutCubic(progress(f, 1216, 1268));
+          const subNoteEnv = easeOutCubic(progress(f, 1296, 1344));
+
+          if (concEnv > 0.002) {
+            ctx.save();
+            ctx.globalAlpha = concEnv;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+
+            // Borderless serif takeaway below upper title
+            const segsConclusion = [
+              { text: "Minimum thrust ", color: PALETTE.inkPrimary, bold: false },
+              { text: "(340 kN)", color: PALETTE.crimson, bold: true },
+              { text: " exceeds empty weight ", color: PALETTE.inkPrimary, bold: false },
+              { text: "(301 kN)", color: PALETTE.cobalt, bold: true },
+              { text: " —", color: PALETTE.inkPrimary, bold: false }
+            ];
+            drawRichTextLine(
+              segsConclusion,
+              W * 0.5,
+              176 + lerp(10, 0, concEnv),
+              21
+            );
+
+            ctx.fillStyle = PALETTE.inkPrimary;
+            ctx.font = `italic 21px ${FONT_SERIF}`;
+            ctx.fillText(
+              "requiring a timed hoverslam.",
+              W * 0.5,
+              204 + lerp(10, 0, concEnv)
+            );
+            ctx.restore();
+          }
+
+          if (subNoteEnv > 0.002) {
+            ctx.save();
+            ctx.globalAlpha = subNoteEnv;
+            ctx.fillStyle = PALETTE.mutedInk;
+            ctx.font = `400 15px ${FONT_SERIF}`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            ctx.fillText(
+              "Engine ignition must reach 0 m/s precisely at 0 m altitude — static hover is impossible.",
+              W * 0.5,
+              1140
+            );
+            ctx.restore();
+          }
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Deterministic 24 FPS Animation Loop (Exact 60.0s -> Lands at Frame 1439)
+      // -----------------------------------------------------------------------
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedSec = (nowMs - startTimeMs) / 1000;
+        const targetFrame = Math.min(
+          TOTAL_FRAMES - 1,
+          Math.floor(elapsedSec * FPS)
+        );
+
+        if (targetFrame !== lastRenderedFrame) {
+          renderFrame(targetFrame);
+          lastRenderedFrame = targetFrame;
+        }
+
+        if (targetFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Render Frame 0 immediately, then run deterministic 24 FPS playback
+      renderFrame(0);
+      lastRenderedFrame = 0;
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

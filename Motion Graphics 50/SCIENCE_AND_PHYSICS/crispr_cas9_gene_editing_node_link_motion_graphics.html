@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CRISPR-Cas9 Gene Editing — Node-Link Motion Graphics</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0D0C0A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas#scene {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #0D0C0A;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * DETERMINISTIC 24 FPS MOTION GRAPHICS ENGINE
+       * Resolution: 720 x 1280 (9:16 Vertical)
+       * Duration:   60.0s (01:00) -> 1440 exact frames (indices 0 .. 1439)
+       * Aesthetic:  Dark Editorial Automation ("Node-Link Workflow Motion Graphics")
+       * ============================================================================
+       */
+
+      const canvas = document.getElementById("scene");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 0 .. 1439
+      const SCENE_FRAMES = 96;   // 4.0s per scene * 15 scenes = 1440 frames
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      // Exact Color Palette
+      const COLORS = {
+        bg: "#0D0C0A",
+        surface: "#171511",
+        gridHairline: "#1D1C19",
+        gridDot: "#2A251B",
+        goldPrimary: "#E5B84B",
+        goldHighlight: "#F5D57A",
+        bronzeDim: "#5A4820",
+        textPrimary: "#F3EFE6",
+        textMuted: "#9C9586"
+      };
+
+      // Typography stacks
+      const FONT_SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+      const FONT_MONO = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+      // --------------------------------------------------------------------------
+      // Deterministic Math, Easing & Cubic Bezier Geometry Helpers
+      // --------------------------------------------------------------------------
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function cubicBezierPoint(p0, p1, p2, p3, t) {
+        const mt = 1 - t;
+        const mt2 = mt * mt;
+        const t2 = t * t;
+        return {
+          x: mt2 * mt * p0.x + 3 * mt2 * t * p1.x + 3 * mt * t2 * p2.x + t2 * t * p3.x,
+          y: mt2 * mt * p0.y + 3 * mt2 * t * p1.y + 3 * mt * t2 * p2.y + t2 * t * p3.y
+        };
+      }
+
+      function cubicBezierTangent(p0, p1, p2, p3, t) {
+        const mt = 1 - t;
+        const dx = 3 * mt * mt * (p1.x - p0.x) + 6 * mt * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x);
+        const dy = 3 * mt * mt * (p1.y - p0.y) + 6 * mt * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y);
+        const len = Math.hypot(dx, dy) || 1;
+        return { x: dx / len, y: dy / len };
+      }
+
+      // De Casteljau subdivision for partial curve reveal [0 .. t]
+      function subCubicBezier(p0, p1, p2, p3, t) {
+        const q0 = { x: lerp(p0.x, p1.x, t), y: lerp(p0.y, p1.y, t) };
+        const q1 = { x: lerp(p1.x, p2.x, t), y: lerp(p1.y, p2.y, t) };
+        const q2 = { x: lerp(p2.x, p3.x, t), y: lerp(p2.y, p3.y, t) };
+
+        const r0 = { x: lerp(q0.x, q1.x, t), y: lerp(q0.y, q1.y, t) };
+        const r1 = { x: lerp(q1.x, q2.x, t), y: lerp(q1.y, q2.y, t) };
+
+        const s0 = { x: lerp(r0.x, r1.x, t), y: lerp(r0.y, r1.y, t) };
+        return [p0, q0, r0, s0];
+      }
+
+      // --------------------------------------------------------------------------
+      // World-Space Workflow Graph Architecture: CRISPR-Cas9 Gene Editing
+      // Graceful vertical-serpentine molecular pipeline across 15 deterministic
+      // 4-second scenes (00:00 -> 01:00, 1440 frames at 24 FPS).
+      // --------------------------------------------------------------------------
+      const NODES = {
+        // Scene 1: 01 / TARGET GENE SEQUENCE (00:00 - 00:04)
+        targetGene: {
+          id: "targetGene",
+          scene: 0,
+          x: 205,
+          y: 360,
+          r: 32,
+          title: "TARGET GENE SEQUENCE",
+          sub: "EXON LOCUS // 20-BP TARGET",
+          labelSide: "right"
+        },
+        // Scene 2: 02 / GUIDE RNA DESIGN (00:04 - 00:08)
+        guideRna: {
+          id: "guideRna",
+          scene: 1,
+          x: 495,
+          y: 590,
+          r: 34,
+          title: "GUIDE RNA DESIGN",
+          sub: "COMPLEMENTARY 20-NT sgRNA",
+          labelSide: "left"
+        },
+        // Scene 3: 03 / SEQUENCE SCREENING (00:08 - 00:12)
+        screenSpacer: {
+          id: "screenSpacer",
+          scene: 2,
+          x: 170,
+          y: 895,
+          r: 25,
+          title: "SPACER MATCH",
+          sub: "100% SEED ALIGN",
+          labelSide: "bottom"
+        },
+        screenOffTarget: {
+          id: "screenOffTarget",
+          scene: 2,
+          x: 360,
+          y: 935,
+          r: 26,
+          title: "OFF-TARGET SCAN",
+          sub: "GENOME-WIDE FILTER",
+          labelSide: "bottom"
+        },
+        screenGc: {
+          id: "screenGc",
+          scene: 2,
+          x: 550,
+          y: 895,
+          r: 25,
+          title: "GC BALANCE",
+          sub: "40–60% THERMO",
+          labelSide: "bottom"
+        },
+        // Scene 4: 04 / CELLULAR NUCLEUS (00:12 - 00:16)
+        nucleusEnv: {
+          id: "nucleusEnv",
+          scene: 3,
+          x: 360,
+          y: 1270,
+          r: 40,
+          title: "CELLULAR NUCLEUS",
+          sub: "CHROMATIN ACCESS // NUCLEAR PORE",
+          labelSide: "right"
+        },
+        // Scene 5: 05 / DUAL COMPONENT DELIVERY (00:16 - 00:20)
+        sgrnaScaffold: {
+          id: "sgrnaScaffold",
+          scene: 4,
+          x: 205,
+          y: 1610,
+          r: 27,
+          title: "sgRNA SCAFFOLD",
+          sub: "TRACR + CRRNA HAIRPIN",
+          labelSide: "bottom"
+        },
+        cas9Protein: {
+          id: "cas9Protein",
+          scene: 4,
+          x: 515,
+          y: 1610,
+          r: 27,
+          title: "CAS9 ENDONUCLEASE",
+          sub: "BILOBED APO-ENZYME",
+          labelSide: "bottom"
+        },
+        // Scene 6: 06 / RIBONUCLEOPROTEIN COMPLEX (00:20 - 00:24)
+        rnpComplex: {
+          id: "rnpComplex",
+          scene: 5,
+          x: 360,
+          y: 1945,
+          r: 44,
+          title: "RIBONUCLEOPROTEIN COMPLEX",
+          sub: "ACTIVE CAS9–sgRNA RNP HUB",
+          labelSide: "right"
+        },
+        // Scene 7: 07 / HELIX INTERROGATION (00:24 - 00:28)
+        helixScan: {
+          id: "helixScan",
+          scene: 6,
+          x: 215,
+          y: 2285,
+          r: 35,
+          title: "HELIX INTERROGATION",
+          sub: "3D DIFFUSION & BASE PROBING",
+          labelSide: "right"
+        },
+        // Scene 8: 08 / PAM MOTIF RECOGNITION (00:28 - 00:32)
+        pamRecognition: {
+          id: "pamRecognition",
+          scene: 7,
+          x: 505,
+          y: 2615,
+          r: 34,
+          title: "PAM MOTIF RECOGNITION",
+          sub: "5'-NGG-3' PI DOMAIN LOCK",
+          labelSide: "left"
+        },
+        // Scene 9: 09 / R-LOOP STRAND INVASION (00:32 - 00:36)
+        rLoopInvasion: {
+          id: "rLoopInvasion",
+          scene: 8,
+          x: 225,
+          y: 2955,
+          r: 35,
+          title: "R-LOOP STRAND INVASION",
+          sub: "DNA UNWINDING & RNA HYBRID",
+          labelSide: "right"
+        },
+        // Scene 10: 10 / COMPLEMENTARITY CHECK (00:36 - 00:40)
+        complementarityGate: {
+          id: "complementarityGate",
+          scene: 9,
+          x: 530,
+          y: 3145,
+          r: 28,
+          title: "COMPLEMENTARITY CHECK",
+          sub: "20-BP SEED VERIFICATION",
+          labelSide: "bottom"
+        },
+        // Scene 11: 11 / DOUBLE-STRAND CLEAVAGE (00:40 - 00:44)
+        dsbCleavage: {
+          id: "dsbCleavage",
+          scene: 10,
+          x: 360,
+          y: 3455,
+          r: 36,
+          title: "DOUBLE-STRAND CLEAVAGE",
+          sub: "HNH + RuvC CUT // -3 BP PAM",
+          labelSide: "right"
+        },
+        // Scene 12: 12 / DNA REPAIR PATHWAY (00:44 - 00:48)
+        dnaRepair: {
+          id: "dnaRepair",
+          scene: 11,
+          x: 215,
+          y: 3795,
+          r: 34,
+          title: "DNA REPAIR PATHWAY",
+          sub: "PRECISION HDR vs NHEJ",
+          labelSide: "right"
+        },
+        // Scene 13: 13 / EDITED GENOME LOCUS (00:48 - 00:52)
+        editedGenome: {
+          id: "editedGenome",
+          scene: 12,
+          x: 360,
+          y: 4145,
+          r: 44,
+          title: "EDITED GENOME LOCUS",
+          sub: "SEALED HELIX // VERIFIED EDIT",
+          labelSide: "bottom"
+        }
+      };
+
+      // Sweeping Cubic Bezier Automation Conduits connecting the CRISPR workflow
+      const EDGES = [
+        // Scene 2: Target Gene -> Guide RNA Design
+        {
+          id: "e_gene_sgrna",
+          from: "targetGene",
+          to: "guideRna",
+          revealScene: 1,
+          c1: { x: 205, y: 495 },
+          c2: { x: 495, y: 465 }
+        },
+        // Scene 3: Guide RNA -> 3 Sequence Screening Nodes (Fan-Out)
+        {
+          id: "e_sgrna_spacer",
+          from: "guideRna",
+          to: "screenSpacer",
+          revealScene: 2,
+          c1: { x: 495, y: 740 },
+          c2: { x: 170, y: 740 }
+        },
+        {
+          id: "e_sgrna_offtarget",
+          from: "guideRna",
+          to: "screenOffTarget",
+          revealScene: 2,
+          c1: { x: 495, y: 755 },
+          c2: { x: 360, y: 775 }
+        },
+        {
+          id: "e_sgrna_gc",
+          from: "guideRna",
+          to: "screenGc",
+          revealScene: 2,
+          c1: { x: 495, y: 740 },
+          c2: { x: 550, y: 750 }
+        },
+        // Scene 4: Screening Nodes -> Cellular Nucleus
+        {
+          id: "e_spacer_nuc",
+          from: "screenSpacer",
+          to: "nucleusEnv",
+          revealScene: 3,
+          c1: { x: 170, y: 1095 },
+          c2: { x: 315, y: 1120 }
+        },
+        {
+          id: "e_off_nuc",
+          from: "screenOffTarget",
+          to: "nucleusEnv",
+          revealScene: 3,
+          c1: { x: 360, y: 1085 },
+          c2: { x: 360, y: 1130 }
+        },
+        {
+          id: "e_gc_nuc",
+          from: "screenGc",
+          to: "nucleusEnv",
+          revealScene: 3,
+          c1: { x: 550, y: 1095 },
+          c2: { x: 405, y: 1120 }
+        },
+        // Scene 5: Nucleus -> Parallel sgRNA Scaffold & Cas9 Endonuclease
+        {
+          id: "e_nuc_scaffold",
+          from: "nucleusEnv",
+          to: "sgrnaScaffold",
+          revealScene: 4,
+          c1: { x: 310, y: 1440 },
+          c2: { x: 205, y: 1450 }
+        },
+        {
+          id: "e_nuc_cas9",
+          from: "nucleusEnv",
+          to: "cas9Protein",
+          revealScene: 4,
+          c1: { x: 410, y: 1440 },
+          c2: { x: 515, y: 1450 }
+        },
+        // Scene 6: Parallel Components -> Ribonucleoprotein Complex Hub
+        {
+          id: "e_scaffold_rnp",
+          from: "sgrnaScaffold",
+          to: "rnpComplex",
+          revealScene: 5,
+          c1: { x: 205, y: 1785 },
+          c2: { x: 320, y: 1795 }
+        },
+        {
+          id: "e_cas9_rnp",
+          from: "cas9Protein",
+          to: "rnpComplex",
+          revealScene: 5,
+          c1: { x: 515, y: 1785 },
+          c2: { x: 400, y: 1795 }
+        },
+        // Scene 7: RNP Complex -> Helix Interrogation
+        {
+          id: "e_rnp_scan",
+          from: "rnpComplex",
+          to: "helixScan",
+          revealScene: 6,
+          c1: { x: 360, y: 2120 },
+          c2: { x: 215, y: 2110 }
+        },
+        // Scene 8: Helix Interrogation -> PAM Motif Recognition
+        {
+          id: "e_scan_pam",
+          from: "helixScan",
+          to: "pamRecognition",
+          revealScene: 7,
+          c1: { x: 215, y: 2455 },
+          c2: { x: 505, y: 2445 }
+        },
+        // Scene 9: PAM Recognition -> R-Loop Strand Invasion
+        {
+          id: "e_pam_rloop",
+          from: "pamRecognition",
+          to: "rLoopInvasion",
+          revealScene: 8,
+          c1: { x: 505, y: 2790 },
+          c2: { x: 225, y: 2780 }
+        },
+        // Scene 10: Conditional Loop (R-Loop <-> Complementarity Check Gate)
+        {
+          id: "e_rloop_gate",
+          from: "rLoopInvasion",
+          to: "complementarityGate",
+          revealScene: 9,
+          c1: { x: 375, y: 2955 },
+          c2: { x: 530, y: 3005 }
+        },
+        {
+          id: "e_gate_cleave",
+          from: "complementarityGate",
+          to: "dsbCleavage",
+          revealScene: 9,
+          c1: { x: 530, y: 3300 },
+          c2: { x: 410, y: 3315 }
+        },
+        // Scene 11: Main Spine Advance R-Loop -> Double-Strand Cleavage
+        {
+          id: "e_rloop_cleave",
+          from: "rLoopInvasion",
+          to: "dsbCleavage",
+          revealScene: 10,
+          c1: { x: 225, y: 3215 },
+          c2: { x: 320, y: 3295 }
+        },
+        // Scene 12: Double-Strand Cleavage -> DNA Repair Pathway
+        {
+          id: "e_cleave_repair",
+          from: "dsbCleavage",
+          to: "dnaRepair",
+          revealScene: 11,
+          c1: { x: 360, y: 3630 },
+          c2: { x: 215, y: 3620 }
+        },
+        // Scene 13: DNA Repair & Cleavage Template -> Edited Genome Locus
+        {
+          id: "e_repair_edited",
+          from: "dnaRepair",
+          to: "editedGenome",
+          revealScene: 12,
+          c1: { x: 215, y: 3975 },
+          c2: { x: 330, y: 3990 }
+        },
+        {
+          id: "e_cleave_hdr_branch",
+          from: "dsbCleavage",
+          to: "editedGenome",
+          revealScene: 12,
+          c1: { x: 525, y: 3685 },
+          c2: { x: 485, y: 3965 }
+        }
+      ];
+
+      // Camera keyframes for each of the 15 scenes
+      const CAMERA_TARGETS = [
+        { x: 315, y: 420, zoom: 1.06 },   // Scene 1: 01 / TARGET GENE SEQUENCE
+        { x: 360, y: 500, zoom: 1.02 },   // Scene 2: 02 / GUIDE RNA DESIGN
+        { x: 360, y: 815, zoom: 0.98 },   // Scene 3: 03 / SEQUENCE SCREENING
+        { x: 360, y: 1165, zoom: 1.00 },  // Scene 4: 04 / CELLULAR NUCLEUS
+        { x: 360, y: 1520, zoom: 1.00 },  // Scene 5: 05 / DUAL COMPONENT DELIVERY
+        { x: 360, y: 1845, zoom: 1.04 },  // Scene 6: 06 / RIBONUCLEOPROTEIN COMPLEX
+        { x: 340, y: 2175, zoom: 1.02 },  // Scene 7: 07 / HELIX INTERROGATION
+        { x: 360, y: 2505, zoom: 1.02 },  // Scene 8: 08 / PAM MOTIF RECOGNITION
+        { x: 360, y: 2835, zoom: 1.02 },  // Scene 9: 09 / R-LOOP STRAND INVASION
+        { x: 380, y: 3115, zoom: 1.00 },  // Scene 10: 10 / COMPLEMENTARITY CHECK
+        { x: 360, y: 3365, zoom: 1.02 },  // Scene 11: 11 / DOUBLE-STRAND CLEAVAGE
+        { x: 340, y: 3685, zoom: 1.02 },  // Scene 12: 12 / DNA REPAIR PATHWAY
+        { x: 360, y: 4005, zoom: 1.03 },  // Scene 13: 13 / EDITED GENOME LOCUS
+        { x: 360, y: 2252, zoom: 0.255 }, // Scene 14: 14 / END-TO-END MOLECULAR WORKFLOW
+        { x: 360, y: 2252, zoom: 0.265 }  // Scene 15: 15 / GENOMIC EDIT VERIFIED
+      ];
+
+      // Scene-specific borderless floating narrative callouts
+      const SCENE_CALLOUTS = [
+        { kicker: "01 / TARGET GENE SEQUENCE", title: "TARGET GENE SEQUENCE", detail: "IDENTIFYING EXON LOCUS & 20-BP TARGET SITE" },
+        { kicker: "02 / GUIDE RNA DESIGN", title: "GUIDE RNA DESIGN", detail: "SYNTHESIZING COMPLEMENTARY 20-NT sgRNA STRAND" },
+        { kicker: "03 / SEQUENCE SCREENING", title: "SEQUENCE SCREENING", detail: "SPACER MATCH, OFF-TARGET SCAN & GC BALANCE" },
+        { kicker: "04 / CELLULAR NUCLEUS", title: "CELLULAR NUCLEUS", detail: "NUCLEAR ENVELOPE IMPORT & CHROMATIN ACCESS" },
+        { kicker: "05 / DUAL COMPONENT DELIVERY", title: "DUAL COMPONENT DELIVERY", detail: "CO-ROUTING sgRNA SCAFFOLD & CAS9 ENDONUCLEASE" },
+        { kicker: "06 / RIBONUCLEOPROTEIN COMPLEX", title: "RIBONUCLEOPROTEIN COMPLEX", detail: "CAS9–sgRNA RNP CONFORMATIONAL ACTIVATION" },
+        { kicker: "07 / HELIX INTERROGATION", title: "HELIX INTERROGATION", detail: "SCANNING GENOMIC BASE PAIRS FOR TARGET MOTIF" },
+        { kicker: "08 / PAM MOTIF RECOGNITION", title: "PAM MOTIF RECOGNITION", detail: "5'-NGG-3' PROTOSPACER ADJACENT MOTIF LOCK" },
+        { kicker: "09 / R-LOOP STRAND INVASION", title: "R-LOOP STRAND INVASION", detail: "LOCAL DNA UNWINDING & RNA–DNA HYBRIDIZATION" },
+        { kicker: "10 / COMPLEMENTARITY CHECK", title: "COMPLEMENTARITY CHECK", detail: "20-BP SEED PAIRING AUTHORIZES CATALYSIS" },
+        { kicker: "11 / DOUBLE-STRAND CLEAVAGE", title: "DOUBLE-STRAND CLEAVAGE", detail: "HNH & RuvC DOMAINS CLEAVE 3 BP UPSTREAM OF PAM" },
+        { kicker: "12 / DNA REPAIR PATHWAY", title: "DNA REPAIR PATHWAY", detail: "PRECISION HDR TEMPLATE INSERTION VS NHEJ LIGATION" },
+        { kicker: "13 / EDITED GENOME LOCUS", title: "EDITED GENOME LOCUS", detail: "SEALED DOUBLE HELIX WITH TARGETED SEQUENCE EDIT" },
+        { kicker: "14 / END-TO-END MOLECULAR WORKFLOW", title: "END-TO-END MOLECULAR WORKFLOW", detail: "COMPLETE 13-NODE CRISPR-CAS9 AUTOMATION CHAIN" },
+        { kicker: "15 / GENOMIC EDIT VERIFIED", title: "GENOMIC EDIT VERIFIED", detail: "MOLECULAR PIPELINE LOCKED AT 01:00" }
+      ];
+
+      // --------------------------------------------------------------------------
+      // Camera State Evaluator (Deterministic from `frame`)
+      // --------------------------------------------------------------------------
+      function getCameraState(frame) {
+        const sceneIdx = Math.min(14, Math.floor(frame / SCENE_FRAMES));
+        const localFrame = frame - sceneIdx * SCENE_FRAMES;
+        const transitionFrames = 14;
+
+        const curr = CAMERA_TARGETS[sceneIdx];
+        const prev = sceneIdx > 0 ? CAMERA_TARGETS[sceneIdx - 1] : curr;
+
+        const transLen = sceneIdx === 13 ? 22 : transitionFrames;
+        const blend = sceneIdx === 0 ? 1 : easeInOutCubic(clamp(localFrame / transLen, 0, 1));
+
+        const tSec = frame / FPS;
+        const driftX = Math.sin(tSec * 0.9) * 3.5;
+        const driftY = Math.cos(tSec * 0.7) * 3.5;
+
+        return {
+          x: lerp(prev.x, curr.x, blend) + driftX,
+          y: lerp(prev.y, curr.y, blend) + driftY,
+          zoom: lerp(prev.zoom, curr.zoom, blend)
+        };
+      }
+
+      // --------------------------------------------------------------------------
+      // Background Coordinate Matrix & Ambient Radial Glow
+      // --------------------------------------------------------------------------
+      function drawBackground(frame, cam) {
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        const pulseGlow = 0.085 + 0.02 * Math.sin((frame / FPS) * 2.2);
+        const grad = ctx.createRadialGradient(360, 650, 30, 360, 650, 480);
+        grad.addColorStop(0, `rgba(229, 184, 75, ${pulseGlow.toFixed(4)})`);
+        grad.addColorStop(0.55, "rgba(90, 72, 32, 0.035)");
+        grad.addColorStop(1, "rgba(13, 12, 10, 0)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        const gridStep = 60;
+        const parallax = 0.28;
+        const offsetX = ((-cam.x * parallax) % gridStep + gridStep) % gridStep;
+        const offsetY = ((-cam.y * parallax) % gridStep + gridStep) % gridStep;
+
+        ctx.strokeStyle = COLORS.gridHairline;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = offsetX; x <= WIDTH; x += gridStep) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, HEIGHT);
+        }
+        for (let y = offsetY; y <= HEIGHT; y += gridStep) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(WIDTH, y);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.gridDot;
+        for (let x = offsetX; x <= WIDTH; x += gridStep) {
+          for (let y = offsetY; y <= HEIGHT; y += gridStep) {
+            ctx.fillRect(x - 1, y - 1, 2.2, 2.2);
+          }
+        }
+      }
+
+      // --------------------------------------------------------------------------
+      // Custom Molecular Vector Diagrams Inside Each Workflow Node
+      // --------------------------------------------------------------------------
+      function drawNodeInternalDiagram(node, activeStrength, tSec) {
+        ctx.save();
+        ctx.translate(node.x, node.y);
+        const primaryStroke = activeStrength > 0.4 ? COLORS.goldHighlight : COLORS.goldPrimary;
+        ctx.strokeStyle = primaryStroke;
+        ctx.fillStyle = primaryStroke;
+        ctx.lineWidth = 1.65;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        switch (node.id) {
+          case "targetGene": {
+            // Double-helix DNA locus schematic with highlighted target exon rungs
+            const h = 18;
+            const amp = 8;
+            ctx.beginPath();
+            for (let y = -h; y <= h; y += 2) {
+              const phase = (y / h) * Math.PI + tSec * 1.4;
+              const x1 = Math.sin(phase) * amp;
+              if (y === -h) ctx.moveTo(x1, y);
+              else ctx.lineTo(x1, y);
+            }
+            ctx.stroke();
+
+            ctx.beginPath();
+            for (let y = -h; y <= h; y += 2) {
+              const phase = (y / h) * Math.PI + tSec * 1.4;
+              const x2 = -Math.sin(phase) * amp;
+              if (y === -h) ctx.moveTo(x2, y);
+              else ctx.lineTo(x2, y);
+            }
+            ctx.stroke();
+
+            // Base-pair rungs (middle 3 highlighted as target exon)
+            for (let i = -2; i <= 2; i++) {
+              const y = i * 6.5;
+              const phase = (y / h) * Math.PI + tSec * 1.4;
+              const x1 = Math.sin(phase) * amp;
+              const x2 = -x1;
+              ctx.lineWidth = Math.abs(i) <= 1 ? 2.2 : 1.1;
+              ctx.beginPath();
+              ctx.moveTo(x1, y);
+              ctx.lineTo(x2, y);
+              ctx.stroke();
+            }
+            break;
+          }
+
+          case "guideRna": {
+            // 20-nt spacer comb + folded tracrRNA stem-loop hairpin
+            ctx.beginPath();
+            ctx.moveTo(-16, 4);
+            ctx.lineTo(2, 4);
+            // Stem-loop hairpin
+            ctx.lineTo(2, -7);
+            ctx.arc(7, -7, 5, Math.PI, 0, false);
+            ctx.lineTo(12, 6);
+            ctx.lineTo(17, 6);
+            ctx.stroke();
+
+            // Complementary nucleotide teeth along spacer
+            for (let i = 0; i < 5; i++) {
+              const tx = -14 + i * 3.8;
+              ctx.beginPath();
+              ctx.moveTo(tx, 4);
+              ctx.lineTo(tx, 10);
+              ctx.stroke();
+            }
+            break;
+          }
+
+          case "screenSpacer": {
+            // Complementary base-pair ladder alignment
+            for (let i = -1; i <= 1; i++) {
+              const y = i * 7;
+              ctx.beginPath();
+              ctx.moveTo(-10, y);
+              ctx.lineTo(-2, y);
+              ctx.moveTo(2, y);
+              ctx.lineTo(10, y);
+              ctx.stroke();
+            }
+            break;
+          }
+
+          case "screenOffTarget": {
+            // Genomic scan crosshair & filtered null ring
+            ctx.beginPath();
+            ctx.arc(0, 0, 10, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(-14, 0);
+            ctx.lineTo(-6, 0);
+            ctx.moveTo(6, 0);
+            ctx.lineTo(14, 0);
+            ctx.moveTo(0, -14);
+            ctx.lineTo(0, -6);
+            ctx.moveTo(0, 6);
+            ctx.lineTo(0, 14);
+            ctx.stroke();
+            break;
+          }
+
+          case "screenGc": {
+            // Triple hydrogen-bond G-C thermodynamic wave
+            for (let r = -1; r <= 1; r++) {
+              const y = r * 5;
+              ctx.beginPath();
+              ctx.moveTo(-10, y);
+              ctx.lineTo(10, y);
+              ctx.stroke();
+            }
+            ctx.beginPath();
+            ctx.arc(-10, 0, 2.2, 0, Math.PI * 2);
+            ctx.arc(10, 0, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+          }
+
+          case "nucleusEnv": {
+            // Double-membrane nuclear envelope with nuclear pore gaps + chromatin curve
+            const segments = 4;
+            for (let s = 0; s < segments; s++) {
+              const a0 = (s * Math.PI * 2) / segments + 0.18;
+              const a1 = ((s + 1) * Math.PI * 2) / segments - 0.18;
+              ctx.beginPath();
+              ctx.arc(0, 0, 21, a0, a1);
+              ctx.stroke();
+            }
+            // Chromatin loop inside nucleus
+            ctx.beginPath();
+            ctx.moveTo(-11, 3);
+            ctx.bezierCurveTo(-6, -12, 4, 12, 11, -3);
+            ctx.stroke();
+            break;
+          }
+
+          case "sgrnaScaffold": {
+            // Folded RNA secondary stem-loop structure
+            ctx.beginPath();
+            ctx.moveTo(-12, 7);
+            ctx.lineTo(-4, 7);
+            ctx.lineTo(-4, -5);
+            ctx.arc(0, -5, 4, Math.PI, 0);
+            ctx.lineTo(4, 7);
+            ctx.lineTo(12, 7);
+            ctx.stroke();
+            break;
+          }
+
+          case "cas9Protein": {
+            // Bilobed Cas9 endonuclease silhouette (REC + NUC lobes)
+            ctx.beginPath();
+            ctx.arc(-4, -3, 9, Math.PI * 0.4, Math.PI * 1.85);
+            ctx.arc(5, 4, 8, -Math.PI * 0.6, Math.PI * 0.85);
+            ctx.closePath();
+            ctx.stroke();
+            break;
+          }
+
+          case "rnpComplex": {
+            // Unified Cas9 bilobed shell cradling active guide RNA strand
+            const pulse = 1 + 0.04 * Math.sin(tSec * 3.0);
+            ctx.scale(pulse, pulse);
+            ctx.beginPath();
+            ctx.arc(-4, -3, 16, Math.PI * 0.35, Math.PI * 1.85);
+            ctx.arc(6, 5, 14, -Math.PI * 0.65, Math.PI * 0.85);
+            ctx.closePath();
+            ctx.stroke();
+
+            // Internal guide RNA core ribbon
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(-14, 1);
+            ctx.bezierCurveTo(-4, -6, 4, 6, 14, -1);
+            ctx.stroke();
+            break;
+          }
+
+          case "helixScan": {
+            // DNA strands with sliding interrogation bracket
+            ctx.beginPath();
+            ctx.moveTo(-17, -6);
+            ctx.lineTo(17, -6);
+            ctx.moveTo(-17, 6);
+            ctx.lineTo(17, 6);
+            ctx.stroke();
+
+            const scanX = Math.sin(tSec * 3.2) * 8;
+            ctx.strokeRect(scanX - 5, -10, 10, 20);
+            break;
+          }
+
+          case "pamRecognition": {
+            // DNA duplex with highlighted 5'-NGG-3' PAM lock bracket
+            ctx.beginPath();
+            ctx.moveTo(-17, -6);
+            ctx.lineTo(17, -6);
+            ctx.moveTo(-17, 6);
+            ctx.lineTo(17, 6);
+            ctx.stroke();
+
+            // PAM 3-base triad bars on right
+            for (let i = 0; i < 3; i++) {
+              const px = 4 + i * 4.5;
+              ctx.lineWidth = 2.2;
+              ctx.beginPath();
+              ctx.moveTo(px, -6);
+              ctx.lineTo(px, 6);
+              ctx.stroke();
+            }
+            // Lock chevron pointing to PAM
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(8, -14);
+            ctx.lineTo(8, -9);
+            ctx.stroke();
+            break;
+          }
+
+          case "rLoopInvasion": {
+            // Unwound R-loop DNA bubble with invading sgRNA strand
+            // Top displaced non-target strand
+            ctx.beginPath();
+            ctx.moveTo(-18, -3);
+            ctx.bezierCurveTo(-8, -14, 8, -14, 18, -3);
+            ctx.stroke();
+            // Bottom target strand
+            ctx.beginPath();
+            ctx.moveTo(-18, 3);
+            ctx.bezierCurveTo(-8, 14, 8, 14, 18, 3);
+            ctx.stroke();
+            // Invading sgRNA hybridizing along lower strand
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(-14, -8);
+            ctx.lineTo(-6, 4);
+            ctx.lineTo(10, 4);
+            ctx.stroke();
+            break;
+          }
+
+          case "complementarityGate": {
+            // Verification ring + double-check seed match
+            ctx.beginPath();
+            ctx.arc(0, 0, 13, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(-6, 0);
+            ctx.lineTo(-1.5, 4.5);
+            ctx.lineTo(7, -4.5);
+            ctx.stroke();
+            break;
+          }
+
+          case "dsbCleavage": {
+            // Cleaved DNA strands with HNH & RuvC catalytic incision markers
+            const gap = 3.5 + Math.sin(tSec * 3.5) * 1.2;
+            // Left intact segment
+            ctx.beginPath();
+            ctx.moveTo(-18, -6);
+            ctx.lineTo(-gap, -6);
+            ctx.moveTo(-18, 6);
+            ctx.lineTo(-gap, 6);
+            // Right intact segment
+            ctx.moveTo(gap, -6);
+            ctx.lineTo(18, -6);
+            ctx.moveTo(gap, 6);
+            ctx.lineTo(18, 6);
+            ctx.stroke();
+
+            // HNH (top) & RuvC (bottom) cleavage triangles
+            ctx.beginPath();
+            ctx.moveTo(0, -10);
+            ctx.lineTo(-3.5, -16);
+            ctx.lineTo(3.5, -16);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.moveTo(0, 10);
+            ctx.lineTo(-3.5, 16);
+            ctx.lineTo(3.5, 16);
+            ctx.closePath();
+            ctx.fill();
+            break;
+          }
+
+          case "dnaRepair": {
+            // Precision HDR donor template patch slotting into cleaved duplex
+            ctx.beginPath();
+            ctx.moveTo(-18, -6);
+            ctx.lineTo(-6, -6);
+            ctx.moveTo(6, -6);
+            ctx.lineTo(18, -6);
+            ctx.moveTo(-18, 6);
+            ctx.lineTo(-6, 6);
+            ctx.moveTo(6, 6);
+            ctx.lineTo(18, 6);
+            ctx.stroke();
+
+            // Donor template insert bars glowing in center
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(-4, -6);
+            ctx.lineTo(4, -6);
+            ctx.moveTo(-4, 6);
+            ctx.lineTo(4, 6);
+            ctx.stroke();
+            break;
+          }
+
+          case "editedGenome": {
+            // Restored, sealed double-helix with central verified edit base-pair glow
+            const h = 22;
+            const amp = 10;
+            ctx.beginPath();
+            for (let y = -h; y <= h; y += 2) {
+              const phase = (y / h) * Math.PI * 1.2 + tSec * 1.2;
+              const x1 = Math.sin(phase) * amp;
+              if (y === -h) ctx.moveTo(x1, y);
+              else ctx.lineTo(x1, y);
+            }
+            ctx.stroke();
+
+            ctx.beginPath();
+            for (let y = -h; y <= h; y += 2) {
+              const phase = (y / h) * Math.PI * 1.2 + tSec * 1.2;
+              const x2 = -Math.sin(phase) * amp;
+              if (y === -h) ctx.moveTo(x2, y);
+              else ctx.lineTo(x2, y);
+            }
+            ctx.stroke();
+
+            // Highlighted edited base pairs in center
+            for (let i = -2; i <= 2; i++) {
+              const y = i * 7.5;
+              const phase = (y / h) * Math.PI * 1.2 + tSec * 1.2;
+              const x1 = Math.sin(phase) * amp;
+              ctx.lineWidth = Math.abs(i) <= 1 ? 2.5 : 1.2;
+              ctx.beginPath();
+              ctx.moveTo(x1, y);
+              ctx.lineTo(-x1, y);
+              ctx.stroke();
+            }
+            break;
+          }
+        }
+        ctx.restore();
+      }
+
+      // --------------------------------------------------------------------------
+      // Draw Sweeping Cubic-Bezier Automation Conduits & Signal Pulses
+      // --------------------------------------------------------------------------
+      function drawWorkflowEdges(frame, activeScene) {
+        const tSec = frame / FPS;
+        const isOverview = activeScene >= 13;
+
+        for (let i = 0; i < EDGES.length; i++) {
+          const edge = EDGES[i];
+          const fromNode = NODES[edge.from];
+          const toNode = NODES[edge.to];
+
+          const startAngle = Math.atan2(edge.c1.y - fromNode.y, edge.c1.x - fromNode.x);
+          const endAngle = Math.atan2(edge.c2.y - toNode.y, edge.c2.x - toNode.x);
+
+          const p0 = {
+            x: fromNode.x + Math.cos(startAngle) * (fromNode.r + 5),
+            y: fromNode.y + Math.sin(startAngle) * (fromNode.r + 5)
+          };
+          const p3 = {
+            x: toNode.x + Math.cos(endAngle) * (toNode.r + 5),
+            y: toNode.y + Math.sin(endAngle) * (toNode.r + 5)
+          };
+
+          const revealStartFrame = edge.revealScene * SCENE_FRAMES;
+          if (frame < revealStartFrame) continue;
+
+          const localFrame = frame - revealStartFrame;
+          const drawProgress = easeOutCubic(clamp(localFrame / 44, 0, 1));
+          const isCurrentScene = activeScene === edge.revealScene;
+
+          const [sp0, sp1, sp2, sp3] = subCubicBezier(p0, edge.c1, edge.c2, p3, drawProgress);
+
+          let strokeColor = COLORS.bronzeDim;
+          let lineWidth = 1.8;
+          if (isCurrentScene || isOverview) {
+            strokeColor = COLORS.goldPrimary;
+            lineWidth = isOverview ? 2.6 : 2.2;
+          } else if (activeScene === edge.revealScene + 1) {
+            const handoffFade = clamp(localFrame / 24, 0, 1);
+            strokeColor = handoffFade < 0.5 ? COLORS.goldPrimary : COLORS.bronzeDim;
+            lineWidth = 2.0;
+          }
+
+          if (isCurrentScene || isOverview) {
+            ctx.save();
+            ctx.strokeStyle = "rgba(229, 184, 75, 0.18)";
+            ctx.lineWidth = lineWidth + 5;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(sp0.x, sp0.y);
+            ctx.bezierCurveTo(sp1.x, sp1.y, sp2.x, sp2.y, sp3.x, sp3.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.save();
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = lineWidth;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(sp0.x, sp0.y);
+          ctx.bezierCurveTo(sp1.x, sp1.y, sp2.x, sp2.y, sp3.x, sp3.y);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.save();
+          ctx.fillStyle = COLORS.bg;
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(p0.x, p0.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          if (drawProgress > 0.92) {
+            ctx.beginPath();
+            ctx.arc(p3.x, p3.y, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          if (drawProgress >= 0.98) {
+            const pulseCount = isOverview ? 1 : (isCurrentScene ? 2 : 1);
+            const speed = isOverview ? 0.42 : 0.65;
+            for (let p = 0; p < pulseCount; p++) {
+              const phase = ((tSec * speed + i * 0.17 + p * 0.5) % 1 + 1) % 1;
+              const u = (activeScene === 14 && frame >= 1410)
+                ? easeOutCubic(clamp((frame - 1410) / 29, 0, 1))
+                : phase;
+
+              const pt = cubicBezierPoint(p0, edge.c1, edge.c2, p3, u);
+              const tang = cubicBezierTangent(p0, edge.c1, edge.c2, p3, u);
+
+              const tailLen = isCurrentScene || isOverview ? 22 : 12;
+              const grad = ctx.createLinearGradient(
+                pt.x,
+                pt.y,
+                pt.x - tang.x * tailLen,
+                pt.y - tang.y * tailLen
+              );
+              grad.addColorStop(0, isCurrentScene || isOverview ? COLORS.goldHighlight : COLORS.goldPrimary);
+              grad.addColorStop(1, "rgba(229, 184, 75, 0)");
+
+              ctx.save();
+              ctx.strokeStyle = grad;
+              ctx.lineWidth = isCurrentScene || isOverview ? 3.2 : 2.0;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(pt.x, pt.y);
+              ctx.lineTo(pt.x - tang.x * tailLen, pt.y - tang.y * tailLen);
+              ctx.stroke();
+
+              ctx.fillStyle = isCurrentScene || isOverview ? COLORS.goldHighlight : COLORS.goldPrimary;
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.y, isCurrentScene || isOverview ? 3.6 : 2.3, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
+      }
+
+      // --------------------------------------------------------------------------
+      // Draw Workflow Nodes & Borderless Floating Node Labels
+      // --------------------------------------------------------------------------
+      function drawWorkflowNodes(frame, activeScene, camZoom) {
+        const tSec = frame / FPS;
+        const isOverview = activeScene >= 13;
+
+        const nodeList = Object.values(NODES);
+        for (let i = 0; i < nodeList.length; i++) {
+          const node = nodeList[i];
+          const appearFrame = node.scene * SCENE_FRAMES;
+          if (frame < appearFrame) continue;
+
+          const localFrame = frame - appearFrame;
+          const popScale = easeOutCubic(clamp(localFrame / 18, 0, 1));
+          const isCurrent = activeScene === node.scene;
+          const activeStrength = isCurrent ? 1.0 : (isOverview ? 0.85 : 0.25);
+
+          const hoverY = Math.sin(tSec * 2.1 + i * 0.9) * 2.5;
+
+          ctx.save();
+          ctx.translate(node.x, node.y + hoverY);
+          ctx.scale(popScale, popScale);
+
+          if (activeStrength > 0.35) {
+            const haloRadius = node.r * 2.5;
+            const halo = ctx.createRadialGradient(0, 0, node.r * 0.3, 0, 0, haloRadius);
+            halo.addColorStop(0, `rgba(229, 184, 75, ${(0.20 * activeStrength).toFixed(3)})`);
+            halo.addColorStop(1, "rgba(229, 184, 75, 0)");
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(0, 0, haloRadius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          if (isCurrent || node.id === "rnpComplex" || node.id === "editedGenome") {
+            const ringPulse = 1 + 0.05 * Math.sin(tSec * 3.2 + i);
+            ctx.strokeStyle = isCurrent
+              ? "rgba(245, 213, 122, 0.45)"
+              : "rgba(90, 72, 32, 0.55)";
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([4, 5]);
+            ctx.beginPath();
+            ctx.arc(0, 0, (node.r + 10) * ringPulse, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          ctx.fillStyle = COLORS.surface;
+          ctx.strokeStyle = isCurrent || isOverview ? COLORS.goldPrimary : COLORS.bronzeDim;
+          ctx.lineWidth = isCurrent ? 2.4 : 1.8;
+          ctx.beginPath();
+          ctx.arc(0, 0, node.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.restore();
+
+          ctx.save();
+          ctx.translate(0, hoverY);
+          ctx.globalAlpha = popScale * (isCurrent || isOverview ? 1.0 : 0.55);
+          drawNodeInternalDiagram(node, activeStrength, tSec);
+          ctx.restore();
+
+          if (camZoom > 0.55) {
+            const labelAlpha = popScale * smoothstep(0.55, 0.85, camZoom) * (isCurrent ? 1.0 : 0.48);
+            if (labelAlpha > 0.02) {
+              ctx.save();
+              ctx.globalAlpha = labelAlpha;
+
+              let lx = node.x;
+              let ly = node.y + hoverY;
+              let align = "left";
+
+              if (node.labelSide === "right") {
+                lx += node.r + 22;
+                ly -= 4;
+                align = "left";
+              } else if (node.labelSide === "left") {
+                lx -= node.r + 22;
+                ly -= 4;
+                align = "right";
+              } else {
+                ly += node.r + 26;
+                align = "center";
+              }
+
+              ctx.strokeStyle = isCurrent ? COLORS.goldPrimary : COLORS.bronzeDim;
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              if (node.labelSide === "right") {
+                ctx.moveTo(node.x + node.r + 6, node.y + hoverY);
+                ctx.lineTo(lx - 6, node.y + hoverY);
+              } else if (node.labelSide === "left") {
+                ctx.moveTo(node.x - node.r - 6, node.y + hoverY);
+                ctx.lineTo(lx + 6, node.y + hoverY);
+              }
+              ctx.stroke();
+
+              ctx.textAlign = align;
+              ctx.textBaseline = "middle";
+
+              ctx.font = `700 15px ${FONT_SANS}`;
+              ctx.fillStyle = isCurrent ? COLORS.textPrimary : COLORS.textMuted;
+              ctx.fillText(node.title, lx, ly - 5);
+
+              ctx.font = `500 11px ${FONT_MONO}`;
+              ctx.fillStyle = isCurrent ? COLORS.goldHighlight : COLORS.textMuted;
+              ctx.fillText(node.sub, lx, ly + 13);
+
+              ctx.restore();
+            }
+          }
+        }
+      }
+
+      // --------------------------------------------------------------------------
+      // Fixed Top Header, Ultra-Thin Progress Bar, & Borderless Stage Callout
+      // --------------------------------------------------------------------------
+      function drawHUDAndEditorialCallouts(frame) {
+        const clampedFrame = clamp(frame, 0, TOTAL_FRAMES - 1);
+        const activeScene = Math.min(14, Math.floor(clampedFrame / SCENE_FRAMES));
+        const localFrame = clampedFrame - activeScene * SCENE_FRAMES;
+
+        // 1. Ultra-thin 3px top progress bar flush at y = 0 (100% at frame 1439)
+        const progressRatio = clampedFrame / (TOTAL_FRAMES - 1);
+        const barWidth = WIDTH * progressRatio;
+
+        ctx.fillStyle = COLORS.gridHairline;
+        ctx.fillRect(0, 0, WIDTH, 3);
+
+        ctx.fillStyle = COLORS.goldPrimary;
+        ctx.fillRect(0, 0, barWidth, 3);
+
+        if (barWidth > 2) {
+          ctx.fillStyle = COLORS.goldHighlight;
+          ctx.fillRect(Math.max(0, barWidth - 10), 0, Math.min(10, barWidth), 3);
+        }
+
+        // 2. Fixed Top-Left Topic Header (x = 36, y = 56)
+        ctx.save();
+        ctx.font = `700 16px ${FONT_SANS}`;
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        if ("letterSpacing" in ctx) {
+          ctx.letterSpacing = "1.6px";
+        }
+        ctx.fillText("CRISPR-CAS9 GENE EDITING", 36, 56);
+        ctx.restore();
+
+        // 3. Fixed Top-Right Deterministic Tabular Clock (x = 684, y = 56)
+        const displaySeconds = clampedFrame === TOTAL_FRAMES - 1
+          ? 60
+          : Math.floor(clampedFrame / FPS);
+        const mins = String(Math.floor(displaySeconds / 60)).padStart(2, "0");
+        const secs = String(displaySeconds % 60).padStart(2, "0");
+        const clockString = `${mins}:${secs} / 01:00`;
+
+        ctx.save();
+        ctx.font = `600 15px ${FONT_MONO}`;
+        ctx.fillStyle = COLORS.textPrimary;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        if ("fontVariantNumeric" in ctx) {
+          ctx.fontVariantNumeric = "tabular-nums";
+        }
+        ctx.fillText(clockString, WIDTH - 36, 56);
+        ctx.restore();
+
+        // 4. Borderless Floating Stage Callout in Generous Lower Safe Margin
+        const callout = SCENE_CALLOUTS[activeScene];
+        const fadeIn = easeOutCubic(clamp(localFrame / 10, 0, 1));
+        const fadeOut = activeScene === 14
+          ? 1
+          : 1 - smoothstep(SCENE_FRAMES - 8, SCENE_FRAMES, localFrame);
+        const alpha = fadeIn * fadeOut;
+        const slideY = (1 - fadeIn) * 8;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+
+        ctx.font = `600 12px ${FONT_MONO}`;
+        ctx.fillStyle = COLORS.goldPrimary;
+        if ("letterSpacing" in ctx) {
+          ctx.letterSpacing = "1.4px";
+        }
+        ctx.fillText(callout.kicker, 48, 1118 + slideY);
+
+        ctx.font = `700 25px ${FONT_SANS}`;
+        ctx.fillStyle = COLORS.textPrimary;
+        if ("letterSpacing" in ctx) {
+          ctx.letterSpacing = "0.5px";
+        }
+        ctx.fillText(callout.title, 48, 1150 + slideY);
+
+        ctx.font = `500 13px ${FONT_SANS}`;
+        ctx.fillStyle = COLORS.textMuted;
+        if ("letterSpacing" in ctx) {
+          ctx.letterSpacing = "1.0px";
+        }
+        ctx.fillText(callout.detail, 48, 1174 + slideY);
+
+        ctx.fillStyle = COLORS.goldPrimary;
+        ctx.fillRect(48, 1188 + slideY, 32 * fadeIn, 2);
+
+        ctx.restore();
+      }
+
+      // --------------------------------------------------------------------------
+      // Master Frame Renderer (Purely Deterministic Function of `frame`)
+      // --------------------------------------------------------------------------
+      function renderFrame(frameIndex) {
+        const frame = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+        const activeScene = Math.min(14, Math.floor(frame / SCENE_FRAMES));
+        const cam = getCameraState(frame);
+
+        // Layer 1: Obsidian background & coordinate matrix
+        drawBackground(frame, cam);
+
+        // Layer 2: World-space workflow graph transformed by deterministic camera
+        ctx.save();
+        // Focal center at (360, 620) keeps nodes balanced between top HUD and bottom floating text
+        ctx.translate(WIDTH * 0.5, 620);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-cam.x, -cam.y);
+
+        drawWorkflowEdges(frame, activeScene);
+        drawWorkflowNodes(frame, activeScene, cam.zoom);
+
+        ctx.restore();
+
+        // Layer 3: Fixed top progress bar, topic header, tabular clock, & borderless callouts
+        drawHUDAndEditorialCallouts(frame);
+      }
+
+      // --------------------------------------------------------------------------
+      // Exact 24 FPS Deterministic Playback Loop (Loops seamlessly after 01:00)
+      // --------------------------------------------------------------------------
+      let startTimestamp = null;
+
+      function tick(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+        const elapsedMs = now - startTimestamp;
+        const exactFrame = Math.floor(elapsedMs / FRAME_DURATION_MS) % TOTAL_FRAMES;
+
+        renderFrame(exactFrame);
+        requestAnimationFrame(tick);
+      }
+
+      // Paint Frame 0 immediately and launch 24 FPS loop
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

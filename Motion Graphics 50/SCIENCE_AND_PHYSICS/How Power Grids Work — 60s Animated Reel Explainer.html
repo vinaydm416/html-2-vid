@@ -1,0 +1,1400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HOW POWER GRIDS WORK — Animated Explainer</title>
+  <style>
+    /* Reset and strict full-viewport centering with zero extra chrome */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0A0612;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    /* 9:16 vertical 720x1280 canvas scaled cleanly to fit any screen without cropping or borders */
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      object-fit: contain;
+      cursor: pointer;
+      background-color: #6B38B8;
+    }
+  </style>
+</head>
+<body>
+  <!-- Single standalone 720x1280 2D explainer canvas -->
+  <canvas id="explainerCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // 1. CANVAS & DETERMINISTIC TIMING CONFIGURATION (720x1280, 24 FPS, 60.00s)
+      // =========================================================================
+      const canvas = document.getElementById("explainerCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60.0; // Exactly 60.00 seconds
+      const TOTAL_FRAMES = FPS * DURATION; // 1440 frames
+      const FRAME_INTERVAL = 1000 / FPS; // 41.6667 ms per frame
+
+      // Strict Reference Color Palette
+      const PALETTE = {
+        bgViolet: "#6B38B8",      // Clean plain solid background
+        inkBlack: "#0A0612",      // Primary silhouette & grounded linework
+        pastelPink: "#F49AC1",    // Luminous sun, highlights, progress fill
+        plumPurple: "#3D186B",    // Mid-tone architectural depth & track
+        magentaBerry: "#8A1F6B",  // Secondary architectural depth
+        amberGold: "#F7A825",     // Warm window & electrical energy glow
+        lavenderText: "#D9C2F0",  // Unspoken karaoke subtitle text
+        pureWhite: "#FFFFFF"      // Crisp title & high-contrast accents
+      };
+
+      // Playback State
+      let isPlaying = false;
+      let hasStartedOnce = false;
+      let currentTime = 0.0; // Seconds [0.00 .. 60.00]
+      let currentFrame = 0;  // Deterministic frame [0 .. 1440]
+      let lastRafTime = 0;
+      let accumulator = 0;
+
+      // =========================================================================
+      // 2. NARRATION SCRIPT & SYNCHRONIZED KARAOKE TIMELINE (6 x 10s SCENES)
+      // =========================================================================
+      // Each cue has exact start/end times and word-level timing weights for smooth karaoke pop.
+      const NARRATION_CUES = [
+        // SCENE 1: 00:00 - 00:10 (Hook & City Dusk Skyline)
+        {
+          scene: 0,
+          start: 0.25,
+          end: 4.85,
+          text: "Every evening, millions of city windows glow the instant you flip a switch."
+        },
+        {
+          scene: 0,
+          start: 5.05,
+          end: 9.75,
+          text: "Behind that spark lies a synchronized grid moving power miles in milliseconds."
+        },
+
+        // SCENE 2: 00:10 - 00:20 (Power Generation & AC Sine Wave)
+        {
+          scene: 1,
+          start: 10.20,
+          end: 14.90,
+          text: "It begins at a power plant, where spinning turbines drive giant copper generators."
+        },
+        {
+          scene: 1,
+          start: 15.10,
+          end: 19.75,
+          text: "Rotating magnets push electrons back and forth, creating alternating current."
+        },
+
+        // SCENE 3: 00:20 - 00:30 (Step-Up Transformer & High-Voltage Transmission)
+        {
+          scene: 2,
+          start: 20.20,
+          end: 24.95,
+          text: "To travel long distances without wasting heat, step-up transformers boost voltage."
+        },
+        {
+          scene: 2,
+          start: 25.15,
+          end: 29.75,
+          text: "High-voltage transmission lines carry compressed energy rapidly across the skyline."
+        },
+
+        // SCENE 4: 00:30 - 00:40 (Neighborhood Substation Step-Down)
+        {
+          scene: 3,
+          start: 30.20,
+          end: 34.85,
+          text: "Near your neighborhood, a local substation safely steps that voltage back down."
+        },
+        {
+          scene: 3,
+          start: 35.05,
+          end: 39.75,
+          text: "Heavy coils divide the current into balanced feeders bound for city blocks."
+        },
+
+        // SCENE 5: 00:40 - 00:50 (Dual-Crossarm Utility Pole & Pole Transformer)
+        {
+          scene: 4,
+          start: 40.20,
+          end: 44.95,
+          text: "Along the street, overhead wires span dual-crossarm poles and pole transformers."
+        },
+        {
+          scene: 4,
+          start: 45.15,
+          end: 49.75,
+          text: "One final voltage drop prepares clean household power for streetlamps and homes."
+        },
+
+        // SCENE 6: 00:50 - 01:00 (Seamless Loop Back to Dusk Cityscape)
+        {
+          scene: 5,
+          start: 50.20,
+          end: 54.90,
+          text: "From turbine spin to glowing skyline, supply matches demand every second."
+        },
+        {
+          scene: 5,
+          start: 55.10,
+          end: 59.65,
+          text: "That invisible balance keeps our modern twilight cities bright all night long."
+        }
+      ];
+
+      // Pre-tokenize words and precompute normalized timing spans for each cue
+      NARRATION_CUES.forEach((cue) => {
+        const rawWords = cue.text.split(" ");
+        const weights = rawWords.map((w) => Math.max(2, w.replace(/[^a-zA-Z0-9]/g, "").length) + 1.5);
+        const totalWeight = weights.reduce((a, b) => a + b, 0);
+        let acc = 0;
+        cue.words = rawWords.map((word, idx) => {
+          const wStart = cue.start + (acc / totalWeight) * (cue.end - cue.start);
+          acc += weights[idx];
+          const wEnd = cue.start + (acc / totalWeight) * (cue.end - cue.start);
+          return { text: word, start: wStart, end: wEnd };
+        });
+      });
+
+      // =========================================================================
+      // 3. WEB SPEECH API (FEMALE ENGLISH VOICEOVER SYNCHRONIZATION)
+      // =========================================================================
+      const speechSupported = typeof window !== "undefined" && "speechSynthesis" in window;
+      let selectedFemaleVoice = null;
+      let lastSpokenCueIndex = -1;
+
+      function pickFemaleEnglishVoice() {
+        if (!speechSupported) return;
+        try {
+          const voices = window.speechSynthesis.getVoices();
+          if (!voices || voices.length === 0) return;
+
+          // Priority list of natural female English voices across platforms
+          const preferredNames = [
+            "samantha",
+            "victoria",
+            "karen",
+            "moira",
+            "tessa",
+            "zira",
+            "aria",
+            "jenny",
+            "google us english",
+            "google uk english female",
+            "female"
+          ];
+
+          const englishVoices = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith("en"));
+          for (const pref of preferredNames) {
+            const match = englishVoices.find((v) => v.name.toLowerCase().includes(pref));
+            if (match) {
+              selectedFemaleVoice = match;
+              return;
+            }
+          }
+          if (englishVoices.length > 0) {
+            selectedFemaleVoice = englishVoices[0];
+          }
+        } catch (err) {
+          // Graceful silent fallback
+        }
+      }
+
+      if (speechSupported) {
+        pickFemaleEnglishVoice();
+        window.speechSynthesis.onvoiceschanged = pickFemaleEnglishVoice;
+      }
+
+      function speakCue(cueIndex) {
+        if (!speechSupported || !isPlaying) return;
+        const cue = NARRATION_CUES[cueIndex];
+        if (!cue) return;
+        try {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(cue.text);
+          if (selectedFemaleVoice) {
+            utterance.voice = selectedFemaleVoice;
+          }
+          utterance.lang = "en-US";
+          utterance.rate = 1.04;
+          utterance.pitch = 1.08;
+          utterance.volume = 1.0;
+          window.speechSynthesis.speak(utterance);
+        } catch (err) {
+          // Ignore speech errors if browser blocks audio
+        }
+      }
+
+      function syncVoiceoverWithTime(t) {
+        if (!speechSupported || !isPlaying) return;
+        const activeIdx = NARRATION_CUES.findIndex((c) => t >= c.start && t <= c.end);
+        if (activeIdx !== -1 && activeIdx !== lastSpokenCueIndex) {
+          lastSpokenCueIndex = activeIdx;
+          speakCue(activeIdx);
+        }
+      }
+
+      function pauseSpeech() {
+        if (!speechSupported) return;
+        try {
+          window.speechSynthesis.pause();
+        } catch (err) {}
+      }
+
+      function resumeSpeech() {
+        if (!speechSupported) return;
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          } else {
+            // Re-trigger active cue if needed
+            const activeIdx = NARRATION_CUES.findIndex((c) => currentTime >= c.start && currentTime <= c.end);
+            if (activeIdx !== -1) {
+              lastSpokenCueIndex = activeIdx;
+              speakCue(activeIdx);
+            }
+          }
+        } catch (err) {}
+      }
+
+      function stopSpeech() {
+        if (!speechSupported) return;
+        try {
+          window.speechSynthesis.cancel();
+        } catch (err) {}
+        lastSpokenCueIndex = -1;
+      }
+
+      // =========================================================================
+      // 4. EASING & VECTOR MATH UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeOutCubic(t) {
+        const p = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - p, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const p = clamp(t, 0, 1);
+        return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        const p = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+      }
+
+      // Quadratic Bezier point helper for catenary power lines & energy packets
+      function getQuadBezierPoint(p0, p1, p2, t) {
+        const mt = 1 - t;
+        return {
+          x: mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
+          y: mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y
+        };
+      }
+
+      function drawRoundedRect(x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      function drawCatenaryWire(x1, y1, x2, y2, sag, lineWidth, color) {
+        const cx = (x1 + x2) * 0.5;
+        const cy = Math.max(y1, y2) + sag;
+        ctx.strokeStyle = color || PALETTE.inkBlack;
+        ctx.lineWidth = lineWidth || 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.quadraticCurveTo(cx, cy, x2, y2);
+        ctx.stroke();
+        return { p0: { x: x1, y: y1 }, p1: { x: cx, y: cy }, p2: { x: x2, y: y2 } };
+      }
+
+      function drawEnergyPacketOnWire(curve, u, radius, glowScale) {
+        const pos = getQuadBezierPoint(curve.p0, curve.p1, curve.p2, clamp(u, 0, 1));
+        ctx.save();
+        ctx.fillStyle = "rgba(247, 168, 37, 0.28)";
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius * (glowScale || 2.3), 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.amberGold;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.pureWhite;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, radius * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Reusable Dual-Crossarm Utility Pole matching the reference image silhouette
+      function drawDualCrossarmPole(x, topY, bottomY, scale, withTransformer) {
+        ctx.save();
+        ctx.translate(x, bottomY);
+        ctx.scale(scale, scale);
+        const h = bottomY - topY;
+
+        // Vertical pole shaft with rounded top cap
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(-14, -h, 28, h + 10, 14);
+        ctx.fill();
+
+        // Upper primary crossarm (pill shape with insulators)
+        const arm1Y = -h + 88;
+        drawRoundedRect(-118, arm1Y - 14, 236, 28, 14);
+        ctx.fill();
+
+        // Lower secondary crossarm (pill shape with insulators)
+        const arm2Y = -h + 186;
+        drawRoundedRect(-106, arm2Y - 14, 212, 28, 14);
+        ctx.fill();
+
+        // Support strut & V-brace below second crossarm (exact visual echo of reference)
+        const braceY = -h + 282;
+        drawRoundedRect(-72, braceY - 7, 144, 14, 7);
+        ctx.fill();
+
+        ctx.strokeStyle = PALETTE.inkBlack;
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(-48, braceY);
+        ctx.lineTo(0, braceY + 56);
+        ctx.lineTo(48, braceY);
+        ctx.stroke();
+
+        // Insulator pins on upper and lower arms
+        const pinOffsets1 = [-92, -68, 68, 92];
+        const pinOffsets2 = [-82, -58, 58, 82];
+        pinOffsets1.forEach((px) => {
+          drawRoundedRect(px - 4, arm1Y - 30, 8, 20, 4);
+          ctx.fill();
+        });
+        pinOffsets2.forEach((px) => {
+          drawRoundedRect(px - 4, arm2Y - 30, 8, 20, 4);
+          ctx.fill();
+        });
+
+        // Optional cylindrical distribution transformer canister mounted on pole
+        if (withTransformer) {
+          const txY = -h + 365;
+          drawRoundedRect(14, txY, 58, 96, 12);
+          ctx.fill();
+          // Mounting brackets
+          ctx.fillRect(4, txY + 18, 14, 10);
+          ctx.fillRect(4, txY + 68, 14, 10);
+          // Ceramic bushings on top of transformer
+          drawRoundedRect(26, txY - 18, 10, 20, 4);
+          ctx.fill();
+          drawRoundedRect(46, txY - 18, 10, 20, 4);
+          ctx.fill();
+          // Subtle pastel pink & amber status indicator bands
+          ctx.fillStyle = PALETTE.pastelPink;
+          drawRoundedRect(24, txY + 20, 38, 8, 4);
+          ctx.fill();
+          ctx.fillStyle = PALETTE.amberGold;
+          drawRoundedRect(24, txY + 36, 38, 8, 4);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // Reusable minimalist scene diagram label pill (placed safely inside main stage y >= 270)
+      function drawStageBadge(text, centerX, centerY, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = "700 22px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        const metrics = ctx.measureText(text);
+        const padX = 24;
+        const w = metrics.width + padX * 2;
+        const h = 42;
+        ctx.fillStyle = PALETTE.plumPurple;
+        drawRoundedRect(centerX - w / 2, centerY - h / 2, w, h, 21);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, centerX, centerY + 1);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. SCENE RENDERERS (6 SEAMLESS 10-SECOND SCENES IN STAGE y=260..1280)
+      // =========================================================================
+
+      // Shared Dusk Cityscape renderer used by Scene 1 (0-10s) and Scene 6 (50-60s)
+      function renderCityscapeDusk(localT, isFinale) {
+        // Entrance & exit choreography
+        const riseProgress = isFinale
+          ? 1.0 - smoothstep(8.7, 10.0, localT) * 0.0 // Stay grounded right into loop point!
+          : easeOutCubic(clamp(localT / 1.6, 0, 1));
+        const exitZoom = isFinale
+          ? 1.0
+          : 1.0 + smoothstep(8.6, 10.0, localT) * 0.22;
+        const exitAlpha = isFinale
+          ? 1.0
+          : 1.0 - smoothstep(9.0, 10.0, localT);
+
+        ctx.save();
+        ctx.globalAlpha = exitAlpha;
+
+        // Subtle camera breathe / zoom transition at end of Scene 1
+        ctx.translate(WIDTH * 0.5, 820);
+        ctx.scale(exitZoom, exitZoom);
+        ctx.translate(-WIDTH * 0.5, -820);
+
+        const yOffset = (1 - riseProgress) * 260;
+
+        // 1. Giant Luminous Pastel Pink Sun/Moon (#F49AC1) — exact composition anchor
+        const sunPulse = 1 + Math.sin((localT + (isFinale ? 50 : 0)) * 1.4) * 0.015;
+        const sunX = 505;
+        const sunY = 505 + (1 - riseProgress) * 140;
+        const sunR = 198 * sunPulse;
+
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.translate(0, yOffset);
+
+        // 2. Background Architectural Silhouettes (Plum Purple & Magenta Berry)
+        // Left-mid Plum skyscraper
+        ctx.fillStyle = PALETTE.plumPurple;
+        ctx.fillRect(52, 505, 68, 775);
+
+        // Center-bottom dark architectural grid building
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.fillRect(166, 975, 118, 305);
+        ctx.fillStyle = "#240E42";
+        ctx.fillRect(262, 1045, 185, 235);
+        // Magenta grid lines inside center building
+        ctx.strokeStyle = PALETTE.magentaBerry;
+        ctx.lineWidth = 3;
+        for (let gx = 282; gx <= 426; gx += 24) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 1065);
+          ctx.lineTo(gx, 1260);
+          ctx.stroke();
+        }
+        for (let gy = 1065; gy <= 1260; gy += 24) {
+          ctx.beginPath();
+          ctx.moveTo(282, gy);
+          ctx.lineTo(426, gy);
+          ctx.stroke();
+        }
+
+        // Right-side Magenta Berry horizontal-striped building + rooftop spire
+        ctx.fillStyle = PALETTE.magentaBerry;
+        ctx.fillRect(438, 920, 282, 360);
+        // Rooftop tower/tank
+        drawRoundedRect(474, 835, 38, 90, 16);
+        ctx.fill();
+        drawRoundedRect(489, 775, 8, 70, 4);
+        ctx.fill();
+        // Horizontal architectural bands
+        ctx.fillStyle = PALETTE.plumPurple;
+        for (let by = 942; by < 1270; by += 26) {
+          ctx.fillRect(438, by, 282, 10);
+        }
+
+        // Left-center Pastel Pink slender tower with staggered black & Amber Gold windows
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.fillRect(118, 865, 50, 415);
+        const pinkTowerWindows = [
+          { y: 890, lit: false },
+          { y: 942, lit: false },
+          { y: 994, lit: true, delay: 1.4 },
+          { y: 1046, lit: false },
+          { y: 1098, lit: true, delay: 2.3 },
+          { y: 1150, lit: false },
+          { y: 1202, lit: true, delay: 3.1 }
+        ];
+        pinkTowerWindows.forEach((win) => {
+          const litFactor = isFinale
+            ? 1.0
+            : win.lit
+              ? smoothstep(win.delay, win.delay + 0.6, localT)
+              : 0;
+          ctx.fillStyle = litFactor > 0.1 ? PALETTE.amberGold : PALETTE.inkBlack;
+          ctx.fillRect(134, win.y, 18, 28);
+        });
+
+        // 3. Far-Left High-Rise Building with Pink/Amber Illuminated Window Bands
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.fillRect(0, 320, 88, 960);
+        // Lit amber window cells on upper left building
+        const leftAmberCells = [
+          { x: 46, y: 472, delay: 1.8 },
+          { x: 18, y: 632, delay: 2.7 },
+          { x: 76, y: 762, delay: 1.1 }
+        ];
+        leftAmberCells.forEach((cell) => {
+          const on = isFinale ? 1.0 : smoothstep(cell.delay, cell.delay + 0.5, localT);
+          if (on > 0.05) {
+            ctx.fillStyle = PALETTE.amberGold;
+            ctx.fillRect(cell.x, cell.y, 20, 44);
+          }
+        });
+
+        // Pitch-black structural framing bars & lower solid monolith
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(42, 268, 14, 70, 7);
+        ctx.fill();
+        ctx.fillRect(0, 320, 96, 26);
+        ctx.fillRect(0, 388, 96, 36);
+        ctx.fillRect(0, 464, 96, 36);
+        ctx.fillRect(0, 540, 96, 36);
+        ctx.fillRect(0, 616, 96, 36);
+        ctx.fillRect(0, 692, 96, 36);
+        ctx.fillRect(0, 768, 96, 36);
+        ctx.fillRect(0, 825, 102, 455);
+
+        // 4. Midground Dual-Crossarm Utility Pole & Foreground Right Pole
+        drawDualCrossarmPole(304, 595, 1280, 1.0, false);
+
+        // Foreground thick right utility pole
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(626, 448, 46, 840, 23);
+        ctx.fill();
+        drawRoundedRect(558, 434, 162, 44, 22);
+        ctx.fill();
+        drawRoundedRect(566, 496, 42, 12, 6);
+        ctx.fill();
+        ctx.fillRect(670, 520, 50, 92);
+
+        // 5. Catenary Power Lines with Travelling Amber Energy Pulses
+        const w1 = drawCatenaryWire(94, 478, 304, 675, 44, 3.2, PALETTE.inkBlack);
+        const w2 = drawCatenaryWire(94, 554, 304, 772, 46, 3.2, PALETTE.inkBlack);
+        const w3 = drawCatenaryWire(304, 675, 626, 515, 58, 3.2, PALETTE.inkBlack);
+        const w4 = drawCatenaryWire(304, 772, 626, 610, 62, 3.2, PALETTE.inkBlack);
+        const w5 = drawCatenaryWire(98, 868, 626, 915, 42, 3.2, PALETTE.inkBlack);
+
+        // Animate smooth golden pulses travelling along the overhead wires
+        const pulseSpeed = 0.42;
+        const pU1 = (localT * pulseSpeed) % 1;
+        const pU2 = (localT * pulseSpeed + 0.5) % 1;
+        drawEnergyPacketOnWire(w1, pU1, 6.5, 2.5);
+        drawEnergyPacketOnWire(w3, pU1, 7.0, 2.5);
+        drawEnergyPacketOnWire(w2, pU2, 6.5, 2.5);
+        drawEnergyPacketOnWire(w4, pU2, 7.0, 2.5);
+        drawEnergyPacketOnWire(w5, (localT * 0.35 + 0.25) % 1, 6.0, 2.3);
+
+        // 6. Foreground Rounded Streetlamp Silhouette + Warm Amber Glow
+        const lampGlow = isFinale ? 1.0 : smoothstep(2.2, 3.4, localT);
+        if (lampGlow > 0.02) {
+          const grad = ctx.createRadialGradient(435, 1045, 8, 435, 1085, 135);
+          grad.addColorStop(0, `rgba(247, 168, 37, ${0.55 * lampGlow})`);
+          grad.addColorStop(1, "rgba(247, 168, 37, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(435, 1085, 135, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = PALETTE.inkBlack;
+        // Streetlamp post
+        drawRoundedRect(542, 1135, 44, 155, 22);
+        ctx.fill();
+        // Curved gooseneck arm
+        ctx.strokeStyle = PALETTE.inkBlack;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(564, 1140);
+        ctx.bezierCurveTo(564, 1055, 550, 1030, 485, 1030);
+        ctx.stroke();
+        // Pill luminaire head
+        drawRoundedRect(358, 1008, 156, 44, 22);
+        ctx.fill();
+
+        if (lampGlow > 0.02) {
+          ctx.fillStyle = PALETTE.amberGold;
+          ctx.globalAlpha = exitAlpha * lampGlow;
+          drawRoundedRect(382, 1046, 98, 10, 5);
+          ctx.fill();
+        }
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // SCENE 2 (10s - 20s): Power Plant Turbine & AC Generator Coils
+      function renderScene2Generation(localT) {
+        const enter = easeOutCubic(clamp(localT / 1.0, 0, 1));
+        const exit = 1.0 - smoothstep(9.0, 10.0, localT);
+
+        ctx.save();
+        ctx.globalAlpha = enter * exit;
+
+        drawStageBadge("STAGE 1 • POWER GENERATION", WIDTH / 2, 292, enter);
+
+        // Backdrop luminous Pastel Pink circle echo
+        const discScale = easeOutBack(clamp(localT / 1.2, 0, 1));
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.beginPath();
+        ctx.arc(WIDTH / 2, 540, 175 * discScale, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Architectural Power Plant Silhouette Base
+        ctx.fillStyle = PALETTE.plumPurple;
+        drawRoundedRect(120, 620, 480, 190, 28);
+        ctx.fill();
+
+        // Twin cooling towers / exhaust stacks on plant roof
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(168, 495, 56, 140, 16);
+        ctx.fill();
+        drawRoundedRect(496, 495, 56, 140, 16);
+        ctx.fill();
+
+        // Rising stylized steam rings above stacks
+        for (let i = 0; i < 3; i++) {
+          const puffT = (localT * 0.55 + i * 0.33) % 1;
+          const puffY = 475 - puffT * 95;
+          const puffR = 14 + puffT * 20;
+          ctx.strokeStyle = `rgba(244, 154, 193, ${(1 - puffT) * 0.65})`;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(196 + Math.sin(puffT * 6) * 8, puffY, puffR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(524 - Math.sin(puffT * 6) * 8, puffY, puffR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Main Generator Housing
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(150, 565, 420, 230, 36);
+        ctx.fill();
+
+        // Stator Copper Coils (4 quadrants around rotor)
+        const rotorCX = WIDTH / 2;
+        const rotorCY = 680;
+        const coilAngles = [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
+        coilAngles.forEach((ang, idx) => {
+          const cx = rotorCX + Math.cos(ang) * 96;
+          const cy = rotorCY + Math.sin(ang) * 96;
+          const pulse = 0.5 + 0.5 * Math.sin(localT * 8 + idx * Math.PI * 0.5);
+          ctx.fillStyle = pulse > 0.5 ? PALETTE.amberGold : PALETTE.magentaBerry;
+          drawRoundedRect(cx - 24, cy - 24, 48, 48, 12);
+          ctx.fill();
+        });
+
+        // Spinning Turbine Rotor Blades
+        ctx.save();
+        ctx.translate(rotorCX, rotorCY);
+        ctx.rotate(localT * 4.2);
+        ctx.fillStyle = PALETTE.pastelPink;
+        for (let b = 0; b < 6; b++) {
+          ctx.rotate(Math.PI / 3);
+          drawRoundedRect(-10, -72, 20, 62, 10);
+          ctx.fill();
+        }
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.beginPath();
+        ctx.arc(0, 0, 32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = PALETTE.amberGold;
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Live AC Alternating Current Sine Wave Oscilloscope Panel (y=845..1120)
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(88, 845, 544, 260, 32);
+        ctx.fill();
+
+        // Center zero-volt baseline
+        const waveLeft = 128;
+        const waveRight = 592;
+        const waveMidY = 975;
+        ctx.strokeStyle = PALETTE.plumPurple;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 10]);
+        ctx.beginPath();
+        ctx.moveTo(waveLeft, waveMidY);
+        ctx.lineTo(waveRight, waveMidY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Animated glowing Amber Gold AC Sine Wave
+        ctx.strokeStyle = PALETTE.amberGold;
+        ctx.lineWidth = 7;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        const waveW = waveRight - waveLeft;
+        for (let i = 0; i <= 80; i++) {
+          const u = i / 80;
+          const x = waveLeft + u * waveW;
+          const y = waveMidY - Math.sin(u * Math.PI * 4 - localT * 7.5) * 76;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Oscillating electron indicator riding the AC wave
+        const electronX = 480;
+        const electronY = waveMidY - Math.sin(((electronX - waveLeft) / waveW) * Math.PI * 4 - localT * 7.5) * 76;
+        ctx.fillStyle = "rgba(247, 168, 37, 0.3)";
+        ctx.beginPath();
+        ctx.arc(electronX, electronY, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = PALETTE.pureWhite;
+        ctx.beginPath();
+        ctx.arc(electronX, electronY, 9, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Minimal waveform caption inside oscilloscope
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.font = "700 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("ALTERNATING CURRENT (60 Hz)", 128, 884);
+
+        ctx.restore();
+      }
+
+      // SCENE 3 (20s - 30s): Step-Up Transformer & High-Voltage Transmission Towers
+      function renderScene3Transmission(localT) {
+        const enter = easeOutCubic(clamp(localT / 1.0, 0, 1));
+        const exit = 1.0 - smoothstep(9.0, 10.0, localT);
+
+        ctx.save();
+        ctx.globalAlpha = enter * exit;
+
+        drawStageBadge("STAGE 2 • STEP-UP & TRANSMISSION", WIDTH / 2, 292, enter);
+
+        // Background Pastel Pink sun halo behind transmission towers
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.beginPath();
+        ctx.arc(520, 560, 145, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Step-Up Transformer Unit on Left (x=72..290, y=420..730)
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(74, 435, 214, 275, 28);
+        ctx.fill();
+
+        // Magnetic Iron Core Loop
+        ctx.strokeStyle = PALETTE.plumPurple;
+        ctx.lineWidth = 18;
+        drawRoundedRect(114, 480, 134, 185, 18);
+        ctx.stroke();
+
+        // Animated Magnetic Flux Pulse circulating around transformer core
+        const fluxAlpha = 0.45 + 0.45 * Math.sin(localT * 6.5);
+        ctx.strokeStyle = `rgba(244, 154, 193, ${fluxAlpha})`;
+        ctx.lineWidth = 5;
+        drawRoundedRect(114, 480, 134, 185, 18);
+        ctx.stroke();
+
+        // Primary Coil (Left - fewer turns, wider spacing)
+        ctx.fillStyle = PALETTE.pastelPink;
+        for (let i = 0; i < 4; i++) {
+          drawRoundedRect(92, 505 + i * 38, 44, 16, 8);
+          ctx.fill();
+        }
+
+        // Secondary Coil (Right - many dense turns stepping voltage UP)
+        ctx.fillStyle = PALETTE.amberGold;
+        for (let i = 0; i < 8; i++) {
+          drawRoundedRect(226, 495 + i * 20, 44, 11, 5.5);
+          ctx.fill();
+        }
+
+        // Voltage Boost Pill Indicator
+        ctx.fillStyle = PALETTE.plumPurple;
+        drawRoundedRect(96, 732, 170, 44, 22);
+        ctx.fill();
+        ctx.fillStyle = PALETTE.amberGold;
+        ctx.font = "800 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("13 kV → 400 kV", 181, 761);
+
+        // Two High-Voltage Lattice Transmission Towers spanning the lower-right horizon
+        function drawLatticeTower(tx, baseY, height) {
+          ctx.save();
+          ctx.translate(tx, baseY);
+          ctx.strokeStyle = PALETTE.inkBlack;
+          ctx.fillStyle = PALETTE.inkBlack;
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+
+          // Tapered main legs
+          ctx.beginPath();
+          ctx.moveTo(-64, 0);
+          ctx.lineTo(-18, -height);
+          ctx.moveTo(64, 0);
+          ctx.lineTo(18, -height);
+          ctx.stroke();
+
+          // Peak spire
+          ctx.beginPath();
+          ctx.moveTo(-18, -height);
+          ctx.lineTo(0, -height - 46);
+          ctx.lineTo(18, -height);
+          ctx.stroke();
+
+          // X-bracing segments
+          const levels = 5;
+          for (let l = 0; l < levels; l++) {
+            const t1 = l / levels;
+            const t2 = (l + 1) / levels;
+            const y1 = -t1 * height;
+            const y2 = -t2 * height;
+            const w1 = lerp(64, 18, t1);
+            const w2 = lerp(64, 18, t2);
+            ctx.lineWidth = 4.5;
+            ctx.beginPath();
+            ctx.moveTo(-w1, y1);
+            ctx.lineTo(w2, y2);
+            ctx.moveTo(w1, y1);
+            ctx.lineTo(-w2, y2);
+            ctx.moveTo(-w2, y2);
+            ctx.lineTo(w2, y2);
+            ctx.stroke();
+          }
+
+          // Upper & lower horizontal crossarms
+          drawRoundedRect(-96, -height + 36, 192, 16, 8);
+          ctx.fill();
+          drawRoundedRect(-114, -height + 112, 228, 16, 8);
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        // Ground silhouette strip
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.fillRect(0, 1185, WIDTH, 95);
+
+        // Tower 1 (Midground) and Tower 2 (Foreground Right)
+        drawLatticeTower(415, 1190, 420);
+        drawLatticeTower(635, 1190, 490);
+
+        // High-Voltage Transmission Catenary Wires from Transformer to Towers
+        const hv1 = drawCatenaryWire(284, 525, 326, 810, 68, 4, PALETTE.inkBlack);
+        const hv2 = drawCatenaryWire(284, 585, 310, 886, 74, 4, PALETTE.inkBlack);
+        const hv3 = drawCatenaryWire(504, 810, 545, 740, 42, 4, PALETTE.inkBlack);
+        const hv4 = drawCatenaryWire(522, 886, 528, 816, 46, 4, PALETTE.inkBlack);
+
+        // High-speed compressed Amber Gold energy packets zipping along lines
+        const fastU1 = (localT * 0.85) % 1;
+        const fastU2 = (localT * 0.85 + 0.33) % 1;
+        const fastU3 = (localT * 0.85 + 0.66) % 1;
+
+        [fastU1, fastU2, fastU3].forEach((u) => {
+          drawEnergyPacketOnWire(hv1, u, 8.5, 2.6);
+          drawEnergyPacketOnWire(hv2, (u + 0.16) % 1, 8.5, 2.6);
+          drawEnergyPacketOnWire(hv3, u, 9.0, 2.7);
+          drawEnergyPacketOnWire(hv4, (u + 0.16) % 1, 9.0, 2.7);
+        });
+
+        ctx.restore();
+      }
+
+      // SCENE 4 (30s - 40s): Neighborhood Substation Step-Down
+      function renderScene4Substation(localT) {
+        const enter = easeOutCubic(clamp(localT / 1.0, 0, 1));
+        const exit = 1.0 - smoothstep(9.0, 10.0, localT);
+
+        ctx.save();
+        ctx.globalAlpha = enter * exit;
+
+        drawStageBadge("STAGE 3 • NEIGHBORHOOD SUBSTATION", WIDTH / 2, 292, enter);
+
+        // Mid-tone architectural backdrop buildings
+        ctx.fillStyle = PALETTE.plumPurple;
+        drawRoundedRect(64, 440, 190, 680, 24);
+        ctx.fill();
+        ctx.fillStyle = PALETTE.magentaBerry;
+        drawRoundedRect(475, 480, 185, 640, 24);
+        ctx.fill();
+
+        // Ground silhouette platform
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.fillRect(0, 1090, WIDTH, 190);
+
+        // Incoming High-Voltage Overhead Busbar at Top of Substation (y=410)
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(120, 405, 480, 18, 9);
+        ctx.fill();
+
+        // Central Step-Down Substation Transformer Housing
+        drawRoundedRect(205, 515, 310, 320, 34);
+        ctx.fill();
+
+        // Cooling radiator fins on left and right sides
+        for (let f = 0; f < 5; f++) {
+          drawRoundedRect(172, 555 + f * 48, 36, 22, 8);
+          ctx.fill();
+          drawRoundedRect(512, 555 + f * 48, 36, 22, 8);
+          ctx.fill();
+        }
+
+        // Porcelain Insulator Bushings connecting Busbar to Transformer
+        [275, 360, 445].forEach((bx, idx) => {
+          ctx.fillStyle = PALETTE.inkBlack;
+          ctx.fillRect(bx - 6, 420, 12, 98);
+          ctx.fillStyle = PALETTE.pastelPink;
+          for (let ring = 0; ring < 3; ring++) {
+            drawRoundedRect(bx - 18, 442 + ring * 20, 36, 10, 5);
+            ctx.fill();
+          }
+
+          // High-voltage energy pulses descending into transformer
+          const dropU = (localT * 0.9 + idx * 0.25) % 1;
+          const py = lerp(420, 515, dropU);
+          ctx.fillStyle = PALETTE.amberGold;
+          ctx.beginPath();
+          ctx.arc(bx, py, 9, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Inner Step-Down Visual Metaphor: Large Pulse Splitting into 3 Neighborhood Feeders
+        ctx.fillStyle = PALETTE.plumPurple;
+        drawRoundedRect(240, 555, 240, 240, 22);
+        ctx.fill();
+
+        // Animated energy pulse splitting inside transformer core
+        const cycle = (localT * 0.75) % 1;
+        if (cycle < 0.45) {
+          const p = cycle / 0.45;
+          const y = lerp(585, 675, p);
+          const r = lerp(26, 18, p);
+          ctx.fillStyle = PALETTE.amberGold;
+          ctx.beginPath();
+          ctx.arc(360, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const p = (cycle - 0.45) / 0.55;
+          const branchXs = [285, 360, 435];
+          branchXs.forEach((tx) => {
+            const x = lerp(360, tx, easeOutCubic(p));
+            const y = lerp(675, 765, p);
+            ctx.fillStyle = PALETTE.amberGold;
+            ctx.beginPath();
+            ctx.arc(x, y, 11, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        }
+
+        // Three Outgoing Local Distribution Feeder Lines to City Blocks
+        const feederTargets = [
+          { x: 135, y: 985, label: "NORTH BLOCK" },
+          { x: 360, y: 985, label: "CENTRAL AVE" },
+          { x: 585, y: 985, label: "SOUTH PARK" }
+        ];
+
+        feederTargets.forEach((ft, idx) => {
+          const startX = 285 + idx * 75;
+          const curve = drawCatenaryWire(startX, 832, ft.x, ft.y, 35, 5, PALETTE.inkBlack);
+
+          // Feeder junction node
+          ctx.fillStyle = PALETTE.inkBlack;
+          drawRoundedRect(ft.x - 58, ft.y - 18, 116, 62, 16);
+          ctx.fill();
+
+          ctx.fillStyle = PALETTE.pastelPink;
+          ctx.font = "700 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(ft.label, ft.x, ft.y + 18);
+
+          // Travelling safe distribution packets
+          const u1 = (localT * 0.65 + idx * 0.22) % 1;
+          drawEnergyPacketOnWire(curve, u1, 7.5, 2.3);
+        });
+
+        ctx.restore();
+      }
+
+      // SCENE 5 (40s - 50s): Iconic Dual-Crossarm Utility Pole & Home Service Drop
+      function renderScene5Distribution(localT) {
+        const enter = easeOutCubic(clamp(localT / 1.0, 0, 1));
+        const exit = 1.0 - smoothstep(9.0, 10.0, localT);
+
+        ctx.save();
+        ctx.globalAlpha = enter * exit;
+
+        drawStageBadge("STAGE 4 • STREET POLE TO HOME", WIDTH / 2, 292, enter);
+
+        // Luminous Pastel Pink Sun positioned gracefully behind the pole crossarms
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.beginPath();
+        ctx.arc(245, 560, 168, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ground sidewalk strip
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.fillRect(0, 1185, WIDTH, 95);
+
+        // Hero Dual-Crossarm Utility Pole with Mounted Cylindrical Transformer (left-center)
+        drawDualCrossarmPole(235, 425, 1190, 1.08, true);
+
+        // Modern Minimalist Residence Silhouette on Right (x=455..676, y=735..1190)
+        ctx.fillStyle = PALETTE.plumPurple;
+        drawRoundedRect(462, 745, 210, 445, 20);
+        ctx.fill();
+
+        // Pitched modern roof cap in Pitch Black
+        ctx.fillStyle = PALETTE.inkBlack;
+        ctx.beginPath();
+        ctx.moveTo(444, 755);
+        ctx.lineTo(567, 675);
+        ctx.lineTo(690, 755);
+        ctx.closePath();
+        ctx.fill();
+
+        // Service Mast & Smart Meter Box on side of home
+        drawRoundedRect(452, 718, 12, 48, 6);
+        ctx.fill();
+        drawRoundedRect(444, 865, 26, 46, 8);
+        ctx.fill();
+
+        // Primary Overhead Wires entering from left edge into upper crossarm
+        const in1 = drawCatenaryWire(-20, 495, 138, 520, 26, 4, PALETTE.inkBlack);
+        const in2 = drawCatenaryWire(-20, 595, 148, 626, 28, 4, PALETTE.inkBlack);
+
+        // Secondary Service Drop Wire from Pole Transformer to Home Service Mast
+        const dropWire = drawCatenaryWire(318, 825, 456, 735, 42, 4.5, PALETTE.inkBlack);
+
+        // Animated Energy Packets flowing from street wire -> pole transformer -> home
+        const flowT = (localT * 0.55) % 1;
+        drawEnergyPacketOnWire(in1, flowT, 7.5, 2.3);
+        drawEnergyPacketOnWire(in2, (flowT + 0.5) % 1, 7.5, 2.3);
+        drawEnergyPacketOnWire(dropWire, (flowT + 0.25) % 1, 8.0, 2.5);
+
+        // Home Windows Lighting Up Warm Amber Gold as power arrives!
+        const win1Lit = smoothstep(1.2, 2.2, localT);
+        const win2Lit = smoothstep(2.4, 3.4, localT);
+        const win3Lit = smoothstep(3.6, 4.6, localT);
+
+        const homeWindows = [
+          { x: 500, y: 790, w: 54, h: 64, lit: win1Lit },
+          { x: 582, y: 790, w: 54, h: 64, lit: win2Lit },
+          { x: 500, y: 895, w: 136, h: 72, lit: win3Lit }
+        ];
+
+        homeWindows.forEach((hw) => {
+          // Warm outer glow when illuminated
+          if (hw.lit > 0.05) {
+            ctx.fillStyle = `rgba(247, 168, 37, ${0.28 * hw.lit})`;
+            drawRoundedRect(hw.x - 10, hw.y - 10, hw.w + 20, hw.h + 20, 16);
+            ctx.fill();
+          }
+          ctx.fillStyle = hw.lit > 0.2 ? PALETTE.amberGold : PALETTE.inkBlack;
+          drawRoundedRect(hw.x, hw.y, hw.w, hw.h, 10);
+          ctx.fill();
+        });
+
+        // Front door in Pitch Black
+        ctx.fillStyle = PALETTE.inkBlack;
+        drawRoundedRect(542, 1055, 52, 135, 10);
+        ctx.fill();
+
+        // Compact voltage readout pill below transformer
+        ctx.fillStyle = PALETTE.plumPurple;
+        drawRoundedRect(132, 955, 210, 42, 21);
+        ctx.fill();
+        ctx.fillStyle = PALETTE.amberGold;
+        ctx.font = "800 19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("7,200 V → 120/240 V", 237, 982);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. TOP PROGRESS BAR, TITLE & KARAOKE SUBTITLE ENGINE (SAFE MARGINS)
+      // =========================================================================
+      function formatTimeMMSS(seconds) {
+        const clamped = clamp(Math.floor(seconds + 0.0001), 0, 60);
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+      }
+
+      function renderTopHUDAndSubtitles(t) {
+        // 1. Minimal Top Progress Bar (y=0..6)
+        const progress = clamp(t / DURATION, 0, 1);
+        ctx.fillStyle = PALETTE.plumPurple;
+        ctx.fillRect(0, 0, WIDTH, 6);
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.fillRect(0, 0, WIDTH * progress, 6);
+
+        // 2. Subtle Monospace Timestamp (00:00 / 01:00) at top-right inside safe margin
+        ctx.font = "600 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+        ctx.fillStyle = PALETTE.pastelPink;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`${formatTimeMMSS(t)} / 01:00`, WIDTH - 44, 28);
+
+        // 3. Topic Title at top (y=68, centered, safe margins x >= 48 & x <= 672)
+        ctx.font = "800 32px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+        ctx.fillStyle = PALETTE.pureWhite;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("HOW POWER GRIDS WORK", WIDTH / 2, 68);
+
+        // Subtle minimal underline accent beneath title
+        ctx.fillStyle = PALETTE.pastelPink;
+        drawRoundedRect(WIDTH / 2 - 48, 92, 96, 4, 2);
+        ctx.fill();
+
+        // 4. Upper Karaoke Subtitles (strictly bounded between y=118 and y=236, max 2-3 lines)
+        const activeCue = NARRATION_CUES.find((c) => t >= c.start - 0.12 && t <= c.end + 0.15);
+        if (!activeCue) return;
+
+        // Smooth fade in/out for cue block
+        const cueIn = smoothstep(activeCue.start - 0.12, activeCue.start + 0.15, t);
+        const cueOut = 1.0 - smoothstep(activeCue.end - 0.15, activeCue.end + 0.15, t);
+        const cueAlpha = cueIn * cueOut;
+        if (cueAlpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = cueAlpha;
+
+        const subFontSize = 29;
+        const lineHeight = 38;
+        const maxLineWidth = 600; // Keeps all text strictly inside [60..660] safe margins
+        ctx.font = `700 ${subFontSize}px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif`;
+
+        // Wrap words into 2–3 balanced lines
+        const lines = [];
+        let currentLine = [];
+        let currentWidth = 0;
+        const spaceWidth = ctx.measureText(" ").width;
+
+        activeCue.words.forEach((wordObj) => {
+          const wWidth = ctx.measureText(wordObj.text).width;
+          if (currentLine.length > 0 && currentWidth + spaceWidth + wWidth > maxLineWidth) {
+            lines.push(currentLine);
+            currentLine = [{ ...wordObj, width: wWidth }];
+            currentWidth = wWidth;
+          } else {
+            currentLine.push({ ...wordObj, width: wWidth });
+            currentWidth += (currentLine.length > 1 ? spaceWidth : 0) + wWidth;
+          }
+        });
+        if (currentLine.length > 0) {
+          lines.push(currentLine);
+        }
+
+        // Vertically center the 2–3 lines inside the designated upper subtitle band (y=124..234)
+        const totalBlockHeight = lines.length * lineHeight;
+        const startY = 178 - totalBlockHeight / 2 + lineHeight / 2;
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        lines.forEach((lineWords, lineIdx) => {
+          const lineTotalW =
+            lineWords.reduce((sum, w) => sum + w.width, 0) + spaceWidth * Math.max(0, lineWords.length - 1);
+          let cursorX = WIDTH / 2 - lineTotalW / 2;
+          const lineY = startY + lineIdx * lineHeight;
+
+          lineWords.forEach((wObj) => {
+            const wordCenterX = cursorX + wObj.width / 2;
+            const isSpoken = t >= wObj.start && t <= wObj.end;
+            const isPast = t > wObj.end;
+
+            // Dynamic scale pop for currently spoken word
+            let scale = 1.0;
+            if (isSpoken) {
+              const wordProg = clamp((t - wObj.start) / Math.max(0.08, wObj.end - wObj.start), 0, 1);
+              scale = 1.0 + Math.sin(wordProg * Math.PI) * 0.11;
+            }
+
+            ctx.save();
+            ctx.translate(wordCenterX, lineY);
+            ctx.scale(scale, scale);
+
+            if (isSpoken) {
+              ctx.fillStyle = PALETTE.amberGold;
+            } else if (isPast) {
+              ctx.fillStyle = PALETTE.pureWhite;
+            } else {
+              ctx.fillStyle = PALETTE.lavenderText;
+            }
+
+            ctx.fillText(wObj.text, 0, 0);
+            ctx.restore();
+
+            cursorX += wObj.width + spaceWidth;
+          });
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. MASTER FRAME RENDERER & DETERMINISTIC 24 FPS LOOP
+      // =========================================================================
+      function renderFrame(t) {
+        // 1. Clean, plain, solid-color twilight violet background (#6B38B8)
+        ctx.fillStyle = PALETTE.bgViolet;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // 2. Determine active 10-second scene (0..5)
+        const clampedT = clamp(t, 0, DURATION);
+        const sceneIdx = Math.min(5, Math.floor(clampedT / 10.0));
+        const localT = clampedT - sceneIdx * 10.0;
+
+        switch (sceneIdx) {
+          case 0:
+            renderCityscapeDusk(localT, false);
+            break;
+          case 1:
+            renderScene2Generation(localT);
+            break;
+          case 2:
+            renderScene3Transmission(localT);
+            break;
+          case 3:
+            renderScene4Substation(localT);
+            break;
+          case 4:
+            renderScene5Distribution(localT);
+            break;
+          case 5:
+          default:
+            renderCityscapeDusk(localT, true);
+            break;
+        }
+
+        // 3. Render Top Progress Bar, Timestamp, Title, and Karaoke Subtitles
+        renderTopHUDAndSubtitles(clampedT);
+      }
+
+      function tick(now) {
+        if (!lastRafTime) lastRafTime = now;
+        const delta = now - lastRafTime;
+        lastRafTime = now;
+
+        if (isPlaying) {
+          accumulator += delta;
+          while (accumulator >= FRAME_INTERVAL) {
+            accumulator -= FRAME_INTERVAL;
+            currentFrame += 1;
+
+            if (currentFrame >= TOTAL_FRAMES) {
+              // Seamless 60.00s loop completion
+              currentFrame = 0;
+              currentTime = 0.0;
+              stopSpeech();
+            } else {
+              currentTime = currentFrame / FPS;
+            }
+
+            syncVoiceoverWithTime(currentTime);
+          }
+          renderFrame(currentTime);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // =========================================================================
+      // 8. CLICK / TAP TO PLAY, PAUSE, OR RESTART (ZERO EXTRA UI OVERLAYS)
+      // =========================================================================
+      function togglePlayback(e) {
+        if (e && e.cancelable) e.preventDefault();
+
+        if (!isPlaying) {
+          isPlaying = true;
+          hasStartedOnce = true;
+          lastRafTime = performance.now();
+          accumulator = 0;
+          pickFemaleEnglishVoice();
+          resumeSpeech();
+          syncVoiceoverWithTime(currentTime);
+        } else {
+          isPlaying = false;
+          pauseSpeech();
+        }
+      }
+
+      canvas.addEventListener("click", togglePlayback);
+      canvas.addEventListener("touchstart", togglePlayback, { passive: false });
+
+      // =========================================================================
+      // 9. INITIALIZATION ON WINDOW LOAD
+      // =========================================================================
+      window.onload = function () {
+        // Render initial hero frame (00:00 / 01:00) immediately with crisp composition
+        currentFrame = 0;
+        currentTime = 0.0;
+        renderFrame(0.0);
+
+        // Attempt gentle autoplay; if browser requires tap for speech audio, visuals still animate smoothly
+        isPlaying = true;
+        hasStartedOnce = true;
+        lastRafTime = performance.now();
+        syncVoiceoverWithTime(0.0);
+
+        requestAnimationFrame(tick);
+      };
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How a Jet Engine Generates Thrust</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #080C12;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.8);
+      background-color: #0B121D;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="explainerCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONFIGURATION & DETERMINISTIC TIMELINE CONSTANTS (720x1280 @ 24 FPS)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1,440 frames
+
+      // Aerospace & Engineering Color Palette
+      const PALETTE = {
+        bgTop: '#0A101A',
+        bgBottom: '#111B2B',
+        textPrimary: '#F8FAFC',
+        textSecondary: '#CBD5E1',
+        textMuted: '#64748B',
+        // Cool Intake Air
+        intakeCyan: '#38BDF8',
+        intakeLight: '#BAE6FD',
+        // Compressed Warm Air
+        compressAmber: '#F59E0B',
+        // Controlled Combustion & Exhaust
+        combustOrange: '#F97316',
+        combustCore: '#FEF08A',
+        exhaustRed: '#EA580C',
+        // Engineering Metals
+        titaniumLight: '#E2E8F0',
+        titaniumMid: '#94A3B8',
+        titaniumDark: '#475569',
+        casingOuter: '#1E293B',
+        casingInner: '#0F172A',
+        shaftSteel: '#CBD5E1',
+        thrustGreen: '#34D399'
+      };
+
+      const canvas = document.getElementById('explainerCanvas');
+      const ctx = canvas.getContext('2d');
+
+      // =========================================================================
+      // 2. RESPONSIVE 9:16 SCALING & HIGH-DPI DPR HANDLING
+      // =========================================================================
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGICAL_WIDTH / LOGICAL_HEIGHT;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio > targetRatio) {
+          displayH = vh;
+          displayW = Math.round(vh * targetRatio);
+        } else {
+          displayW = vw;
+          displayH = Math.round(vw / targetRatio);
+        }
+
+        canvas.style.width = displayW + 'px';
+        canvas.style.height = displayH + 'px';
+        canvas.width = Math.round(LOGICAL_WIDTH * dpr);
+        canvas.height = Math.round(LOGICAL_HEIGHT * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // =========================================================================
+      // 3. MATH, EASING & INTERPOLATION UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function lerpRGB(c1, c2, t) {
+        const k = clamp(t, 0, 1);
+        const r = Math.round(lerp(c1[0], c2[0], k));
+        const g = Math.round(lerp(c1[1], c2[1], k));
+        const b = Math.round(lerp(c1[2], c2[2], k));
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      // =========================================================================
+      // 4. REUSABLE SCIENTIFIC DRAWING PRIMITIVES
+      // =========================================================================
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      function drawArrow(ctx, x1, y1, x2, y2, color, width = 3, headSize = 11) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 2) return;
+        const angle = Math.atan2(dy, dx);
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2 - Math.cos(angle) * (headSize * 0.6), y2 - Math.sin(angle) * (headSize * 0.6));
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(
+          x2 - headSize * Math.cos(angle - Math.PI / 6),
+          y2 - headSize * Math.sin(angle - Math.PI / 6)
+        );
+        ctx.lineTo(
+          x2 - headSize * Math.cos(angle + Math.PI / 6),
+          y2 - headSize * Math.sin(angle + Math.PI / 6)
+        );
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawCallout(ctx, title, sub, targetX, targetY, labelX, labelY, align, accentColor, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(targetX, targetY);
+        const elbowX = align === 'left' ? labelX + 10 : align === 'right' ? labelX - 10 : labelX;
+        ctx.lineTo(elbowX, labelY);
+        ctx.lineTo(labelX, labelY);
+        ctx.stroke();
+
+        ctx.fillStyle = accentColor;
+        ctx.beginPath();
+        ctx.arc(targetX, targetY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.textAlign = align;
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = PALETTE.textPrimary;
+        ctx.font = '700 17px Inter, -apple-system, sans-serif';
+        ctx.fillText(title, labelX, labelY - 4);
+
+        if (sub) {
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = PALETTE.textSecondary;
+          ctx.font = '500 13.5px Inter, -apple-system, sans-serif';
+          ctx.fillText(sub, labelX, labelY + 4);
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. TOP HUD: PROGRESS BAR, TIMESTAMP & TOP-ONLY SUBTITLES
+      // =========================================================================
+      function formatTime(seconds) {
+        const clamped = clamp(Math.floor(seconds + 0.0001), 0, DURATION_SEC);
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+      }
+
+      function wrapLines(ctx, text, maxWidth) {
+        const words = text.split(' ');
+        const lines = [];
+        let current = '';
+        for (let i = 0; i < words.length; i++) {
+          const test = current ? current + ' ' + words[i] : words[i];
+          if (ctx.measureText(test).width <= maxWidth) {
+            current = test;
+          } else {
+            if (current) lines.push(current);
+            current = words[i];
+          }
+        }
+        if (current) lines.push(current);
+        return lines;
+      }
+
+      function getSubtitleData(t) {
+        if (t < 5) {
+          return {
+            title: 'HOW A JET ENGINE GENERATES THRUST',
+            subtitle: 'A turbofan jet engine pulls in massive amounts of air and accelerates it backward to push an aircraft forward.',
+            alpha: smoothstep(0.0, 0.4, t) * (1 - smoothstep(4.6, 5.0, t))
+          };
+        } else if (t < 15) {
+          return {
+            title: 'FOUR CONTINUOUS STAGES',
+            subtitle: 'Air moves through four sections in a continuous flow: Intake, Compression, Combustion, and Exhaust.',
+            alpha: smoothstep(5.0, 5.4, t) * (1 - smoothstep(14.6, 15.0, t))
+          };
+        } else if (t < 23) {
+          return {
+            title: 'INTAKE & COMPRESSION',
+            subtitle: 'The spinning front fan draws air in, while rows of compressor blades squeeze it to high pressure and heat.',
+            alpha: smoothstep(15.0, 15.4, t) * (1 - smoothstep(22.6, 23.0, t))
+          };
+        } else if (t < 30) {
+          return {
+            title: 'COMBUSTION & TURBINE DRIVE',
+            subtitle: 'Burning fuel expands the hot gas, spinning the rear turbine to power the front fan and blast exhaust out.',
+            alpha: smoothstep(23.0, 23.4, t) * (1 - smoothstep(29.6, 30.0, t))
+          };
+        } else if (t < 45) {
+          return {
+            title: 'REAL-WORLD JET PROPULSION',
+            subtitle: 'Most air bypasses the hot core around the outside, creating quiet, fuel-efficient thrust for airliners.',
+            alpha: smoothstep(30.0, 30.4, t) * (1 - smoothstep(44.6, 45.0, t))
+          };
+        } else if (t < 55) {
+          return {
+            title: "NEWTON'S THIRD LAW OF MOTION",
+            subtitle: 'Accelerating a large mass of air backward creates an equal and opposite reaction force pushing forward.',
+            alpha: smoothstep(45.0, 45.4, t) * (1 - smoothstep(54.6, 55.0, t))
+          };
+        } else {
+          return {
+            title: 'CONTINUOUS FORWARD THRUST',
+            subtitle: 'By smoothly compressing, heating, and accelerating air, a jet engine converts fuel energy into flight.',
+            alpha: smoothstep(55.0, 55.4, t)
+          };
+        }
+      }
+
+      function drawTopOverlay(ctx, elapsedSec, progress) {
+        const marginX = 48;
+        const barY = 26;
+        const barW = LOGICAL_WIDTH - marginX * 2 - 115;
+
+        ctx.save();
+        // Progress bar track
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
+        drawRoundedRect(ctx, marginX, barY, barW, 3, 1.5);
+        ctx.fill();
+
+        // Continuous progress fill
+        ctx.fillStyle = PALETTE.intakeCyan;
+        drawRoundedRect(ctx, marginX, barY, Math.max(3, barW * progress), 3, 1.5);
+        ctx.fill();
+
+        // Timestamp: 00:00 / 01:00
+        ctx.fillStyle = PALETTE.textSecondary;
+        ctx.font = '600 14px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${formatTime(elapsedSec)} / 01:00`, LOGICAL_WIDTH - marginX, barY + 1.5);
+
+        // Top-only Subtitles (Strictly within y = 58..205)
+        const subData = getSubtitleData(elapsedSec);
+        ctx.globalAlpha = clamp(subData.alpha, 0, 1);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+
+        ctx.fillStyle = PALETTE.intakeCyan;
+        ctx.font = '700 17px Inter, -apple-system, sans-serif';
+        ctx.letterSpacing = '1.2px';
+        ctx.fillText(subData.title, marginX, 58);
+        ctx.letterSpacing = '0px';
+
+        ctx.fillStyle = PALETTE.textPrimary;
+        ctx.font = '500 23.5px Inter, -apple-system, sans-serif';
+        const lines = wrapLines(ctx, subData.subtitle, LOGICAL_WIDTH - marginX * 2);
+        lines.slice(0, 3).forEach((line, idx) => {
+          ctx.fillText(line, marginX, 88 + idx * 31);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. HIGH-PRECISION TURBOFAN JET ENGINE CUTAWAY (SCENES 1, 2, 3, 6)
+      // =========================================================================
+      function drawTurbofanCutaway(ctx, options) {
+        const {
+          t,
+          spinSpeed = 1,
+          airflowActive = true,
+          combustionActive = true,
+          stageHighlightProgress = 0, // 0 = none, 0..1 = progressive stage reveal
+          zoom = 1,
+          panX = 0,
+          panY = 0,
+          showIntroLabels = false,
+          alpha = 1
+        } = options;
+
+        if (alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Center engine at (360, 690) within safe visual region (y: 260..1140)
+        const centerX = LOGICAL_WIDTH / 2 + panX;
+        const centerY = 685 + panY;
+
+        ctx.translate(centerX, centerY);
+        ctx.scale(zoom, zoom);
+
+        // Engine Horizontal Coordinates (Left = Intake x:-305, Right = Exhaust x:+315)
+        const xIntake = -295;
+        const xFan = -215;
+        const xCompStart = -155;
+        const xCompEnd = -15;
+        const xCombStart = -15;
+        const xCombEnd = 115;
+        const xTurbStart = 115;
+        const xTurbEnd = 215;
+        const xNozzleEnd = 305;
+
+        // Vertical Radii (Symmetric Top & Bottom Cross-Section)
+        const rNacelleFront = 195;
+        const rNacelleMid = 206;
+        const rNacelleRear = 148;
+
+        const rCoreFront = 118;
+        const rCoreThroat = 54;
+        const rCombustor = 72;
+        const rTurbineRear = 92;
+        const rCoreNozzle = 68;
+        const rShaft = 16;
+
+        // -----------------------------------------------------------------------
+        // A. Background Interior Cavity & Bypass Ducts
+        // -----------------------------------------------------------------------
+        // Outer Bypass Duct Cavity
+        ctx.beginPath();
+        ctx.moveTo(xIntake, -rNacelleFront + 14);
+        ctx.quadraticCurveTo(-80, -rNacelleMid + 14, xNozzleEnd - 45, -rNacelleRear + 10);
+        ctx.lineTo(xNozzleEnd - 45, rNacelleRear - 10);
+        ctx.quadraticCurveTo(-80, rNacelleMid - 14, xIntake, rNacelleFront - 14);
+        ctx.closePath();
+        ctx.fillStyle = '#0D1624';
+        ctx.fill();
+
+        // Core Gas-Path Duct (Converging Compressor -> Combustor -> Diverging Turbine)
+        ctx.beginPath();
+        ctx.moveTo(xCompStart - 15, -rCoreFront);
+        ctx.lineTo(xCompEnd, -rCoreThroat);
+        ctx.lineTo(xCombEnd, -rCombustor);
+        ctx.lineTo(xTurbEnd, -rTurbineRear);
+        ctx.lineTo(xNozzleEnd, -rCoreNozzle);
+        ctx.lineTo(xNozzleEnd, rCoreNozzle);
+        ctx.lineTo(xTurbEnd, rTurbineRear);
+        ctx.lineTo(xCombEnd, rCombustor);
+        ctx.lineTo(xCompEnd, rCoreThroat);
+        ctx.lineTo(xCompStart - 15, rCoreFront);
+        ctx.closePath();
+
+        // Gas temperature gradient inside core duct
+        const coreGasGrad = ctx.createLinearGradient(xCompStart, 0, xNozzleEnd, 0);
+        coreGasGrad.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
+        coreGasGrad.addColorStop(0.32, 'rgba(245, 158, 11, 0.22)');
+        if (combustionActive) {
+          coreGasGrad.addColorStop(0.48, 'rgba(249, 115, 22, 0.45)');
+          coreGasGrad.addColorStop(0.75, 'rgba(234, 88, 12, 0.35)');
+          coreGasGrad.addColorStop(1, 'rgba(249, 115, 22, 0.18)');
+        } else {
+          coreGasGrad.addColorStop(1, 'rgba(56, 189, 248, 0.14)');
+        }
+        ctx.fillStyle = coreGasGrad;
+        ctx.fill();
+
+        // -----------------------------------------------------------------------
+        // B. Continuous Laminar Airflow Streamlines & Velocity Parcels
+        // -----------------------------------------------------------------------
+        if (airflowActive) {
+          const flowTime = t * spinSpeed;
+
+          // 1. Bypass Air Streamlines (Top & Bottom outer ducts)
+          [-1, 1].forEach((dir) => {
+            const yIn = dir * 148;
+            const yMid = dir * 156;
+            const yOut = dir * 116;
+
+            // Subtle guide path
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(xIntake - 45, yIn);
+            ctx.quadraticCurveTo(0, yMid, xNozzleEnd + 35, yOut);
+            ctx.stroke();
+
+            // Moving Cyan Air Stream Dashes (accelerating aft of fan)
+            const count = 6;
+            for (let i = 0; i < count; i++) {
+              const u = (flowTime * 0.48 + i / count) % 1;
+              // Ease acceleration after passing fan (u > 0.25)
+              const accelU = u < 0.25 ? u * 0.85 : 0.2125 + Math.pow((u - 0.25) / 0.75, 1.25) * 0.7875;
+              const px = lerp(xIntake - 45, xNozzleEnd + 45, accelU);
+              const py = (1 - accelU) * (1 - accelU) * yIn + 2 * (1 - accelU) * accelU * yMid + accelU * accelU * yOut;
+              const streakLen = lerp(18, 42, accelU);
+
+              const fade = Math.sin(u * Math.PI);
+              ctx.strokeStyle = `rgba(56, 189, 248, ${0.75 * fade})`;
+              ctx.lineWidth = 3.2;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.moveTo(px - streakLen / 2, py);
+              ctx.lineTo(px + streakLen / 2, py);
+              ctx.stroke();
+            }
+          });
+
+          // 2. Core Gas Streamlines (Cool Cyan -> Compressed Amber -> Hot Orange Exhaust)
+          [-1, 1].forEach((dir) => {
+            const count = 8;
+            for (let i = 0; i < count; i++) {
+              const u = (flowTime * 0.44 + i / count) % 1;
+              // Accelerate dramatically after combustion (u > 0.52)
+              const posU = u < 0.52
+                ? u * 0.82
+                : 0.4264 + Math.pow((u - 0.52) / 0.48, 1.45) * 0.5736;
+
+              const px = lerp(xIntake - 35, xNozzleEnd + 55, posU);
+
+              // Compute radial track inside core duct
+              let trackR = 78;
+              if (px < xCompStart) {
+                trackR = lerp(85, 76, clamp((px - xIntake) / (xCompStart - xIntake), 0, 1));
+              } else if (px < xCompEnd) {
+                trackR = lerp(76, 36, (px - xCompStart) / (xCompEnd - xCompStart));
+              } else if (px < xCombEnd) {
+                trackR = lerp(36, 46, (px - xCompEnd) / (xCombEnd - xCompStart));
+              } else if (px < xTurbEnd) {
+                trackR = lerp(46, 56, (px - xCombEnd) / (xTurbEnd - xCombEnd));
+              } else {
+                trackR = lerp(56, 42, clamp((px - xTurbEnd) / (xNozzleEnd - xTurbEnd), 0, 1));
+              }
+
+              const py = dir * trackR;
+
+              // Color transition by thermodynamic station
+              let streamColor;
+              if (px < xCompStart) {
+                streamColor = [56, 189, 248]; // Cool Cyan
+              } else if (px < xCombStart) {
+                const cRatio = (px - xCompStart) / (xCompEnd - xCompStart);
+                streamColor = [
+                  Math.round(lerp(56, 245, cRatio)),
+                  Math.round(lerp(189, 158, cRatio)),
+                  Math.round(lerp(248, 11, cRatio))
+                ];
+              } else if (combustionActive) {
+                const eRatio = clamp((px - xCombStart) / (xNozzleEnd - xCombStart), 0, 1);
+                streamColor = [
+                  Math.round(lerp(253, 249, eRatio)),
+                  Math.round(lerp(224, 115, eRatio)),
+                  Math.round(lerp(71, 22, eRatio))
+                ];
+              } else {
+                streamColor = [245, 158, 11];
+              }
+
+              const streakLen = px > xCombStart && combustionActive ? lerp(20, 52, posU) : lerp(16, 11, clamp((px - xCompStart) / (xCompEnd - xCompStart), 0, 1));
+              const fade = Math.sin(u * Math.PI);
+
+              ctx.strokeStyle = `rgba(${streamColor[0]}, ${streamColor[1]}, ${streamColor[2]}, ${0.88 * fade})`;
+              ctx.lineWidth = px > xCombStart && combustionActive ? 4 : 3;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.moveTo(px - streakLen / 2, py);
+              ctx.lineTo(px + streakLen / 2, py);
+              ctx.stroke();
+            }
+          });
+        }
+
+        // -----------------------------------------------------------------------
+        // C. Annular Combustion Chamber & Controlled Steady Flame
+        // -----------------------------------------------------------------------
+        [-1, 1].forEach((dir) => {
+          const combCenterY = dir * 45;
+
+          // Fuel Injector Nozzle
+          ctx.fillStyle = PALETTE.titaniumMid;
+          ctx.fillRect(xCombStart - 4, combCenterY - 4, 18, 8);
+
+          // Perforated Combustor Liner Wall
+          ctx.strokeStyle = '#94A3B8';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(xCombStart + 10, dir * 24);
+          ctx.lineTo(xCombEnd - 6, dir * 26);
+          ctx.moveTo(xCombStart + 10, dir * 64);
+          ctx.lineTo(xCombEnd - 6, dir * 66);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (combustionActive) {
+            const pulse = 1 + 0.06 * Math.sin(t * 14 + dir);
+            const flameGrad = ctx.createRadialGradient(
+              xCombStart + 35,
+              combCenterY,
+              4,
+              xCombStart + 55,
+              combCenterY,
+              64 * pulse
+            );
+            flameGrad.addColorStop(0, 'rgba(254, 249, 195, 0.95)');
+            flameGrad.addColorStop(0.45, 'rgba(251, 146, 60, 0.85)');
+            flameGrad.addColorStop(0.85, 'rgba(234, 88, 12, 0.35)');
+            flameGrad.addColorStop(1, 'rgba(234, 88, 12, 0)');
+
+            ctx.fillStyle = flameGrad;
+            ctx.beginPath();
+            ctx.ellipse(xCombStart + 58, combCenterY, 58 * pulse, 18 * pulse, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+
+        // -----------------------------------------------------------------------
+        // D. Central Drive Shaft (Connects Turbine at Rear to Fan/Compressor at Front)
+        // -----------------------------------------------------------------------
+        const shaftGrad = ctx.createLinearGradient(0, -rShaft, 0, rShaft);
+        shaftGrad.addColorStop(0, '#475569');
+        shaftGrad.addColorStop(0.35, '#F8FAFC');
+        shaftGrad.addColorStop(0.7, '#94A3B8');
+        shaftGrad.addColorStop(1, '#1E293B');
+
+        ctx.fillStyle = shaftGrad;
+        ctx.fillRect(xFan, -rShaft, xTurbEnd - xFan + 10, rShaft * 2);
+
+        // Helical torsional rotation bands on the shaft to show mechanical torque transfer
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(xFan, -rShaft, xTurbEnd - xFan + 10, rShaft * 2);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.lineWidth = 3;
+        const shaftPhase = (t * spinSpeed * 90) % 28;
+        for (let sx = xFan - 28 + shaftPhase; sx < xTurbEnd + 28; sx += 28) {
+          ctx.beginPath();
+          ctx.moveTo(sx, -rShaft);
+          ctx.lineTo(sx + 14, rShaft);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Exhaust Center Plug Cone (Rear of Turbine)
+        const plugGrad = ctx.createLinearGradient(0, -34, 0, 34);
+        plugGrad.addColorStop(0, '#475569');
+        plugGrad.addColorStop(0.4, '#CBD5E1');
+        plugGrad.addColorStop(1, '#1E293B');
+        ctx.fillStyle = plugGrad;
+        ctx.beginPath();
+        ctx.moveTo(xTurbEnd + 10, -34);
+        ctx.lineTo(xNozzleEnd + 24, 0);
+        ctx.lineTo(xTurbEnd + 10, 34);
+        ctx.closePath();
+        ctx.fill();
+
+        // -----------------------------------------------------------------------
+        // E. Spinning Front Titanium Fan, Spinner Cone, Compressor & Turbine Stages
+        // -----------------------------------------------------------------------
+        // 1. Nose Spinner Cone
+        const coneGrad = ctx.createLinearGradient(0, -44, 0, 44);
+        coneGrad.addColorStop(0, '#334155');
+        coneGrad.addColorStop(0.35, '#F8FAFC');
+        coneGrad.addColorStop(1, '#0F172A');
+
+        ctx.fillStyle = coneGrad;
+        ctx.beginPath();
+        ctx.moveTo(xFan, -44);
+        ctx.quadraticCurveTo(xFan - 56, -24, xFan - 74, 0);
+        ctx.quadraticCurveTo(xFan - 56, 24, xFan, 44);
+        ctx.closePath();
+        ctx.fill();
+
+        // White spiral stripe on spinner cone (visual rotation cue)
+        const spinAngle = t * spinSpeed * 8.5;
+        const stripeY = Math.sin(spinAngle) * 24;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(xFan - 64, 0);
+        ctx.quadraticCurveTo(xFan - 35, stripeY, xFan - 6, stripeY * 1.4);
+        ctx.stroke();
+
+        // 2. Large Front High-Bypass Fan Blades (animated vertical pitch sweep)
+        const numFanBlades = 10;
+        for (let b = 0; b < numFanBlades; b++) {
+          const theta = spinAngle + (b * Math.PI * 2) / numFanBlades;
+          const sinT = Math.sin(theta);
+          const cosT = Math.cos(theta);
+          const bladeTipY = sinT * (rNacelleFront - 18);
+          const bladeW = 14 + cosT * 5;
+
+          const bladeGrad = ctx.createLinearGradient(xFan - bladeW, 0, xFan + bladeW, 0);
+          bladeGrad.addColorStop(0, '#475569');
+          bladeGrad.addColorStop(0.5, cosT > 0 ? '#F8FAFC' : '#94A3B8');
+          bladeGrad.addColorStop(1, '#1E293B');
+
+          ctx.fillStyle = bladeGrad;
+          ctx.beginPath();
+          ctx.moveTo(xFan - bladeW * 0.5, 0);
+          ctx.quadraticCurveTo(xFan - bladeW, bladeTipY * 0.55, xFan - 4, bladeTipY);
+          ctx.lineTo(xFan + 8, bladeTipY);
+          ctx.quadraticCurveTo(xFan + bladeW, bladeTipY * 0.55, xFan + bladeW * 0.5, 0);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 3. Multi-Stage Axial Compressor Blades (6 progressively smaller rotor rows)
+        const compStages = 6;
+        for (let s = 0; s < compStages; s++) {
+          const frac = s / (compStages - 1);
+          const sx = lerp(xCompStart + 8, xCompEnd - 12, frac);
+          const outerR = lerp(rCoreFront - 6, rCoreThroat - 4, frac);
+          const bladeH = outerR - rShaft;
+
+          // Rotor hub disc
+          ctx.fillStyle = '#64748B';
+          ctx.fillRect(sx - 4, -outerR, 8, outerR * 2);
+
+          // Animated blade teeth on top & bottom
+          const phaseOffset = (spinAngle * 2.2 + s * 1.1) % (Math.PI * 2);
+          const shimmer = 0.5 + 0.5 * Math.sin(phaseOffset);
+          ctx.fillStyle = lerpRGB([148, 163, 184], [248, 250, 252], shimmer);
+
+          // Top blade
+          ctx.fillRect(sx - 3, -outerR, 6, bladeH);
+          // Bottom blade
+          ctx.fillRect(sx - 3, rShaft, 6, bladeH);
+        }
+
+        // 4. Multi-Stage Axial Turbine Blades (3 expanding rotor rows)
+        const turbStages = 3;
+        for (let s = 0; s < turbStages; s++) {
+          const frac = s / (turbStages - 1);
+          const sx = lerp(xTurbStart + 16, xTurbEnd - 16, frac);
+          const outerR = lerp(rCombustor - 4, rTurbineRear - 5, frac);
+          const bladeH = outerR - rShaft;
+
+          const phaseOffset = (spinAngle * 2.2 + s * 1.4) % (Math.PI * 2);
+          const shimmer = 0.5 + 0.5 * Math.sin(phaseOffset);
+          ctx.fillStyle = lerpRGB([234, 88, 12], [254, 215, 170], shimmer);
+
+          ctx.fillRect(sx - 4, -outerR, 8, bladeH);
+          ctx.fillRect(sx - 4, rShaft, 8, bladeH);
+        }
+
+        // -----------------------------------------------------------------------
+        // F. Structural Casing Cutaway Walls (Outer Nacelle & Inner Core Splitter)
+        // -----------------------------------------------------------------------
+        // Inner Core Engine Casing Wall (Top & Bottom)
+        [-1, 1].forEach((dir) => {
+          ctx.beginPath();
+          ctx.moveTo(xCompStart - 22, dir * rCoreFront);
+          ctx.lineTo(xCompEnd, dir * rCoreThroat);
+          ctx.lineTo(xCombEnd, dir * rCombustor);
+          ctx.lineTo(xTurbEnd, dir * rTurbineRear);
+          ctx.lineTo(xNozzleEnd, dir * rCoreNozzle);
+          ctx.lineTo(xNozzleEnd, dir * (rCoreNozzle + 9));
+          ctx.lineTo(xTurbEnd, dir * (rTurbineRear + 10));
+          ctx.lineTo(xCombEnd, dir * (rCombustor + 10));
+          ctx.lineTo(xCompEnd, dir * (rCoreThroat + 10));
+          ctx.lineTo(xCompStart - 22, dir * (rCoreFront + 11));
+          ctx.closePath();
+
+          ctx.fillStyle = '#475569';
+          ctx.fill();
+          ctx.strokeStyle = '#CBD5E1';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          // Outer Aerodynamic Nacelle Cowl Cutaway (Top & Bottom)
+          ctx.beginPath();
+          ctx.moveTo(xIntake, dir * rNacelleFront);
+          ctx.quadraticCurveTo(-80, dir * rNacelleMid, xNozzleEnd - 45, dir * rNacelleRear);
+          ctx.lineTo(xNozzleEnd - 45, dir * (rNacelleRear - 14));
+          ctx.quadraticCurveTo(-80, dir * (rNacelleMid - 16), xIntake + 6, dir * (rNacelleFront - 14));
+          ctx.quadraticCurveTo(xIntake - 12, dir * (rNacelleFront - 7), xIntake, dir * rNacelleFront);
+          ctx.closePath();
+
+          const cowlGrad = ctx.createLinearGradient(0, dir * rNacelleMid, 0, dir * (rNacelleMid - 16));
+          cowlGrad.addColorStop(0, '#94A3B8');
+          cowlGrad.addColorStop(0.5, '#E2E8F0');
+          cowlGrad.addColorStop(1, '#334155');
+          ctx.fillStyle = cowlGrad;
+          ctx.fill();
+          ctx.strokeStyle = '#F8FAFC';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        });
+
+        // -----------------------------------------------------------------------
+        // G. Scene-Specific Clean Architectural Callouts
+        // -----------------------------------------------------------------------
+        if (showIntroLabels) {
+          const lAlpha = smoothstep(0.3, 0.75, t / 5.0);
+          drawCallout(ctx, 'Front Fan', 'Draws in massive airflow', xFan, -150, xFan - 10, -255, 'center', PALETTE.intakeCyan, lAlpha);
+          drawCallout(ctx, 'Compressor', 'Squeezes air to high pressure', -85, -75, -85, -255, 'center', PALETTE.compressAmber, lAlpha);
+          drawCallout(ctx, 'Combustor', 'Ignites fuel & heats gas', 50, -72, 65, -255, 'center', PALETTE.combustOrange, lAlpha);
+          drawCallout(ctx, 'Turbine & Nozzle', 'Drives shaft & jets exhaust', 175, -92, 225, -255, 'center', PALETTE.exhaustRed, lAlpha);
+        }
+
+        // Scene 2: Progressive 4-Stage Highlight Cards & Brackets below Engine
+        if (stageHighlightProgress > 0.01) {
+          const stages = [
+            { name: '1. INTAKE', desc: 'Air Drawn In', x: -230, color: PALETTE.intakeCyan, threshold: 0.05 },
+            { name: '2. COMPRESS', desc: 'Pressure Rises', x: -80, color: PALETTE.compressAmber, threshold: 0.28 },
+            { name: '3. COMBUST', desc: 'Fuel Ignites', x: 65, color: PALETTE.combustOrange, threshold: 0.52 },
+            { name: '4. EXHAUST', desc: 'High-Speed Jet', x: 215, color: PALETTE.exhaustRed, threshold: 0.75 }
+          ];
+
+          stages.forEach((st) => {
+            const sAlpha = smoothstep(st.threshold, st.threshold + 0.14, stageHighlightProgress);
+            if (sAlpha <= 0.01) return;
+
+            ctx.save();
+            ctx.globalAlpha = alpha * sAlpha;
+
+            // Vertical dashed guide line from engine station to label
+            ctx.strokeStyle = st.color;
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 5]);
+            ctx.beginPath();
+            ctx.moveTo(st.x, 205);
+            ctx.lineTo(st.x, 265);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.fillStyle = st.color;
+            ctx.beginPath();
+            ctx.arc(st.x, 205, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            ctx.font = '800 15px Inter, sans-serif';
+            ctx.fillText(st.name, st.x, 274);
+
+            ctx.fillStyle = PALETTE.textSecondary;
+            ctx.font = '500 13px Inter, sans-serif';
+            ctx.fillText(st.desc, st.x, 296);
+
+            ctx.restore();
+          });
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. SCENE 4: REAL-WORLD JETLINER IN FLIGHT & HIGH-BYPASS THRUST (30–45s)
+      // =========================================================================
+      function drawScene4(ctx, t, sceneAlpha) {
+        if (sceneAlpha <= 0.01) return;
+        const localT = t - 30.0;
+
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha;
+
+        // Subtle high-altitude horizon atmospheric band (y: 250..920)
+        const skyGrad = ctx.createLinearGradient(0, 260, 0, 880);
+        skyGrad.addColorStop(0, 'rgba(14, 116, 144, 0.10)');
+        skyGrad.addColorStop(0.65, 'rgba(56, 189, 248, 0.06)');
+        skyGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(40, 260, LOGICAL_WIDTH - 80, 620);
+
+        // Smooth Laminar Altitude Airflow Lines moving Left-to-Right (Aircraft flies Left)
+        for (let row = 0; row < 6; row++) {
+          const ly = 320 + row * 95;
+          const u = ((localT * 0.55) + row * 0.19) % 1;
+          const lx = lerp(60, LOGICAL_WIDTH - 60, u);
+          const fade = Math.sin(u * Math.PI);
+
+          ctx.strokeStyle = `rgba(148, 163, 184, ${0.22 * fade})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(lx - 45, ly);
+          ctx.lineTo(lx + 45, ly);
+          ctx.stroke();
+        }
+
+        // Aircraft Fuselage & Under-Wing High-Bypass Turbofan (Facing Left)
+        const hoverY = Math.sin(localT * 1.6) * 6;
+        ctx.save();
+        ctx.translate(LOGICAL_WIDTH / 2 + 25, 560 + hoverY);
+
+        // Vertical Tail Fin
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.moveTo(155, -28);
+        ctx.lineTo(245, -135);
+        ctx.lineTo(275, -135);
+        ctx.lineTo(240, -25);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#64748B';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Sleek Commercial Airliner Fuselage
+        const fuseGrad = ctx.createLinearGradient(0, -45, 0, 45);
+        fuseGrad.addColorStop(0, '#F8FAFC');
+        fuseGrad.addColorStop(0.55, '#CBD5E1');
+        fuseGrad.addColorStop(1, '#475569');
+
+        ctx.fillStyle = fuseGrad;
+        ctx.beginPath();
+        ctx.moveTo(-275, 12);
+        ctx.quadraticCurveTo(-245, -36, -155, -38);
+        ctx.lineTo(185, -36);
+        ctx.lineTo(278, -14);
+        ctx.lineTo(278, 4);
+        ctx.lineTo(185, 34);
+        ctx.lineTo(-165, 34);
+        ctx.quadraticCurveTo(-245, 32, -275, 12);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cockpit Windshield
+        ctx.fillStyle = '#0F172A';
+        ctx.beginPath();
+        ctx.moveTo(-235, -14);
+        ctx.lineTo(-200, -24);
+        ctx.lineTo(-195, -10);
+        ctx.lineTo(-232, -8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Passenger Cabin Windows
+        ctx.fillStyle = '#1E293B';
+        for (let wx = -145; wx <= 145; wx += 18) {
+          drawRoundedRect(ctx, wx, -16, 8, 11, 3);
+          ctx.fill();
+        }
+
+        // Swept Wing & Engine Pylon
+        ctx.fillStyle = '#64748B';
+        ctx.beginPath();
+        ctx.moveTo(-45, 12);
+        ctx.lineTo(85, 22);
+        ctx.lineTo(20, 48);
+        ctx.lineTo(-65, 48);
+        ctx.closePath();
+        ctx.fill();
+
+        // Under-Wing High-Bypass Turbofan Nacelle
+        const engX = -55;
+        const engY = 66;
+        const engW = 148;
+        const engH = 58;
+
+        const nacGrad = ctx.createLinearGradient(0, engY - engH / 2, 0, engY + engH / 2);
+        nacGrad.addColorStop(0, '#F8FAFC');
+        nacGrad.addColorStop(0.5, '#94A3B8');
+        nacGrad.addColorStop(1, '#334155');
+
+        ctx.fillStyle = nacGrad;
+        drawRoundedRect(ctx, engX - engW / 2, engY - engH / 2, engW, engH, 16);
+        ctx.fill();
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Exhaust Nozzle Cone at rear of Nacelle
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.moveTo(engX + engW / 2, engY - 18);
+        ctx.lineTo(engX + engW / 2 + 24, engY);
+        ctx.lineTo(engX + engW / 2, engY + 18);
+        ctx.closePath();
+        ctx.fill();
+
+        // High-Bypass Cold Air Plume + Hot Core Jet Stream (flowing Right)
+        const jetGrad = ctx.createLinearGradient(engX + engW / 2, engY, engX + engW / 2 + 240, engY);
+        jetGrad.addColorStop(0, 'rgba(56, 189, 248, 0.55)');
+        jetGrad.addColorStop(0.4, 'rgba(56, 189, 248, 0.22)');
+        jetGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+
+        ctx.fillStyle = jetGrad;
+        ctx.beginPath();
+        ctx.moveTo(engX + engW / 2, engY - 24);
+        ctx.lineTo(engX + engW / 2 + 240, engY - 46);
+        ctx.lineTo(engX + engW / 2 + 240, engY + 46);
+        ctx.lineTo(engX + engW / 2, engY + 24);
+        ctx.closePath();
+        ctx.fill();
+
+        // Inner Hot Core Jet Stream
+        const coreJetGrad = ctx.createLinearGradient(engX + engW / 2 + 12, engY, engX + engW / 2 + 150, engY);
+        coreJetGrad.addColorStop(0, 'rgba(249, 115, 22, 0.65)');
+        coreJetGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+        ctx.fillStyle = coreJetGrad;
+        ctx.beginPath();
+        ctx.moveTo(engX + engW / 2 + 12, engY - 10);
+        ctx.lineTo(engX + engW / 2 + 150, engY - 18);
+        ctx.lineTo(engX + engW / 2 + 150, engY + 18);
+        ctx.lineTo(engX + engW / 2 + 12, engY + 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Animated Exhaust Streamlines
+        for (let j = 0; j < 5; j++) {
+          const ju = ((localT * 1.1) + j * 0.2) % 1;
+          const jx = lerp(engX + engW / 2 + 10, engX + engW / 2 + 220, ju);
+          const jy = engY + (j - 2) * 11;
+          const fade = Math.sin(ju * Math.PI);
+          ctx.strokeStyle = j === 2 ? `rgba(251, 146, 60, ${0.85 * fade})` : `rgba(56, 189, 248, ${0.8 * fade})`;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(jx - 18, jy);
+          ctx.lineTo(jx + 18, jy);
+          ctx.stroke();
+        }
+
+        // Force Vector Arrows: Forward Thrust (Left) vs. Exhaust Jet (Right)
+        drawArrow(ctx, engX - engW / 2 - 20, engY, engX - engW / 2 - 155, engY, PALETTE.thrustGreen, 5, 14);
+        ctx.fillStyle = PALETTE.thrustGreen;
+        ctx.font = '800 16px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('FORWARD THRUST', engX - engW / 2 - 95, engY - 16);
+
+        drawArrow(ctx, engX + engW / 2 + 30, engY + 62, engX + engW / 2 + 185, engY + 62, PALETTE.intakeCyan, 4, 12);
+        ctx.fillStyle = PALETTE.intakeCyan;
+        ctx.fillText('ACCELERATED AIR', engX + engW / 2 + 110, engY + 86);
+
+        ctx.restore();
+
+        // Bottom Educational Comparison Card (y: 880..1155): Bypass vs. Core Airflow Ratio
+        const cardX = 56;
+        const cardY = 890;
+        const cardW = LOGICAL_WIDTH - 112;
+        const cardH = 250;
+
+        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 20);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fill();
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.textPrimary;
+        ctx.font = '700 18px Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('Why Modern Jet Engines Use High-Bypass Fans', cardX + 28, cardY + 34);
+
+        // Bar 1: Bypass Air (~80% of Thrust)
+        ctx.fillStyle = PALETTE.intakeCyan;
+        ctx.font = '700 15px Inter, sans-serif';
+        ctx.fillText('BYPASS AIRFLOW (~80% OF THRUST)', cardX + 28, cardY + 76);
+
+        drawRoundedRect(ctx, cardX + 28, cardY + 100, cardW - 56, 22, 11);
+        ctx.fillStyle = '#1E293B';
+        ctx.fill();
+        drawRoundedRect(ctx, cardX + 28, cardY + 100, (cardW - 56) * 0.82, 22, 11);
+        ctx.fillStyle = PALETTE.intakeCyan;
+        ctx.fill();
+
+        // Bar 2: Core Combustion Exhaust (~20% of Thrust)
+        ctx.fillStyle = PALETTE.combustOrange;
+        ctx.fillText('CORE EXHAUST (~20% OF THRUST)', cardX + 28, cardY + 148);
+
+        drawRoundedRect(ctx, cardX + 28, cardY + 172, cardW - 56, 22, 11);
+        ctx.fillStyle = '#1E293B';
+        ctx.fill();
+        drawRoundedRect(ctx, cardX + 28, cardY + 172, (cardW - 56) * 0.22, 22, 11);
+        ctx.fillStyle = PALETTE.combustOrange;
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.textSecondary;
+        ctx.font = '500 14px Inter, sans-serif';
+        ctx.fillText('Moving a huge mass of air gently saves fuel and reduces noise.', cardX + 28, cardY + 216);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. SCENE 5: NEWTON'S THIRD LAW & MOMENTUM EQUATION (45–55s)
+      // =========================================================================
+      function drawScene5(ctx, t, sceneAlpha) {
+        if (sceneAlpha <= 0.01) return;
+        const localT = t - 45.0;
+
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha;
+
+        // Top Panel (y: 265..740): Control Volume Momentum Diagram
+        const panelX = 52;
+        const panelY = 265;
+        const panelW = LOGICAL_WIDTH - 104;
+        const panelH = 475;
+
+        drawRoundedRect(ctx, panelX, panelY, panelW, panelH, 20);
+        ctx.fillStyle = '#0F172A';
+        ctx.fill();
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.textSecondary;
+        ctx.font = '700 14px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText("NEWTON'S THIRD LAW: ACTION & REACTION", LOGICAL_WIDTH / 2, panelY + 30);
+
+        const engCenterX = LOGICAL_WIDTH / 2;
+        const engCenterY = panelY + 225;
+
+        // Simplified Schematic Engine Pod in Center
+        const podW = 190;
+        const podH = 110;
+        const podGrad = ctx.createLinearGradient(0, engCenterY - podH / 2, 0, engCenterY + podH / 2);
+        podGrad.addColorStop(0, '#64748B');
+        podGrad.addColorStop(0.5, '#E2E8F0');
+        podGrad.addColorStop(1, '#334155');
+
+        ctx.fillStyle = podGrad;
+        drawRoundedRect(ctx, engCenterX - podW / 2, engCenterY - podH / 2, podW, podH, 20);
+        ctx.fill();
+        ctx.strokeStyle = '#F8FAFC';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '800 16px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('JET ENGINE', engCenterX, engCenterY);
+
+        // Incoming Air Mass Parcels (Left -> Engine, moderate speed V1)
+        for (let i = 0; i < 3; i++) {
+          const u = ((localT * 0.45) + i / 3) % 1;
+          const px = lerp(panelX + 26, engCenterX - podW / 2 - 14, u);
+          const py = engCenterY + (i - 1) * 26;
+          ctx.fillStyle = PALETTE.intakeCyan;
+          ctx.beginPath();
+          ctx.arc(px, py, 7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Outgoing Accelerated Air Parcels (Engine -> Right, high speed V2)
+        for (let i = 0; i < 3; i++) {
+          const u = ((localT * 1.15) + i / 3) % 1;
+          const px = lerp(engCenterX + podW / 2 + 14, panelX + panelW - 26, u);
+          const py = engCenterY + (i - 1) * 26;
+          ctx.fillStyle = PALETTE.combustOrange;
+          ctx.beginPath();
+          ctx.ellipse(px, py, 14, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Velocity Comparison Arrows (V1 Incoming vs. V2 Exhaust)
+        drawArrow(ctx, panelX + 35, engCenterY - 82, engCenterX - podW / 2 - 10, engCenterY - 82, PALETTE.intakeCyan, 4, 11);
+        ctx.fillStyle = PALETTE.intakeCyan;
+        ctx.font = '700 15px Inter, sans-serif';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText('Air In (V₁)', panelX + 115, engCenterY - 90);
+
+        drawArrow(ctx, engCenterX + podW / 2 + 10, engCenterY - 82, panelX + panelW - 28, engCenterY - 82, PALETTE.combustOrange, 5, 13);
+        ctx.fillStyle = PALETTE.combustOrange;
+        ctx.fillText('Fast Jet Out (V₂)', panelX + panelW - 115, engCenterY - 90);
+
+        // Action & Reaction Force Arrows below Engine
+        // Reaction: Forward Thrust (Left)
+        drawArrow(ctx, engCenterX - 15, engCenterY + 115, panelX + 45, engCenterY + 115, PALETTE.thrustGreen, 6, 15);
+        ctx.fillStyle = PALETTE.thrustGreen;
+        ctx.font = '800 16px Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('REACTION: THRUST FORCE', panelX + 45, engCenterY + 130);
+
+        // Action: Backward Air Acceleration (Right)
+        drawArrow(ctx, engCenterX + 15, engCenterY + 115, panelX + panelW - 45, engCenterY + 115, PALETTE.combustOrange, 6, 15);
+        ctx.fillStyle = PALETTE.combustOrange;
+        ctx.textAlign = 'right';
+        ctx.fillText('ACTION: PUSH AIR BACK', panelX + panelW - 45, engCenterY + 130);
+
+        // Bottom Panel (y: 770..1155): Clean Scientific Thrust Formula Breakdown
+        const botY = 770;
+        const botH = 385;
+        drawRoundedRect(ctx, panelX, botY, panelW, botH, 20);
+        ctx.fillStyle = '#0F172A';
+        ctx.fill();
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.textSecondary;
+        ctx.font = '700 14px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText('THE THRUST PRINCIPLE', LOGICAL_WIDTH / 2, botY + 28);
+
+        // Crisp Formula Display
+        ctx.fillStyle = PALETTE.textPrimary;
+        ctx.font = '800 36px Inter, sans-serif';
+        ctx.fillText('Thrust  =  Mass Flow  ×  Speed Gain', LOGICAL_WIDTH / 2, botY + 78);
+
+        ctx.fillStyle = PALETTE.intakeCyan;
+        ctx.font = '700 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText('F  =  ṁ · (V₂ − V₁)', LOGICAL_WIDTH / 2, botY + 134);
+
+        // Two clean explanatory pillars inside bottom card
+        const colW = (panelW - 72) / 2;
+        const colY = botY + 195;
+
+        // Pillar 1: Mass Flow (m_dot)
+        drawRoundedRect(ctx, panelX + 24, colY, colW, 155, 14);
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.65)';
+        ctx.fill();
+        ctx.fillStyle = PALETTE.intakeCyan;
+        ctx.font = '700 17px Inter, sans-serif';
+        ctx.fillText('1. Large Air Mass (ṁ)', panelX + 24 + colW / 2, colY + 24);
+        ctx.fillStyle = PALETTE.textSecondary;
+        ctx.font = '500 14.5px Inter, sans-serif';
+        ctx.fillText('Wide fan blades grab', panelX + 24 + colW / 2, colY + 62);
+        ctx.fillText('tons of air every second.', panelX + 24 + colW / 2, colY + 86);
+
+        // Pillar 2: Velocity Increase (V2 - V1)
+        drawRoundedRect(ctx, panelX + 48 + colW, colY, colW, 155, 14);
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.65)';
+        ctx.fill();
+        ctx.fillStyle = PALETTE.combustOrange;
+        ctx.font = '700 17px Inter, sans-serif';
+        ctx.fillText('2. Speed Boost (V₂ − V₁)', panelX + 48 + colW * 1.5, colY + 24);
+        ctx.fillStyle = PALETTE.textSecondary;
+        ctx.font = '500 14.5px Inter, sans-serif';
+        ctx.fillText('Heat and pressure shoot', panelX + 48 + colW * 1.5, colY + 62);
+        ctx.fillText('exhaust out much faster.', panelX + 48 + colW * 1.5, colY + 86);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. MASTER FRAME RENDERER (DETERMINISTIC FRAME 0..1440)
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(frameIndex, 0, TOTAL_FRAMES);
+        const t = clampedFrame / FPS; // Exact elapsed seconds [0.00 .. 60.00]
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        // Deep Aerospace Navy Background Gradient
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        bgGrad.addColorStop(0, PALETTE.bgTop);
+        bgGrad.addColorStop(1, PALETTE.bgBottom);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle engineering blueprint grid lines
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.03)';
+        ctx.lineWidth = 1;
+        for (let gx = 60; gx < LOGICAL_WIDTH; gx += 60) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 215);
+          ctx.lineTo(gx, LOGICAL_HEIGHT - 40);
+          ctx.stroke();
+        }
+
+        // Scene Crossfade Envelopes
+        const s1Alpha = 1 - smoothstep(4.4, 5.0, t);
+        const s2Alpha = smoothstep(4.4, 5.0, t) * (1 - smoothstep(14.5, 15.0, t));
+        const s3Alpha = smoothstep(14.5, 15.0, t) * (1 - smoothstep(29.4, 30.0, t));
+        const s4Alpha = smoothstep(29.4, 30.0, t) * (1 - smoothstep(44.4, 45.0, t));
+        const s5Alpha = smoothstep(44.4, 45.0, t) * (1 - smoothstep(54.4, 55.0, t));
+        const s6Alpha = smoothstep(54.4, 55.0, t);
+
+        // Scene 1: Introduction (00–05s)
+        if (s1Alpha > 0.01) {
+          const zoom1 = lerp(0.92, 1.0, easeInOutCubic(clamp(t / 5.0, 0, 1)));
+          drawTurbofanCutaway(ctx, {
+            t,
+            spinSpeed: 0.85,
+            airflowActive: true,
+            combustionActive: true,
+            zoom: zoom1,
+            showIntroLabels: true,
+            alpha: s1Alpha
+          });
+        }
+
+        // Scene 2: Main Concept — Four Continuous Stages (05–15s)
+        if (s2Alpha > 0.01) {
+          const stageProg = clamp((t - 5.0) / 8.5, 0, 1);
+          drawTurbofanCutaway(ctx, {
+            t,
+            spinSpeed: 0.95,
+            airflowActive: true,
+            combustionActive: true,
+            stageHighlightProgress: stageProg,
+            zoom: 0.96,
+            panY: -20,
+            alpha: s2Alpha
+          });
+        }
+
+        // Scene 3: Working Mechanism — Intake/Compression (15–23s) & Combustion/Turbine (23–30s)
+        if (s3Alpha > 0.01) {
+          // Smooth camera pan from front compressor (-75) to rear combustor/turbine (+70)
+          const camBlend = easeInOutCubic(smoothstep(22.0, 24.5, t));
+          const panX = lerp(95, -75, camBlend);
+          const zoom3 = lerp(1.16, 1.18, camBlend);
+
+          drawTurbofanCutaway(ctx, {
+            t,
+            spinSpeed: 1.25,
+            airflowActive: true,
+            combustionActive: true,
+            zoom: zoom3,
+            panX,
+            panY: 10,
+            alpha: s3Alpha
+          });
+
+          // Clean dynamic station badge at bottom safe margin explaining active focus
+          ctx.save();
+          ctx.globalAlpha = s3Alpha;
+          const isCombustPhase = t >= 23.0;
+          const badgeColor = isCombustPhase ? PALETTE.combustOrange : PALETTE.intakeCyan;
+          const badgeTitle = isCombustPhase
+            ? 'COMBUSTION EXPANDS GAS → SPINS TURBINE & DRIVE SHAFT'
+            : 'FAN DRAWS AIR IN → COMPRESSOR SQUEEZES PRESSURE';
+
+          ctx.fillStyle = badgeColor;
+          ctx.font = '700 15px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(badgeTitle, LOGICAL_WIDTH / 2, 1085);
+          ctx.restore();
+        }
+
+        // Scene 4: Real-World Application — Commercial Jetliner in Flight (30–45s)
+        drawScene4(ctx, t, s4Alpha);
+
+        // Scene 5: Important Scientific Principle — Newton's Third Law (45–55s)
+        drawScene5(ctx, t, s5Alpha);
+
+        // Scene 6: Final Takeaway — Full Operating Turbofan Cutaway (55–60s)
+        if (s6Alpha > 0.01) {
+          drawTurbofanCutaway(ctx, {
+            t,
+            spinSpeed: 1.15,
+            airflowActive: true,
+            combustionActive: true,
+            zoom: 1.0,
+            alpha: s6Alpha
+          });
+
+          // Clean Forward Thrust vs. Exhaust Balance Callouts at bottom safe margin
+          ctx.save();
+          ctx.globalAlpha = s6Alpha;
+          drawArrow(ctx, 290, 1030, 120, 1030, PALETTE.thrustGreen, 5, 14);
+          ctx.fillStyle = PALETTE.thrustGreen;
+          ctx.font = '800 16px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('FORWARD THRUST', 205, 1055);
+
+          drawArrow(ctx, 430, 1030, 600, 1030, PALETTE.combustOrange, 5, 14);
+          ctx.fillStyle = PALETTE.combustOrange;
+          ctx.fillText('HIGH-SPEED EXHAUST', 515, 1055);
+          ctx.restore();
+        }
+
+        // Top Progress Indicator & Top-Only Subtitles
+        drawTopOverlay(ctx, t, progress);
+      }
+
+      // =========================================================================
+      // 10. ANIMATION LOOP (ELAPSED-TIME SYNCHRONIZED AT 24 FPS, 60 SECONDS)
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      // Render Frame 0 immediately on load
+      renderFrame(0);
+
+      function step(timestamp) {
+        if (startTime === null) {
+          startTime = timestamp;
+        }
+
+        const elapsedSec = (timestamp - startTime) / 1000;
+        const targetFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedSec * FPS));
+
+        if (targetFrame !== lastRenderedFrame) {
+          renderFrame(targetFrame);
+          lastRenderedFrame = targetFrame;
+        }
+
+        if (targetFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(step);
+        } else {
+          // Ensure exact final frame (1440 -> 01:00 / 01:00) is cleanly displayed
+          renderFrame(TOTAL_FRAMES);
+        }
+      }
+
+      requestAnimationFrame(step);
+    })();
+  </script>
+</body>
+</html>

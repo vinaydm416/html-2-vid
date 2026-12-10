@@ -1,0 +1,1785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wind Turbine: Principle & Machines — Workflow Motion Graphics</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0D0C0A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas#scene {
+      display: block;
+      width: auto;
+      height: 100vh;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 720 / 1280;
+      background-color: #0D0C0A;
+    }
+    @media (max-aspect-ratio: 720/1280) {
+      canvas#scene {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CANVAS & DETERMINISTIC 24 FPS / 60-SECOND TIMELINE SETUP
+      // =========================================================================
+      const canvas = document.getElementById('scene');
+      const ctx = canvas.getContext('2d');
+
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames (0 .. 1439)
+      const SCENE_COUNT = 15;
+      const FRAMES_PER_SCENE = TOTAL_FRAMES / SCENE_COUNT; // 96 frames (4.0s per scene)
+
+      // Palette Constants
+      const PALETTE = {
+        bg: '#0D0C0A',
+        gridSurface: '#171511',
+        gridDot: '#2A251B',
+        amber: '#E5B84B',
+        champagne: '#F5D57A',
+        bronze: '#5A4820',
+        textPrimary: '#F3EFE6',
+        textMuted: '#9C9586'
+      };
+
+      // Typography Stacks
+      const FONT_SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+      const FONT_MONO = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+      // =========================================================================
+      // 2. EASING & GEOMETRIC HELPER UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const x = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      // Compute point on a cubic Bezier curve at parameter u in [0, 1]
+      function cubicBezierPoint(p0, p1, p2, p3, u) {
+        const inv = 1 - u;
+        const inv2 = inv * inv;
+        const inv3 = inv2 * inv;
+        const u2 = u * u;
+        const u3 = u2 * u;
+        return {
+          x: inv3 * p0.x + 3 * inv2 * u * p1.x + 3 * inv * u2 * p2.x + u3 * p3.x,
+          y: inv3 * p0.y + 3 * inv2 * u * p1.y + 3 * inv * u2 * p2.y + u3 * p3.y
+        };
+      }
+
+      // Draw a partial or full cubic Bezier path with optional glowing signal pulse
+      function drawWorkflowConduit(p0, p1, p2, p3, options) {
+        const {
+          reveal = 1,
+          color = PALETTE.amber,
+          lineWidth = 2.2,
+          alpha = 1,
+          pulsePhase = null,
+          pulseColor = PALETTE.champagne,
+          pulseCount = 1,
+          drawPorts = true
+        } = options || {};
+
+        if (alpha <= 0.005 || reveal <= 0.001) return;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Draw segmented curve up to reveal fraction
+        const steps = 48;
+        const maxStep = Math.max(1, Math.floor(steps * clamp(reveal, 0, 1)));
+        ctx.beginPath();
+        for (let i = 0; i <= maxStep; i++) {
+          const u = (i / steps) * clamp(reveal, 0, 1);
+          const pt = cubicBezierPoint(p0, p1, p2, p3, u);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+
+        // Draw circular anchor ports at ends
+        if (drawPorts) {
+          drawPortSocket(p0.x, p0.y, 4.5, color, true);
+          if (reveal >= 0.98) {
+            drawPortSocket(p3.x, p3.y, 4.5, color, true);
+          }
+        }
+
+        // Draw traveling glowing data pulses along the revealed path
+        if (pulsePhase !== null && reveal > 0.15) {
+          for (let k = 0; k < pulseCount; k++) {
+            const rawU = (pulsePhase + k / pulseCount) % 1;
+            const u = rawU * clamp(reveal, 0, 1);
+            const pt = cubicBezierPoint(p0, p1, p2, p3, u);
+
+            // Soft radial glow around signal pulse
+            const grad = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, 16);
+            grad.addColorStop(0, 'rgba(245, 213, 122, 0.85)');
+            grad.addColorStop(0.45, 'rgba(229, 184, 75, 0.30)');
+            grad.addColorStop(1, 'rgba(229, 184, 75, 0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 16, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Crisp bright core bead
+            ctx.fillStyle = pulseColor;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 3.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Draw circular port socket (n8n / node-link workflow anchor)
+      function drawPortSocket(x, y, radius, color, filledCore) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+
+        if (filledCore) {
+          ctx.beginPath();
+          ctx.arc(x, y, radius * 0.42, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Draw warm radial ambient glow behind active focal areas
+      function drawAmbientGlow(cx, cy, radius, intensity) {
+        if (intensity <= 0.005) return;
+        ctx.save();
+        const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+        grad.addColorStop(0, `rgba(229, 184, 75, ${0.14 * intensity})`);
+        grad.addColorStop(0.55, `rgba(90, 72, 32, ${0.06 * intensity})`);
+        grad.addColorStop(1, 'rgba(13, 12, 10, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw borderless floating typography cleanly on open canvas
+      function drawFloatingLabel(text, x, y, options) {
+        const {
+          align = 'center',
+          size = 24,
+          weight = '700',
+          color = PALETTE.textPrimary,
+          alpha = 1,
+          letterSpacing = '1.2px',
+          subtext = null,
+          subtextColor = PALETTE.textMuted,
+          subtextSize = 15
+        } = options || {};
+
+        if (alpha <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color;
+        ctx.font = `${weight} ${size}px ${FONT_SANS}`;
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = letterSpacing;
+        }
+        ctx.fillText(text, x, y);
+
+        if (subtext) {
+          ctx.fillStyle = subtextColor;
+          ctx.font = `500 ${subtextSize}px ${FONT_SANS}`;
+          if ('letterSpacing' in ctx) {
+            ctx.letterSpacing = '0.5px';
+          }
+          ctx.fillText(subtext, x, y + size * 0.95 + 6);
+        }
+        ctx.restore();
+      }
+
+      // Draw directional arrow head
+      function drawArrowHead(x, y, angle, size, color, alpha) {
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha ?? 1, 0, 1);
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-size, -size * 0.55);
+        ctx.lineTo(-size * 0.72, 0);
+        ctx.lineTo(-size, size * 0.55);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 3. BACKGROUND MATRIX & FIXED TOP CHROME (PROGRESS BAR + HEADER + CLOCK)
+      // =========================================================================
+      function drawBackgroundGrid(tSec) {
+        // Base deep charcoal-black fill
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle coordinate hairline and dot matrix with gentle parallax
+        const spacing = 48;
+        const offsetX = (tSec * 3) % spacing;
+        const offsetY = (tSec * 1.5) % spacing;
+
+        ctx.save();
+        ctx.strokeStyle = PALETTE.gridSurface;
+        ctx.lineWidth = 1;
+
+        // Vertical hairlines
+        for (let x = -spacing + offsetX; x < WIDTH + spacing; x += spacing) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, HEIGHT);
+          ctx.stroke();
+        }
+        // Horizontal hairlines
+        for (let y = -spacing + offsetY; y < HEIGHT + spacing; y += spacing) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(WIDTH, y);
+          ctx.stroke();
+        }
+
+        // Intersection dots
+        ctx.fillStyle = PALETTE.gridDot;
+        for (let x = -spacing + offsetX; x < WIDTH + spacing; x += spacing) {
+          for (let y = -spacing + offsetY; y < HEIGHT + spacing; y += spacing) {
+            ctx.fillRect(x - 1, y - 1, 2, 2);
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawTopHeaderAndProgress(frameIndex) {
+        // Exact deterministic fraction: frame 0 -> 0.0, frame 1439 -> 1.0
+        const progress = clamp(frameIndex / (TOTAL_FRAMES - 1), 0, 1);
+
+        // 1. Ultra-thin 3px top progress bar flush at y = 0
+        ctx.fillStyle = '#1E1B14';
+        ctx.fillRect(0, 0, WIDTH, 3);
+
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fillRect(0, 0, WIDTH * progress, 3);
+
+        // Subtle champagne tip glow on progress bar
+        if (progress > 0 && progress < 1) {
+          ctx.fillStyle = PALETTE.champagne;
+          ctx.fillRect(Math.max(0, WIDTH * progress - 6), 0, 6, 3);
+        }
+
+        // 2. Fixed Top Topic Title (left-aligned at x=36, y=56)
+        ctx.save();
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.textPrimary;
+        ctx.font = `700 17px ${FONT_SANS}`;
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '1.6px';
+        }
+        ctx.fillText('WIND TURBINE: PRINCIPLE & MACHINES', 36, 56);
+
+        // 3. Synchronized Tabular Clock Readout (right-aligned at x=684, y=56)
+        // Frame 1439 maps precisely to 60 seconds -> "01:00 / 01:00"
+        const exactSeconds = Math.floor(progress * DURATION_SEC);
+        const mins = Math.floor(exactSeconds / 60);
+        const secs = exactSeconds % 60;
+        const formattedTime =
+          String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0') + ' / 01:00';
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.champagne;
+        ctx.font = `600 17px ${FONT_MONO}`;
+        if ('letterSpacing' in ctx) {
+          ctx.letterSpacing = '0.5px';
+        }
+        if ('fontVariantNumeric' in ctx) {
+          ctx.fontVariantNumeric = 'tabular-nums';
+        }
+        ctx.fillText(formattedTime, WIDTH - 36, 56);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. TECHNICAL DIAGRAM & WORKFLOW SCENE RENDERERS (SCENES 1 TO 15)
+      // =========================================================================
+
+      // Scene 1: Wind Kinetic Energy Input
+      function renderScene01(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.2, 0, 1));
+        const breathe = Math.sin(tSec * 2.4) * 3;
+        const triggerPt = { x: 540, y: 600 + breathe };
+
+        drawAmbientGlow(380, 600, 260, alpha);
+
+        // Flowing wind streamlines entering the trigger port from left
+        const streamYs = [460, 530, 600, 670, 740];
+        streamYs.forEach((sy, idx) => {
+          const wave = Math.sin(tSec * 3 + idx * 1.1) * 14;
+          const p0 = { x: 88, y: sy + wave };
+          const p1 = { x: 240, y: sy - wave * 0.8 };
+          const p2 = { x: 390, y: lerp(sy, triggerPt.y, 0.55) + wave * 0.5 };
+          const p3 = { x: triggerPt.x, y: triggerPt.y };
+
+          drawWorkflowConduit(p0, p1, p2, p3, {
+            reveal: clamp(reveal * 1.15 - idx * 0.06, 0, 1),
+            color: idx === 2 ? PALETTE.amber : PALETTE.bronze,
+            lineWidth: idx === 2 ? 2.6 : 1.7,
+            alpha,
+            pulsePhase: (tSec * 0.55 + idx * 0.19) % 1,
+            pulseCount: idx === 2 ? 2 : 1
+          });
+        });
+
+        // Primary Trigger Hub Ring
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const ringR = 26 + Math.sin(tSec * 4) * 2;
+        ctx.beginPath();
+        ctx.arc(triggerPt.x, triggerPt.y, ringR, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        drawPortSocket(triggerPt.x, triggerPt.y, 9, PALETTE.champagne, true);
+        ctx.restore();
+
+        drawFloatingLabel('01. KINETIC WIND INPUT', 360, 330, {
+          size: 26,
+          alpha,
+          subtext: 'Moving air mass carries kinetic energy into the turbine capture zone'
+        });
+
+        drawFloatingLabel('AIRFLOW VELOCITY (v)', 220, 825, {
+          size: 16,
+          color: PALETTE.champagne,
+          alpha: alpha * 0.9,
+          subtext: 'E = ½ · m · v²'
+        });
+      }
+
+      // Scene 2: Aerodynamic Lift Principle (Bernoulli & Airfoil)
+      function renderScene02(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.1, 0, 1));
+        const cx = 370;
+        const cy = 610 + Math.sin(tSec * 2.1) * 3;
+
+        drawAmbientGlow(cx, cy, 270, alpha);
+
+        // Input conduit from left edge into airfoil leading edge
+        drawWorkflowConduit(
+          { x: 72, y: 610 },
+          { x: 145, y: 560 },
+          { x: 185, y: cy },
+          { x: cx - 135, y: cy },
+          {
+            reveal,
+            color: PALETTE.amber,
+            lineWidth: 2.2,
+            alpha,
+            pulsePhase: (tSec * 0.65) % 1
+          }
+        );
+
+        // Airfoil Cross-Section Vector Silhouette
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.rotate(-0.14); // Optimal angle of attack
+
+        ctx.beginPath();
+        ctx.moveTo(-130, 0);
+        ctx.bezierCurveTo(-110, -48, -15, -52, 145, 6);
+        ctx.bezierCurveTo(10, 24, -105, 30, -130, 0);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(229, 184, 75, 0.12)';
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+
+        // Chord line
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(-130, 0);
+        ctx.lineTo(145, 6);
+        ctx.strokeStyle = PALETTE.bronze;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Upward Lift Vector Arrow
+        const liftLen = 115 * reveal;
+        ctx.beginPath();
+        ctx.moveTo(-15, -38);
+        ctx.lineTo(-15, -38 - liftLen);
+        ctx.strokeStyle = PALETTE.champagne;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        if (reveal > 0.3) {
+          drawArrowHead(-15, -38 - liftLen, -Math.PI / 2, 12, PALETTE.champagne, alpha);
+        }
+        ctx.restore();
+
+        // Fast low-pressure streamline over top camber
+        drawWorkflowConduit(
+          { x: cx - 150, y: cy - 18 },
+          { x: cx - 50, y: cy - 115 },
+          { x: cx + 75, y: cy - 95 },
+          { x: cx + 215, y: cy - 15 },
+          {
+            reveal,
+            color: PALETTE.champagne,
+            lineWidth: 2,
+            alpha,
+            pulsePhase: (tSec * 0.9) % 1,
+            pulseCount: 2,
+            drawPorts: false
+          }
+        );
+
+        // Slower high-pressure streamline underneath
+        drawWorkflowConduit(
+          { x: cx - 150, y: cy + 20 },
+          { x: cx - 40, y: cy + 68 },
+          { x: cx + 70, y: cy + 65 },
+          { x: cx + 215, y: cy + 25 },
+          {
+            reveal,
+            color: PALETTE.bronze,
+            lineWidth: 1.8,
+            alpha,
+            pulsePhase: (tSec * 0.48) % 1,
+            pulseCount: 1,
+            drawPorts: false
+          }
+        );
+
+        drawFloatingLabel('02. BERNOULLI LIFT PRINCIPLE', 360, 315, {
+          size: 25,
+          alpha,
+          subtext: 'Curved airfoil accelerates upper airflow, creating upward lift force'
+        });
+
+        drawFloatingLabel('LOW PRESSURE · HIGH VELOCITY', 375, 445, {
+          size: 14,
+          color: PALETTE.champagne,
+          alpha
+        });
+
+        drawFloatingLabel('HIGH PRESSURE · PUSH', 375, 735, {
+          size: 14,
+          color: PALETTE.textMuted,
+          alpha
+        });
+      }
+
+      // Scene 3: Rotor & 3-Blade Hub
+      function renderScene03(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const hubX = 360;
+        const hubY = 610;
+        const rotorAngle = tSec * 1.15;
+
+        drawAmbientGlow(hubX, hubY, 290, alpha);
+
+        // Outer swept-area reference ring
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.65;
+        ctx.setLineDash([4, 8]);
+        ctx.beginPath();
+        ctx.arc(hubX, hubY, 210, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.bronze;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Three aerodynamic blades rotating around central nose cone
+        for (let b = 0; b < 3; b++) {
+          const angle = rotorAngle + (b * Math.PI * 2) / 3;
+          const tipX = hubX + Math.cos(angle) * 205 * reveal;
+          const tipY = hubY + Math.sin(angle) * 205 * reveal;
+
+          // Sweeping workflow pulse conduit along each blade span
+          const perpX = -Math.sin(angle) * 22;
+          const perpY = Math.cos(angle) * 22;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(hubX, hubY);
+          ctx.rotate(angle);
+
+          ctx.beginPath();
+          ctx.moveTo(22, -6);
+          ctx.quadraticCurveTo(85, -18, 205 * reveal, -2);
+          ctx.quadraticCurveTo(85, 10, 22, 6);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(229, 184, 75, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = PALETTE.amber;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+          ctx.restore();
+
+          // Signal conduit from blade tip toward hub
+          drawWorkflowConduit(
+            { x: tipX, y: tipY },
+            { x: lerp(tipX, hubX, 0.35) + perpX, y: lerp(tipY, hubY, 0.35) + perpY },
+            { x: lerp(tipX, hubX, 0.7) - perpX * 0.5, y: lerp(tipY, hubY, 0.7) - perpY * 0.5 },
+            { x: hubX, y: hubY },
+            {
+              reveal,
+              color: PALETTE.champagne,
+              lineWidth: 1.5,
+              alpha: alpha * 0.85,
+              pulsePhase: (tSec * 0.7 + b * 0.33) % 1,
+              drawPorts: true
+            }
+          );
+        }
+
+        // Central Rotor Nose Cone / Hub
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(hubX, hubY, 28, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.champagne;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+        drawPortSocket(hubX, hubY, 8, PALETTE.amber, true);
+        ctx.restore();
+
+        drawFloatingLabel('03. ROTOR & BLADE HUB', 360, 300, {
+          size: 26,
+          alpha,
+          subtext: '3 aerodynamic blades convert wind lift into rotational torque'
+        });
+
+        drawFloatingLabel('SWEPT CAPTURE PLANE · TORQUE OUTPUT', 360, 880, {
+          size: 15,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 4: Pitch & Yaw Control Systems
+      function renderScene04(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const sensorNode = { x: 155, y: 500 };
+        const pitchNode = { x: 525, y: 465 };
+        const yawNode = { x: 525, y: 745 };
+
+        drawAmbientGlow(380, 605, 280, alpha);
+
+        // Anemometer & Wind Vane Sensor Node
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(sensorNode.x, sensorNode.y, 34, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        // Spinning anemometer cups indicator
+        const cupAngle = tSec * 3.5;
+        for (let c = 0; c < 3; c++) {
+          const a = cupAngle + (c * Math.PI * 2) / 3;
+          ctx.beginPath();
+          ctx.moveTo(sensorNode.x, sensorNode.y);
+          ctx.lineTo(sensorNode.x + Math.cos(a) * 22, sensorNode.y + Math.sin(a) * 22);
+          ctx.strokeStyle = PALETTE.champagne;
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Branching automation conduits to Pitch & Yaw actuators
+        drawWorkflowConduit(
+          { x: sensorNode.x + 34, y: sensorNode.y },
+          { x: 290, y: 465 },
+          { x: 380, y: 465 },
+          { x: pitchNode.x - 55, y: pitchNode.y },
+          {
+            reveal,
+            color: PALETTE.amber,
+            lineWidth: 2.3,
+            alpha,
+            pulsePhase: (tSec * 0.65) % 1
+          }
+        );
+
+        drawWorkflowConduit(
+          { x: sensorNode.x + 34, y: sensorNode.y },
+          { x: 280, y: 630 },
+          { x: 375, y: 745 },
+          { x: yawNode.x - 55, y: yawNode.y },
+          {
+            reveal,
+            color: PALETTE.amber,
+            lineWidth: 2.3,
+            alpha,
+            pulsePhase: (tSec * 0.65 + 0.35) % 1
+          }
+        );
+
+        // Pitch Control Diagram (blade feathering angle oscillation)
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(pitchNode.x, pitchNode.y);
+        const pitchOsc = Math.sin(tSec * 2.2) * 0.32;
+        ctx.beginPath();
+        ctx.arc(0, 0, 44, -0.7, 0.7);
+        ctx.strokeStyle = PALETTE.bronze;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.rotate(pitchOsc);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 38, 12, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(229, 184, 75, 0.15)';
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.champagne;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.restore();
+
+        // Yaw Drive Ring Diagram (nacelle rotation alignment)
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(yawNode.x, yawNode.y);
+        ctx.beginPath();
+        ctx.arc(0, 0, 44, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // Gear teeth ticks around yaw ring
+        for (let t = 0; t < 16; t++) {
+          const a = (t * Math.PI * 2) / 16 + Math.sin(tSec * 1.4) * 0.25;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 38, Math.sin(a) * 38);
+          ctx.lineTo(Math.cos(a) * 48, Math.sin(a) * 48);
+          ctx.strokeStyle = PALETTE.champagne;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        drawFloatingLabel('04. PITCH & YAW ALIGNMENT', 360, 290, {
+          size: 25,
+          alpha,
+          subtext: 'Automated actuators optimize blade pitch and face rotor into wind'
+        });
+
+        drawFloatingLabel('WIND SENSOR', sensorNode.x, sensorNode.y + 62, {
+          size: 14,
+          color: PALETTE.champagne,
+          alpha
+        });
+
+        drawFloatingLabel('BLADE PITCH', pitchNode.x, pitchNode.y + 72, {
+          size: 15,
+          color: PALETTE.textPrimary,
+          alpha,
+          subtext: 'Angle of attack'
+        });
+
+        drawFloatingLabel('YAW BEARING', yawNode.x, yawNode.y + 72, {
+          size: 15,
+          color: PALETTE.textPrimary,
+          alpha,
+          subtext: '360° nacelle rotation'
+        });
+      }
+
+      // Scene 5: Low-Speed Main Shaft
+      function renderScene05(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const leftX = 140;
+        const rightX = 580;
+        const y = 600;
+
+        drawAmbientGlow(360, y, 270, alpha);
+
+        // Rotating hub node on left
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(leftX, y);
+        ctx.rotate(tSec * 1.0);
+        ctx.beginPath();
+        ctx.arc(0, 0, 36, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+        for (let i = 0; i < 3; i++) {
+          const a = (i * Math.PI * 2) / 3;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * 36, Math.sin(a) * 36);
+          ctx.strokeStyle = PALETTE.champagne;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Heavy-duty Low-Speed Main Shaft parallel rails & central torque conduit
+        const shaftEndX = lerp(leftX + 42, rightX - 36, reveal);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(leftX + 42, y - 16);
+        ctx.lineTo(shaftEndX, y - 16);
+        ctx.moveTo(leftX + 42, y + 16);
+        ctx.lineTo(shaftEndX, y + 16);
+        ctx.stroke();
+
+        // Rotating helical torque phase markers along shaft
+        const markerCount = 5;
+        for (let m = 0; m < markerCount; m++) {
+          const mx = lerp(leftX + 65, shaftEndX - 25, m / (markerCount - 1));
+          const phase = Math.sin(tSec * 2.5 + m * 0.9) * 14;
+          ctx.beginPath();
+          ctx.arc(mx, y + phase, 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.champagne;
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Central workflow conduit pulse
+        drawWorkflowConduit(
+          { x: leftX + 42, y },
+          { x: 280, y },
+          { x: 440, y },
+          { x: rightX - 36, y },
+          {
+            reveal,
+            color: PALETTE.champagne,
+            lineWidth: 2,
+            alpha,
+            pulsePhase: (tSec * 0.45) % 1,
+            pulseCount: 2
+          }
+        );
+
+        // Main Bearing Support Node on right
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(rightX, y, 32, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+        drawPortSocket(rightX, y, 8, PALETTE.champagne, true);
+        ctx.restore();
+
+        drawFloatingLabel('05. LOW-SPEED MAIN SHAFT', 360, 320, {
+          size: 25,
+          alpha,
+          subtext: 'Transfers high-torque, slow rotation (15–20 RPM) into the nacelle'
+        });
+
+        drawFloatingLabel('15–20 RPM · HIGH TORQUE', 360, 720, {
+          size: 16,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 6: Planetary Gearbox Multiplier
+      function renderScene06(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const cx = 360;
+        const cy = 605;
+
+        drawAmbientGlow(cx, cy, 290, alpha);
+
+        // Input conduit from left & high-speed output conduit to right
+        drawWorkflowConduit(
+          { x: 76, y: cy },
+          { x: 135, y: cy },
+          { x: 170, y: cy },
+          { x: cx - 135, y: cy },
+          {
+            reveal,
+            color: PALETTE.bronze,
+            lineWidth: 2.2,
+            alpha,
+            pulsePhase: (tSec * 0.35) % 1
+          }
+        );
+
+        drawWorkflowConduit(
+          { x: cx + 135, y: cy },
+          { x: 545, y: cy },
+          { x: 585, y: cy },
+          { x: 644, y: cy },
+          {
+            reveal,
+            color: PALETTE.amber,
+            lineWidth: 2.4,
+            alpha,
+            pulsePhase: (tSec * 1.15) % 1,
+            pulseCount: 2
+          }
+        );
+
+        // Planetary Gearbox Vector Assembly (Outer Ring Gear + 3 Planets + Sun Gear)
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+
+        // Outer Ring Gear
+        ctx.beginPath();
+        ctx.arc(0, 0, 130 * reveal, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // 3 Orbiting Planet Gears (slow carrier rotation)
+        const carrierAngle = tSec * 0.65;
+        for (let p = 0; p < 3; p++) {
+          const a = carrierAngle + (p * Math.PI * 2) / 3;
+          const px = Math.cos(a) * 76 * reveal;
+          const py = Math.sin(a) * 76 * reveal;
+
+          ctx.beginPath();
+          ctx.arc(px, py, 38 * reveal, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(229, 184, 75, 0.10)';
+          ctx.fill();
+          ctx.strokeStyle = PALETTE.amber;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+
+          // Planet gear spokes
+          const spin = -tSec * 2.2;
+          for (let s = 0; s < 4; s++) {
+            const sa = spin + (s * Math.PI) / 2;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(px + Math.cos(sa) * 34 * reveal, py + Math.sin(sa) * 34 * reveal);
+            ctx.strokeStyle = PALETTE.bronze;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        }
+
+        // Central High-Speed Sun Gear
+        ctx.beginPath();
+        ctx.arc(0, 0, 34 * reveal, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.champagne;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+
+        const sunSpin = tSec * 6.5;
+        for (let s = 0; s < 6; s++) {
+          const sa = sunSpin + (s * Math.PI) / 3;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(sa) * 30 * reveal, Math.sin(sa) * 30 * reveal);
+          ctx.strokeStyle = PALETTE.champagne;
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        drawFloatingLabel('06. GEARBOX SPEED MULTIPLIER', 360, 305, {
+          size: 25,
+          alpha,
+          subtext: 'Planetary gear stages step up rotation by ~1:90 ratio'
+        });
+
+        drawFloatingLabel('15 RPM IN  →  1,500 RPM OUT', 360, 815, {
+          size: 16,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 7: High-Speed Drive Shaft & Brake
+      function renderScene07(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const y = 605;
+        const brakeX = 360;
+
+        drawAmbientGlow(brakeX, y, 260, alpha);
+
+        // High-frequency signal pulses flowing rapidly along high-speed shaft
+        drawWorkflowConduit(
+          { x: 96, y },
+          { x: 200, y },
+          { x: 260, y },
+          { x: brakeX - 38, y },
+          {
+            reveal,
+            color: PALETTE.amber,
+            lineWidth: 2.6,
+            alpha,
+            pulsePhase: (tSec * 1.4) % 1,
+            pulseCount: 3
+          }
+        );
+
+        drawWorkflowConduit(
+          { x: brakeX + 38, y },
+          { x: 460, y },
+          { x: 520, y },
+          { x: 624, y },
+          {
+            reveal,
+            color: PALETTE.champagne,
+            lineWidth: 2.6,
+            alpha,
+            pulsePhase: (tSec * 1.4 + 0.2) % 1,
+            pulseCount: 3
+          }
+        );
+
+        // Mechanical Disc Brake Safety Node
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(brakeX, y);
+
+        // Rotating brake disc
+        ctx.beginPath();
+        ctx.arc(0, 0, 56, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        // Vent holes rotating fast
+        const rot = tSec * 7.5;
+        for (let i = 0; i < 8; i++) {
+          const a = rot + (i * Math.PI * 2) / 8;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * 34, Math.sin(a) * 34, 4, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.champagne;
+          ctx.fill();
+        }
+
+        // Upper & Lower Brake Caliper Brackets
+        ctx.strokeStyle = PALETTE.champagne;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, 66, -Math.PI * 0.68, -Math.PI * 0.32);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, 66, Math.PI * 0.32, Math.PI * 0.68);
+        ctx.stroke();
+        ctx.restore();
+
+        drawFloatingLabel('07. HIGH-SPEED DRIVE SHAFT', 360, 315, {
+          size: 25,
+          alpha,
+          subtext: 'Drives generator rotor at ~1,500 RPM with emergency disc brake'
+        });
+
+        drawFloatingLabel('FAIL-SAFE HYDRAULIC DISC BRAKE', 360, 745, {
+          size: 15,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 8: Electromagnetic Generator
+      function renderScene08(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const cx = 360;
+        const cy = 605;
+
+        drawAmbientGlow(cx, cy, 290, alpha);
+
+        // Outer Stator Winding Ring with 6 copper-gold coils
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 145 * reveal, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.bronze;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        const coilCount = 6;
+        const magAngle = tSec * 3.8;
+        for (let i = 0; i < coilCount; i++) {
+          const a = (i * Math.PI * 2) / coilCount;
+          const x = Math.cos(a) * 124 * reveal;
+          const y = Math.sin(a) * 124 * reveal;
+          const fluxAlign = Math.abs(Math.cos(magAngle - a));
+
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(a);
+          ctx.beginPath();
+          ctx.roundRect(-14, -22, 28, 44, 8);
+          ctx.fillStyle = `rgba(229, 184, 75, ${0.08 + fluxAlign * 0.25})`;
+          ctx.fill();
+          ctx.strokeStyle = fluxAlign > 0.75 ? PALETTE.champagne : PALETTE.amber;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Rotating Permanent Magnet Rotor (North / South poles)
+        ctx.rotate(magAngle);
+        ctx.beginPath();
+        ctx.roundRect(-68 * reveal, -24 * reveal, 136 * reveal, 48 * reveal, 12);
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.champagne;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+
+        // N / S pole divider & labels
+        ctx.beginPath();
+        ctx.moveTo(0, -24 * reveal);
+        ctx.lineTo(0, 24 * reveal);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.champagne;
+        ctx.font = `700 18px ${FONT_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('N', -34 * reveal, 0);
+        ctx.fillStyle = PALETTE.textPrimary;
+        ctx.fillText('S', 34 * reveal, 0);
+        ctx.restore();
+
+        // Magnetic flux pulse lines
+        drawWorkflowConduit(
+          { x: cx + 145, y: cy },
+          { x: 560, y: cy - 30 },
+          { x: 600, y: cy + 30 },
+          { x: 650, y: cy },
+          {
+            reveal,
+            color: PALETTE.champagne,
+            lineWidth: 2.2,
+            alpha,
+            pulsePhase: (tSec * 1.1) % 1
+          }
+        );
+
+        drawFloatingLabel('08. ELECTROMAGNETIC GENERATOR', 360, 300, {
+          size: 24,
+          alpha,
+          subtext: 'Spinning magnetic rotor sweeps flux across stationary stator coils'
+        });
+
+        drawFloatingLabel('MECHANICAL ROTATION  →  MAGNETIC FLUX', 360, 825, {
+          size: 15,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 9: Faraday Induction & AC Sine Wave
+      function renderScene09(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const startX = 110;
+        const endX = 610;
+        const baseY = 605;
+        const amp = 95;
+
+        drawAmbientGlow(360, baseY, 270, alpha);
+
+        // Zero-crossing axis line
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.65;
+        ctx.setLineDash([5, 7]);
+        ctx.beginPath();
+        ctx.moveTo(startX, baseY);
+        ctx.lineTo(endX, baseY);
+        ctx.strokeStyle = PALETTE.bronze;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Continuous animated AC Sine Waveform
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        const span = (endX - startX) * reveal;
+        const steps = 120;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = startX + span * u;
+          const phase = u * Math.PI * 4 - tSec * 4.5;
+          const y = baseY - Math.sin(phase) * amp;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Traveling glowing electron pulse riding the sine wave
+        const pulseU = (tSec * 0.65) % 1;
+        const px = startX + span * pulseU;
+        const py = baseY - Math.sin(pulseU * Math.PI * 4 - tSec * 4.5) * amp;
+
+        const grad = ctx.createRadialGradient(px, py, 0, px, py, 20);
+        grad.addColorStop(0, 'rgba(245, 213, 122, 0.9)');
+        grad.addColorStop(1, 'rgba(245, 213, 122, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(px, py, 20, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.champagne;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        drawPortSocket(startX, baseY, 5.5, PALETTE.amber, true);
+        if (reveal > 0.96) {
+          drawPortSocket(endX, baseY, 5.5, PALETTE.champagne, true);
+        }
+        ctx.restore();
+
+        drawFloatingLabel('09. FARADAY INDUCTION (AC)', 360, 315, {
+          size: 25,
+          alpha,
+          subtext: 'Changing magnetic flux induces alternating electrical current'
+        });
+
+        drawFloatingLabel('ε = −N · (dΦ / dt)', 360, 775, {
+          size: 18,
+          color: PALETTE.champagne,
+          alpha,
+          subtext: '3-Phase Alternating Current Output'
+        });
+      }
+
+      // Scene 10: Power Converter & Frequency Control
+      function renderScene10(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const inNode = { x: 130, y: 605 };
+        const rectNode = { x: 300, y: 505 };
+        const invNode = { x: 440, y: 705 };
+        const outNode = { x: 590, y: 605 };
+
+        drawAmbientGlow(360, 605, 270, alpha);
+
+        // Workflow routing: Variable AC -> Rectifier (DC Link) -> Inverter (50/60Hz AC)
+        drawWorkflowConduit(
+          inNode,
+          { x: 195, y: 505 },
+          { x: 245, y: 505 },
+          rectNode,
+          {
+            reveal,
+            color: PALETTE.amber,
+            lineWidth: 2.3,
+            alpha,
+            pulsePhase: (tSec * 0.75) % 1
+          }
+        );
+
+        drawWorkflowConduit(
+          rectNode,
+          { x: 370, y: 505 },
+          { x: 370, y: 705 },
+          invNode,
+          {
+            reveal,
+            color: PALETTE.champagne,
+            lineWidth: 2.5,
+            alpha,
+            pulsePhase: (tSec * 0.75 + 0.33) % 1
+          }
+        );
+
+        drawWorkflowConduit(
+          invNode,
+          { x: 505, y: 705 },
+          { x: 535, y: 605 },
+          outNode,
+          {
+            reveal,
+            color: PALETTE.amber,
+            lineWidth: 2.3,
+            alpha,
+            pulsePhase: (tSec * 0.75 + 0.66) % 1
+          }
+        );
+
+        // Node Rings
+        [
+          { pt: inNode, r: 22, c: PALETTE.bronze },
+          { pt: rectNode, r: 30, c: PALETTE.amber },
+          { pt: invNode, r: 30, c: PALETTE.champagne },
+          { pt: outNode, r: 24, c: PALETTE.amber }
+        ].forEach((n) => {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(n.pt.x, n.pt.y, n.r, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.bg;
+          ctx.fill();
+          ctx.strokeStyle = n.c;
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+          drawPortSocket(n.pt.x, n.pt.y, 5, n.c, true);
+          ctx.restore();
+        });
+
+        drawFloatingLabel('10. POWER CONVERTER', 360, 300, {
+          size: 26,
+          alpha,
+          subtext: 'Rectifies variable wind frequency into locked 50/60 Hz grid AC'
+        });
+
+        drawFloatingLabel('AC → DC RECTIFIER', rectNode.x, rectNode.y - 54, {
+          size: 14,
+          color: PALETTE.champagne,
+          alpha
+        });
+
+        drawFloatingLabel('DC → AC INVERTER', invNode.x, invNode.y + 58, {
+          size: 14,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 11: Step-Up Transformer
+      function renderScene11(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const cx = 360;
+        const cy = 605;
+
+        drawAmbientGlow(cx, cy, 270, alpha);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Magnetic Iron Core Laminations (3 vertical bars)
+        [-14, 0, 14].forEach((dx) => {
+          ctx.beginPath();
+          ctx.moveTo(cx + dx, cy - 110 * reveal);
+          ctx.lineTo(cx + dx, cy + 110 * reveal);
+          ctx.strokeStyle = PALETTE.bronze;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        });
+
+        // Primary Low-Voltage Winding Loops (left, fewer turns)
+        for (let i = 0; i < 4; i++) {
+          const ly = cy - 66 + i * 44;
+          ctx.beginPath();
+          ctx.arc(cx - 56, ly, 20 * reveal, -Math.PI * 0.55, Math.PI * 0.55);
+          ctx.strokeStyle = PALETTE.amber;
+          ctx.lineWidth = 2.8;
+          ctx.stroke();
+        }
+
+        // Secondary High-Voltage Winding Loops (right, dense turns)
+        for (let i = 0; i < 8; i++) {
+          const ry = cy - 84 + i * 24;
+          ctx.beginPath();
+          ctx.arc(cx + 56, ry, 16 * reveal, Math.PI * 0.45, Math.PI * 1.55);
+          ctx.strokeStyle = PALETTE.champagne;
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Input & High-Voltage Output Workflow Conduits
+        drawWorkflowConduit(
+          { x: 96, y: cy },
+          { x: 165, y: cy - 35 },
+          { x: 225, y: cy + 35 },
+          { x: cx - 76, y: cy },
+          {
+            reveal,
+            color: PALETTE.amber,
+            lineWidth: 2.2,
+            alpha,
+            pulsePhase: (tSec * 0.7) % 1
+          }
+        );
+
+        drawWorkflowConduit(
+          { x: cx + 76, y: cy },
+          { x: 495, y: cy - 35 },
+          { x: 555, y: cy + 35 },
+          { x: 624, y: cy },
+          {
+            reveal,
+            color: PALETTE.champagne,
+            lineWidth: 2.6,
+            alpha,
+            pulsePhase: (tSec * 0.95) % 1,
+            pulseCount: 2
+          }
+        );
+
+        drawFloatingLabel('11. STEP-UP TRANSFORMER', 360, 305, {
+          size: 25,
+          alpha,
+          subtext: 'Electromagnetic induction boosts voltage for low-loss transmission'
+        });
+
+        drawFloatingLabel('690 V IN', 185, 735, {
+          size: 15,
+          color: PALETTE.textMuted,
+          alpha
+        });
+
+        drawFloatingLabel('33,000 V OUT', 535, 735, {
+          size: 15,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 12: Tower Export Conduit
+      function renderScene12(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const cx = 360;
+        const topY = 395;
+        const baseY = 795;
+
+        drawAmbientGlow(cx, 600, 260, alpha);
+
+        // Tapered Tubular Steel Tower Silhouette
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.beginPath();
+        ctx.moveTo(cx - 24, topY);
+        ctx.lineTo(cx - 56, baseY);
+        ctx.lineTo(cx + 56, baseY);
+        ctx.lineTo(cx + 24, topY);
+        ctx.closePath();
+        ctx.strokeStyle = PALETTE.bronze;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Ground / Seabed horizon line
+        ctx.beginPath();
+        ctx.moveTo(110, baseY);
+        ctx.lineTo(610, baseY);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+
+        // Vertical High-Voltage Power Conduit descending the tower & branching underground
+        drawWorkflowConduit(
+          { x: cx, y: topY },
+          { x: cx - 10, y: 520 },
+          { x: cx + 10, y: 660 },
+          { x: cx, y: baseY },
+          {
+            reveal,
+            color: PALETTE.champagne,
+            lineWidth: 2.8,
+            alpha,
+            pulsePhase: (tSec * 0.85) % 1,
+            pulseCount: 2
+          }
+        );
+
+        drawWorkflowConduit(
+          { x: cx, y: baseY },
+          { x: cx, y: 865 },
+          { x: 470, y: 880 },
+          { x: 615, y: 880 },
+          {
+            reveal: clamp((reveal - 0.35) / 0.65, 0, 1),
+            color: PALETTE.amber,
+            lineWidth: 2.4,
+            alpha,
+            pulsePhase: (tSec * 0.85 + 0.5) % 1
+          }
+        );
+
+        drawFloatingLabel('12. TOWER EXPORT CONDUIT', 360, 290, {
+          size: 25,
+          alpha,
+          subtext: 'High-voltage cables descend the tubular tower into underground lines'
+        });
+
+        drawFloatingLabel('SUBSURFACE EXPORT CABLE', 475, 925, {
+          size: 14,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 13: Substation & Grid Synchronization
+      function renderScene13(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.0, 0, 1));
+        const hub = { x: 460, y: 605 };
+        const sources = [
+          { x: 135, y: 455 },
+          { x: 135, y: 605 },
+          { x: 135, y: 755 }
+        ];
+
+        drawAmbientGlow(hub.x, hub.y, 260, alpha);
+
+        // Multiple turbine feeder lines converging into substation synchronization hub
+        sources.forEach((src, idx) => {
+          drawWorkflowConduit(
+            src,
+            { x: 265, y: src.y },
+            { x: 330, y: hub.y },
+            hub,
+            {
+              reveal,
+              color: idx === 1 ? PALETTE.champagne : PALETTE.amber,
+              lineWidth: idx === 1 ? 2.6 : 2.0,
+              alpha,
+              pulsePhase: (tSec * 0.7) % 1 // Synchronized phase lock!
+            }
+          );
+        });
+
+        // Substation Hub & Outgoing Transmission Line
+        drawWorkflowConduit(
+          hub,
+          { x: 535, y: hub.y },
+          { x: 575, y: hub.y },
+          { x: 635, y: hub.y },
+          {
+            reveal,
+            color: PALETTE.champagne,
+            lineWidth: 3,
+            alpha,
+            pulsePhase: (tSec * 0.9) % 1,
+            pulseCount: 2
+          }
+        );
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(hub.x, hub.y, 34, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.champagne;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+        drawPortSocket(hub.x, hub.y, 9, PALETTE.amber, true);
+        ctx.restore();
+
+        drawFloatingLabel('13. GRID SYNCHRONIZATION', 360, 305, {
+          size: 25,
+          alpha,
+          subtext: 'Substation aligns voltage, phase angle, and frequency for grid entry'
+        });
+
+        drawFloatingLabel('PHASE-LOCKED SUBSTATION', 460, 680, {
+          size: 14,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      // Scene 14: Complete Energy Conversion Pipeline (Full Chain Overview)
+      function renderScene14(localU, tSec, alpha) {
+        const reveal = easeOutCubic(clamp(localU * 2.2, 0, 1));
+        const nodes = [
+          { x: 165, y: 420, label: '01 · KINETIC WIND', sub: 'Aerodynamic lift' },
+          { x: 545, y: 515, label: '02 · ROTOR & GEARBOX', sub: '15 → 1,500 RPM' },
+          { x: 185, y: 645, label: '03 · GENERATOR (AC)', sub: 'Faraday induction' },
+          { x: 535, y: 760, label: '04 · TRANSFORMER', sub: 'Step-up & sync' },
+          { x: 360, y: 895, label: '05 · UTILITY GRID', sub: 'Clean power delivery' }
+        ];
+
+        drawAmbientGlow(360, 650, 340, alpha);
+
+        for (let i = 0; i < nodes.length - 1; i++) {
+          const a = nodes[i];
+          const b = nodes[i + 1];
+          const midY = (a.y + b.y) * 0.5;
+          drawWorkflowConduit(
+            a,
+            { x: a.x, y: midY + 25 },
+            { x: b.x, y: midY - 25 },
+            b,
+            {
+              reveal: clamp(reveal * 1.3 - i * 0.12, 0, 1),
+              color: PALETTE.amber,
+              lineWidth: 2.3,
+              alpha,
+              pulsePhase: (tSec * 0.55 - i * 0.22 + 2) % 1
+            }
+          );
+        }
+
+        nodes.forEach((n, idx) => {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, 18, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.bg;
+          ctx.fill();
+          ctx.strokeStyle = idx === nodes.length - 1 ? PALETTE.champagne : PALETTE.amber;
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+          drawPortSocket(n.x, n.y, 6, PALETTE.champagne, true);
+          ctx.restore();
+
+          const align = n.x < 260 ? 'left' : n.x > 460 ? 'right' : 'center';
+          const textX = n.x < 260 ? n.x + 28 : n.x > 460 ? n.x - 28 : n.x;
+          const textY = n.x === 360 ? n.y + 42 : n.y - 8;
+
+          drawFloatingLabel(n.label, textX, textY, {
+            align,
+            size: 16,
+            color: PALETTE.textPrimary,
+            alpha,
+            subtext: n.sub,
+            subtextSize: 13
+          });
+        });
+
+        drawFloatingLabel('14. KINETIC TO ELECTRICAL FLOW', 360, 275, {
+          size: 24,
+          alpha,
+          subtext: 'End-to-end automated energy conversion workflow'
+        });
+      }
+
+      // Scene 15: Clean Power Delivery & Exact 01:00 Lock
+      function renderScene15(localU, tSec, alpha) {
+        const cx = 360;
+        const cy = 605;
+        const lockProgress = easeInOutCubic(clamp(localU * 1.4, 0, 1));
+
+        drawAmbientGlow(cx, cy, 310, alpha * (0.85 + 0.15 * lockProgress));
+
+        // Four symmetrical workflow conduits feeding cleanly into the Grid Output Hub
+        const feeders = [
+          { x: 110, y: 455 },
+          { x: 610, y: 455 },
+          { x: 110, y: 755 },
+          { x: 610, y: 755 }
+        ];
+
+        feeders.forEach((f, idx) => {
+          drawWorkflowConduit(
+            f,
+            { x: lerp(f.x, cx, 0.45), y: f.y },
+            { x: lerp(f.x, cx, 0.55), y: cy },
+            { x: cx, y: cy },
+            {
+              reveal: 1,
+              color: PALETTE.amber,
+              lineWidth: 2.4,
+              alpha,
+              pulsePhase: clamp(lockProgress * 0.99, 0, 0.99),
+              pulseCount: 1
+            }
+          );
+        });
+
+        // Central Illuminated Clean Grid Output Node
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const outerR = 54 + Math.sin(tSec * 3) * 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.champagne;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(245, 213, 122, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Clean lightning/energy vector symbol inside core
+        ctx.beginPath();
+        ctx.moveTo(cx + 5, cy - 16);
+        ctx.lineTo(cx - 9, cy + 2);
+        ctx.lineTo(cx + 1, cy + 2);
+        ctx.lineTo(cx - 5, cy + 16);
+        ctx.lineTo(cx + 9, cy - 2);
+        ctx.lineTo(cx - 1, cy - 2);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.champagne;
+        ctx.fill();
+        ctx.restore();
+
+        drawFloatingLabel('15. CLEAN GRID POWER DELIVERED', 360, 305, {
+          size: 24,
+          alpha,
+          subtext: '100% renewable electrical energy synchronized to the grid'
+        });
+
+        drawFloatingLabel('WIND  →  MECHANICAL  →  ELECTRICAL', 360, 865, {
+          size: 15,
+          color: PALETTE.champagne,
+          alpha
+        });
+      }
+
+      const SCENE_RENDERERS = [
+        renderScene01,
+        renderScene02,
+        renderScene03,
+        renderScene04,
+        renderScene05,
+        renderScene06,
+        renderScene07,
+        renderScene08,
+        renderScene09,
+        renderScene10,
+        renderScene11,
+        renderScene12,
+        renderScene13,
+        renderScene14,
+        renderScene15
+      ];
+
+      // =========================================================================
+      // 5. DETERMINISTIC FRAME RENDERER & 24 FPS PLAYBACK LOOP
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = clamp(Math.floor(frameIndex), 0, TOTAL_FRAMES - 1);
+        const tSec = clampedFrame / FPS;
+
+        // 1. Background dot-and-hairline matrix
+        drawBackgroundGrid(tSec);
+
+        // 2. Determine active scene & smooth cross-fade envelope (8-frame transitions)
+        const sceneIndex = Math.min(
+          SCENE_COUNT - 1,
+          Math.floor(clampedFrame / FRAMES_PER_SCENE)
+        );
+        const localFrame = clampedFrame - sceneIndex * FRAMES_PER_SCENE;
+        const localU = localFrame / (FRAMES_PER_SCENE - 1);
+        const fadeFrames = 8; // ~333ms cross-fade at 24 FPS
+
+        // Outgoing previous scene overlap during initial frames of new scene
+        if (sceneIndex > 0 && localFrame < fadeFrames) {
+          const prevAlpha = 1 - easeInOutCubic(localFrame / fadeFrames);
+          ctx.save();
+          ctx.translate(0, -18 * (1 - prevAlpha));
+          SCENE_RENDERERS[sceneIndex - 1](1.0, tSec, prevAlpha);
+          ctx.restore();
+        }
+
+        // Incoming / active scene envelope
+        let activeAlpha = 1;
+        let slideOffsetY = 0;
+        if (sceneIndex > 0 && localFrame < fadeFrames) {
+          const inEase = easeInOutCubic(localFrame / fadeFrames);
+          activeAlpha = inEase;
+          slideOffsetY = 18 * (1 - inEase);
+        } else if (sceneIndex === 0 && localFrame < fadeFrames) {
+          activeAlpha = easeOutCubic(localFrame / fadeFrames);
+        }
+
+        ctx.save();
+        ctx.translate(0, slideOffsetY);
+        SCENE_RENDERERS[sceneIndex](localU, tSec, activeAlpha);
+        ctx.restore();
+
+        // 3. Fixed top progress bar, topic title, and synchronized MM:SS / 01:00 clock
+        drawTopHeaderAndProgress(clampedFrame);
+      }
+
+      // Deterministic 24 FPS playback driver locked to wall-clock time
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+        const elapsedSec = (nowMs - startTimeMs) / 1000;
+        // Advance deterministically at 24 FPS and hold cleanly at final frame 1439 (01:00)
+        const targetFrame = Math.min(TOTAL_FRAMES - 1, Math.floor(elapsedSec * FPS));
+
+        if (targetFrame !== lastRenderedFrame) {
+          renderFrame(targetFrame);
+          lastRenderedFrame = targetFrame;
+        }
+
+        if (targetFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Render frame 0 immediately on load, then start 24 FPS clock
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
