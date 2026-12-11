@@ -12,24 +12,24 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-346-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
+![Total Templates](https://img.shields.io/badge/Total%20Templates-364-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
 
-<a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge" alt="EXTRA" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-279-violet?style=for-the-badge" alt="Motion Graphics 50" /></a>
+<a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge" alt="EXTRA" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-297-violet?style=for-the-badge" alt="Motion Graphics 50" /></a>
 
-**Total Templates: 346**
+**Total Templates: 364**
 
 ```text
-📦 html-2-videos-templates (346 templates)
+📦 html-2-videos-templates (364 templates)
 ├── 🌐 3D WEBSITES/ (20)
 ├── ✨ EXTRA/ (47)
-└── 🎞️ Motion Graphics 50/ (279)
+└── 🎞️ Motion Graphics 50/ (297)
 ```
 
 | Section | Link | Count |
 | :--- | :--- | :---: |
 | 🌐 **3D WEBSITES** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![3D WEBSITES](https://img.shields.io/badge/3D%20WEBSITES-20-teal?style=flat-square) |
 | ✨ **EXTRA** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![EXTRA](https://img.shields.io/badge/EXTRA-47-orange?style=flat-square) |
-| 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-279-violet?style=flat-square) |
+| 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-297-violet?style=flat-square) |
 
 ---
 
@@ -131,7 +131,7 @@
 ---
 
 <details>
-<summary><b>🎞️ Motion Graphics 50 (279)</b></summary>
+<summary><b>🎞️ Motion Graphics 50 (297)</b></summary>
 
 1. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/60s%20Botanical%20Candle%20Lamp%20Multi-Scene%20Preview.html" target="_blank" rel="noopener noreferrer">▶ 60s Botanical Candle Lamp Multi-Scene Preview</a>
 2. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Acrylic%20Marker%20Nature%20Sketch.html" target="_blank" rel="noopener noreferrer">▶ Acrylic Marker Nature Sketch</a>
@@ -387,7 +387,7 @@
 25. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_ENGINEERING/what_is_a_nebula_in_space_9_16_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ what is a nebula in space 9 16 motion graphics reel</a>
 26. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_ENGINEERING/why_airplane_windows_have_tiny_holes_vox_style_reel.html" target="_blank" rel="noopener noreferrer">▶ why airplane windows have tiny holes vox style reel</a>
 
-### 📂 SCIENCE_AND_PHYSICS (18)
+### 📂 SCIENCE_AND_PHYSICS (36)
 
 1. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/Cinematic%20Sci-Fi%20Gravitational%20Accretion.html" target="_blank" rel="noopener noreferrer">▶ Cinematic Sci-Fi Gravitational Accretion</a>
 2. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/Dusk%20Telemetry%20Slow-Mo%20Cinema.html" target="_blank" rel="noopener noreferrer">▶ Dusk Telemetry Slow-Mo Cinema</a>
@@ -401,12 +401,30 @@
 10. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/Signal%20%26%20System%20Transforms%20Explainer.html" target="_blank" rel="noopener noreferrer">▶ Signal &amp; System Transforms Explainer</a>
 11. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/Technical_Editorial_Physics_Explainer_%E2%80%94_Quadcopter_Torque_Cancellation.html" target="_blank" rel="noopener noreferrer">▶ Technical Editorial Physics Explainer — Quadcopter Torque Cancellation</a>
 12. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/Transforms_Visual_Explainer_Laplace%2C_Fourier_%26_Z_Transform.html" target="_blank" rel="noopener noreferrer">▶ Transforms Visual Explainer Laplace, Fourier &amp; Z Transform</a>
-13. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/cellular_hydration_9_16_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ cellular hydration 9 16 canvas preview</a>
-14. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/crispr_cas9_gene_editing_node_link_motion_graphics.html" target="_blank" rel="noopener noreferrer">▶ crispr cas9 gene editing node link motion graphics</a>
-15. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/dusk_telemetry_slow_mo_cinema_orbital_static_fire_test.html" target="_blank" rel="noopener noreferrer">▶ dusk telemetry slow mo cinema orbital static fire test</a>
-16. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/how_does_a_rocket_reach_space_60s_hand_drawn_canvas_explainer.html" target="_blank" rel="noopener noreferrer">▶ how does a rocket reach space 60s hand drawn canvas explainer</a>
-17. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/single_engine_booster_landing_physics_engineering_diagram.html" target="_blank" rel="noopener noreferrer">▶ single engine booster landing physics engineering diagram</a>
-18. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/wind_turbine_workflow_animation.html" target="_blank" rel="noopener noreferrer">▶ wind turbine workflow animation</a>
+13. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/acoustic_architecture_frosted_glass_motion_graphics.html" target="_blank" rel="noopener noreferrer">▶ acoustic architecture frosted glass motion graphics</a>
+14. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/cellular_hydration_9_16_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ cellular hydration 9 16 canvas preview</a>
+15. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/cold_battery_chemistry_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ cold battery chemistry motion graphics reel</a>
+16. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/crispr_cas9_gene_editing_node_link_motion_graphics.html" target="_blank" rel="noopener noreferrer">▶ crispr cas9 gene editing node link motion graphics</a>
+17. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/dusk_telemetry_slow_mo_cinema_orbital_static_fire_test.html" target="_blank" rel="noopener noreferrer">▶ dusk telemetry slow mo cinema orbital static fire test</a>
+18. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/how_does_a_qr_code_store_information.html" target="_blank" rel="noopener noreferrer">▶ how does a qr code store information</a>
+19. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/how_does_a_rocket_reach_space_60s_hand_drawn_canvas_explainer.html" target="_blank" rel="noopener noreferrer">▶ how does a rocket reach space 60s hand drawn canvas explainer</a>
+20. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/how_does_gps_know_where_you_are.html" target="_blank" rel="noopener noreferrer">▶ how does gps know where you are</a>
+21. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/how_does_wi_fi_travel_through_walls_reel.html" target="_blank" rel="noopener noreferrer">▶ how does wi fi travel through walls reel</a>
+22. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/how_does_your_phone_know_you_re_rotating_it_reel.html" target="_blank" rel="noopener noreferrer">▶ how does your phone know you re rotating it reel</a>
+23. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/html_canvas_motion_preview.html" target="_blank" rel="noopener noreferrer">▶ html canvas motion preview</a>
+24. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/inductor_magnetic_energy_storage_explainer.html" target="_blank" rel="noopener noreferrer">▶ inductor magnetic energy storage explainer</a>
+25. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/noise_cancellation_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ noise cancellation motion graphics reel</a>
+26. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/phone_rotation_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ phone rotation motion graphics reel</a>
+27. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/phone_rotation_reel_white_vibrant_accents.html" target="_blank" rel="noopener noreferrer">▶ phone rotation reel white vibrant accents</a>
+28. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/resistor_internal_physics_atomic_scattering_explainer.html" target="_blank" rel="noopener noreferrer">▶ resistor internal physics atomic scattering explainer</a>
+29. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/single_engine_booster_landing_physics_engineering_diagram.html" target="_blank" rel="noopener noreferrer">▶ single engine booster landing physics engineering diagram</a>
+30. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/smartwatch_optical_heart_rate_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ smartwatch optical heart rate motion graphics reel</a>
+31. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/speed_vs_velocity_vs_acceleration_live_visual_explainer.html" target="_blank" rel="noopener noreferrer">▶ speed vs velocity vs acceleration live visual explainer</a>
+32. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/why_do_headphones_cancel_outside_noise.html" target="_blank" rel="noopener noreferrer">▶ why do headphones cancel outside noise</a>
+33. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/why_do_touchscreens_respond_to_your_fingers.html" target="_blank" rel="noopener noreferrer">▶ why do touchscreens respond to your fingers</a>
+34. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/why_does_a_wet_road_look_shiny.html" target="_blank" rel="noopener noreferrer">▶ why does a wet road look shiny</a>
+35. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/why_does_your_laptop_get_hot.html" target="_blank" rel="noopener noreferrer">▶ why does your laptop get hot</a>
+36. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/SCIENCE_AND_PHYSICS/wind_turbine_workflow_animation.html" target="_blank" rel="noopener noreferrer">▶ wind turbine workflow animation</a>
 
 ### 📂 SELF_HELP_AND_BOOKS (24)
 
