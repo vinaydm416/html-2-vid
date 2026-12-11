@@ -12,7 +12,9 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-365-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
+![Total Templates](https://img.shields.io/badge/Total%20Templates-365-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
+
+![Snake animation](https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake.svg)
 
 **Total Templates: 365**
 
