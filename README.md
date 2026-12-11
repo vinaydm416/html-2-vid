@@ -12,24 +12,24 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-340-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
+![Total Templates](https://img.shields.io/badge/Total%20Templates-346-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
 
-<a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge" alt="EXTRA" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-273-violet?style=for-the-badge" alt="Motion Graphics 50" /></a>
+<a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge" alt="EXTRA" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-279-violet?style=for-the-badge" alt="Motion Graphics 50" /></a>
 
-**Total Templates: 340**
+**Total Templates: 346**
 
 ```text
-📦 html-2-videos-templates (340 templates)
+📦 html-2-videos-templates (346 templates)
 ├── 🌐 3D WEBSITES/ (20)
 ├── ✨ EXTRA/ (47)
-└── 🎞️ Motion Graphics 50/ (273)
+└── 🎞️ Motion Graphics 50/ (279)
 ```
 
 | Section | Link | Count |
 | :--- | :--- | :---: |
 | 🌐 **3D WEBSITES** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![3D WEBSITES](https://img.shields.io/badge/3D%20WEBSITES-20-teal?style=flat-square) |
 | ✨ **EXTRA** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![EXTRA](https://img.shields.io/badge/EXTRA-47-orange?style=flat-square) |
-| 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-273-violet?style=flat-square) |
+| 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-279-violet?style=flat-square) |
 
 ---
 
@@ -131,7 +131,7 @@
 ---
 
 <details>
-<summary><b>🎞️ Motion Graphics 50 (273)</b></summary>
+<summary><b>🎞️ Motion Graphics 50 (279)</b></summary>
 
 1. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/60s%20Botanical%20Candle%20Lamp%20Multi-Scene%20Preview.html" target="_blank" rel="noopener noreferrer">▶ 60s Botanical Candle Lamp Multi-Scene Preview</a>
 2. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Acrylic%20Marker%20Nature%20Sketch.html" target="_blank" rel="noopener noreferrer">▶ Acrylic Marker Nature Sketch</a>
@@ -348,6 +348,15 @@
 6. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/starbucks_editorial_brand_storytelling_video_preview.html" target="_blank" rel="noopener noreferrer">▶ starbucks editorial brand storytelling video preview</a>
 7. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/stillness_in_motion_60s_vertical_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ stillness in motion 60s vertical canvas preview</a>
 8. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PRODUCTIVITY_AND_BOOKS/the_squint_test_clay_mascot_motion_graphics.html" target="_blank" rel="noopener noreferrer">▶ the squint test clay mascot motion graphics</a>
+
+### 📂 PSYCHOLOGY (6)
+
+1. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PSYCHOLOGY/earworm_musical_loops_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ earworm musical loops motion graphics reel</a>
+2. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PSYCHOLOGY/phantom_vibration_syndrome_motion_preview.html" target="_blank" rel="noopener noreferrer">▶ phantom vibration syndrome motion preview</a>
+3. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PSYCHOLOGY/procrastination_motion_graphics_reel.html" target="_blank" rel="noopener noreferrer">▶ procrastination motion graphics reel</a>
+4. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PSYCHOLOGY/why_do_we_keep_checking_our_phones.html" target="_blank" rel="noopener noreferrer">▶ why do we keep checking our phones</a>
+5. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PSYCHOLOGY/why_do_we_see_our_faces_differently_in_mirrors.html" target="_blank" rel="noopener noreferrer">▶ why do we see our faces differently in mirrors</a>
+6. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/PSYCHOLOGY/why_does_time_feel_faster_when_you_re_having_fun.html" target="_blank" rel="noopener noreferrer">▶ why does time feel faster when you re having fun</a>
 
 ### 📂 SCIENCE_AND_ENGINEERING (26)
 
