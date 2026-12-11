@@ -1,0 +1,1560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SMD Resistors — Surface-Mount Precision</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #141618;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    #stage {
+      display: block;
+      aspect-ratio: 9 / 16;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #FFFFFF;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * SMD RESISTOR MOTION GRAPHICS EXPLAINER (720x1280 @ 24 FPS, 60.0 SECONDS)
+       * ============================================================================
+       * Deterministic 1,440-frame continuous vector choreography.
+       * Zero UI controls, zero borders/cards, zero audio, pure canvas rendering.
+       */
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Fixed internal resolution (9:16 vertical HD)
+      const W = 720;
+      const H = 1280;
+
+      // Deterministic timing constants
+      const FPS = 24;
+      const DURATION_SEC = 60.0;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames
+      const FRAME_INTERVAL_MS = 1000 / FPS;
+
+      // Brand & Technical Palette
+      const PALETTE = {
+        bg: "#FFFFFF",
+        stone: "#F3EFEA",
+        stoneDeep: "#E4DDD4",
+        ink: "#1F2421",
+        inkMuted: "#5E6661",
+        inkFaint: "#9AA19C",
+        coral: "#E07846",
+        coralLight: "#F5CBB6",
+        rust: "#9E4A24",
+        silver: "#9AA3AB",
+        silverLight: "#CDD3D8",
+        silverDark: "#6E7780",
+        ceramic: "#F7F4EF",
+        ceramicShade: "#DFD8CE",
+        ceramicDeep: "#C5BDB1",
+        resistive: "#262B29",
+        resistiveTop: "#343B38",
+        overcoat: "#1B201E",
+        copper: "#D98A4E",
+        copperDark: "#A8612C"
+      };
+
+      // Typography helpers
+      const SANS = "'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+      const MONO = "'JetBrains Mono', monospace";
+
+      // ============================================================================
+      // MATHEMATICAL EASING & INTERPOLATION UTILITIES
+      // ============================================================================
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function invLerp(a, b, v) {
+        if (a === b) return 0;
+        return clamp((v - a) / (b - a), 0, 1);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInCubic(t) {
+        t = clamp(t, 0, 1);
+        return t * t * t;
+      }
+
+      function easeOutQuart(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 4);
+      }
+
+      // Smoothly enters during [inStart, inEnd] and exits during [outStart, outEnd]
+      function windowEnvelope(frame, inStart, inEnd, outStart, outEnd) {
+        if (frame <= inStart || frame >= outEnd) return 0;
+        if (frame < inEnd) return easeInOutCubic(invLerp(inStart, inEnd, frame));
+        if (frame > outStart) return 1 - easeInOutCubic(invLerp(outStart, outEnd, frame));
+        return 1;
+      }
+
+      // ============================================================================
+      // 3D ISOMETRIC & PERSPECTIVE PROJECTION ENGINE FOR SMD CHIP
+      // ============================================================================
+
+      /**
+       * Projects a 3D point (x, y, z) onto 2D screen coordinates with adjustable
+       * yaw (rotation around vertical Y axis) and pitch (tilt angle).
+       * x: length axis (-L/2 to +L/2)
+       * y: vertical height axis (positive UP)
+       * z: width axis (-W/2 to +W/2)
+       */
+      function project3D(x, y, z, cx, cy, scale, yaw, pitch) {
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const rx = x * cosY - z * sinY;
+        const rz = x * sinY + z * cosY;
+
+        const cosP = Math.cos(pitch);
+        const sinP = Math.sin(pitch);
+        const sy = -y * cosP + rz * sinP;
+
+        return {
+          x: cx + rx * scale,
+          y: cy + sy * scale,
+          depth: rz
+        };
+      }
+
+      /**
+       * Draws a shaded 3D rectangular prism (box) centered at (bx, by, bz)
+       * with dimensions (dx, dy, dz). Automatically culls back-facing faces
+       * and shades top, left/right, and front/back faces cleanly.
+       */
+      function drawIsoBox(ctx, box, cam) {
+        const { x, y, z, dx, dy, dz, colors, alpha = 1, strokeColor = null, strokeWidth = 1 } = box;
+        if (alpha <= 0.005) return;
+
+        const hx = dx * 0.5;
+        const hy = dy * 0.5;
+        const hz = dz * 0.5;
+
+        // 8 vertices of the prism
+        const v = [
+          project3D(x - hx, y - hy, z - hz, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch), // 0: L-B-Back
+          project3D(x + hx, y - hy, z - hz, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch), // 1: R-B-Back
+          project3D(x + hx, y + hy, z - hz, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch), // 2: R-T-Back
+          project3D(x - hx, y + hy, z - hz, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch), // 3: L-T-Back
+          project3D(x - hx, y - hy, z + hz, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch), // 4: L-B-Front
+          project3D(x + hx, y - hy, z + hz, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch), // 5: R-B-Front
+          project3D(x + hx, y + hy, z + hz, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch), // 6: R-T-Front
+          project3D(x - hx, y + hy, z + hz, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch)  // 7: L-T-Front
+        ];
+
+        // Candidate faces with outward normals and colors
+        const faces = [
+          { idx: [3, 2, 6, 7], nx: 0, ny: 1, nz: 0, color: colors.top },     // Top (+Y)
+          { idx: [4, 5, 6, 7], nx: 0, ny: 0, nz: 1, color: colors.front },   // Front (+Z)
+          { idx: [1, 0, 3, 2], nx: 0, ny: 0, nz: -1, color: colors.front },  // Back (-Z)
+          { idx: [5, 1, 2, 6], nx: 1, ny: 0, nz: 0, color: colors.side },    // Right (+X)
+          { idx: [0, 4, 7, 3], nx: -1, ny: 0, nz: 0, color: colors.side }    // Left (-X)
+        ];
+
+        const sinY = Math.sin(cam.yaw);
+        const cosY = Math.cos(cam.yaw);
+        const sinP = Math.sin(cam.pitch);
+        const cosP = Math.cos(cam.pitch);
+
+        // Camera view vector in world space (pointing towards viewer)
+        const viewX = sinY * cosP;
+        const viewY = sinP;
+        const viewZ = cosY * cosP;
+
+        // Filter visible faces and sort back-to-front by centroid depth
+        const visibleFaces = [];
+        for (let i = 0; i < faces.length; i++) {
+          const f = faces[i];
+          const dot = f.nx * viewX + f.ny * viewY + f.nz * viewZ;
+          if (dot > -0.02) {
+            let avgDepth = 0;
+            for (let k = 0; k < 4; k++) avgDepth += v[f.idx[k]].depth;
+            visibleFaces.push({ face: f, depth: avgDepth * 0.25 });
+          }
+        }
+        visibleFaces.sort((a, b) => a.depth - b.depth);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+
+        for (let i = 0; i < visibleFaces.length; i++) {
+          const f = visibleFaces[i].face;
+          ctx.beginPath();
+          const p0 = v[f.idx[0]];
+          ctx.moveTo(p0.x, p0.y);
+          for (let k = 1; k < 4; k++) {
+            const pk = v[f.idx[k]];
+            ctx.lineTo(pk.x, pk.y);
+          }
+          ctx.closePath();
+          ctx.fillStyle = f.color;
+          ctx.fill();
+
+          if (strokeColor) {
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = strokeWidth;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Renders the full multi-layered 3D SMD Chip Resistor assembly with
+       * independent layer explode offsets (for Act I architectural breakdown)
+       * and smooth top-down morph capability.
+       */
+      function drawSMDChipAssembly(ctx, opts) {
+        const {
+          cam,
+          alpha = 1,
+          explode = 0,          // 0 = assembled, 1 = exploded layers
+          terminalAlpha = 1,
+          resistiveAlpha = 1,
+          overcoatAlpha = 1,
+          pcbAlpha = 0,
+          solderProgress = 0,
+          thermalGlow = 0,
+          markingText = "",
+          markingAlpha = 0
+        } = opts;
+
+        if (alpha <= 0.005) return;
+
+        // Normalized physical proportions of an SMD resistor (e.g., 1206/0805 macro)
+        const L = 3.2;   // Total length
+        const Wd = 1.6;  // Total width
+        const Hc = 0.56; // Ceramic substrate height
+        const termLen = 0.56; // End termination wrap length
+
+        // 1. Optional PCB Substrate & Copper Pads underneath
+        if (pcbAlpha > 0.005) {
+          // Subtle warm stone PCB surface plane
+          drawIsoBox(ctx, {
+            x: 0,
+            y: -Hc * 0.5 - 0.16,
+            z: 0,
+            dx: 6.4,
+            dy: 0.22,
+            dz: 3.8,
+            colors: {
+              top: PALETTE.stone,
+              front: PALETTE.stoneDeep,
+              side: PALETTE.ceramicDeep
+            },
+            alpha: alpha * pcbAlpha
+          }, cam);
+
+          // Left & Right Copper PCB Pads
+          const padW = 1.15;
+          const padD = 1.85;
+          const padH = 0.05;
+          const padOffset = 1.48;
+
+          [-padOffset, padOffset].forEach((px) => {
+            drawIsoBox(ctx, {
+              x: px,
+              y: -Hc * 0.5 - 0.025,
+              z: 0,
+              dx: padW,
+              dy: padH,
+              dz: padD,
+              colors: {
+                top: PALETTE.copper,
+                front: PALETTE.copperDark,
+                side: PALETTE.copperDark
+              },
+              alpha: alpha * pcbAlpha
+            }, cam);
+          });
+        }
+
+        // 2. Alumina Ceramic Substrate Base (96% Al2O3)
+        drawIsoBox(ctx, {
+          x: 0,
+          y: 0,
+          z: 0,
+          dx: L - 0.04,
+          dy: Hc,
+          dz: Wd - 0.02,
+          colors: {
+            top: PALETTE.ceramic,
+            front: PALETTE.ceramicShade,
+            side: PALETTE.ceramicDeep
+          },
+          alpha: alpha,
+          strokeColor: "rgba(31, 36, 33, 0.12)",
+          strokeWidth: 1
+        }, cam);
+
+        // 3. Ruthenium Oxide (RuO2) Resistive Film Layer
+        const resY = Hc * 0.5 + 0.03 + explode * 0.52;
+        if (resistiveAlpha > 0.005) {
+          drawIsoBox(ctx, {
+            x: 0,
+            y: resY,
+            z: 0,
+            dx: L - termLen * 1.55,
+            dy: 0.06,
+            dz: Wd * 0.84,
+            colors: {
+              top: thermalGlow > 0.01
+                ? blendHex(PALETTE.resistiveTop, PALETTE.coral, thermalGlow * 0.65)
+                : PALETTE.resistiveTop,
+              front: PALETTE.resistive,
+              side: PALETTE.resistive
+            },
+            alpha: alpha * resistiveAlpha
+          }, cam);
+        }
+
+        // 4. Protective Glass / Epoxy Overcoat Layer
+        const coatY = resY + 0.055 + explode * 0.48;
+        if (overcoatAlpha > 0.005) {
+          drawIsoBox(ctx, {
+            x: 0,
+            y: coatY,
+            z: 0,
+            dx: L - termLen * 1.85,
+            dy: 0.05,
+            dz: Wd * 0.90,
+            colors: {
+              top: PALETTE.overcoat,
+              front: "#131715",
+              side: "#131715"
+            },
+            alpha: alpha * overcoatAlpha
+          }, cam);
+        }
+
+        // 5. Wrap-Around Tin/Nickel End Terminations (Left & Right)
+        if (terminalAlpha > 0.005) {
+          const termSlide = explode * 0.42;
+          const tx = L * 0.5 - termLen * 0.5 + termSlide;
+          [-tx, tx].forEach((posX) => {
+            drawIsoBox(ctx, {
+              x: posX,
+              y: 0.01,
+              z: 0,
+              dx: termLen,
+              dy: Hc + 0.08,
+              dz: Wd + 0.02,
+              colors: {
+                top: PALETTE.silverLight,
+                front: PALETTE.silver,
+                side: PALETTE.silverDark
+              },
+              alpha: alpha * terminalAlpha,
+              strokeColor: "rgba(31, 36, 33, 0.14)",
+              strokeWidth: 1
+            }, cam);
+          });
+        }
+
+        // 6. Solder Fillets (Act IV)
+        if (solderProgress > 0.005 && pcbAlpha > 0.005) {
+          const sp = easeOutCubic(solderProgress);
+          const filletW = 0.42 * sp;
+          const filletH = 0.34 * sp;
+          [-1, 1].forEach((dir) => {
+            const fx = dir * (L * 0.5 + filletW * 0.42);
+            drawIsoBox(ctx, {
+              x: fx,
+              y: -Hc * 0.5 + filletH * 0.45,
+              z: 0,
+              dx: filletW,
+              dy: filletH,
+              dz: Wd * 0.94,
+              colors: {
+                top: PALETTE.silverLight,
+                front: PALETTE.silver,
+                side: PALETTE.silverDark
+              },
+              alpha: alpha * sp
+            }, cam);
+          });
+        }
+
+        // 7. Laser-Trimmed Resistance Marking on Top Face
+        if (markingText && markingAlpha > 0.005) {
+          const topCenter = project3D(0, coatY + 0.04, 0, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch);
+          ctx.save();
+          ctx.globalAlpha = alpha * markingAlpha;
+          ctx.translate(topCenter.x, topCenter.y);
+          // Scale typography proportionally to camera scale
+          const fontSize = Math.round(cam.scale * 0.46);
+          ctx.font = `700 ${fontSize}px ${MONO}`;
+          ctx.fillStyle = "#F7F4EF";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(markingText, 0, 0);
+          ctx.restore();
+        }
+      }
+
+      // Utility to smoothly interpolate two hex colors
+      function blendHex(hex1, hex2, t) {
+        t = clamp(t, 0, 1);
+        const r1 = parseInt(hex1.slice(1, 3), 16);
+        const g1 = parseInt(hex1.slice(3, 5), 16);
+        const b1 = parseInt(hex1.slice(5, 7), 16);
+        const r2 = parseInt(hex2.slice(1, 3), 16);
+        const g2 = parseInt(hex2.slice(3, 5), 16);
+        const b2 = parseInt(hex2.slice(5, 7), 16);
+        const r = Math.round(lerp(r1, r2, t));
+        const g = Math.round(lerp(g1, g2, t));
+        const b = Math.round(lerp(b1, b2, t));
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      // ============================================================================
+      // CLEAN TYPOGRAPHY & CALLOUT ANNOTATION HELPERS (BORDERLESS, MINIMALIST)
+      // ============================================================================
+
+      function drawSectionHeader(ctx, eyebrow, title, alpha, yOffset = 0) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Eyebrow tag in terracotta coral
+        ctx.font = `600 18px ${MONO}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText(eyebrow.toUpperCase(), 56, 86 + yOffset);
+
+        // Thin coral accent rule
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillRect(56, 116 + yOffset, 36, 3);
+
+        // Primary bold heading in charcoal ink
+        ctx.font = `800 44px ${SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText(title, 56, 134 + yOffset);
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a precision leader line with terminal dot and borderless two-line label
+       */
+      function drawLeaderCallout(ctx, opts) {
+        const {
+          ax, ay,        // Anchor point on component
+          ex, ey,        // Elbow point
+          tx, ty,        // Text horizontal end
+          align = "left",
+          label,
+          sublabel,
+          accent = PALETTE.coral,
+          progress = 1
+        } = opts;
+
+        if (progress <= 0.005) return;
+        const p = easeOutCubic(progress);
+
+        ctx.save();
+        ctx.globalAlpha = p;
+
+        // Anchor dot
+        ctx.beginPath();
+        ctx.arc(ax, ay, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = accent;
+        ctx.fill();
+
+        // Outer subtle ring
+        ctx.beginPath();
+        ctx.arc(ax, ay, 9 * p, 0, Math.PI * 2);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Two-segment technical leader line
+        const seg1 = clamp(p * 2, 0, 1);
+        const seg2 = clamp((p - 0.4) / 0.6, 0, 1);
+
+        const curEx = lerp(ax, ex, seg1);
+        const curEy = lerp(ay, ey, seg1);
+
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(curEx, curEy);
+        if (seg2 > 0) {
+          ctx.lineTo(lerp(ex, tx, seg2), lerp(ey, ty, seg2));
+        }
+        ctx.strokeStyle = PALETTE.inkMuted;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Text fade-in once line reaches elbow
+        const textAlpha = clamp((p - 0.35) / 0.65, 0, 1);
+        if (textAlpha > 0) {
+          ctx.globalAlpha = textAlpha;
+          const padX = align === "left" ? 10 : -10;
+          ctx.textAlign = align;
+          ctx.textBaseline = "bottom";
+          ctx.font = `700 21px ${SANS}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(label, tx + padX, ty - 3);
+
+          if (sublabel) {
+            ctx.textBaseline = "top";
+            ctx.font = `500 16px ${MONO}`;
+            ctx.fillStyle = PALETTE.inkMuted;
+            ctx.fillText(sublabel, tx + padX, ty + 4);
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // ACT I (00:00 - 00:12 | FRAMES 0 - 288): ARCHITECTURE & SURFACE MOUNTING
+      // ============================================================================
+
+      function renderAct1(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 0, 18, 264, 288);
+        if (actAlpha <= 0.005) return;
+
+        // Subtle geometric background crosshair & grid datum lines
+        const gridAlpha = windowEnvelope(frame, 0, 24, 260, 288) * 0.55;
+        if (gridAlpha > 0) {
+          ctx.save();
+          ctx.globalAlpha = gridAlpha;
+          ctx.strokeStyle = PALETTE.stoneDeep;
+          ctx.lineWidth = 1;
+          // Center datum lines
+          ctx.beginPath();
+          ctx.moveTo(360, 260);
+          ctx.lineTo(360, 960);
+          ctx.moveTo(80, 610);
+          ctx.lineTo(640, 610);
+          ctx.stroke();
+
+          // Concentric subtle precision circle
+          ctx.beginPath();
+          ctx.arc(360, 610, 220, 0, Math.PI * 2);
+          ctx.strokeStyle = PALETTE.stone;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Title & Subtitle Choreography
+        const titleIn = easeOutCubic(invLerp(4, 28, frame));
+        const titleOut = 1 - easeInCubic(invLerp(260, 288, frame));
+        const headerAlpha = titleIn * titleOut;
+
+        drawSectionHeader(
+          ctx,
+          "01 / COMPONENT ARCHITECTURE",
+          "SMD Resistors",
+          headerAlpha,
+          (1 - titleIn) * 18
+        );
+
+        // Subtitle beneath main title
+        if (headerAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = headerAlpha;
+          ctx.font = `500 22px ${SANS}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText("Surface-mount precision without", 56, 194 + (1 - titleIn) * 18);
+          ctx.fillText("through-hole wire leads.", 56, 224 + (1 - titleIn) * 18);
+          ctx.restore();
+        }
+
+        // Camera & Assembly Morph Timeline across Act I
+        // 0..60: Constructive emergence
+        // 60..165: Exploded layer view revealing internal anatomy
+        // 165..220: Reassemble and tilt down onto copper PCB pads
+        // 220..288: Smoothly scale down & drift toward Act II scale comparison
+        const buildP = easeOutCubic(invLerp(8, 56, frame));
+        const explodeIn = easeInOutCubic(invLerp(58, 92, frame));
+        const explodeOut = 1 - easeInOutCubic(invLerp(155, 185, frame));
+        const explodeVal = explodeIn * explodeOut;
+
+        const pcbMountP = easeInOutCubic(invLerp(172, 212, frame));
+        const exitToAct2 = easeInOutCubic(invLerp(256, 288, frame));
+
+        // Smooth continuous orbital rotation + tilt
+        const yaw = lerp(-0.68, -0.44, easeInOutCubic(invLerp(0, 240, frame))) + exitToAct2 * 0.44;
+        const pitch = lerp(0.56, 0.42, pcbMountP) + exitToAct2 * 1.15;
+        const scale = lerp(112, 134, buildP) * lerp(1, 0.46, exitToAct2);
+        const cy = lerp(630, 615, explodeVal) + lerp(0, 45, pcbMountP) - exitToAct2 * 110;
+
+        drawSMDChipAssembly(ctx, {
+          cam: { cx: 360, cy, scale, yaw, pitch },
+          alpha: actAlpha * buildP,
+          explode: explodeVal,
+          terminalAlpha: easeOutCubic(invLerp(22, 52, frame)),
+          resistiveAlpha: easeOutCubic(invLerp(14, 44, frame)),
+          overcoatAlpha: easeOutCubic(invLerp(28, 58, frame)),
+          pcbAlpha: pcbMountP * (1 - exitToAct2),
+          solderProgress: 0,
+          markingText: "472",
+          markingAlpha: easeOutCubic(invLerp(45, 70, frame)) * (1 - exitToAct2)
+        });
+
+        // Anatomy Leader Callouts during Exploded Phase (Frames 78 - 165)
+        const c1 = windowEnvelope(frame, 76, 94, 150, 168);
+        const c2 = windowEnvelope(frame, 86, 104, 150, 168);
+        const c3 = windowEnvelope(frame, 96, 114, 150, 168);
+        const c4 = windowEnvelope(frame, 106, 124, 150, 168);
+
+        drawLeaderCallout(ctx, {
+          ax: 345, ay: 468,
+          ex: 245, ey: 392,
+          tx: 215, ty: 392,
+          align: "right",
+          label: "Protective Overcoat",
+          sublabel: "Glass / Epoxy Seal",
+          progress: c1
+        });
+
+        drawLeaderCallout(ctx, {
+          ax: 395, ay: 540,
+          ex: 495, ey: 472,
+          tx: 525, ty: 472,
+          align: "left",
+          label: "Resistive Film",
+          sublabel: "Ruthenium Oxide (RuO2)",
+          progress: c2
+        });
+
+        drawLeaderCallout(ctx, {
+          ax: 325, ay: 632,
+          ex: 230, ey: 745,
+          tx: 205, ty: 745,
+          align: "right",
+          label: "Alumina Substrate",
+          sublabel: "96% Ceramic Core",
+          progress: c3
+        });
+
+        drawLeaderCallout(ctx, {
+          ax: 505, ay: 605,
+          ex: 550, ey: 745,
+          tx: 575, ty: 745,
+          align: "left",
+          label: "End Termination",
+          sublabel: "Tin / Nickel Barrier",
+          progress: c4
+        });
+
+        // Direct PCB Footprint Callout during Mounting Phase (Frames 188 - 256)
+        const pcbCallout = windowEnvelope(frame, 186, 206, 244, 262);
+        if (pcbCallout > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = pcbCallout;
+          ctx.textAlign = "center";
+          ctx.font = `700 24px ${SANS}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText("Direct Planar PCB Mounting", 360, 865);
+
+          ctx.font = `500 18px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fillText("ZERO LEADS  •  LOW PARASITIC INDUCTANCE", 360, 902);
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // ACT II (00:12 - 00:26 | FRAMES 288 - 624): IMPERIAL & METRIC PACKAGE SIZES
+      // ============================================================================
+
+      const PACKAGES = [
+        {
+          imperial: "0201",
+          metric: "0603M",
+          dims: "0.6 × 0.3 mm",
+          power: "1/20 W",
+          powerRatio: 0.20,
+          wMm: 0.6,
+          hMm: 0.3
+        },
+        {
+          imperial: "0402",
+          metric: "1005M",
+          dims: "1.0 × 0.5 mm",
+          power: "1/16 W",
+          powerRatio: 0.25,
+          wMm: 1.0,
+          hMm: 0.5
+        },
+        {
+          imperial: "0603",
+          metric: "1608M",
+          dims: "1.6 × 0.8 mm",
+          power: "1/10 W",
+          powerRatio: 0.40,
+          wMm: 1.6,
+          hMm: 0.8
+        },
+        {
+          imperial: "0805",
+          metric: "2012M",
+          dims: "2.0 × 1.25 mm",
+          power: "1/8 W",
+          powerRatio: 0.50,
+          wMm: 2.0,
+          hMm: 1.25
+        },
+        {
+          imperial: "1206",
+          metric: "3216M",
+          dims: "3.2 × 1.6 mm",
+          power: "1/4 W",
+          powerRatio: 1.00,
+          wMm: 3.2,
+          hMm: 1.6
+        }
+      ];
+
+      /**
+       * Draws a crisp top-down orthographic vector SMD resistor with proportional
+       * silver end-caps, dark resistive body, and ceramic edge trim.
+       */
+      function drawOrthoSMDChip(ctx, cx, cy, widthPx, heightPx, alpha, highlight = 0) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const x = cx - widthPx * 0.5;
+        const y = cy - heightPx * 0.5;
+        const r = Math.min(4, heightPx * 0.14);
+        const capW = Math.max(4, widthPx * 0.18);
+
+        // Subtle soft ground shadow for visual depth
+        ctx.fillStyle = "rgba(31, 36, 33, 0.08)";
+        roundRectPath(ctx, x + 2, y + 4, widthPx, heightPx, r);
+        ctx.fill();
+
+        // Alumina ceramic base outline
+        ctx.fillStyle = PALETTE.ceramic;
+        roundRectPath(ctx, x, y, widthPx, heightPx, r);
+        ctx.fill();
+
+        // Dark resistive overcoat center body
+        const bodyX = x + capW * 0.85;
+        const bodyW = Math.max(2, widthPx - capW * 1.7);
+        const bodyPadY = Math.max(1, heightPx * 0.06);
+        ctx.fillStyle = highlight > 0.01
+          ? blendHex(PALETTE.overcoat, PALETTE.rust, highlight * 0.35)
+          : PALETTE.overcoat;
+        ctx.fillRect(bodyX, y + bodyPadY, bodyW, heightPx - bodyPadY * 2);
+
+        // Left & right metallic silver-tin terminations
+        ctx.fillStyle = PALETTE.silver;
+        roundRectPath(ctx, x, y, capW, heightPx, r);
+        ctx.fill();
+        roundRectPath(ctx, x + widthPx - capW, y, capW, heightPx, r);
+        ctx.fill();
+
+        // Specular highlight strip on silver caps
+        ctx.fillStyle = PALETTE.silverLight;
+        ctx.fillRect(x + 1, y + 1, Math.max(1.5, capW * 0.35), heightPx - 2);
+        ctx.fillRect(x + widthPx - capW + 1, y + 1, Math.max(1.5, capW * 0.35), heightPx - 2);
+
+        // Active terracotta accent ring when highlighted
+        if (highlight > 0.01) {
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 2.5;
+          ctx.globalAlpha = alpha * highlight;
+          roundRectPath(ctx, x - 6, y - 6, widthPx + 12, heightPx + 12, r + 4);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function roundRectPath(ctx, x, y, w, h, r) {
+        r = Math.min(r, w * 0.5, h * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function renderAct2(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 276, 304, 600, 628);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(284, 310, frame));
+        const headerOut = 1 - easeInCubic(invLerp(596, 624, frame));
+        const headerAlpha = headerIn * headerOut;
+
+        drawSectionHeader(
+          ctx,
+          "02 / PACKAGE FOOTPRINTS",
+          "Imperial & Metric Scale",
+          headerAlpha,
+          (1 - headerIn) * 16
+        );
+
+        // Subtitle explaining imperial code convention
+        if (headerAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = headerAlpha;
+          ctx.font = `500 20px ${SANS}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText("Code denotes length × width in 0.01 in.", 56, 194 + (1 - headerIn) * 16);
+          ctx.restore();
+        }
+
+        // Scale multiplier: 1.0 mm = 56 px for clear proportional comparison
+        const MM_TO_PX = 56;
+        const startY = 305;
+        const rowStep = 176;
+
+        // Horizontal drift & focus sweep across the 5 standard packages
+        const sweepProgress = invLerp(330, 560, frame);
+        const activeIndexFloat = sweepProgress * (PACKAGES.length - 1);
+
+        // Vertical reference datum line aligning all resistor left edges at x = 135
+        const leftDatumX = 120;
+        const datumAlpha = actAlpha * easeOutCubic(invLerp(296, 324, frame));
+        if (datumAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = datumAlpha;
+          ctx.strokeStyle = PALETTE.stoneDeep;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 6]);
+          ctx.beginPath();
+          ctx.moveTo(leftDatumX, startY - 36);
+          ctx.lineTo(leftDatumX, startY + rowStep * 4 + 48);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        for (let i = 0; i < PACKAGES.length; i++) {
+          const pkg = PACKAGES[i];
+          const staggerStart = 296 + i * 14;
+          const rowEnter = easeOutQuart(invLerp(staggerStart, staggerStart + 28, frame));
+          const rowExit = 1 - easeInCubic(invLerp(592 + i * 3, 622, frame));
+          const rowAlpha = rowEnter * rowExit;
+
+          if (rowAlpha <= 0.005) continue;
+
+          // Subtle horizontal slide-in and focus highlight
+          const distFromFocus = Math.abs(activeIndexFloat - i);
+          const focusHighlight = sweepProgress > 0 && sweepProgress < 1
+            ? clamp(1 - distFromFocus * 1.15, 0, 1)
+            : (i === 4 && sweepProgress >= 1 ? 0.6 : 0);
+
+          const slideX = (1 - rowEnter) * 32 - focusHighlight * 6;
+          const cy = startY + i * rowStep;
+
+          const wPx = pkg.wMm * MM_TO_PX;
+          const hPx = pkg.hMm * MM_TO_PX;
+          const chipCx = leftDatumX + wPx * 0.5 + slideX;
+
+          // 1. Proportional SMD Component Footprint
+          drawOrthoSMDChip(ctx, chipCx, cy, wPx, hPx, rowAlpha, focusHighlight);
+
+          // Dimension tick lines below the chip
+          if (rowAlpha > 0.2) {
+            ctx.save();
+            ctx.globalAlpha = rowAlpha * 0.65;
+            ctx.strokeStyle = PALETTE.inkFaint;
+            ctx.lineWidth = 1;
+            const tickY = cy + hPx * 0.5 + 12;
+            ctx.beginPath();
+            ctx.moveTo(leftDatumX + slideX, tickY - 4);
+            ctx.lineTo(leftDatumX + slideX, tickY + 4);
+            ctx.moveTo(leftDatumX + slideX, tickY);
+            ctx.lineTo(leftDatumX + wPx + slideX, tickY);
+            ctx.moveTo(leftDatumX + wPx + slideX, tickY - 4);
+            ctx.lineTo(leftDatumX + wPx + slideX, tickY + 4);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // 2. Right-column Monospace Specification & Power Dissipation Bar
+          const infoX = 345 + slideX * 0.5;
+          ctx.save();
+          ctx.globalAlpha = rowAlpha;
+
+          // Imperial Code (e.g., 0805)
+          ctx.font = `700 30px ${MONO}`;
+          ctx.fillStyle = focusHighlight > 0.3 ? PALETTE.coral : PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "bottom";
+          ctx.fillText(pkg.imperial, infoX, cy - 2);
+
+          // Metric Code badge text (borderless)
+          ctx.font = `500 16px ${MONO}`;
+          ctx.fillStyle = PALETTE.inkFaint;
+          ctx.fillText(`(${pkg.metric})`, infoX + 92, cy - 5);
+
+          // Physical Metric Dimensions (mm)
+          ctx.font = `500 18px ${MONO}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textBaseline = "top";
+          ctx.fillText(pkg.dims, infoX, cy + 5);
+
+          // Power Rating Label & Proportional Coral Thermal Bar
+          const barX = infoX;
+          const barY = cy + 36;
+          const maxBarW = 210;
+
+          // Background track
+          ctx.fillStyle = PALETTE.stone;
+          roundRectPath(ctx, barX, barY, maxBarW, 7, 3.5);
+          ctx.fill();
+
+          // Filled proportional power rating bar
+          const fillW = maxBarW * pkg.powerRatio * rowEnter;
+          ctx.fillStyle = focusHighlight > 0.25 ? PALETTE.coral : PALETTE.rust;
+          roundRectPath(ctx, barX, barY, fillW, 7, 3.5);
+          ctx.fill();
+
+          // Power wattage readout
+          ctx.font = `600 16px ${MONO}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(pkg.power, barX + maxBarW + 14, barY + 3.5);
+
+          ctx.restore();
+        }
+
+        // Bottom Footnote Metric Scale Note
+        const noteAlpha = windowEnvelope(frame, 360, 385, 588, 616);
+        if (noteAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = noteAlpha;
+          ctx.font = `500 17px ${MONO}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("LARGER PACKAGE AREA  =  HIGHER THERMAL DISSIPATION", 360, 1185);
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // ACT III (00:26 - 00:44 | FRAMES 624 - 1056): DECODING MARKING SYSTEMS
+      // ============================================================================
+
+      const MARKING_MODES = [
+        {
+          id: "3-DIGIT",
+          title: "3-Digit Standard (±5%)",
+          code: "472",
+          chars: ["4", "7", "2"],
+          roles: ["1st Digit", "2nd Digit", "Multiplier"],
+          formula: "47 × 10² Ω",
+          result: "= 4.7 kΩ",
+          note: "Third digit sets power-of-ten zeros"
+        },
+        {
+          id: "4-DIGIT",
+          title: "4-Digit Precision (±1%)",
+          code: "1002",
+          chars: ["1", "0", "0", "2"],
+          roles: ["1st", "2nd", "3rd", "Multiplier"],
+          formula: "100 × 10² Ω",
+          result: "= 10.0 kΩ",
+          note: "Three significant digits + multiplier"
+        },
+        {
+          id: "R-NOTATION",
+          title: "Low-Ohmic R-Notation",
+          code: "4R7",
+          chars: ["4", "R", "7"],
+          roles: ["Integer", "Decimal Point", "Tenths"],
+          formula: "R → Decimal (.)",
+          result: "= 4.7 Ω",
+          note: "'R' replaces decimal for values < 10 Ω"
+        },
+        {
+          id: "EIA-96",
+          title: "EIA-96 Alphanumeric (±1%)",
+          code: "01C",
+          chars: ["01", "C"],
+          roles: ["Code 01 → 100", "Mult C → 10²"],
+          formula: "100 × 10² Ω",
+          result: "= 10.0 kΩ",
+          note: "2-digit lookup table + letter multiplier"
+        }
+      ];
+
+      function renderAct3(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 614, 642, 1036, 1064);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(620, 646, frame));
+        const headerOut = 1 - easeInCubic(invLerp(1032, 1060, frame));
+        const headerAlpha = headerIn * headerOut;
+
+        drawSectionHeader(
+          ctx,
+          "03 / VALUE DECODING",
+          "Marking Systems",
+          headerAlpha,
+          (1 - headerIn) * 16
+        );
+
+        // Determine active marking system segment across frames 632..1048 (416 frames -> ~104 frames each)
+        const segStart = 632;
+        const segDuration = 104;
+        const rawIdx = Math.floor((frame - segStart) / segDuration);
+        const modeIdx = clamp(rawIdx, 0, MARKING_MODES.length - 1);
+        const localFrame = frame - (segStart + modeIdx * segDuration);
+        const mode = MARKING_MODES[modeIdx];
+
+        // Smooth local enter/exit envelope for each marking mode
+        const modeEnter = easeOutCubic(invLerp(0, 18, localFrame));
+        const modeExit = modeIdx === MARKING_MODES.length - 1
+          ? 1 - easeInCubic(invLerp(84, 108, localFrame))
+          : 1 - easeInCubic(invLerp(86, 104, localFrame));
+        const modeAlpha = actAlpha * modeEnter * modeExit;
+
+        // 1. Macro Top-Down Resistor Body centered at (360, 440)
+        const zoomPulse = 1 + 0.03 * Math.sin(easeInOutCubic(clamp(localFrame / 90, 0, 1)) * Math.PI);
+        const chipW = 480 * zoomPulse;
+        const chipH = 240 * zoomPulse;
+        const chipCx = 360;
+        const chipCy = 445;
+
+        drawOrthoSMDChip(ctx, chipCx, chipCy, chipW, chipH, actAlpha, 0);
+
+        // Subtle laser-engraved alignment marks on the dark overcoat
+        ctx.save();
+        ctx.globalAlpha = actAlpha * 0.25;
+        ctx.strokeStyle = PALETTE.ceramic;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(chipCx - 125, chipCy - 86);
+        ctx.lineTo(chipCx - 125, chipCy - 72);
+        ctx.moveTo(chipCx + 125, chipCy - 86);
+        ctx.lineTo(chipCx + 125, chipCy - 72);
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. Mode Indicator Step Dots (minimalist, borderless)
+        ctx.save();
+        ctx.globalAlpha = headerAlpha;
+        for (let i = 0; i < MARKING_MODES.length; i++) {
+          const dotX = 56 + i * 28;
+          const dotY = 212;
+          const isActive = i === modeIdx;
+          ctx.fillStyle = isActive ? PALETTE.coral : PALETTE.stoneDeep;
+          roundRectPath(ctx, dotX, dotY, isActive ? 20 : 8, 6, 3);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        if (modeAlpha <= 0.005) return;
+
+        // 3. Mode Title above the macro resistor
+        ctx.save();
+        ctx.globalAlpha = modeAlpha;
+        ctx.font = `700 24px ${SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(mode.title, 360, 285);
+        ctx.restore();
+
+        // 4. Individual Laser-Marked Characters on Resistor Top Face + Animated Expansion
+        const numChars = mode.chars.length;
+        const charSpacing = numChars === 2 ? 96 : (numChars === 4 ? 64 : 78);
+        const startCharX = chipCx - ((numChars - 1) * charSpacing) * 0.5;
+
+        // Expansion progress: digits drop projection lines down to breakdown row
+        const expandP = easeInOutCubic(invLerp(18, 46, localFrame));
+        const breakdownY = 695;
+        const colSpacing = numChars === 2 ? 220 : (numChars === 4 ? 148 : 185);
+        const startColX = 360 - ((numChars - 1) * colSpacing) * 0.5;
+
+        for (let c = 0; c < numChars; c++) {
+          const ch = mode.chars[c];
+          const isMultiplierOrSpecial = (c === numChars - 1 && mode.id !== "R-NOTATION") ||
+                                        (mode.id === "R-NOTATION" && ch === "R");
+          const charColor = isMultiplierOrSpecial ? PALETTE.coral : "#F7F4EF";
+          const breakdownColor = isMultiplierOrSpecial ? PALETTE.coral : PALETTE.ink;
+
+          const topX = startCharX + c * charSpacing;
+          const topY = chipCy;
+
+          // Draw character on resistor surface
+          ctx.save();
+          ctx.globalAlpha = modeAlpha;
+          ctx.font = `700 76px ${MONO}`;
+          ctx.fillStyle = charColor;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(ch, topX, topY);
+          ctx.restore();
+
+          // Animated vertical-angled projection line from resistor digit to decoded column
+          const colX = startColX + c * colSpacing;
+          const lineP = easeOutCubic(invLerp(16 + c * 5, 38 + c * 5, localFrame)) * modeExit;
+
+          if (lineP > 0.005) {
+            ctx.save();
+            ctx.globalAlpha = modeAlpha * 0.75 * lineP;
+            ctx.strokeStyle = isMultiplierOrSpecial ? PALETTE.coral : PALETTE.inkFaint;
+            ctx.lineWidth = 1.75;
+            ctx.setLineDash([4, 4]);
+
+            const y0 = chipCy + 64;
+            const y1 = breakdownY - 56;
+            const midY = lerp(y0, y1, 0.5);
+
+            ctx.beginPath();
+            ctx.moveTo(topX, y0);
+            ctx.lineTo(topX, lerp(y0, midY, clamp(lineP * 2, 0, 1)));
+            if (lineP > 0.5) {
+              const p2 = (lineP - 0.5) * 2;
+              ctx.lineTo(lerp(topX, colX, p2), lerp(midY, y1, p2));
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Decoded Digit & Role Label below
+          const digitReveal = easeOutQuart(invLerp(24 + c * 5, 44 + c * 5, localFrame)) * modeExit;
+          if (digitReveal > 0.005) {
+            ctx.save();
+            ctx.globalAlpha = modeAlpha * digitReveal;
+            const dyOffset = (1 - digitReveal) * 16;
+
+            // Large decoded character
+            ctx.font = `700 54px ${MONO}`;
+            ctx.fillStyle = breakdownColor;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(ch, colX, breakdownY + dyOffset);
+
+            // Role sublabel underneath
+            ctx.font = `600 16px ${SANS}`;
+            ctx.fillStyle = PALETTE.inkMuted;
+            ctx.fillText(mode.roles[c], colX, breakdownY + 46 + dyOffset);
+            ctx.restore();
+          }
+        }
+
+        // 5. Mathematical Formula & Final Resistance Value Readout
+        const formulaReveal = easeOutCubic(invLerp(44, 64, localFrame)) * modeExit;
+        if (formulaReveal > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = modeAlpha * formulaReveal;
+          const fy = 860 + (1 - formulaReveal) * 18;
+
+          // Horizontal divider rule in soft stone
+          ctx.fillStyle = PALETTE.stoneDeep;
+          ctx.fillRect(140, fy - 42, 440, 2);
+
+          // Formula expression (e.g., 47 × 10² Ω)
+          ctx.font = `600 32px ${MONO}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(mode.formula, 360, fy);
+
+          // Final Ohmic Result in bold terracotta coral
+          ctx.font = `700 56px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fillText(mode.result, 360, fy + 68);
+
+          // Concise engineering rule takeaway
+          ctx.font = `500 19px ${SANS}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.fillText(mode.note, 360, fy + 132);
+
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // ACT IV (00:44 - 01:00 | FRAMES 1056 - 1440): PCB SOLDERING & CURRENT FLOW
+      // ============================================================================
+
+      function renderAct4(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 1048, 1076, 1441, 1445);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(1054, 1082, frame));
+        drawSectionHeader(
+          ctx,
+          "04 / CIRCUIT INTEGRATION",
+          "Reflow & Current Flow",
+          actAlpha * headerIn,
+          (1 - headerIn) * 16
+        );
+
+        if (actAlpha * headerIn > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * headerIn;
+          ctx.font = `500 20px ${SANS}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.fillText("Solder fillets bond terminations to", 56, 194 + (1 - headerIn) * 16);
+          ctx.fillText("regulate current across the film.", 56, 224 + (1 - headerIn) * 16);
+          ctx.restore();
+        }
+
+        // Timeline within Act IV (Frames 1056 - 1440):
+        // 1056..1110: Resistor glides down onto copper PCB pads
+        // 1105..1165: Silver solder fillets form smoothly at both terminations
+        // 1160..1440: Animated coral current pulses (I = V / R) + thermal wave
+        // 1360..1440: Settle into balanced minimal hero composition at 01:00
+        const settleP = easeInOutCubic(invLerp(1350, 1425, frame));
+        const glideDownP = easeOutCubic(invLerp(1056, 1110, frame));
+        const solderP = easeInOutCubic(invLerp(1105, 1165, frame));
+        const currentActive = easeInOutCubic(invLerp(1160, 1200, frame));
+
+        // Camera smoothly transitions into balanced hero isometric angle
+        const yaw = lerp(-0.52, -0.46, settleP);
+        const pitch = lerp(0.48, 0.45, settleP);
+        const scale = lerp(118, 124, settleP);
+        const cy = lerp(575, 595, settleP);
+        const cam = { cx: 360, cy, scale, yaw, pitch };
+
+        // 1. Copper PCB Traces extending left & right from the pads
+        if (actAlpha > 0.01) {
+          drawPCBTraces(ctx, cam, actAlpha, currentActive, frame);
+        }
+
+        // 2. Thermal Energy Waves radiating gently from resistive film during current flow
+        const pulseCycle = ((frame - 1160) / 36);
+        const thermalIntensity = currentActive * (0.55 + 0.45 * Math.sin(pulseCycle * Math.PI * 2));
+
+        // 3. 3D SMD Resistor + Copper Pads + Solder Fillets
+        // Slight vertical descent during first 54 frames of Act IV
+        const dropOffset = (1 - glideDownP) * 95;
+        drawSMDChipAssembly(ctx, {
+          cam: { cx: cam.cx, cy: cam.cy - dropOffset, scale: cam.scale, yaw: cam.yaw, pitch: cam.pitch },
+          alpha: actAlpha,
+          explode: 0,
+          terminalAlpha: 1,
+          resistiveAlpha: 1,
+          overcoatAlpha: 1,
+          pcbAlpha: 1,
+          solderProgress: solderP,
+          thermalGlow: thermalIntensity,
+          markingText: "472",
+          markingAlpha: 1
+        });
+
+        // 4. Animated Coral Current Pulses flowing along PCB traces & through resistor
+        if (currentActive > 0.005) {
+          drawCurrentPulses(ctx, cam, actAlpha * currentActive, frame);
+        }
+
+        // 5. Solder Fillet Callout (Frames 1135 - 1255)
+        const solderCallout = windowEnvelope(frame, 1132, 1152, 1240, 1260);
+        const rightFilletPt = project3D(1.75, -0.12, 0, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch);
+        drawLeaderCallout(ctx, {
+          ax: rightFilletPt.x,
+          ay: rightFilletPt.y,
+          ex: rightFilletPt.x + 48,
+          ey: rightFilletPt.y - 78,
+          tx: rightFilletPt.x + 68,
+          ty: rightFilletPt.y - 78,
+          align: "left",
+          label: "Reflow Solder Fillet",
+          sublabel: "Meniscus Joint",
+          accent: PALETTE.coral,
+          progress: solderCallout
+        });
+
+        // 6. Ohm's Law & Current Regulation Readout (Frames 1190 - 1440)
+        const lawAlpha = easeOutCubic(invLerp(1188, 1220, frame));
+        if (lawAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * lawAlpha;
+
+          const baseY = 855;
+
+          // Ohm's Law Equation in crisp monospace
+          ctx.font = `700 44px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("I = V / R", 360, baseY);
+
+          // Explanatory engineering line
+          ctx.font = `600 22px ${SANS}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText("Controlled Current Limiting", 360, baseY + 54);
+
+          ctx.font = `500 17px ${MONO}`;
+          ctx.fillStyle = PALETTE.inkMuted;
+          ctx.fillText("ELECTRICAL ENERGY  →  CONTROLLED HEAT", 360, baseY + 90);
+
+          // Final balanced hero summary line settling cleanly into 01:00
+          const finalTag = easeOutCubic(invLerp(1320, 1370, frame));
+          if (finalTag > 0.005) {
+            ctx.globalAlpha = actAlpha * finalTag;
+            ctx.fillStyle = PALETTE.stoneDeep;
+            ctx.fillRect(220, 1025, 280, 2);
+
+            ctx.font = `700 18px ${MONO}`;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillText("SMD RESISTORS  •  PRECISION PASSIVES", 360, 1062);
+          }
+
+          ctx.restore();
+        }
+      }
+
+      /**
+       * Draws isometric copper PCB traces extending into and out of the solder pads
+       */
+      function drawPCBTraces(ctx, cam, alpha, currentActive, frame) {
+        const yTrace = -0.28 - 0.025;
+        // Left trace (Input V+)
+        drawIsoBox(ctx, {
+          x: -2.6,
+          y: yTrace,
+          z: 0,
+          dx: 1.4,
+          dy: 0.04,
+          dz: 0.42,
+          colors: {
+            top: PALETTE.copper,
+            front: PALETTE.copperDark,
+            side: PALETTE.copperDark
+          },
+          alpha
+        }, cam);
+
+        // Right trace (Output)
+        drawIsoBox(ctx, {
+          x: 2.6,
+          y: yTrace,
+          z: 0,
+          dx: 1.4,
+          dy: 0.04,
+          dz: 0.42,
+          colors: {
+            top: PALETTE.copper,
+            front: PALETTE.copperDark,
+            side: PALETTE.copperDark
+          },
+          alpha
+        }, cam);
+
+        // Subtle concentric thermal dissipation rings above resistor center
+        if (currentActive > 0.05) {
+          const topCenter = project3D(0, 0.36, 0, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch);
+          ctx.save();
+          for (let rIdx = 0; rIdx < 3; rIdx++) {
+            const phase = ((frame - 1160) * 0.022 + rIdx * 0.33) % 1;
+            const radiusX = lerp(24, 135, phase);
+            const radiusY = radiusX * 0.46;
+            const ringAlpha = (1 - phase) * 0.32 * currentActive * alpha;
+
+            ctx.beginPath();
+            ctx.ellipse(topCenter.x, topCenter.y - phase * 18, radiusX, radiusY, 0, 0, Math.PI * 2);
+            ctx.strokeStyle = PALETTE.coral;
+            ctx.lineWidth = 2;
+            ctx.globalAlpha = ringAlpha;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      /**
+       * Draws animated directional current pulses traveling along the PCB traces
+       * and across the resistive element.
+       */
+      function drawCurrentPulses(ctx, cam, alpha, frame) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const numPulses = 5;
+        const speed = 0.026;
+
+        for (let i = 0; i < numPulses; i++) {
+          const t = ((frame - 1160) * speed + i / numPulses) % 1;
+          // World X travels from -3.2 (left trace) to +3.2 (right trace)
+          const wx = lerp(-3.15, 3.15, t);
+          // Path rises smoothly over the resistor top face in the middle
+          const inResistor = Math.abs(wx) < 1.35;
+          const wy = inResistor ? 0.38 : -0.25;
+
+          const pt = project3D(wx, wy, 0, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch);
+
+          // Edge fade at trace ends
+          const edgeFade = Math.sin(t * Math.PI);
+          ctx.globalAlpha = alpha * edgeFade;
+
+          // Coral energy core
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, inResistor ? 6.5 : 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fill();
+
+          // Soft halo
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, inResistor ? 13 : 10, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(224, 120, 70, 0.25)";
+          ctx.fill();
+        }
+
+        // Clean directional current labels (V_IN -> I -> V_OUT)
+        const leftPt = project3D(-2.85, -0.25, 0.65, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch);
+        const rightPt = project3D(2.85, -0.25, 0.65, cam.cx, cam.cy, cam.scale, cam.yaw, cam.pitch);
+
+        ctx.globalAlpha = alpha;
+        ctx.font = `700 17px ${MONO}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("I IN →", leftPt.x - 10, leftPt.y + 24);
+        ctx.fillText("→ I OUT", rightPt.x + 12, rightPt.y + 24);
+
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // TOP PROGRESS BAR & RUNNING TIME COUNTER (00:00 – 01:00)
+      // ============================================================================
+
+      function renderTopHUD(ctx, frame) {
+        const clampedFrame = clamp(frame, 0, TOTAL_FRAMES);
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        // 1. Ultra-minimal 4px terracotta coral progress line across very top edge
+        ctx.save();
+        ctx.fillStyle = PALETTE.stone;
+        ctx.fillRect(0, 0, W, 4);
+
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillRect(0, 0, W * progress, 4);
+
+        // 2. Compact monospace running time counter (00:00 to 01:00) in top-right
+        const totalSeconds = Math.floor(clampedFrame / FPS);
+        const mins = Math.floor(totalSeconds / 60);
+        const secs = totalSeconds % 60;
+        const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+
+        ctx.font = `600 18px ${MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(timeStr, W - 28, 20);
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // MASTER DETERMINISTIC FRAME RENDERER (24 FPS)
+      // ============================================================================
+
+      function renderFrame(frame) {
+        // Pure white borderless canvas background
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Render active acts with seamless overlapping transitions
+        renderAct1(ctx, frame);
+        renderAct2(ctx, frame);
+        renderAct3(ctx, frame);
+        renderAct4(ctx, frame);
+
+        // Top progress bar & running time counter always crisp on top
+        renderTopHUD(ctx, frame);
+      }
+
+      // ============================================================================
+      // DETERMINISTIC 24 FPS PLAYBACK LOOP
+      // ============================================================================
+
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedSec = (nowMs - startTimeMs) / 1000;
+        // Clamp at exact 60.0s (frame 1440) so 01:00 holds cleanly on the hero composition
+        const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedSec * FPS));
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Ensure fonts are ready before starting frame 0 so monospace metrics are exact
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => {
+          renderFrame(0);
+          requestAnimationFrame(tick);
+        });
+      } else {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      }
+    })();
+  </script>
+</body>
+</html>
