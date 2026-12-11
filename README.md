@@ -12,24 +12,24 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-309-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
+![Total Templates](https://img.shields.io/badge/Total%20Templates-340-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-videos-templates/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-videos-templates/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a>
 
-<a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge" alt="EXTRA" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-242-violet?style=for-the-badge" alt="Motion Graphics 50" /></a>
+<a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8C%90%203D%20WEBSITES-20-teal?style=for-the-badge" alt="3D WEBSITES" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%E2%9C%A8%20EXTRA-47-orange?style=for-the-badge" alt="EXTRA" /></a> <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/%F0%9F%8E%9E%EF%B8%8F%20Motion%20Graphics%2050-273-violet?style=for-the-badge" alt="Motion Graphics 50" /></a>
 
-**Total Templates: 309**
+**Total Templates: 340**
 
 ```text
-📦 html-2-videos-templates (309 templates)
+📦 html-2-videos-templates (340 templates)
 ├── 🌐 3D WEBSITES/ (20)
 ├── ✨ EXTRA/ (47)
-└── 🎞️ Motion Graphics 50/ (242)
+└── 🎞️ Motion Graphics 50/ (273)
 ```
 
 | Section | Link | Count |
 | :--- | :--- | :---: |
 | 🌐 **3D WEBSITES** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![3D WEBSITES](https://img.shields.io/badge/3D%20WEBSITES-20-teal?style=flat-square) |
 | ✨ **EXTRA** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/EXTRA" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![EXTRA](https://img.shields.io/badge/EXTRA-47-orange?style=flat-square) |
-| 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-242-violet?style=flat-square) |
+| 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-videos-templates/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-273-violet?style=flat-square) |
 
 ---
 
@@ -131,7 +131,7 @@
 ---
 
 <details>
-<summary><b>🎞️ Motion Graphics 50 (242)</b></summary>
+<summary><b>🎞️ Motion Graphics 50 (273)</b></summary>
 
 1. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/60s%20Botanical%20Candle%20Lamp%20Multi-Scene%20Preview.html" target="_blank" rel="noopener noreferrer">▶ 60s Botanical Candle Lamp Multi-Scene Preview</a>
 2. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/Acrylic%20Marker%20Nature%20Sketch.html" target="_blank" rel="noopener noreferrer">▶ Acrylic Marker Nature Sketch</a>
@@ -261,6 +261,40 @@
 9. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/FINANCE_AND_GEOPOLITICS/sovereign_debt_the_pendulum_of_rates_economist_illustration_reel.html" target="_blank" rel="noopener noreferrer">▶ sovereign debt the pendulum of rates economist illustration reel</a>
 10. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/FINANCE_AND_GEOPOLITICS/strategic_chokepoints_hormuz_documentary_reel.html" target="_blank" rel="noopener noreferrer">▶ strategic chokepoints hormuz documentary reel</a>
 11. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/FINANCE_AND_GEOPOLITICS/the_yield_curve_inversion_recession_signal_financial_journalism_reel.html" target="_blank" rel="noopener noreferrer">▶ the yield curve inversion recession signal financial journalism reel</a>
+
+### 📂 MATH_AND_APTITUDE (31)
+
+1. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/1_find_10_of_any_number_instantly_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ 1 find 10 of any number instantly 60s motion reel</a>
+2. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/25_of_any_number_mental_math_trick_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ 25 of any number mental math trick 60s motion reel</a>
+3. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/2_digit_multiplication_mental_math_trick_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ 2 digit multiplication mental math trick 60s motion reel</a>
+4. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/34_44_of_any_number_mental_math_trick_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ 34 44 of any number mental math trick 60s motion reel</a>
+5. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/3_digit_multiplication_mental_math_trick_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ 3 digit multiplication mental math trick 60s motion reel</a>
+6. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/46_of_any_number_mental_math_trick_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ 46 of any number mental math trick 60s motion reel</a>
+7. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/4_instant_math_tricks_live_mental_calculations.html" target="_blank" rel="noopener noreferrer">▶ 4 instant math tricks live mental calculations</a>
+8. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/5_clock_problems_live_visual_solutions.html" target="_blank" rel="noopener noreferrer">▶ 5 clock problems live visual solutions</a>
+9. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/5_more_ages_examples_live_visual_solutions.html" target="_blank" rel="noopener noreferrer">▶ 5 more ages examples live visual solutions</a>
+10. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/5_more_math_tricks_live_mental_shortcuts.html" target="_blank" rel="noopener noreferrer">▶ 5 more math tricks live mental shortcuts</a>
+11. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/5_relative_speed_problems_live_visual_solutions.html" target="_blank" rel="noopener noreferrer">▶ 5 relative speed problems live visual solutions</a>
+12. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/5_train_problems_live_visual_solutions.html" target="_blank" rel="noopener noreferrer">▶ 5 train problems live visual solutions</a>
+13. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/6_brain_teaser_puzzles_live_visual_solutions.html" target="_blank" rel="noopener noreferrer">▶ 6 brain teaser puzzles live visual solutions</a>
+14. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/6_find_the_missing_number_puzzles_live_pattern_animation.html" target="_blank" rel="noopener noreferrer">▶ 6 find the missing number puzzles live pattern animation</a>
+15. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/6_quick_math_puzzles_live_mental_solutions.html" target="_blank" rel="noopener noreferrer">▶ 6 quick math puzzles live mental solutions</a>
+16. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/ages_in_aptitude_visual_timelines_worked_examples.html" target="_blank" rel="noopener noreferrer">▶ ages in aptitude visual timelines worked examples</a>
+17. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/algebra_explained_visually_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ algebra explained visually 60s motion reel</a>
+18. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/any_percentage_of_any_number_mental_math_trick.html" target="_blank" rel="noopener noreferrer">▶ any percentage of any number mental math trick</a>
+19. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/blood_relations_visual_family_tree_explainer.html" target="_blank" rel="noopener noreferrer">▶ blood relations visual family tree explainer</a>
+20. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/boats_streams_5_step_by_step_examples.html" target="_blank" rel="noopener noreferrer">▶ boats streams 5 step by step examples</a>
+21. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/boats_streams_motion_graphics%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ boats streams motion graphics (1)</a>
+22. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/boats_streams_motion_graphics.html" target="_blank" rel="noopener noreferrer">▶ boats streams motion graphics</a>
+23. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/bodmas_rule_5_long_examples_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ bodmas rule 5 long examples 60s motion reel</a>
+24. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/clock_concepts_master_the_360_dial.html" target="_blank" rel="noopener noreferrer">▶ clock concepts master the 360 dial</a>
+25. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/derivations_in_maths_explained_visually_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ derivations in maths explained visually 60s motion reel</a>
+26. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/fast_mental_division_trick_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ fast mental division trick 60s motion reel</a>
+27. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/fractions_explained_visually_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ fractions explained visually 60s motion reel</a>
+28. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/permutations_combinations_visual_explainer.html" target="_blank" rel="noopener noreferrer">▶ permutations combinations visual explainer</a>
+29. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/profit_calculation_5_speed_tricks_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ profit calculation 5 speed tricks 60s motion reel</a>
+30. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/square_any_2_digit_number_mental_math_trick_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ square any 2 digit number mental math trick 60s motion reel</a>
+31. <a href="https://vinaydm416.github.io/html-2-videos-templates/Motion%20Graphics%2050/MATH_AND_APTITUDE/trigonometry_explained_visually_60s_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ trigonometry explained visually 60s motion reel</a>
 
 ### 📂 MOTION_REELS (16)
 
