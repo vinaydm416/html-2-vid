@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why Do Touchscreens Respond to Your Fingers?</title>
+  <style>
+    /* Full-bleed pure white stage framing with zero scrollbars, zero buttons, zero overlays */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F4F5F7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 26px 84px rgba(15, 23, 42, 0.14), 0 0 1px rgba(15, 23, 42, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="touchscreenCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+       * Stage: 720x1200 (9:15) | 1,440 frames @ 24fps (60.0s seamless loop)
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones: >= 48px horizontal padding & >= 110px below top progress bar + header
+      const SAFE_X = 52;
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px
+      const HEADER_Y = 48;
+      const CONTENT_TOP = 124;
+
+      // Visual Identity Palette on Pure White (#FFFFFF)
+      const PALETTE = {
+        bg: "#FFFFFF",
+        blue: "#2563EB",       // Electric Blue
+        violet: "#7C3AED",     // Violet
+        coral: "#F97316",      // Coral
+        yellow: "#EAB308",     // Yellow
+        mint: "#10B981",       // Mint Green
+        ink: "#0F172A",        // Crisp dark ink for typography & precision outlines
+        slate: "#64748B",      // Subtle slate for technical rulers/traces
+        rule: "rgba(15, 23, 42, 0.12)"
+      };
+
+      const canvas = document.getElementById("touchscreenCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & DAMPED SPRING PHYSICS UTILITIES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeInOutQuint = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Damped harmonic spring response for physical UI & electrode snaps
+      function spring(t, omega = 13.5, zeta = 0.62) {
+        if (t <= 0) return 0;
+        const wd = omega * Math.sqrt(Math.max(0.05, 1 - zeta * zeta));
+        return 1 - Math.exp(-zeta * omega * t) * Math.cos(wd * t);
+      }
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * HIGH-DPI RESPONSIVE VIEWPORT SCALING (720x1200 LOGICAL STAGE)
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * CONTINUOUS AMBIENT CAPACITIVE MOTES (EVERY SINGLE FRAME HAS MOTION)
+       * ============================================================================
+       */
+      const rand = seededRandom(720144099);
+      const ambientMotes = Array.from({ length: 34 }, (_, i) => {
+        const cols = [PALETTE.blue, PALETTE.violet, PALETTE.coral, PALETTE.yellow, PALETTE.mint];
+        return {
+          baseX: SAFE_X + rand() * SAFE_MAX_W,
+          baseY: CONTENT_TOP + 22 + rand() * (LOGIC_H - CONTENT_TOP - 82),
+          r: 1.5 + rand() * 2.3,
+          speed: 0.025 + rand() * 0.036,
+          ampX: 7 + rand() * 12,
+          ampY: 6 + rand() * 10,
+          phase: rand() * Math.PI * 2,
+          color: cols[i % cols.length],
+          alpha: 0.14 + rand() * 0.2
+        };
+      });
+
+      /**
+       * ============================================================================
+       * SAFE-CLAMPED TYPOGRAPHY & PRECISION VECTOR GEOMETRY HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.ink,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        const measure = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        while (measure(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        const totalW = measure(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + totalW / 2, LOGIC_W - SAFE_X - totalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - totalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + totalW, LOGIC_W - SAFE_X);
+        }
+
+        const safeY = clamp(y, 24, LOGIC_H - 24);
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, safeY);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - totalW / 2;
+          else if (align === "right") cursorX = safeX - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, safeY);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Draws an animated directional arrow between two 2D points
+      function drawFieldArrow(x1, y1, x2, y2, color, lineWidth = 2.6, headSize = 9) {
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - Math.cos(ang - 0.5) * headSize, y2 - Math.sin(ang - 0.5) * headSize);
+        ctx.lineTo(x2 - Math.cos(ang + 0.5) * headSize, y2 - Math.sin(ang + 0.5) * headSize);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draws a conductive fingertip silhouette approaching from top-right or top-center
+      function drawConductiveFinger(tipX, tipY, angleRad, scale, glowT, frame) {
+        ctx.save();
+        ctx.translate(tipX, tipY);
+        ctx.rotate(angleRad);
+        ctx.scale(scale, scale);
+
+        // Gentle capacitive shimmer around fingertip
+        if (glowT > 0.02) {
+          const shimmerR = 26 + Math.sin(frame * 0.25) * 5;
+          ctx.save();
+          ctx.globalAlpha = glowT * 0.35;
+          ctx.strokeStyle = PALETTE.blue;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, shimmerR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Finger shaft extending upward along local -Y
+        ctx.fillStyle = "#FDBA74";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(-24, -220);
+        ctx.lineTo(-24, -18);
+        ctx.arc(0, -18, 24, Math.PI, 0, true);
+        ctx.lineTo(24, -220);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Fingernail highlight on back/side
+        ctx.fillStyle = "#FFF7ED";
+        ctx.strokeStyle = PALETTE.slate;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(-12, -44, 24, 18, 7);
+        ctx.fill();
+        ctx.stroke();
+
+        // Conductive contact pad dot at tip
+        ctx.fillStyle = PALETTE.blue;
+        ctx.beginPath();
+        ctx.arc(0, 4, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Draws the orthogonal capacitive X (electric blue) & Y (violet) electrode grid
+      function drawElectrodeGrid(cx, cy, gridW, gridH, cols, rows, revealT, frame, highlightCell = null) {
+        const left = cx - gridW / 2;
+        const top = cy - gridH / 2;
+        const stepX = gridW / (cols - 1);
+        const stepY = gridH / (rows - 1);
+
+        ctx.save();
+
+        // Horizontal Y-sense traces (Violet #7C3AED)
+        for (let r = 0; r < rows; r++) {
+          const y = top + r * stepY;
+          const rowProg = clamp(revealT * 1.35 - r * 0.08);
+          if (rowProg <= 0) continue;
+
+          ctx.save();
+          ctx.strokeStyle = PALETTE.violet;
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(left, y);
+          ctx.lineTo(left + gridW * easeOutCubic(rowProg), y);
+          ctx.stroke();
+
+          // Monospace Y-line label on left
+          if (rowProg > 0.5) {
+            drawSafeText(`Y${r + 1}`, left - 26, y, {
+              fontSize: 14,
+              weight: "700",
+              family: '"JetBrains Mono", monospace',
+              color: PALETTE.violet,
+              maxWidth: 44,
+              alpha: clamp((rowProg - 0.5) * 2)
+            });
+          }
+          ctx.restore();
+        }
+
+        // Vertical X-drive traces (Electric Blue #2563EB)
+        for (let c = 0; c < cols; c++) {
+          const x = left + c * stepX;
+          const colProg = clamp(revealT * 1.35 - c * 0.08);
+          if (colProg <= 0) continue;
+
+          ctx.save();
+          ctx.strokeStyle = PALETTE.blue;
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(x, top);
+          ctx.lineTo(x, top + gridH * easeOutCubic(colProg));
+          ctx.stroke();
+
+          // Monospace X-line label along top
+          if (colProg > 0.5) {
+            drawSafeText(`X${c + 1}`, x, top - 22, {
+              fontSize: 14,
+              weight: "700",
+              family: '"JetBrains Mono", monospace',
+              color: PALETTE.blue,
+              maxWidth: 44,
+              alpha: clamp((colProg - 0.5) * 2)
+            });
+          }
+          ctx.restore();
+        }
+
+        // Intersection Capacitor Nodes
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const nodeProg = clamp(revealT * 1.5 - (r + c) * 0.045);
+            if (nodeProg <= 0) continue;
+
+            const nx = left + c * stepX;
+            const ny = top + r * stepY;
+            const isTarget = highlightCell && highlightCell.c === c && highlightCell.r === r;
+            const pulse = 0.75 + 0.25 * Math.sin(frame * 0.2 + r + c);
+
+            ctx.save();
+            ctx.globalAlpha = easeOutCubic(nodeProg);
+            ctx.fillStyle = isTarget ? PALETTE.mint : PALETTE.bg;
+            ctx.strokeStyle = isTarget ? PALETTE.ink : PALETTE.blue;
+            ctx.lineWidth = isTarget ? 3 : 2.2;
+            ctx.beginPath();
+            ctx.arc(nx, ny, (isTarget ? 11 : 6.5) * pulse, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * PURE WHITE CANVAS BACKDROP & MINIMAL TOP PROGRESS + HEADER CHROME
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        for (let i = 0; i < ambientMotes.length; i++) {
+          const m = ambientMotes[i];
+          const mx = m.baseX + Math.sin(frame * m.speed + m.phase) * m.ampX;
+          const my = m.baseY + Math.cos(frame * m.speed * 0.85 + m.phase) * m.ampY;
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderPersistentTopChrome(frame) {
+        // Thin top progress bar across 1,440 frames
+        const prog = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * prog, 0);
+        barGrad.addColorStop(0, PALETTE.blue);
+        barGrad.addColorStop(0.25, PALETTE.violet);
+        barGrad.addColorStop(0.5, PALETTE.coral);
+        barGrad.addColorStop(0.75, PALETTE.yellow);
+        barGrad.addColorStop(1, PALETTE.mint);
+
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * prog, 5);
+
+        // Fixed topic title at top
+        drawSafeText("Why Do Touchscreens Respond to Your Fingers?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 23,
+          weight: "800",
+          color: PALETTE.ink,
+          letterSpacing: 0.25
+        });
+
+        // Clean hairline separator below fixed title
+        ctx.save();
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X, HEADER_Y + 28);
+        ctx.lineTo(LOGIC_W - SAFE_X, HEADER_Y + 28);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 1 (00–10s, frames 0–240):
+       * Finger approaches a glass screen ("No pressure needed"). Smooth macro 3D
+       * zoom, floating glass pane with subtle specular highlights, approaching
+       * finger silhouette with proximity gauge, and gentle electric shimmer.
+       * ============================================================================
+       */
+      function renderBeat1GlassApproach(frame) {
+        const localF = frame; // 0..240
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const approachT = easeInOutCubic(invLerp(16, 170, localF));
+        const exitT = easeInCubic(invLerp(218, 240, localF));
+        const alpha = enterT * (1 - exitT);
+
+        // Smooth macro 3D zoom
+        const macroZoom = lerp(0.92, 1.12, easeInOutCubic(invLerp(0, 220, localF))) + exitT * 0.14;
+        const cx = LOGIC_W / 2;
+        const cy = 615;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.scale(macroZoom, macroZoom);
+        ctx.translate(-cx, -cy);
+
+        // Concise callout (1-4 words max)
+        drawSafeText("No pressure needed", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Floating Glass Pane with Subtle Specular Highlights & Depth Edge
+        const glassW = 380;
+        const glassH = 260;
+        const gx = cx - glassW / 2;
+        const gy = cy + 35;
+
+        // Subtle extrusion shadow edge
+        ctx.fillStyle = "rgba(37, 99, 235, 0.08)";
+        ctx.strokeStyle = PALETTE.slate;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(gx + 6, gy + 10, glassW, glassH, 24);
+        ctx.fill();
+        ctx.stroke();
+
+        // Main Glass Surface
+        ctx.fillStyle = "rgba(37, 99, 235, 0.05)";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(gx, gy, glassW, glassH, 24);
+        ctx.fill();
+        ctx.stroke();
+
+        // Diagonal Specular Highlight Streaks across Glass
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(gx + 2, gy + 2, glassW - 4, glassH - 4, 22);
+        ctx.clip();
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+        ctx.beginPath();
+        ctx.moveTo(gx + 55, gy);
+        ctx.lineTo(gx + 115, gy);
+        ctx.lineTo(gx + 35, gy + glassH);
+        ctx.lineTo(gx - 25, gy + glassH);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(124, 58, 237, 0.07)";
+        ctx.beginPath();
+        ctx.moveTo(gx + 135, gy);
+        ctx.lineTo(gx + 158, gy);
+        ctx.lineTo(gx + 78, gy + glassH);
+        ctx.lineTo(gx + 55, gy + glassH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Gentle Electric Shimmer Ripples on Glass Surface as Finger Nears
+        const shimmerStrength = clamp((approachT - 0.35) / 0.65);
+        if (shimmerStrength > 0.01) {
+          for (let r = 0; r < 3; r++) {
+            const p = ((localF * 0.03) + r / 3) % 1;
+            const rad = 18 + p * 85;
+            ctx.save();
+            ctx.globalAlpha = (1 - p) * 0.65 * shimmerStrength;
+            ctx.strokeStyle = r % 2 === 0 ? PALETTE.blue : PALETTE.mint;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(cx, gy + glassH * 0.5, rad, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Approaching Finger Silhouette (approaches above glass without touching)
+        const targetTipY = gy + glassH * 0.42;
+        const startTipY = gy - 145;
+        const tipY = lerp(startTipY, targetTipY, approachT);
+        const tipX = cx + Math.sin(localF * 0.08) * 6;
+        drawConductiveFinger(tipX, tipY, 0.14, 1.05, shimmerStrength, localF);
+
+        // Monospace Proximity Gauge Readout
+        const proxMm = Math.max(1, Math.round(lerp(24, 2, approachT)));
+        drawSafeText(`PROXIMITY: ${proxMm} mm`, LOGIC_W / 2, gy + glassH + 44, {
+          fontSize: 20,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.blue
+        });
+
+        drawSafeText("NO TOUCH PRESSURE", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 2 (10–25s, frames 240–600):
+       * Screen becomes transparent, revealing a grid of electrodes ("Capacitive
+       * sensor grid"). Glass pane dissolves into translucent layers while orthogonal
+       * electric blue & violet X/Y electrode traces and intersection nodes animate in.
+       * ============================================================================
+       */
+      function renderBeat2ElectrodeGrid(frame) {
+        const localF = frame - 240; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const dissolveT = easeInOutCubic(invLerp(16, 110, localF));
+        const gridRevealT = easeOutQuint(invLerp(45, 220, localF));
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 585;
+        const camScale = lerp(0.95, 1.04, easeInOutCubic(invLerp(0, 320, localF)));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-cx, -cy);
+
+        drawSafeText("Capacitive sensor grid", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Dissolving Translucent Glass Layer (fades out as electrode grid emerges)
+        const glassAlpha = clamp(1 - dissolveT * 0.88);
+        if (glassAlpha > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = glassAlpha * 0.45;
+          ctx.strokeStyle = PALETTE.slate;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 6]);
+          ctx.beginPath();
+          ctx.roundRect(cx - 215, cy - 175, 430, 350, 24);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Orthogonal X (Electric Blue) & Y (Violet) Electrode Grid with Intersection Nodes
+        drawElectrodeGrid(cx, cy, 380, 310, 6, 5, gridRevealT, localF, { c: 3, r: 2 });
+
+        drawSafeText("X-DRIVE & Y-SENSE MATRIX", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.violet
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 3 (25–40s, frames 600–960):
+       * Animated electric field changes when the finger approaches ("Fringe field
+       * shifts"). Fringing electric field lines bend and draw toward the conductive
+       * fingertip, with animated field arrows, coupling vectors, and charge shift.
+       * ============================================================================
+       */
+      function renderBeat3FringeFieldShifts(frame) {
+        const localF = frame - 600; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const approachSpring = spring(invLerp(16, 130, localF), 11, 0.65);
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 620;
+        const fingerX = cx + 18;
+        const fingerTipY = lerp(cy - 235, cy - 68, approachSpring);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("Fringe field shifts", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Base Electrode Plane Strip
+        const planeL = SAFE_X + 24;
+        const planeR = LOGIC_W - SAFE_X - 24;
+        const planeY = cy + 95;
+
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(planeL, planeY);
+        ctx.lineTo(planeR, planeY);
+        ctx.stroke();
+
+        // Electrode Pads along Plane
+        const padCount = 7;
+        for (let p = 0; p < padCount; p++) {
+          const px = lerp(planeL + 24, planeR - 24, p / (padCount - 1));
+          const distToFinger = Math.hypot(px - fingerX, planeY - fingerTipY);
+          const coupling = clamp(1 - distToFinger / 250) * approachSpring;
+
+          ctx.fillStyle = coupling > 0.35 ? PALETTE.coral : PALETTE.blue;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(px, planeY, 8 + coupling * 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Fringing Electric Field Arcs bending toward conductive fingertip
+          const arcTopY = lerp(planeY - 85, fingerTipY + 12, coupling * 0.72);
+          const arcColor = coupling > 0.45 ? PALETTE.coral : PALETTE.violet;
+
+          ctx.save();
+          ctx.strokeStyle = arcColor;
+          ctx.lineWidth = 2.6 + coupling * 1.4;
+          ctx.beginPath();
+          ctx.moveTo(px, planeY - 8);
+          ctx.quadraticCurveTo(
+            lerp(px, fingerX, coupling * 0.55),
+            arcTopY,
+            lerp(px, fingerX, coupling * 0.88),
+            lerp(planeY - 95, fingerTipY + 16, coupling)
+          );
+          ctx.stroke();
+
+          // Animated Field Arrow along fringe line
+          const arrowPhase = ((localF * 0.035) + p * 0.14) % 1;
+          const ax = lerp(px, lerp(px, fingerX, coupling * 0.88), arrowPhase);
+          const ay = lerp(planeY - 12, lerp(planeY - 95, fingerTipY + 16, coupling), arrowPhase);
+          drawFieldArrow(ax, ay + 10, ax, ay - 6, coupling > 0.45 ? PALETTE.coral : PALETTE.blue, 2.2, 8);
+          ctx.restore();
+        }
+
+        // Approaching Conductive Fingertip
+        drawConductiveFinger(fingerX, fingerTipY, 0.08, 1.05, approachSpring, localF);
+
+        // Monospace Capacitance / Charge Shift Readout
+        const capShiftPf = (lerp(0.4, 2.8, approachSpring)).toFixed(1);
+        drawSafeText(`ΔC COUPLING: +${capShiftPf} pF`, LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.coral
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 4 (40–55s, frames 960–1320):
+       * Touch coordinates illuminate and a colourful button responds ("X,Y lock +
+       * trigger"). Target electrode intersection lights up in mint green, coral, and
+       * yellow, expanding touch ripples radiate outward, and a vibrant button springs
+       * open with crisp visual feedback.
+       * ============================================================================
+       */
+      function renderBeat4CoordinateLockAndButton(frame) {
+        const localF = frame - 960; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const lockSpring = spring(invLerp(14, 85, localF), 13, 0.6);
+        const btnSpring = spring(invLerp(52, 130, localF), 14, 0.58);
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const gridCenterY = 475;
+        const btnY = 835;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("X,Y lock + trigger", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Capacitive Electrode Grid with Target Cell (c=3, r=2) Locked
+        const gridW = 340;
+        const gridH = 250;
+        drawElectrodeGrid(cx, gridCenterY, gridW, gridH, 6, 5, 1, localF, { c: 3, r: 2 });
+
+        // Target Intersection Coordinates in Mint Green, Coral, and Yellow
+        const targetX = cx - gridW / 2 + 3 * (gridW / 5);
+        const targetY = gridCenterY - gridH / 2 + 2 * (gridH / 4);
+
+        // Expanding Touch Ripples radiating outward from locked coordinate
+        const rippleCols = [PALETTE.mint, PALETTE.coral, PALETTE.yellow];
+        for (let r = 0; r < 4; r++) {
+          const p = ((localF * 0.028) + r / 4) % 1;
+          const rad = 14 + p * 125;
+          ctx.save();
+          ctx.globalAlpha = (1 - p) * 0.72 * lockSpring;
+          ctx.strokeStyle = rippleCols[r % rippleCols.length];
+          ctx.lineWidth = 3.5 * (1 - p * 0.4);
+          ctx.beginPath();
+          ctx.arc(targetX, targetY, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Crosshair Lock Reticle on Target Intersection
+        if (lockSpring > 0.05) {
+          ctx.save();
+          ctx.globalAlpha = lockSpring;
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(targetX - 24, targetY);
+          ctx.lineTo(targetX + 24, targetY);
+          ctx.moveTo(targetX, targetY - 24);
+          ctx.lineTo(targetX, targetY + 24);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Colourful Interactive Button Springing Open Below Grid
+        const btnW = lerp(120, 320, btnSpring);
+        const btnH = lerp(42, 78, btnSpring);
+        const pressPulse = Math.max(0, Math.sin(localF * 0.16)) * 4;
+
+        ctx.save();
+        ctx.translate(cx, btnY + pressPulse);
+        ctx.scale(btnSpring, btnSpring);
+
+        // Button depth offset
+        ctx.fillStyle = PALETTE.yellow;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(-btnW / 2 + 4, -btnH / 2 + 6, btnW, btnH, 24);
+        ctx.fill();
+        ctx.stroke();
+
+        // Main colourful button face (Mint Green & Coral accent)
+        ctx.fillStyle = PALETTE.mint;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.roundRect(-btnW / 2, -btnH / 2, btnW, btnH, 24);
+        ctx.fill();
+        ctx.stroke();
+
+        drawSafeText("ACTIVE TRIGGER", 0, 1, {
+          fontSize: 24,
+          weight: "900",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          maxWidth: btnW - 32
+        });
+        ctx.restore();
+
+        drawSafeText("COORDINATE [X4, Y3] LOCKED", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 5 (55–60s, frames 1320–1440):
+       * Closing synthesis ("Capacitive sensing complete"). Bold kinetic payoff:
+       * "Detects capacitance changes" with clean converging electrode waves and
+       * smooth loop transition back to frame 0.
+       * ============================================================================
+       */
+      function renderBeat5ClosingSynthesis(frame) {
+        const localF = frame - 1320; // 0..120
+        const enterT = easeOutQuint(invLerp(0, 22, localF));
+        const loopBlendT = easeInOutCubic(invLerp(96, 120, localF));
+        const alpha = enterT * (1 - loopBlendT * 0.85);
+
+        const cx = LOGIC_W / 2;
+        const cy = 515;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("Capacitive sensing complete", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Clean Converging Electrode Waves in Blue, Violet, Coral, Yellow, and Mint
+        const waveCols = [PALETTE.blue, PALETTE.violet, PALETTE.coral, PALETTE.yellow, PALETTE.mint];
+        for (let w = 0; w < 5; w++) {
+          const convP = ((localF * 0.032) + w / 5) % 1;
+          const rad = lerp(225, 36, easeInOutCubic(convP));
+          const col = waveCols[w % waveCols.length];
+
+          ctx.save();
+          ctx.globalAlpha = (0.25 + 0.65 * Math.sin(convP * Math.PI));
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Central Sensing Core Node
+        const coreScale = 0.85 + 0.15 * Math.sin(localF * 0.25);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(coreScale, coreScale);
+        ctx.fillStyle = PALETTE.blue;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        drawSafeText("ΔC", 0, 1, {
+          fontSize: 22,
+          weight: "900",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.bg,
+          maxWidth: 52
+        });
+        ctx.restore();
+
+        // Bold Kinetic Payoff: "Detects capacitance changes"
+        const payoffPop = easeOutBack(invLerp(8, 38, localF));
+        drawSafeText("Detects capacitance changes", LOGIC_W / 2, 795 + (1 - payoffPop) * 20, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.blue,
+          letterSpacing: 0.5,
+          alpha: payoffPop
+        });
+
+        drawSafeText("ELECTRIC FIELD COUPLING", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 23,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          letterSpacing: 1.2,
+          alpha: payoffPop
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & DETERMINISTIC 24FPS CLOCK (1440 FRAMES = 60S)
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 240) {
+          renderBeat1GlassApproach(frame);
+        } else if (frame < 600) {
+          renderBeat2ElectrodeGrid(frame);
+        } else if (frame < 960) {
+          renderBeat3FringeFieldShifts(frame);
+        } else if (frame < 1320) {
+          renderBeat4CoordinateLockAndButton(frame);
+        } else {
+          renderBeat5ClosingSynthesis(frame);
+        }
+
+        renderPersistentTopChrome(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately upon load and run deterministic 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

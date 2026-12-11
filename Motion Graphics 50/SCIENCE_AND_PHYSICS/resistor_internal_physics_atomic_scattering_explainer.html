@@ -1,0 +1,1483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Inside a Resistor — Internal Physics & Atomic Resistance</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    #stage {
+      display: block;
+      aspect-ratio: 9 / 16;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * INSIDE A RESISTOR — ATOMIC & PHYSICAL RESISTANCE EXPLAINER
+       * 720x1280 (9:16 Vertical) @ 24 FPS | Exactly 60.0 Seconds (1,440 Frames)
+       * Pure self-contained HTML5 Canvas 2D, zero external dependencies, zero UI.
+       * ============================================================================
+       */
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60.0;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames
+
+      // Editorial Color Palette
+      const PALETTE = {
+        bg: "#FFFFFF",
+        stone: "#F3EFEA",
+        stoneDeep: "#E2DBD2",
+        ink: "#1F2421",
+        slate: "#6E7671",
+        slateFaint: "#A5ACA8",
+        coral: "#E07846",
+        coralSoft: "#F6D4C2",
+        rust: "#9E4A24",
+        teal: "#2A8C82",
+        tealLight: "#BCE3DF",
+        ceramic: "#F7F4EF",
+        ceramicShade: "#DFD8CE",
+        metal: "#9CA4AC",
+        metalLight: "#CFD5DB",
+        metalDark: "#69727A",
+        shell: "#E9DFD3"
+      };
+
+      const SANS = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+      // ============================================================================
+      // MATHEMATICAL & DETERMINISTIC EASING UTILITIES
+      // ============================================================================
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function invLerp(a, b, v) {
+        if (a === b) return 0;
+        return clamp((v - a) / (b - a), 0, 1);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInCubic(t) {
+        t = clamp(t, 0, 1);
+        return t * t * t;
+      }
+
+      function easeOutQuart(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 4);
+      }
+
+      // Smooth fade-in and fade-out envelope over frame boundaries
+      function windowEnvelope(frame, inStart, inEnd, outStart, outEnd) {
+        if (frame <= inStart || frame >= outEnd) return 0;
+        if (frame < inEnd) return easeInOutCubic(invLerp(inStart, inEnd, frame));
+        if (frame > outStart) return 1 - easeInOutCubic(invLerp(outStart, outEnd, frame));
+        return 1;
+      }
+
+      // Deterministic pseudo-random generator for repeatable lattice & electron paths
+      function hash1(n) {
+        const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+        return s - Math.floor(s);
+      }
+
+      function blendHex(hex1, hex2, t) {
+        t = clamp(t, 0, 1);
+        const r1 = parseInt(hex1.slice(1, 3), 16);
+        const g1 = parseInt(hex1.slice(3, 5), 16);
+        const b1 = parseInt(hex1.slice(5, 7), 16);
+        const r2 = parseInt(hex2.slice(1, 3), 16);
+        const g2 = parseInt(hex2.slice(3, 5), 16);
+        const b2 = parseInt(hex2.slice(5, 7), 16);
+        const r = Math.round(lerp(r1, r2, t));
+        const g = Math.round(lerp(g1, g2, t));
+        const b = Math.round(lerp(b1, b2, t));
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      // ============================================================================
+      // SHARED BORDERLESS TYPOGRAPHY & ANNOTATION PRIMITIVES
+      // ============================================================================
+
+      function drawActHeader(ctx, stepTag, title, subtitle, alpha, yShift = 0) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Eyebrow index in terracotta coral
+        ctx.font = `700 17px ${MONO}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText(stepTag, 54, 78 + yShift);
+
+        // Minimalist coral accent rule
+        ctx.fillRect(54, 106 + yShift, 34, 3);
+
+        // Bold charcoal headline
+        ctx.font = `800 42px ${SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText(title, 54, 122 + yShift);
+
+        // Clean subtitle
+        if (subtitle) {
+          ctx.font = `500 20px ${SANS}`;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText(subtitle, 54, 178 + yShift);
+        }
+
+        ctx.restore();
+      }
+
+      function drawLeaderAnnotation(ctx, opts) {
+        const {
+          ax, ay,
+          ex, ey,
+          tx, ty,
+          align = "left",
+          title,
+          detail,
+          accent = PALETTE.coral,
+          progress = 1
+        } = opts;
+
+        if (progress <= 0.005) return;
+        const p = easeOutCubic(progress);
+
+        ctx.save();
+        ctx.globalAlpha = p;
+
+        // Anchor node
+        ctx.beginPath();
+        ctx.arc(ax, ay, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = accent;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(ax, ay, 9.5 * p, 0, Math.PI * 2);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Two-segment leader line
+        const s1 = clamp(p * 2, 0, 1);
+        const s2 = clamp((p - 0.35) / 0.65, 0, 1);
+        const curEx = lerp(ax, ex, s1);
+        const curEy = lerp(ay, ey, s1);
+
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(curEx, curEy);
+        if (s2 > 0) {
+          ctx.lineTo(lerp(ex, tx, s2), lerp(ey, ty, s2));
+        }
+        ctx.strokeStyle = PALETTE.slate;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Text fade-in
+        const tAlpha = clamp((p - 0.35) / 0.65, 0, 1);
+        if (tAlpha > 0) {
+          ctx.globalAlpha = tAlpha;
+          const pad = align === "left" ? 10 : -10;
+          ctx.textAlign = align;
+          ctx.textBaseline = "bottom";
+          ctx.font = `700 20px ${SANS}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(title, tx + pad, ty - 2);
+
+          if (detail) {
+            ctx.textBaseline = "top";
+            ctx.font = `500 15px ${MONO}`;
+            ctx.fillStyle = PALETTE.slate;
+            ctx.fillText(detail, tx + pad, ty + 4);
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // ACT I (00:00 - 00:12 | FRAMES 0 - 288): RESISTOR CROSS-SECTION ANATOMY
+      // ============================================================================
+
+      function renderAct1(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 0, 16, 266, 294);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(2, 24, frame));
+        const headerOut = 1 - easeInCubic(invLerp(262, 290, frame));
+        drawActHeader(
+          ctx,
+          "01 / INTERNAL ANATOMY",
+          "Inside a Resistor",
+          "Current is routed strictly through an internal resistive element.",
+          actAlpha * headerIn * headerOut,
+          (1 - headerIn) * 16
+        );
+
+        // Timeline choreography inside Act I:
+        // 0..42: Resistor silhouette & leads appear horizontally at center
+        // 36..92: Cutaway peel lifts upper protective shell to expose inner core & helical resistive film
+        // 85..215: Annotated architectural callouts + electron stream routing strictly through helical film
+        // 225..294: Smooth zoom into the resistive material lattice transitioning to Act II
+        const buildP = easeOutCubic(invLerp(4, 42, frame));
+        const cutawayP = easeInOutCubic(invLerp(36, 92, frame));
+        const zoomToLattice = easeInOutCubic(invLerp(232, 294, frame));
+
+        ctx.save();
+        ctx.globalAlpha = actAlpha;
+
+        // Subtle engineering datum lines behind component
+        ctx.save();
+        ctx.globalAlpha = actAlpha * buildP * (1 - zoomToLattice) * 0.6;
+        ctx.strokeStyle = PALETTE.stoneDeep;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath();
+        ctx.moveTo(54, 620);
+        ctx.lineTo(666, 620);
+        ctx.moveTo(360, 340);
+        ctx.lineTo(360, 900);
+        ctx.stroke();
+        ctx.restore();
+
+        // Zoom transform targeting the central resistive film as Act I ends
+        const zoomScale = lerp(1.0, 4.6, zoomToLattice);
+        ctx.translate(360, 620);
+        ctx.scale(zoomScale, zoomScale);
+        ctx.translate(-360, -620);
+
+        const cx = 360;
+        const cy = 620;
+        const bodyW = 360 * buildP;
+        const bodyH = 126;
+        const capW = 68 * buildP;
+        const capH = 136;
+
+        // 1. Axial Tinned Copper Leads (Left & Right)
+        const leadLen = 115 * buildP;
+        ctx.fillStyle = PALETTE.metal;
+        ctx.fillRect(cx - bodyW * 0.5 - leadLen, cy - 6, leadLen, 12);
+        ctx.fillRect(cx + bodyW * 0.5, cy - 6, leadLen, 12);
+        ctx.fillStyle = PALETTE.metalLight;
+        ctx.fillRect(cx - bodyW * 0.5 - leadLen, cy - 4, leadLen, 3);
+        ctx.fillRect(cx + bodyW * 0.5, cy - 4, leadLen, 3);
+
+        // 2. Insulating Alumina Ceramic Core (visible inside cutaway)
+        const coreW = Math.max(0, bodyW - capW * 1.4);
+        const coreH = 88;
+        ctx.fillStyle = PALETTE.ceramic;
+        ctx.fillRect(cx - coreW * 0.5, cy - coreH * 0.5, coreW, coreH);
+        // Bottom shading on ceramic core
+        ctx.fillStyle = PALETTE.ceramicShade;
+        ctx.fillRect(cx - coreW * 0.5, cy + coreH * 0.22, coreW, coreH * 0.28);
+
+        // 3. Internal Helical Resistive Film / Matrix wrapped around ceramic core
+        if (coreW > 10) {
+          const turns = 7;
+          const startX = cx - coreW * 0.5 + 8;
+          const endX = cx + coreW * 0.5 - 8;
+          const spanX = endX - startX;
+          const stepX = spanX / turns;
+
+          // Back half of helix (subtle rust tone behind core)
+          ctx.strokeStyle = PALETTE.rust;
+          ctx.lineWidth = 11;
+          ctx.lineCap = "round";
+          for (let i = 0; i < turns; i++) {
+            const x0 = startX + i * stepX + stepX * 0.45;
+            const x1 = startX + (i + 1) * stepX;
+            if (x1 <= endX + 4) {
+              ctx.beginPath();
+              ctx.moveTo(x0, cy - coreH * 0.46);
+              ctx.lineTo(x1, cy + coreH * 0.46);
+              ctx.stroke();
+            }
+          }
+
+          // Front helical resistive film bands (terracotta coral)
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 13;
+          for (let i = 0; i < turns; i++) {
+            const x0 = startX + i * stepX;
+            const x1 = x0 + stepX * 0.55;
+            ctx.beginPath();
+            ctx.moveTo(x0, cy + coreH * 0.46);
+            ctx.lineTo(x1, cy - coreH * 0.46);
+            ctx.stroke();
+          }
+        }
+
+        // 4. Lower Half of Protective Epoxy/Lacquer Shell (always stays in bottom cutaway)
+        const shellH = bodyH;
+        const lowerTopY = lerp(cy - shellH * 0.5, cy + 28, cutawayP);
+        const lowerHeight = (cy + shellH * 0.5) - lowerTopY;
+        if (lowerHeight > 0 && bodyW > 4) {
+          ctx.fillStyle = PALETTE.shell;
+          ctx.beginPath();
+          ctx.roundRect(cx - bodyW * 0.5, lowerTopY, bodyW, lowerHeight, [0, 0, 22, 22]);
+          ctx.fill();
+
+          // Cutaway wall thickness edge
+          if (cutawayP > 0.05) {
+            ctx.fillStyle = PALETTE.stoneDeep;
+            ctx.fillRect(cx - bodyW * 0.5 + 10, lowerTopY, bodyW - 20, 6);
+          }
+        }
+
+        // 5. Upper Cutaway Shell Piece (lifts & fades smoothly upward to reveal interior)
+        const upperLift = cutawayP * 92;
+        const upperAlpha = 1 - cutawayP * 0.88;
+        if (upperAlpha > 0.02 && bodyW > 4) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * upperAlpha * (1 - zoomToLattice);
+          ctx.fillStyle = PALETTE.shell;
+          ctx.beginPath();
+          ctx.roundRect(cx - bodyW * 0.5, cy - shellH * 0.5 - upperLift, bodyW, shellH * 0.62, [22, 22, 4, 4]);
+          ctx.fill();
+
+          // Classic color-code bands on outer shell silhouette
+          const bandColors = [PALETTE.rust, PALETTE.coral, PALETTE.ink];
+          for (let b = 0; b < 3; b++) {
+            ctx.fillStyle = bandColors[b];
+            ctx.fillRect(cx - 86 + b * 38, cy - shellH * 0.5 - upperLift, 14, shellH * 0.62);
+          }
+          ctx.restore();
+        }
+
+        // 6. Pressed Metal End Caps (Left & Right terminals routing current into film)
+        if (capW > 2) {
+          [-1, 1].forEach((dir) => {
+            const ex = dir < 0 ? cx - bodyW * 0.5 : cx + bodyW * 0.5 - capW;
+            ctx.fillStyle = PALETTE.metal;
+            ctx.beginPath();
+            ctx.roundRect(ex, cy - capH * 0.5, capW, capH, 10);
+            ctx.fill();
+
+            ctx.fillStyle = PALETTE.metalLight;
+            ctx.fillRect(ex + 6, cy - capH * 0.5 + 10, capW - 12, 12);
+
+            ctx.fillStyle = PALETTE.metalDark;
+            ctx.fillRect(ex + 6, cy + capH * 0.5 - 18, capW - 12, 10);
+          });
+        }
+
+        // 7. Drifting Teal Electrons routed strictly along the internal helical path
+        const flowAlpha = windowEnvelope(frame, 88, 112, 232, 256);
+        if (flowAlpha > 0.01 && coreW > 20) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * flowAlpha;
+          const numParticles = 14;
+          const speed = 0.012;
+          for (let i = 0; i < numParticles; i++) {
+            const t = ((frame - 88) * speed + i / numParticles) % 1;
+            const px = lerp(cx - bodyW * 0.5 - 95, cx + bodyW * 0.5 + 95, t);
+            // Inside the core, electrons follow the zig-zag helical resistive path
+            const inCore = Math.abs(px - cx) < coreW * 0.46;
+            let py = cy;
+            if (inCore) {
+              const localU = (px - (cx - coreW * 0.46)) / (coreW * 0.92);
+              py = cy + Math.sin(localU * Math.PI * 14) * (coreH * 0.34);
+            }
+
+            ctx.beginPath();
+            ctx.arc(px, py, inCore ? 4.2 : 4.8, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.teal;
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(px, py, 8.5, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(42, 140, 130, 0.22)";
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        ctx.restore(); // End zoom transform
+
+        // 8. Architectural Callouts (Frames 86 - 235)
+        const cFade = 1 - easeInCubic(invLerp(218, 240, frame));
+        drawLeaderAnnotation(ctx, {
+          ax: 360, ay: 486,
+          ex: 430, ey: 392,
+          tx: 455, ty: 392,
+          align: "left",
+          title: "Protective Shell",
+          detail: "Epoxy / Lacquer Seal",
+          accent: PALETTE.slate,
+          progress: easeOutCubic(invLerp(84, 106, frame)) * cFade
+        });
+
+        drawLeaderAnnotation(ctx, {
+          ax: 318, ay: 588,
+          ex: 235, ey: 472,
+          tx: 210, ty: 472,
+          align: "right",
+          title: "Resistive Element",
+          detail: "Helical Film / Matrix",
+          accent: PALETTE.coral,
+          progress: easeOutCubic(invLerp(98, 120, frame)) * cFade
+        });
+
+        drawLeaderAnnotation(ctx, {
+          ax: 382, ay: 642,
+          ex: 445, ey: 775,
+          tx: 470, ty: 775,
+          align: "left",
+          title: "Insulating Core",
+          detail: "Alumina Ceramic (Al2O3)",
+          accent: PALETTE.slate,
+          progress: easeOutCubic(invLerp(112, 134, frame)) * cFade
+        });
+
+        drawLeaderAnnotation(ctx, {
+          ax: 205, ay: 668,
+          ex: 165, ey: 775,
+          tx: 140, ty: 775,
+          align: "right",
+          title: "Metal End Cap",
+          detail: "Low-Resistance Contact",
+          accent: PALETTE.teal,
+          progress: easeOutCubic(invLerp(126, 148, frame)) * cFade
+        });
+
+        // Bottom takeaway text
+        const noteAlpha = windowEnvelope(frame, 136, 160, 222, 242);
+        if (noteAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = noteAlpha;
+          ctx.font = `600 17px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("ZOOMING INTO RESISTIVE MICROSTRUCTURE →", 360, 965);
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // SHARED ATOMIC LATTICE & SCATTERING SIMULATION (ACTS II & III)
+      // ============================================================================
+
+      /**
+       * Renders the microscopic interior of the resistive material:
+       * - Electric field lines (-V to +V) pushing electrons rightward
+       * - Crystal lattice of positive atomic cores & impurity scattering centers
+       * - Free electrons accelerating, colliding, scattering, and losing drift speed
+       * - Thermal energy pulses radiating from collision sites (Act III)
+       */
+      function renderMicroLatticeStage(ctx, opts) {
+        const {
+          frame,
+          alpha,
+          latticeReveal,
+          fieldStrength,
+          thermalLevel,     // 0 in Act II, ramps 0 -> 1 in Act III
+          vibrationAmp,     // Lattice ion thermal oscillation amplitude
+          driftSpeedFactor, // Decreases as temperature rises
+          showLabels
+        } = opts;
+
+        if (alpha <= 0.005) return;
+
+        const boxX = 64;
+        const boxY = 300;
+        const boxW = 592;
+        const boxH = 540;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // 1. Subtle Warm Stone Material Backdrop (borderless region representing resistive interior)
+        ctx.fillStyle = blendHex(PALETTE.stone, "#F5E4DA", thermalLevel * 0.65);
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 24);
+        ctx.fill();
+
+        // Terminal Potential Indicators on Left (-) and Right (+) edges
+        ctx.font = `700 18px ${MONO}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        ctx.fillStyle = PALETTE.teal;
+        ctx.fillText("−V", boxX + 34, boxY + 32);
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("+V", boxX + boxW - 34, boxY + 32);
+
+        // 2. Electric Field Vector Arrows (E-field pushing electrons from -V to +V)
+        if (fieldStrength > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * fieldStrength * 0.35;
+          ctx.strokeStyle = PALETTE.teal;
+          ctx.fillStyle = PALETTE.teal;
+          ctx.lineWidth = 1.5;
+
+          const numRows = 4;
+          for (let r = 0; r < numRows; r++) {
+            const fy = boxY + 95 + r * 118;
+            const flowShift = ((frame * 2.2) % 90);
+            for (let fx = boxX + 70 + flowShift; fx < boxX + boxW - 90; fx += 90) {
+              ctx.beginPath();
+              ctx.moveTo(fx, fy);
+              ctx.lineTo(fx + 36, fy);
+              ctx.stroke();
+
+              // Arrowhead
+              ctx.beginPath();
+              ctx.moveTo(fx + 42, fy);
+              ctx.lineTo(fx + 33, fy - 4);
+              ctx.lineTo(fx + 33, fy + 4);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+
+        // Clip inside material interior for clean atomic boundaries
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 24);
+        ctx.clip();
+
+        // 3. Crystal Lattice Atoms & Impurity Scattering Centers
+        const cols = 6;
+        const rows = 5;
+        const padX = 78;
+        const padY = 82;
+        const stepX = (boxW - padX * 2) / (cols - 1);
+        const stepY = (boxH - padY * 2) / (rows - 1);
+
+        const latticeNodes = [];
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const idx = r * cols + c;
+            const isImpurity = (idx % 5 === 2) || (idx % 7 === 4);
+            const baseX = boxX + padX + c * stepX + (r % 2 === 1 ? 14 : -14);
+            const baseY = boxY + padY + r * stepY;
+
+            // Thermal lattice vibration oscillation
+            const freq = isImpurity ? 0.36 : 0.28;
+            const phase = idx * 1.37;
+            const vx = Math.sin(frame * freq + phase) * vibrationAmp * (isImpurity ? 1.35 : 1.0);
+            const vy = Math.cos(frame * (freq * 1.13) + phase) * vibrationAmp * (isImpurity ? 1.35 : 1.0);
+
+            const nx = baseX + vx;
+            const ny = baseY + vy;
+            latticeNodes.push({ x: nx, y: ny, isImpurity, idx });
+
+            // Subtle lattice bond lines to right and bottom neighbors
+            ctx.strokeStyle = "rgba(110, 118, 113, 0.14)";
+            ctx.lineWidth = 1;
+            if (c < cols - 1) {
+              ctx.beginPath();
+              ctx.moveTo(nx, ny);
+              ctx.lineTo(nx + stepX * 0.85, ny);
+              ctx.stroke();
+            }
+
+            // Thermal vibration aura around agitated atoms (Act III)
+            if (thermalLevel > 0.02) {
+              const pulseR = (isImpurity ? 24 : 18) + vibrationAmp * 1.4 + Math.sin(frame * 0.25 + idx) * 3;
+              ctx.beginPath();
+              ctx.arc(nx, ny, pulseR, 0, Math.PI * 2);
+              ctx.fillStyle = `rgba(224, 120, 70, ${0.14 * thermalLevel})`;
+              ctx.fill();
+            }
+
+            // Atom core circle
+            const atomR = (isImpurity ? 13.5 : 10.5) * latticeReveal;
+            ctx.beginPath();
+            ctx.arc(nx, ny, atomR, 0, Math.PI * 2);
+            ctx.fillStyle = isImpurity
+              ? blendHex(PALETTE.rust, PALETTE.coral, thermalLevel * 0.5)
+              : blendHex(PALETTE.slate, PALETTE.coral, thermalLevel * 0.65);
+            ctx.fill();
+
+            // Specular highlight dot on atom
+            ctx.beginPath();
+            ctx.arc(nx - atomR * 0.3, ny - atomR * 0.3, atomR * 0.28, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+            ctx.fill();
+          }
+        }
+
+        // 4. Free Electrons Accelerating, Colliding & Scattering Across the Lattice
+        const numElectrons = 11;
+        for (let e = 0; e < numElectrons; e++) {
+          // Each electron traverses a deterministic piecewise scattering trajectory
+          const lane = e % rows;
+          const speed = (0.0085 + hash1(e + 11) * 0.003) * driftSpeedFactor;
+          const progress = ((frame - 280) * speed + hash1(e * 3 + 5)) % 1;
+
+          // Piecewise zig-zag path between lattice collisions
+          const segments = 5;
+          const segFloat = progress * segments;
+          const segIdx = Math.floor(segFloat);
+          const segT = segFloat - segIdx;
+
+          // Quadratic acceleration curve between collisions: slow right after scatter, speeds up until next hit
+          const accelT = segT * segT * 0.65 + segT * 0.35;
+
+          const startX = boxX - 18;
+          const endX = boxX + boxW + 18;
+          const segStartX = lerp(startX, endX, segIdx / segments);
+          const segEndX = lerp(startX, endX, (segIdx + 1) / segments);
+          const ex = lerp(segStartX, segEndX, accelT);
+
+          // Vertical deflection on each collision bounce
+          const baseLaneY = boxY + padY + lane * stepY;
+          const bounceDir0 = (hash1(e * 17 + segIdx) - 0.5) * 2;
+          const bounceDir1 = (hash1(e * 17 + segIdx + 1) - 0.5) * 2;
+          const scatterSpread = 26 + thermalLevel * 16;
+          const ey = baseLaneY + lerp(bounceDir0, bounceDir1, segT) * scatterSpread;
+
+          // Trailing motion streak showing instantaneous drift velocity
+          const trailLen = (14 + segT * 24) * driftSpeedFactor;
+          const grad = ctx.createLinearGradient(ex - trailLen, ey, ex, ey);
+          grad.addColorStop(0, "rgba(42, 140, 130, 0)");
+          grad.addColorStop(1, "rgba(42, 140, 130, 0.55)");
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(ex - trailLen, ey);
+          ctx.lineTo(ex, ey);
+          ctx.stroke();
+
+          // Collision flash & expanding Joule heat ring right at segment boundary (segT < 0.28)
+          if (segT < 0.28 && segIdx > 0) {
+            const hitP = segT / 0.28;
+            const flashAlpha = (1 - hitP);
+
+            // Crisp collision spark
+            ctx.beginPath();
+            ctx.arc(segStartX, baseLaneY + bounceDir0 * scatterSpread, 6 + hitP * 18, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(224, 120, 70, ${flashAlpha * 0.85})`;
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+
+            // Extra concentric thermal ripple during Act III (Joule Heating)
+            if (thermalLevel > 0.05) {
+              ctx.beginPath();
+              ctx.arc(segStartX, baseLaneY + bounceDir0 * scatterSpread, 10 + hitP * 34, 0, Math.PI * 2);
+              ctx.strokeStyle = `rgba(158, 74, 36, ${flashAlpha * thermalLevel * 0.7})`;
+              ctx.lineWidth = 2;
+              ctx.stroke();
+            }
+          }
+
+          // Free electron core dot
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.teal;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(ex, ey, 2.0, 0, Math.PI * 2);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fill();
+        }
+
+        ctx.restore(); // End clip
+
+        // 5. Callouts below/around the lattice window
+        if (showLabels) {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+
+          // Legend row directly underneath material window (y = 875)
+          const legY = 878;
+          // Teal electron dot
+          ctx.beginPath();
+          ctx.arc(105, legY, 6, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.teal;
+          ctx.fill();
+          ctx.font = `600 17px ${SANS}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Free Electron", 120, legY);
+
+          // Slate atom dot
+          ctx.beginPath();
+          ctx.arc(305, legY, 8, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fill();
+          ctx.fillText("Lattice Atom", 322, legY);
+
+          // Rust impurity dot
+          ctx.beginPath();
+          ctx.arc(495, legY, 9.5, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.rust;
+          ctx.fill();
+          ctx.fillText("Impurity Site", 513, legY);
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // ACT II (00:12 - 00:26 | FRAMES 288 - 624): ATOMIC LATTICE & ELECTRON SCATTERING
+      // ============================================================================
+
+      function renderAct2(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 276, 304, 608, 632);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(282, 308, frame));
+        const headerOut = 1 - easeInCubic(invLerp(604, 628, frame));
+
+        drawActHeader(
+          ctx,
+          "02 / ATOMIC SCATTERING",
+          "Lattice Collisions",
+          "Electrons accelerate in the field, then scatter off atoms.",
+          actAlpha * headerIn * headerOut,
+          (1 - headerIn) * 16
+        );
+
+        const latticeReveal = easeOutCubic(invLerp(288, 326, frame));
+        const fieldStrength = easeOutCubic(invLerp(310, 345, frame));
+
+        renderMicroLatticeStage(ctx, {
+          frame,
+          alpha: actAlpha,
+          latticeReveal,
+          fieldStrength,
+          thermalLevel: 0,
+          vibrationAmp: 1.6,
+          driftSpeedFactor: 1.0,
+          showLabels: true
+        });
+
+        // Velocity Sawtooth Mini-Diagram below legend (y = 945..1130) illustrating drift velocity reset
+        const graphAlpha = windowEnvelope(frame, 355, 385, 598, 624);
+        if (graphAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * graphAlpha;
+
+          const gx = 96;
+          const gy = 1085;
+          const gw = 528;
+          const gh = 110;
+
+          // Axis lines
+          ctx.strokeStyle = PALETTE.stoneDeep;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(gx, gy - gh);
+          ctx.lineTo(gx, gy);
+          ctx.lineTo(gx + gw, gy);
+          ctx.stroke();
+
+          // Axis labels
+          ctx.font = `600 15px ${MONO}`;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "bottom";
+          ctx.fillText("ELECTRON DRIFT VELOCITY (v_d)", gx, gy - gh - 10);
+
+          ctx.textAlign = "right";
+          ctx.textBaseline = "top";
+          ctx.fillText("TIME / COLLISIONS →", gx + gw, gy + 10);
+
+          // Animated sawtooth velocity curve (accelerates up, drops sharply at each scattering collision)
+          const teeth = 5;
+          const toothW = gw / teeth;
+          const drawSpan = easeOutCubic(invLerp(365, 430, frame)) * gw;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(gx, gy - gh - 10, drawSpan, gh + 20);
+          ctx.clip();
+
+          ctx.strokeStyle = PALETTE.teal;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          for (let t = 0; t < teeth; t++) {
+            const x0 = gx + t * toothW;
+            const x1 = x0 + toothW * 0.88;
+            const x2 = x0 + toothW;
+            const peakY = gy - gh * (0.76 + (t % 2) * 0.12);
+            const dropY = gy - gh * 0.16;
+
+            if (t === 0) ctx.moveTo(x0, dropY);
+            // Smooth parabolic acceleration
+            ctx.quadraticCurveTo(x0 + toothW * 0.45, gy - gh * 0.28, x1, peakY);
+            // Sharp collision momentum loss
+            ctx.lineTo(x2, dropY);
+          }
+          ctx.stroke();
+
+          // Mean net drift velocity dashed line
+          const meanY = gy - gh * 0.44;
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.moveTo(gx, meanY);
+          ctx.lineTo(gx + gw, meanY);
+          ctx.stroke();
+
+          ctx.setLineDash([]);
+          ctx.font = `700 15px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.textAlign = "right";
+          ctx.textBaseline = "bottom";
+          ctx.fillText("LIMITED NET DRIFT = CURRENT (I)", gx + gw, meanY - 6);
+
+          ctx.restore();
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // ACT III (00:26 - 00:40 | FRAMES 624 - 960): JOULE HEATING & THERMAL AGITATION
+      // ============================================================================
+
+      function renderAct3(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 612, 636, 936, 964);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(618, 642, frame));
+        const headerOut = 1 - easeInCubic(invLerp(932, 960, frame));
+
+        drawActHeader(
+          ctx,
+          "03 / JOULE HEATING",
+          "Thermal Agitation",
+          "Collisions convert kinetic energy into lattice heat.",
+          actAlpha * headerIn * headerOut,
+          (1 - headerIn) * 16
+        );
+
+        // Temperature ramps up across Act III (Frames 624 -> 900)
+        const heatRamp = easeInOutCubic(invLerp(632, 870, frame));
+        const vibrationAmp = lerp(1.8, 7.8, heatRamp);
+        const driftSpeedFactor = lerp(1.0, 0.56, heatRamp);
+
+        renderMicroLatticeStage(ctx, {
+          frame,
+          alpha: actAlpha,
+          latticeReveal: 1.0,
+          fieldStrength: 1.0,
+          thermalLevel: heatRamp,
+          vibrationAmp,
+          driftSpeedFactor,
+          showLabels: false
+        });
+
+        // Bottom Thermal Feedback Loop Visualization (y = 890..1150)
+        const hudAlpha = easeOutCubic(invLerp(645, 675, frame)) * headerOut;
+        if (hudAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * hudAlpha;
+
+          // 1. Joule Power Formula & Temperature Readout
+          const tempC = Math.round(lerp(25, 115, heatRamp));
+          ctx.font = `700 28px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText("P = I²R  →  HEAT", 68, 895);
+
+          ctx.textAlign = "right";
+          ctx.fillStyle = PALETTE.rust;
+          ctx.fillText(`T = ${tempC}°C`, 652, 895);
+
+          // 2. Clean Thermal Agitation Meter Bar
+          const barX = 68;
+          const barY = 932;
+          const barW = 584;
+          const barH = 10;
+
+          ctx.fillStyle = PALETTE.stone;
+          ctx.beginPath();
+          ctx.roundRect(barX, barY, barW, barH, 5);
+          ctx.fill();
+
+          ctx.fillStyle = blendHex(PALETTE.coral, PALETTE.rust, heatRamp);
+          ctx.beginPath();
+          ctx.roundRect(barX, barY, barW * (0.18 + heatRamp * 0.82), barH, 5);
+          ctx.fill();
+
+          // 3. Three-step causal chain (borderless horizontal flow)
+          const steps = [
+            { top: "1. COLLISIONS", bot: "Kinetic Energy Loss" },
+            { top: "2. VIBRATION", bot: "Larger Ion Amplitude" },
+            { top: "3. RESISTANCE ↑", bot: "More Scattering Events" }
+          ];
+          const stepY = 1015;
+          for (let i = 0; i < steps.length; i++) {
+            const sx = 152 + i * 208;
+            const stepReveal = easeOutCubic(invLerp(665 + i * 24, 695 + i * 24, frame));
+            ctx.save();
+            ctx.globalAlpha = actAlpha * hudAlpha * stepReveal;
+            ctx.textAlign = "center";
+
+            ctx.font = `700 16px ${MONO}`;
+            ctx.fillStyle = i === 2 ? PALETTE.coral : PALETTE.ink;
+            ctx.fillText(steps[i].top, sx, stepY);
+
+            ctx.font = `500 15px ${SANS}`;
+            ctx.fillStyle = PALETTE.slate;
+            ctx.fillText(steps[i].bot, sx, stepY + 26);
+
+            // Connector chevron between steps
+            if (i < 2) {
+              ctx.font = `700 18px ${MONO}`;
+              ctx.fillStyle = PALETTE.slateFaint;
+              ctx.fillText("→", sx + 104, stepY + 12);
+            }
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // ACT IV (00:40 - 00:52 | FRAMES 960 - 1248): RESISTIVITY & GEOMETRY LAW
+      // ============================================================================
+
+      function renderAct4(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 948, 976, 1226, 1254);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(954, 980, frame));
+        const headerOut = 1 - easeInCubic(invLerp(1222, 1250, frame));
+
+        drawActHeader(
+          ctx,
+          "04 / GEOMETRY & MATERIAL",
+          "Resistance Law",
+          "Material resistivity and physical dimensions set total R.",
+          actAlpha * headerIn * headerOut,
+          (1 - headerIn) * 16
+        );
+
+        // Master Equation Banner (y = 265)
+        const eqAlpha = easeOutCubic(invLerp(968, 996, frame)) * headerOut;
+        if (eqAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * eqAlpha;
+          ctx.font = `700 46px ${MONO}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("R = ρ · L / A", 360, 265);
+          ctx.restore();
+        }
+
+        // Three sequential visual channel demonstrations inside Act IV (Frames 975 - 1235):
+        // Sub-phase A (975..1065): Higher Resistivity (ρ) -> Denser scattering atoms
+        // Sub-phase B (1060..1150): Longer Path Length (L) -> Extended scattering path
+        // Sub-phase C (1145..1235): Narrower Cross-Section (A) -> Crowded electron channel
+        const phaseIdx = frame < 1062 ? 0 : (frame < 1148 ? 1 : 2);
+        const phaseConfigs = [
+          {
+            symbol: "ρ ↑",
+            title: "Higher Material Resistivity (ρ)",
+            desc: "Denser impurity & scattering sites per unit volume",
+            lenScale: 0.72,
+            heightScale: 1.0,
+            atomDensity: 1.65,
+            currentRate: 0.45
+          },
+          {
+            symbol: "L ↑",
+            title: "Longer Path Length (L)",
+            desc: "Electrons endure more collisions end-to-end",
+            lenScale: 1.0,
+            heightScale: 1.0,
+            atomDensity: 1.0,
+            currentRate: 0.48
+          },
+          {
+            symbol: "A ↓",
+            title: "Smaller Cross-Sectional Area (A)",
+            desc: "Narrower channel crowds electron drift",
+            lenScale: 0.85,
+            heightScale: 0.46,
+            atomDensity: 1.0,
+            currentRate: 0.42
+          }
+        ];
+
+        // Smooth interpolation toward current phase's geometry
+        const p0 = phaseConfigs[phaseIdx];
+        const tLen = easeInOutCubic(invLerp(1050, 1080, frame)) * (1 - easeInOutCubic(invLerp(1138, 1168, frame)) * 0.52);
+        const tArea = easeInOutCubic(invLerp(1138, 1170, frame));
+        const tRho = 1 - easeInOutCubic(invLerp(1048, 1078, frame));
+
+        const curLenScale = lerp(0.72, 1.0, tLen);
+        const curHeightScale = lerp(1.0, 0.46, tArea);
+        const curDensity = lerp(1.0, 1.75, tRho);
+
+        // Draw Interactive Resistive Channel in Center (y = 540)
+        const maxChanW = 540;
+        const maxChanH = 190;
+        const chanW = maxChanW * curLenScale;
+        const chanH = maxChanH * curHeightScale;
+        const chanX = 360 - chanW * 0.5;
+        const chanY = 540 - chanH * 0.5;
+
+        ctx.save();
+        ctx.globalAlpha = actAlpha;
+
+        // Metal end terminals attached to channel
+        const capW = 34;
+        ctx.fillStyle = PALETTE.metal;
+        ctx.beginPath();
+        ctx.roundRect(chanX - capW, chanY - 6, capW, chanH + 12, [10, 0, 0, 10]);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(chanX + chanW, chanY - 6, capW, chanH + 12, [0, 10, 10, 0]);
+        ctx.fill();
+
+        // Resistive channel interior
+        ctx.fillStyle = PALETTE.stone;
+        ctx.fillRect(chanX, chanY, chanW, chanH);
+
+        // Subtle terracotta outline on resistive block
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(chanX, chanY, chanW, chanH);
+
+        // Clip inside resistive block for atoms & electrons
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(chanX, chanY, chanW, chanH);
+        ctx.clip();
+
+        // Scattering atoms inside channel
+        const cols = Math.round(7 * curLenScale * Math.sqrt(curDensity));
+        const rows = Math.max(2, Math.round(4 * curHeightScale * Math.sqrt(curDensity)));
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const ax = chanX + 34 + (c / Math.max(1, cols - 1)) * (chanW - 68);
+            const ay = chanY + 24 + (r / Math.max(1, rows - 1)) * (chanH - 48);
+            ctx.beginPath();
+            ctx.arc(ax, ay, 7.5, 0, Math.PI * 2);
+            ctx.fillStyle = tRho > 0.3 ? PALETTE.rust : PALETTE.slate;
+            ctx.fill();
+          }
+        }
+
+        // Drifting electrons inside channel
+        const numE = 9;
+        for (let e = 0; e < numE; e++) {
+          const speed = 0.011;
+          const u = ((frame - 960) * speed + e / numE) % 1;
+          const ex = lerp(chanX + 8, chanX + chanW - 8, u);
+          const laneU = ((e % 3) + 0.5) / 3;
+          const jitter = Math.sin(u * Math.PI * 10 + e * 2.1) * (chanH * 0.14);
+          const ey = chanY + laneU * chanH + jitter;
+
+          ctx.beginPath();
+          ctx.arc(ex, ey, 4.8, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.teal;
+          ctx.fill();
+        }
+        ctx.restore(); // End clip
+
+        // Dimension Callout Arrows around the channel (Length L & Cross-Section A)
+        const dimY = chanY + chanH + 34;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(chanX, dimY - 6);
+        ctx.lineTo(chanX, dimY + 6);
+        ctx.moveTo(chanX, dimY);
+        ctx.lineTo(chanX + chanW, dimY);
+        ctx.moveTo(chanX + chanW, dimY - 6);
+        ctx.lineTo(chanX + chanW, dimY + 6);
+        ctx.stroke();
+
+        ctx.font = `700 17px ${MONO}`;
+        ctx.fillStyle = phaseIdx === 1 ? PALETTE.coral : PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("LENGTH (L)", 360, dimY + 10);
+
+        // Cross-section bracket on right side
+        const bracketX = chanX + chanW + capW + 18;
+        ctx.strokeStyle = phaseIdx === 2 ? PALETTE.coral : PALETTE.ink;
+        ctx.beginPath();
+        ctx.moveTo(bracketX - 5, chanY);
+        ctx.lineTo(bracketX + 5, chanY);
+        ctx.moveTo(bracketX, chanY);
+        ctx.lineTo(bracketX, chanY + chanH);
+        ctx.moveTo(bracketX - 5, chanY + chanH);
+        ctx.lineTo(bracketX + 5, chanY + chanH);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(bracketX + 18, 540);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillStyle = phaseIdx === 2 ? PALETTE.coral : PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("AREA (A)", 0, 0);
+        ctx.restore();
+
+        // Active Parameter Explanation Block (y = 785..1060)
+        ctx.font = `700 44px ${MONO}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`${p0.symbol}  →  R ↑`, 360, 785);
+
+        ctx.font = `700 24px ${SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText(p0.title, 360, 845);
+
+        ctx.font = `500 19px ${SANS}`;
+        ctx.fillStyle = PALETTE.slate;
+        ctx.fillText(p0.desc, 360, 882);
+
+        // Three-dot phase indicator
+        for (let i = 0; i < 3; i++) {
+          const dx = 360 + (i - 1) * 32;
+          ctx.fillStyle = i === phaseIdx ? PALETTE.coral : PALETTE.stoneDeep;
+          ctx.beginPath();
+          ctx.roundRect(dx - (i === phaseIdx ? 12 : 4), 940, i === phaseIdx ? 24 : 8, 6, 3);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // ACT V (00:52 - 01:00 | FRAMES 1248 - 1440): MATERIAL MICROSTRUCTURES & STEADY FLOW
+      // ============================================================================
+
+      const MATERIALS = [
+        {
+          name: "Carbon Composition / Film",
+          spec: "Carbon granules in ceramic binder",
+          trait: "High pulse tolerance • Broad scattering matrix",
+          type: "carbon"
+        },
+        {
+          name: "Thin Metal Film (NiCr)",
+          spec: "Laser-trimmed crystalline alloy film",
+          trait: "Uniform lattice • Ultra-low noise & ±0.1% precision",
+          type: "metal"
+        },
+        {
+          name: "Wirewound Alloy (Nichrome)",
+          spec: "Precision-wound high-resistivity wire",
+          trait: "High power dissipation • Stable thermal mass",
+          type: "wire"
+        }
+      ];
+
+      function renderAct5(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 1236, 1264, 1441, 1445);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(1242, 1268, frame));
+        drawActHeader(
+          ctx,
+          "05 / RESISTIVE MATERIALS",
+          "Controlled Current",
+          "Different internal microstructures regulate steady output.",
+          actAlpha * headerIn,
+          (1 - headerIn) * 16
+        );
+
+        const startY = 300;
+        const rowH = 225;
+
+        for (let i = 0; i < MATERIALS.length; i++) {
+          const mat = MATERIALS[i];
+          const stagger = 1252 + i * 16;
+          const rowIn = easeOutQuart(invLerp(stagger, stagger + 30, frame));
+          if (rowIn <= 0.005) continue;
+
+          const cy = startY + i * rowH;
+          const slideX = (1 - rowIn) * 28;
+
+          ctx.save();
+          ctx.globalAlpha = actAlpha * rowIn;
+
+          // Left Microstructure Swatch Window (borderless rounded stone container, 180 x 136)
+          const swX = 56 + slideX;
+          const swY = cy - 42;
+          const swW = 180;
+          const swH = 136;
+
+          ctx.fillStyle = PALETTE.stone;
+          ctx.beginPath();
+          ctx.roundRect(swX, swY, swW, swH, 16);
+          ctx.fill();
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(swX, swY, swW, swH, 16);
+          ctx.clip();
+
+          // Render distinct internal material microstructure
+          if (mat.type === "carbon") {
+            // Amorphous cluster of carbon granules & ceramic binder
+            for (let g = 0; g < 26; g++) {
+              const gx = swX + 18 + hash1(g * 7 + 1) * (swW - 36);
+              const gy = swY + 18 + hash1(g * 13 + 2) * (swH - 36);
+              const gr = 5 + hash1(g * 19 + 3) * 7;
+              ctx.beginPath();
+              ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+              ctx.fillStyle = g % 3 === 0 ? PALETTE.rust : PALETTE.ink;
+              ctx.globalAlpha = actAlpha * rowIn * (g % 3 === 0 ? 0.85 : 0.65);
+              ctx.fill();
+            }
+          } else if (mat.type === "metal") {
+            // Ordered fine-grain crystalline film with laser trim groove
+            ctx.fillStyle = "rgba(224, 120, 70, 0.22)";
+            ctx.fillRect(swX, swY, swW, swH);
+
+            // Regular crystal grid lines
+            ctx.strokeStyle = PALETTE.coral;
+            ctx.lineWidth = 1.2;
+            for (let gx = swX + 20; gx < swX + swW; gx += 24) {
+              ctx.beginPath();
+              ctx.moveTo(gx, swY);
+              ctx.lineTo(gx, swY + swH);
+              ctx.stroke();
+            }
+            // Laser-trimmed L-cut kerf exposing ceramic underneath
+            ctx.fillStyle = PALETTE.ceramic;
+            ctx.fillRect(swX + 78, swY + 52, 16, swH - 52);
+            ctx.fillRect(swX + 78, swY + 52, 54, 16);
+          } else if (mat.type === "wire") {
+            // Dense parallel Nichrome alloy coil turns
+            const turns = 7;
+            const step = (swW - 28) / turns;
+            for (let t = 0; t < turns; t++) {
+              const wx = swX + 14 + t * step;
+              ctx.fillStyle = t % 2 === 0 ? PALETTE.coral : PALETTE.rust;
+              ctx.beginPath();
+              ctx.roundRect(wx, swY + 14, step * 0.76, swH - 28, 6);
+              ctx.fill();
+            }
+          }
+
+          // Steady regulated teal electrons flowing cleanly right-to-left or left-to-right
+          ctx.globalAlpha = actAlpha * rowIn;
+          for (let e = 0; e < 4; e++) {
+            const u = ((frame - 1248) * 0.015 + e * 0.25 + i * 0.1) % 1;
+            const ex = lerp(swX + 12, swX + swW - 12, u);
+            const ey = swY + swH * (0.35 + (e % 2) * 0.3);
+            ctx.beginPath();
+            ctx.arc(ex, ey, 4.2, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.teal;
+            ctx.fill();
+          }
+
+          ctx.restore(); // End swatch clip
+
+          // Right-Side Editorial Specification Text (borderless)
+          const tx = 260 + slideX * 0.6;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+
+          ctx.font = `700 22px ${SANS}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(mat.name, tx, swY + 6);
+
+          ctx.font = `500 17px ${SANS}`;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText(mat.spec, tx, swY + 38);
+
+          ctx.font = `600 15px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fillText(mat.trait, tx, swY + 72);
+
+          // Subtle horizontal separator rule between rows
+          if (i < 2) {
+            ctx.fillStyle = PALETTE.stoneDeep;
+            ctx.fillRect(56, cy + 124, 608, 1.5);
+          }
+
+          ctx.restore();
+        }
+
+        // Bottom Regulated Output Stream Summary (Frames 1310 - 1440)
+        const outAlpha = easeOutCubic(invLerp(1308, 1344, frame));
+        if (outAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * outAlpha;
+
+          const streamY = 1045;
+          // Continuous steady current flow line across bottom
+          ctx.strokeStyle = PALETTE.stoneDeep;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(80, streamY);
+          ctx.lineTo(640, streamY);
+          ctx.stroke();
+
+          // Evenly spaced, steady-velocity teal current pulses (regulated I = V / R)
+          const numSteady = 8;
+          for (let s = 0; s < numSteady; s++) {
+            const u = ((frame - 1308) * 0.012 + s / numSteady) % 1;
+            const sx = lerp(80, 640, u);
+            ctx.beginPath();
+            ctx.arc(sx, streamY, 5.5, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.teal;
+            ctx.fill();
+          }
+
+          ctx.font = `700 22px ${MONO}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("ATOMIC SCATTERING  →  STEADY CURRENT (I = V / R)", 360, 1115);
+
+          ctx.font = `500 17px ${SANS}`;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText("Electrical energy controlled inside the resistive core.", 360, 1152);
+
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // TOP PROGRESS BAR & RUNNING TIME COUNTER (00:00 – 01:00)
+      // ============================================================================
+
+      function renderTopHUD(ctx, frame) {
+        const clampedFrame = clamp(frame, 0, TOTAL_FRAMES);
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        ctx.save();
+        // Full-width minimal 4px progress track
+        ctx.fillStyle = PALETTE.stone;
+        ctx.fillRect(0, 0, W, 4);
+
+        // Terracotta coral progress fill
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillRect(0, 0, W * progress, 4);
+
+        // Running time counter (00:00 – 01:00) in top-right
+        const totalSec = Math.floor(clampedFrame / FPS);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+
+        ctx.font = `600 18px ${MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(timeStr, W - 28, 18);
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // MASTER DETERMINISTIC FRAME RENDERER (24 FPS, 1440 FRAMES)
+      // ============================================================================
+
+      function renderFrame(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        renderAct1(ctx, frame);
+        renderAct2(ctx, frame);
+        renderAct3(ctx, frame);
+        renderAct4(ctx, frame);
+        renderAct5(ctx, frame);
+
+        renderTopHUD(ctx, frame);
+      }
+
+      // ============================================================================
+      // DETERMINISTIC 24 FPS PLAYBACK LOOP (CONTINUOUS 60s CYCLE)
+      // ============================================================================
+
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedSec = (nowMs - startTimeMs) / 1000;
+        const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedSec * FPS));
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        } else {
+          // Hold cleanly at 01:00 for 1.5 seconds before seamless continuous replay
+          setTimeout(() => {
+            startTimeMs = performance.now();
+            lastRenderedFrame = -1;
+            requestAnimationFrame(tick);
+          }, 1500);
+        }
+      }
+
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

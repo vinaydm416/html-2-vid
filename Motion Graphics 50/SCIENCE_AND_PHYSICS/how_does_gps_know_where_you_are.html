@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>How Does GPS Know Where You Are?</title>
+  <style>
+    /* Clean pure-white stage framing with zero scrollbars, zero buttons, zero overlays */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F4F5F7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 26px 84px rgba(15, 23, 42, 0.14), 0 0 1px rgba(15, 23, 42, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gpsCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+       * Stage: 720x1200 (9:15) | 1,440 frames @ 24fps (60.0s seamless loop)
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones: >= 48px horizontal padding & >= 110px below top progress bar + header
+      const SAFE_X = 52;
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px
+      const HEADER_Y = 48;
+      const CONTENT_TOP = 124;
+
+      // Visual Identity Palette on Pure White (#FFFFFF)
+      const PALETTE = {
+        bg: "#FFFFFF",
+        blue: "#2563EB",       // Electric Blue (Earth / Sat 1 / signal wave)
+        violet: "#7C3AED",     // Violet (Sat 2 / range circle / orbital arc)
+        coral: "#F97316",      // Coral (Sat 3 / beacon pulse / fix alert)
+        yellow: "#EAB308",     // Yellow (timestamp markers / solar highlights)
+        mint: "#10B981",       // Mint Green (trilateration fix lock / d = c * dt)
+        ink: "#0F172A",        // Crisp dark ink for typography & outlines
+        slate: "#64748B",      // Subtle slate for coordinate axes & guides
+        rule: "rgba(15, 23, 42, 0.12)"
+      };
+
+      const canvas = document.getElementById("gpsCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & DAMPED SPRING PHYSICS UTILITIES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeInOutQuint = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Damped harmonic spring response for snappy physical lock-ons
+      function spring(t, omega = 13.5, zeta = 0.62) {
+        if (t <= 0) return 0;
+        const wd = omega * Math.sqrt(Math.max(0.05, 1 - zeta * zeta));
+        return 1 - Math.exp(-zeta * omega * t) * Math.cos(wd * t);
+      }
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * HIGH-DPI RESPONSIVE VIEWPORT SCALING (720x1200 LOGICAL STAGE)
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * CONTINUOUS AMBIENT ORBITAL MOTES (EVERY SINGLE FRAME HAS MOTION)
+       * ============================================================================
+       */
+      const rand = seededRandom(720144077);
+      const ambientMotes = Array.from({ length: 34 }, (_, i) => {
+        const cols = [PALETTE.blue, PALETTE.violet, PALETTE.coral, PALETTE.yellow, PALETTE.mint];
+        return {
+          baseX: SAFE_X + rand() * SAFE_MAX_W,
+          baseY: CONTENT_TOP + 22 + rand() * (LOGIC_H - CONTENT_TOP - 82),
+          r: 1.5 + rand() * 2.3,
+          speed: 0.025 + rand() * 0.035,
+          ampX: 7 + rand() * 12,
+          ampY: 6 + rand() * 10,
+          phase: rand() * Math.PI * 2,
+          color: cols[i % cols.length],
+          alpha: 0.14 + rand() * 0.2
+        };
+      });
+
+      /**
+       * ============================================================================
+       * SAFE-CLAMPED TYPOGRAPHY & 3D SPHERICAL / ORBITAL VECTOR HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.ink,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        const measure = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        while (measure(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        const totalW = measure(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + totalW / 2, LOGIC_W - SAFE_X - totalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - totalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + totalW, LOGIC_W - SAFE_X);
+        }
+
+        const safeY = clamp(y, 24, LOGIC_H - 24);
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, safeY);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - totalW / 2;
+          else if (align === "right") cursorX = safeX - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, safeY);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Draws an animated directional arrow between two 2D points
+      function drawVectorArrow(x1, y1, x2, y2, color, lineWidth = 2.8, headSize = 10) {
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - Math.cos(ang - 0.5) * headSize, y2 - Math.sin(ang - 0.5) * headSize);
+        ctx.lineTo(x2 - Math.cos(ang + 0.5) * headSize, y2 - Math.sin(ang + 0.5) * headSize);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      /**
+       * Renders a shaded 3D Earth sphere with rotating latitude/longitude arcs
+       * and stylized continent patches on a pure white background.
+       * Returns the 2D screen coordinates of a surface location marker.
+       */
+      function drawShadedEarth(cx, cy, radius, spinAngle, tiltAngle, phoneLonOffset, phoneLatOffset) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // Soft atmospheric outer halo
+        const atmGrad = ctx.createRadialGradient(0, 0, radius * 0.88, 0, 0, radius * 1.14);
+        atmGrad.addColorStop(0, "rgba(37, 99, 235, 0.14)");
+        atmGrad.addColorStop(1, "rgba(37, 99, 235, 0)");
+        ctx.fillStyle = atmGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 1.14, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Clip inside Earth sphere for shading, continents, and latitude/longitude lines
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.clip();
+
+        // Shaded 3D Sphere Gradient (light top-left, electric blue body, deeper navy shadow right)
+        const sphereGrad = ctx.createRadialGradient(
+          -radius * 0.34,
+          -radius * 0.34,
+          radius * 0.08,
+          radius * 0.12,
+          radius * 0.12,
+          radius * 1.12
+        );
+        sphereGrad.addColorStop(0, "#60A5FA");
+        sphereGrad.addColorStop(0.45, PALETTE.blue);
+        sphereGrad.addColorStop(0.85, "#1E3A8A");
+        sphereGrad.addColorStop(1, "#0F172A");
+        ctx.fillStyle = sphereGrad;
+        ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+
+        // Rotate internal grid & continents with axial tilt
+        ctx.save();
+        ctx.rotate(tiltAngle);
+
+        // Stylized rotating landmass patches (Mint Green & Emerald accents)
+        const continents = [
+          { baseLon: -0.6, lat: -0.25, rx: 38, ry: 26 },
+          { baseLon: 0.75, lat: 0.18, rx: 46, ry: 32 },
+          { baseLon: 2.1, lat: -0.35, rx: 32, ry: 22 },
+          { baseLon: -2.1, lat: 0.32, rx: 35, ry: 24 }
+        ];
+        continents.forEach((c) => {
+          const lon = c.baseLon + spinAngle;
+          const x3 = Math.cos(c.lat) * Math.sin(lon);
+          const y3 = Math.sin(c.lat);
+          const z3 = Math.cos(c.lat) * Math.cos(lon);
+          if (z3 > -0.1) {
+            ctx.save();
+            ctx.globalAlpha = clamp((z3 + 0.1) * 0.72);
+            ctx.fillStyle = PALETTE.mint;
+            ctx.beginPath();
+            ctx.ellipse(
+              x3 * radius * 0.92,
+              -y3 * radius * 0.92,
+              c.rx * (radius / 145) * Math.max(0.25, z3),
+              c.ry * (radius / 145),
+              0.2,
+              0,
+              Math.PI * 2
+            );
+            ctx.fill();
+            ctx.restore();
+          }
+        });
+
+        // Latitude Circles (projected as horizontal ellipses with subtle 3D foreshortening)
+        const lats = [-0.65, -0.32, 0, 0.32, 0.65];
+        lats.forEach((lat) => {
+          const yOff = -Math.sin(lat) * radius;
+          const rHoriz = Math.cos(lat) * radius;
+          ctx.strokeStyle = lat === 0 ? "rgba(255, 255, 255, 0.45)" : "rgba(255, 255, 255, 0.22)";
+          ctx.lineWidth = lat === 0 ? 2 : 1.3;
+          ctx.beginPath();
+          ctx.ellipse(0, yOff, rHoriz, rHoriz * 0.24, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+
+        // Rotating Longitude Meridians
+        const meridians = 8;
+        for (let m = 0; m < meridians; m++) {
+          const lon = (m / meridians) * Math.PI * 2 + spinAngle;
+          const xScale = Math.sin(lon);
+          const isFront = Math.cos(lon) >= 0;
+          ctx.strokeStyle = isFront ? "rgba(255, 255, 255, 0.32)" : "rgba(255, 255, 255, 0.12)";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, Math.max(1.5, Math.abs(xScale) * radius), radius, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.restore(); // End tilt rotation
+        ctx.restore(); // End sphere clip
+
+        // Crisp Ink Rim around 3D Earth
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Compute surface position of the smartphone marker
+        const pLon = phoneLonOffset + spinAngle * 0.65;
+        const pLat = phoneLatOffset;
+        const localPt = {
+          x: Math.cos(pLat) * Math.sin(pLon) * radius * 0.86,
+          y: -Math.sin(pLat) * radius * 0.86
+        };
+        const cosT = Math.cos(tiltAngle);
+        const sinT = Math.sin(tiltAngle);
+        const worldPhoneX = cx + localPt.x * cosT - localPt.y * sinT;
+        const worldPhoneY = cy + localPt.x * sinT + localPt.y * cosT;
+
+        ctx.restore();
+        return { x: worldPhoneX, y: worldPhoneY };
+      }
+
+      /**
+       * Draws a tiny crisp smartphone with a pulsing location beacon ring.
+       */
+      function drawTinySmartphoneBeacon(x, y, scale, frame, beaconColor = PALETTE.coral) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Pulsing location beacon rings
+        for (let r = 0; r < 3; r++) {
+          const p = ((frame * 0.035) + r / 3) % 1;
+          const rad = 10 + p * 44;
+          ctx.save();
+          ctx.globalAlpha = (1 - p) * 0.78;
+          ctx.strokeStyle = beaconColor;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Miniature Smartphone Silhouette
+        ctx.fillStyle = PALETTE.ink;
+        ctx.strokeStyle = PALETTE.bg;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-10, -17, 20, 34, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Glowing screen core
+        ctx.fillStyle = PALETTE.yellow;
+        ctx.beginPath();
+        ctx.roundRect(-7, -13, 14, 24, 2);
+        ctx.fill();
+
+        // Center beacon dot
+        ctx.fillStyle = beaconColor;
+        ctx.beginPath();
+        ctx.arc(0, -1, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a sleek GPS satellite with solar array wings, bus body, and dish/antenna.
+       */
+      function drawGpsSatellite(cx, cy, angleRad, scale, color, frame) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angleRad);
+        ctx.scale(scale, scale);
+
+        // Left & Right Solar Panel Wings
+        [-1, 1].forEach((dir) => {
+          const wingX = dir * 24;
+          ctx.fillStyle = PALETTE.blue;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.roundRect(wingX - 24, -11, 48, 22, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          // Solar cell grid lines
+          ctx.strokeStyle = PALETTE.yellow;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(wingX - 8, -11);
+          ctx.lineTo(wingX - 8, 11);
+          ctx.moveTo(wingX + 8, -11);
+          ctx.lineTo(wingX + 8, 11);
+          ctx.moveTo(wingX - 24, 0);
+          ctx.lineTo(wingX + 24, 0);
+          ctx.stroke();
+        });
+
+        // Central Satellite Bus Body
+        ctx.fillStyle = color;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.roundRect(-14, -14, 28, 28, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Downlink Antenna Dish pointing toward Earth
+        const pulse = 0.7 + 0.3 * Math.sin(frame * 0.25);
+        ctx.fillStyle = PALETTE.yellow;
+        ctx.beginPath();
+        ctx.arc(0, 16, 6 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * PURE WHITE CANVAS BACKDROP & MINIMAL TOP PROGRESS + HEADER CHROME
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        for (let i = 0; i < ambientMotes.length; i++) {
+          const m = ambientMotes[i];
+          const mx = m.baseX + Math.sin(frame * m.speed + m.phase) * m.ampX;
+          const my = m.baseY + Math.cos(frame * m.speed * 0.85 + m.phase) * m.ampY;
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderPersistentTopChrome(frame) {
+        // Thin top progress bar across 1,440 frames
+        const prog = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * prog, 0);
+        barGrad.addColorStop(0, PALETTE.blue);
+        barGrad.addColorStop(0.25, PALETTE.violet);
+        barGrad.addColorStop(0.5, PALETTE.coral);
+        barGrad.addColorStop(0.75, PALETTE.yellow);
+        barGrad.addColorStop(1, PALETTE.mint);
+
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * prog, 5);
+
+        // Fixed header title 'How Does GPS Know Where You Are?'
+        drawSafeText("How Does GPS Know Where You Are?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 23,
+          weight: "800",
+          color: PALETTE.ink,
+          letterSpacing: 0.25
+        });
+
+        // Clean hairline separator below fixed title
+        ctx.save();
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X, HEADER_Y + 28);
+        ctx.lineTo(LOGIC_W - SAFE_X, HEADER_Y + 28);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 00–10s (Frames 0 - 240):
+       * Hook "How can a phone locate you from space?" with a rotating shaded 3D
+       * Earth sphere, latitude/longitude arcs, and a tiny animated smartphone
+       * pulsing a location beacon on the surface.
+       * ============================================================================
+       */
+      function renderAct1EarthAndPhone(frame) {
+        const localF = frame; // 0..240
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const exitT = easeInCubic(invLerp(218, 240, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const earthSpring = spring(invLerp(4, 72, localF), 11, 0.65);
+        const camScale = lerp(0.88, 1.05, easeInOutCubic(invLerp(0, 220, localF))) + exitT * 0.14;
+        const cx = LOGIC_W / 2;
+        const cy = 605;
+        const earthR = 168 * earthSpring;
+        const spinAng = localF * 0.022;
+        const tiltAng = -0.24;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-cx, -cy);
+
+        drawSafeText("Locate from space?", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Shaded 3D Earth Sphere with Latitude/Longitude Arcs
+        const phonePos = drawShadedEarth(cx, cy, earthR, spinAng, tiltAng, 0.28, 0.18);
+
+        // Tiny Animated Smartphone Pulsing a Location Beacon on the Surface
+        drawTinySmartphoneBeacon(phonePos.x, phonePos.y, 0.95, localF, PALETTE.coral);
+
+        // Monospace Telemetry Readout near Beacon
+        drawSafeText("GPS BEACON • LIVE", LOGIC_W / 2, cy + earthR + 62, {
+          fontSize: 21,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.coral
+        });
+
+        drawSafeText("PHONE ON EARTH SURFACE", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 10–25s (Frames 240 - 600):
+       * Multiple GPS satellites orbiting Earth along tilted elliptical/circular
+       * orbital paths with glowing solar panels, orbital node markers, and
+       * animated arrows/readouts.
+       * ============================================================================
+       */
+      function renderAct2OrbitingSatellites(frame) {
+        const localF = frame - 240; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 605;
+        const earthR = 112;
+        const spinAng = localF * 0.025;
+        const camScale = lerp(0.95, 1.04, easeInOutCubic(invLerp(0, 320, localF)));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-cx, -cy);
+
+        drawSafeText("Orbital satellite constellation", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Tilted Elliptical Orbital Paths (3 inclined orbits)
+        const orbits = [
+          { rx: 255, ry: 112, tilt: -0.34, speed: 0.026, phase: 0.2, color: PALETTE.blue, tag: "SAT-01" },
+          { rx: 275, ry: 128, tilt: 0.42, speed: 0.021, phase: 2.35, color: PALETTE.violet, tag: "SAT-02" },
+          { rx: 242, ry: 104, tilt: 0.08, speed: 0.031, phase: 4.45, color: PALETTE.coral, tag: "SAT-03" }
+        ];
+
+        orbits.forEach((orb, idx) => {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(orb.tilt);
+
+          // Orbital path ellipse
+          ctx.strokeStyle = orb.color;
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([12, 8]);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, orb.rx, orb.ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Orbital node markers along path
+          for (let n = 0; n < 4; n++) {
+            const nAng = (n / 4) * Math.PI * 2;
+            const nx = Math.cos(nAng) * orb.rx;
+            const ny = Math.sin(nAng) * orb.ry;
+            ctx.fillStyle = PALETTE.yellow;
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(nx, ny, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Satellite position along orbit
+          const satAng = orb.phase + localF * orb.speed;
+          const sx = Math.cos(satAng) * orb.rx;
+          const sy = Math.sin(satAng) * orb.ry;
+
+          // Animated orbital direction arrow ahead of satellite
+          const aheadAng = satAng + 0.28;
+          const ax1 = Math.cos(satAng + 0.12) * orb.rx;
+          const ay1 = Math.sin(satAng + 0.12) * orb.ry;
+          const ax2 = Math.cos(aheadAng) * orb.rx;
+          const ay2 = Math.sin(aheadAng) * orb.ry;
+          drawVectorArrow(ax1, ay1, ax2, ay2, orb.color, 2.5, 8);
+
+          // Draw GPS Satellite
+          drawGpsSatellite(sx, sy, satAng + Math.PI / 2, 0.82, orb.color, localF);
+
+          // Monospace satellite label
+          drawSafeText(orb.tag, sx, sy - 28, {
+            fontSize: 15,
+            weight: "800",
+            family: '"JetBrains Mono", monospace',
+            color: orb.color,
+            maxWidth: 90
+          });
+
+          ctx.restore();
+        });
+
+        // Central Shaded 3D Earth Sphere
+        drawShadedEarth(cx, cy, earthR, spinAng, -0.24, 0.2, 0.15);
+
+        drawSafeText("MEO ALTITUDE • ~20,200 km", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 23,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.violet
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 25–40s (Frames 600 - 960):
+       * Animated radio signal wave packets and glowing signal trails traveling
+       * down from satellites to the smartphone with timestamps and transit time
+       * indicators.
+       * ============================================================================
+       */
+      function renderAct3SignalPackets(frame) {
+        const localF = frame - 600; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const phoneX = cx;
+        const phoneY = 855;
+
+        const satNodes = [
+          { x: SAFE_X + 68, y: 265, color: PALETTE.blue, tag: "S1", dt: "67.4 ms" },
+          { x: cx, y: 215, color: PALETTE.violet, tag: "S2", dt: "68.9 ms" },
+          { x: LOGIC_W - SAFE_X - 68, y: 265, color: PALETTE.coral, tag: "S3", dt: "66.8 ms" }
+        ];
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("Radio signals & timestamps", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Draw Satellites, Glowing Signal Trails, Wave Packets & Transit Timestamps
+        satNodes.forEach((sat, sIdx) => {
+          const dx = phoneX - sat.x;
+          const dy = phoneY - sat.y;
+          const dist = Math.hypot(dx, dy);
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const nx = -uy;
+          const ny = ux;
+
+          // Subtle signal guide trail from satellite to phone
+          ctx.save();
+          ctx.strokeStyle = sat.color;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([7, 7]);
+          ctx.globalAlpha = 0.35;
+          ctx.beginPath();
+          ctx.moveTo(sat.x, sat.y);
+          ctx.lineTo(phoneX, phoneY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+
+          // Animated Radio Wave Packets traveling from Satellite to Smartphone
+          const packetCount = 4;
+          for (let pk = 0; pk < packetCount; pk++) {
+            const p = ((localF * 0.028) + pk / packetCount + sIdx * 0.17) % 1;
+            const px = lerp(sat.x, phoneX, p);
+            const py = lerp(sat.y, phoneY, p);
+
+            // Transverse wave packet arc perpendicular to path
+            const waveAmp = 14 * Math.sin(p * Math.PI);
+            ctx.save();
+            ctx.globalAlpha = Math.sin(p * Math.PI) * 0.92;
+            ctx.strokeStyle = sat.color;
+            ctx.lineWidth = 3.2;
+            ctx.beginPath();
+            for (let w = -2; w <= 2; w++) {
+              const along = w * 8;
+              const osc = Math.sin(w * 1.4 - localF * 0.45) * waveAmp;
+              const wx = px + ux * along + nx * osc;
+              const wy = py + uy * along + ny * osc;
+              if (w === -2) ctx.moveTo(wx, wy);
+              else ctx.lineTo(wx, wy);
+            }
+            ctx.stroke();
+
+            // Glowing signal packet dot
+            ctx.fillStyle = PALETTE.yellow;
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(px, py, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Satellite Icon
+          drawGpsSatellite(sat.x, sat.y, Math.atan2(dy, dx) - Math.PI / 2, 0.78, sat.color, localF);
+
+          // Timestamp / Transit Time Callout near Midpoint
+          const midX = lerp(sat.x, phoneX, 0.44);
+          const midY = lerp(sat.y, phoneY, 0.44) - (sIdx === 1 ? 12 : 22);
+          drawSafeText(`${sat.tag} Δt:${sat.dt}`, midX, midY, {
+            fontSize: 16,
+            weight: "800",
+            family: '"JetBrains Mono", monospace',
+            color: sat.color,
+            maxWidth: 185
+          });
+        });
+
+        // Smartphone Receiving Signals at Bottom Center
+        drawTinySmartphoneBeacon(phoneX, phoneY, 1.25, localF, PALETTE.mint);
+
+        drawSafeText("LIGHT-SPEED SIGNAL TRANSIT", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.blue
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 40–55s (Frames 960 - 1320):
+       * Expanding range circles around three satellites representing distance
+       * calculations (d = c * dt) intersecting at a sharp trilateration fix point
+       * locking onto the phone.
+       * ============================================================================
+       */
+      function renderAct4TrilaterationFix(frame) {
+        const localF = frame - 960; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const expandT = easeInOutQuint(invLerp(14, 155, localF));
+        const lockSpring = spring(invLerp(135, 205, localF), 14, 0.6);
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 605;
+
+        // Sharp trilateration intersection / phone location inside canvas safe area
+        const fixX = cx + 18;
+        const fixY = cy + 48;
+
+        // Three satellites positioned so their exact radii to (fixX, fixY) intersect cleanly!
+        const sats = [
+          { x: cx - 175, y: cy - 155, color: PALETTE.blue, label: "SAT A" },
+          { x: cx + 195, y: cy - 135, color: PALETTE.violet, label: "SAT B" },
+          { x: cx - 145, y: cy + 195, color: PALETTE.coral, label: "SAT C" }
+        ];
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("Distance circles intersect", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Formula Callout in Monospace
+        drawSafeText("d = c · Δt", LOGIC_W / 2, CONTENT_TOP + 92, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint
+        });
+
+        // Expanding Range Circles around Three Satellites intersecting at (fixX, fixY)
+        sats.forEach((s) => {
+          const exactR = Math.hypot(fixX - s.x, fixY - s.y);
+          const currentR = exactR * expandT;
+
+          // Subtle range disc fill
+          ctx.save();
+          ctx.globalAlpha = 0.08 * expandT;
+          ctx.fillStyle = s.color;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, currentR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Range circle stroke
+          ctx.save();
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, currentR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Radius vector line from satellite toward intersection point
+          if (expandT > 0.05) {
+            const endX = lerp(s.x, fixX, expandT);
+            const endY = lerp(s.y, fixY, expandT);
+            ctx.strokeStyle = s.color;
+            ctx.lineWidth = 2;
+            ctx.setLineDash([6, 6]);
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.restore();
+
+          // Satellite icon
+          drawGpsSatellite(s.x, s.y, Math.atan2(fixY - s.y, fixX - s.x) - Math.PI / 2, 0.72, s.color, localF);
+        });
+
+        // Sharp Trilateration Fix Lock at Intersection Point
+        if (lockSpring > 0.02) {
+          const pulseR = (28 + Math.sin(localF * 0.25) * 6) * lockSpring;
+          ctx.save();
+          ctx.strokeStyle = PALETTE.mint;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(fixX, fixY, pulseR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Crosshair lock ticks
+          ctx.beginPath();
+          ctx.moveTo(fixX - 38 * lockSpring, fixY);
+          ctx.lineTo(fixX + 38 * lockSpring, fixY);
+          ctx.moveTo(fixX, fixY - 38 * lockSpring);
+          ctx.lineTo(fixX, fixY + 38 * lockSpring);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Smartphone Locked at Trilateration Intersection
+        drawTinySmartphoneBeacon(fixX, fixY, 1.05, localF, PALETTE.mint);
+
+        drawSafeText("TRILATERATION FIX LOCKED", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 55–60s (Frames 1320 - 1440):
+       * Closing synthesis "GPS uses timing and satellite signals." with clean
+       * kinetic typography and orbital/signal vector motion, blending cleanly
+       * back into Frame 0 for a seamless 1,440-frame loop.
+       * ============================================================================
+       */
+      function renderAct5ClosingSynthesis(frame) {
+        const localF = frame - 1320; // 0..120
+        const enterT = easeOutQuint(invLerp(0, 22, localF));
+        const loopBlendT = easeInOutCubic(invLerp(96, 120, localF));
+        const alpha = enterT * (1 - loopBlendT * 0.85);
+
+        const cx = LOGIC_W / 2;
+        const cy = 495;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Clean Orbital Ring & Orbiting Satellite Motif
+        const ringR = 136;
+        const satAng = localF * 0.06;
+        const sx = cx + Math.cos(satAng) * ringR;
+        const sy = cy + Math.sin(satAng) * ringR;
+
+        ctx.save();
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([12, 8]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Signal ray connecting orbiting satellite to central clock/beacon core
+        ctx.strokeStyle = PALETTE.mint;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+        ctx.restore();
+
+        // Central Precision Timing Core
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.fillStyle = PALETTE.blue;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        drawSafeText("Δt", 0, 1, {
+          fontSize: 26,
+          weight: "900",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.bg,
+          maxWidth: 64
+        });
+        ctx.restore();
+
+        drawGpsSatellite(sx, sy, satAng + Math.PI / 2, 0.72, PALETTE.violet, localF);
+
+        // Bold Kinetic Payoff: "GPS uses timing and satellite signals."
+        const line1 = easeOutBack(invLerp(8, 36, localF));
+        const line2 = easeOutBack(invLerp(20, 48, localF));
+
+        drawSafeText("GPS uses timing", LOGIC_W / 2, 735 + (1 - line1) * 20, {
+          fontSize: 40,
+          weight: "900",
+          color: PALETTE.blue,
+          letterSpacing: 0.5,
+          alpha: line1
+        });
+
+        drawSafeText("and satellite signals.", LOGIC_W / 2, 802 + (1 - line2) * 20, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.5,
+          alpha: line2
+        });
+
+        drawSafeText("ATOMIC CLOCKS × ORBITAL SIGNALS", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 22,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint,
+          letterSpacing: 1,
+          alpha: line2
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & DETERMINISTIC 24FPS CLOCK (1440 FRAMES = 60S)
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 240) {
+          renderAct1EarthAndPhone(frame);
+        } else if (frame < 600) {
+          renderAct2OrbitingSatellites(frame);
+        } else if (frame < 960) {
+          renderAct3SignalPackets(frame);
+        } else if (frame < 1320) {
+          renderAct4TrilaterationFix(frame);
+        } else {
+          renderAct5ClosingSynthesis(frame);
+        }
+
+        renderPersistentTopChrome(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately upon load and run deterministic 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

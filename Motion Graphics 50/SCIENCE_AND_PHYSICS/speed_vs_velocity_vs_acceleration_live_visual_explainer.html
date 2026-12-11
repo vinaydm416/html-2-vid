@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Speed vs Velocity vs Acceleration — Live Visual Explainer</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="kinematicsCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS (STRICT 24FPS DETERMINISTIC TIMELINE)
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1152; // 48.0 seconds @ 24fps
+      const TOTAL_DURATION = TOTAL_FRAMES / FPS; // 48.0s
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        ink: "#1F2421",
+        slate: "#5A625E",
+        hairline: "#E4E6E5",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        wash: "rgba(224, 120, 70, 0.14)",
+        inkWash: "rgba(31, 36, 33, 0.08)",
+        track: "#F1F3F2"
+      };
+
+      const FONTS = {
+        sans: '"Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        mono: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace'
+      };
+
+      const canvas = document.getElementById("kinematicsCanvas");
+      const ctx = canvas.getContext("2d");
+
+      /**
+       * Configures crisp devicePixelRatio scaling while preserving exact 720x1280
+       * logical coordinates across displays and resizes.
+       */
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & SEGMENT ENVELOPE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES (TACTILE RELIEF & ZERO-CLUTTER GEOMETRY)
+       * =========================================================================
+       */
+
+      /**
+       * Draws extruded monospace numerals/equations with subtle rust extrusion depth.
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      /**
+       * Draws geometric sans-serif text with automatic max-width fitting.
+       */
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      /**
+       * Draws monospace formula/value text with automatic max-width fitting.
+       */
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      /**
+       * Draws a floating pill badge with subtle rust relief shadow.
+       */
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2, -h / 2 + 3, w, h, r);
+        ctx.fill();
+
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.42)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a subtle horizontal hairline divider.
+       */
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Top Chapter Progress Indicator Dots (1..6).
+       */
+      function drawChapterTracker(activeNum, alpha) {
+        if (alpha <= 0.005) return;
+        const startX = 210;
+        const gap = 60;
+        const y = 104;
+
+        for (let i = 1; i <= 6; i++) {
+          const x = startX + (i - 1) * gap;
+          const isCur = i === activeNum;
+          const isDone = i < activeNum;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isCur ? COLORS.coral : isDone ? COLORS.ink : COLORS.hairline;
+          ctx.beginPath();
+          ctx.arc(x, y, isCur ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `800 ${isCur ? 18 : 14}px ${FONTS.mono}`;
+          ctx.fillStyle = isCur || isDone ? "#FFFFFF" : COLORS.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i), x, y + 1);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * Draws a directed vector arrow with soft halo and crisp arrowhead.
+       */
+      function drawVectorArrow(x1, y1, x2, y2, color, lineWidth, alpha, label, labelOffsetY) {
+        if (alpha <= 0.005) return;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 6) return;
+
+        const angle = Math.atan2(dy, dx);
+        const headLen = Math.min(16, len * 0.36);
+        const lw = lineWidth || 5;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Soft highlight halo
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha * 0.18, 0, 1);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lw + 8;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Main vector line
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2 - Math.cos(angle) * (headLen * 0.55), y2 - Math.sin(angle) * (headLen * 0.55));
+        ctx.stroke();
+
+        // Arrowhead
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(
+          x2 - headLen * Math.cos(angle - Math.PI / 6),
+          y2 - headLen * Math.sin(angle - Math.PI / 6)
+        );
+        ctx.lineTo(
+          x2 - headLen * Math.cos(angle + Math.PI / 6),
+          y2 - headLen * Math.sin(angle + Math.PI / 6)
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+
+        if (label) {
+          const ly = y2 + (labelOffsetY !== undefined ? labelOffsetY : -22);
+          drawMono(label, (x1 + x2) / 2, ly, 19, "800", color, alpha, 220);
+        }
+      }
+
+      /**
+       * Draws a sleek road/track lane with optional tick markers.
+       */
+      function drawTrackLane(x1, x2, y, alpha, withTicks) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        if (withTicks) {
+          ctx.strokeStyle = COLORS.hairline;
+          ctx.lineWidth = 3;
+          ctx.lineCap = "round";
+          for (let tx = x1 + 12; tx <= x2 - 12; tx += 24) {
+            ctx.beginPath();
+            ctx.moveTo(tx, y + 3);
+            ctx.lineTo(tx, y + 10);
+            ctx.stroke();
+          }
+        }
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a sleek aerodynamic vehicle capsule centered at (cx, trackY).
+       */
+      function drawCarCapsule(cx, trackY, width, height, bodyColor, alpha, topLabel) {
+        if (alpha <= 0.005) return;
+        const w = width || 96;
+        const h = height || 32;
+        const leftX = cx - w / 2;
+        const rightX = cx + w / 2;
+        const wheelR = 5.5;
+        const bodyBottom = trackY - wheelR * 1.4;
+        const bodyTop = bodyBottom - h;
+        const noseW = Math.min(20, w * 0.24);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        function traceBody(ox, oy) {
+          ctx.beginPath();
+          ctx.moveTo(leftX + ox, bodyTop + 6 + oy);
+          ctx.quadraticCurveTo(leftX + ox, bodyTop + oy, leftX + 6 + ox, bodyTop + oy);
+          ctx.lineTo(rightX - noseW + ox, bodyTop + oy);
+          ctx.quadraticCurveTo(rightX - 3 + ox, bodyTop + oy, rightX + ox, bodyBottom - 7 + oy);
+          ctx.lineTo(rightX + ox, bodyBottom - 3 + oy);
+          ctx.quadraticCurveTo(rightX + ox, bodyBottom + oy, rightX - 5 + ox, bodyBottom + oy);
+          ctx.lineTo(leftX + 5 + ox, bodyBottom + oy);
+          ctx.quadraticCurveTo(leftX + ox, bodyBottom + oy, leftX + ox, bodyBottom - 5 + oy);
+          ctx.closePath();
+        }
+
+        // Tactile rust relief shadow
+        ctx.fillStyle = COLORS.rust;
+        traceBody(2, 3);
+        ctx.fill();
+
+        // Main capsule body
+        ctx.fillStyle = bodyColor || COLORS.coral;
+        traceBody(0, 0);
+        ctx.fill();
+
+        // Crisp passenger windows
+        ctx.fillStyle = "#FFFFFF";
+        for (let wx = leftX + 12; wx + 12 <= rightX - noseW - 4; wx += 18) {
+          ctx.beginPath();
+          ctx.roundRect(wx, bodyTop + 6, 12, 9, 2.5);
+          ctx.fill();
+        }
+
+        // Wheels
+        const wheelXs = [leftX + 16, rightX - 16];
+        for (let i = 0; i < wheelXs.length; i++) {
+          ctx.fillStyle = COLORS.ink;
+          ctx.beginPath();
+          ctx.arc(wheelXs[i], trackY - wheelR, wheelR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#FFFFFF";
+          ctx.beginPath();
+          ctx.arc(wheelXs[i], trackY - wheelR, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+
+        if (topLabel) {
+          drawMono(topLabel, cx, bodyTop - 16, 18, "800", bodyColor || COLORS.coral, alpha, 190);
+        }
+      }
+
+      /**
+       * Samples a smooth winding path from (115, 375) to (605, 375) with uniform arc length.
+       */
+      function sampleWindingTrack(u) {
+        u = clamp(u, 0, 1);
+        const samples = 100;
+        const pts = [];
+        const arcLen = [0];
+
+        function rawPt(s) {
+          return {
+            x: lerp(115, 605, s),
+            y: 375 - Math.sin(s * Math.PI * 3) * 62
+          };
+        }
+
+        let prev = rawPt(0);
+        pts.push(prev);
+        let total = 0;
+        for (let i = 1; i <= samples; i++) {
+          const cur = rawPt(i / samples);
+          total += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+          arcLen.push(total);
+          pts.push(cur);
+          prev = cur;
+        }
+
+        const target = u * total;
+        for (let i = 1; i <= samples; i++) {
+          if (arcLen[i] >= target) {
+            const segLen = arcLen[i] - arcLen[i - 1] || 1;
+            const lt = (target - arcLen[i - 1]) / segLen;
+            return {
+              x: lerp(pts[i - 1].x, pts[i].x, lt),
+              y: lerp(pts[i - 1].y, pts[i].y, lt)
+            };
+          }
+        }
+        return pts[pts.length - 1];
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 0 (0.0s - 3.0s): TITLE HOOK FOR SPEED, VELOCITY & ACCELERATION
+       * =========================================================================
+       */
+      function renderBeat0Hook(t) {
+        if (t > 3.1) return;
+        const env = envelope(t, 0.0, 0.35, 2.55, 3.0);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.45));
+        const p2 = easeOutCubic(seg(t, 0.2, 0.65));
+        const p3 = easeOutCubic(seg(t, 0.45, 0.9));
+
+        drawSans("PHYSICS KINEMATICS EXPLAINER", 360, 215 + (1 - p1) * 16, 21, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("SPEED, VELOCITY", 360, 302 + (1 - p2) * 26, 56, "900", COLORS.ink, env * p2, 650);
+        drawSans("& ACCELERATION", 360, 372 + (1 - p2) * 26, 56, "900", COLORS.coral, env * p2, 650);
+
+        drawMono("HOW FAST • WHICH WAY • HOW FAST IT CHANGES", 360, 452 + (1 - p3) * 18, 20, "800", COLORS.rust, env * p3, 660);
+
+        // 3 Concept Pills stacked cleanly with clear spacing
+        const pillSpecs = [
+          { label: "SPEED = d / t", sub: "Scalar path rate", y: 565, fill: COLORS.ink, delay: 0.6 },
+          { label: "VELOCITY = Δx / Δt", sub: "Directed displacement rate", y: 675, fill: COLORS.coral, delay: 0.82 },
+          { label: "ACCELERATION = (v − u) / t", sub: "Rate of velocity change", y: 785, fill: COLORS.rust, delay: 1.04 }
+        ];
+
+        for (let i = 0; i < pillSpecs.length; i++) {
+          const item = pillSpecs[i];
+          const pop = easeOutBack(seg(t, item.delay, item.delay + 0.45));
+          const a = env * clamp(seg(t, item.delay, item.delay + 0.25), 0, 1);
+          const sc = lerp(0.84, 1.0, clamp(pop, 0, 1.15));
+
+          drawPillBadge(item.label, 360, item.y, 440, 52, item.fill, "#FFFFFF", a, sc);
+          drawSans(item.sub, 360, item.y + 38, 17, "700", COLORS.slate, a, 580);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (3.0s - 11.5s): SPEED VS VELOCITY RECAP ON A TRACK
+       * =========================================================================
+       */
+      function renderBeat1SpeedVsVelocity(t) {
+        if (t < 2.95 || t > 11.6) return;
+        const env = envelope(t, 3.0, 3.4, 11.0, 11.5);
+        if (env <= 0.005) return;
+
+        drawChapterTracker(1, env);
+        drawSans("PART 1  •  SPEED VS VELOCITY ON A TRACK", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("120 m winding path vs 80 m East displacement in 10 s", 360, 206, 23, "800", COLORS.ink, env, 650);
+
+        const moveP = easeInOutCubic(seg(t, 3.7, 7.2));
+        const curPathM = Math.round(120 * moveP);
+        const curDispM = Math.round(80 * moveP);
+
+        // Winding track in faint slate/ink
+        ctx.save();
+        ctx.globalAlpha = env;
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const pt = sampleWindingTrack(i / 80);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+
+        // Traveled winding curve
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        const maxS = Math.max(1, Math.floor(80 * moveP));
+        for (let i = 0; i <= maxS; i++) {
+          const pt = sampleWindingTrack((i / 80) * moveP);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+
+        // Start & Finish markers
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(115, 375, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.coral;
+        ctx.beginPath();
+        ctx.arc(605, 375, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Straight-line displacement vector arrow in terracotta coral
+        drawVectorArrow(115, 455, lerp(115, 605, moveP), 455, COLORS.coral, 5.5, env, "", 0);
+        drawMono("START", 115, 480, 15, "800", COLORS.slate, env, 110);
+        drawMono("FINISH (+80m East)", 565, 480, 15, "800", COLORS.coral, env, 180);
+
+        drawHairline(110, 610, 515, env * 0.85);
+
+        // Side-by-side comparison cards/columns (y = 555..945)
+        ctx.save();
+        ctx.globalAlpha = env * 0.75;
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(360, 545);
+        ctx.lineTo(360, 945);
+        ctx.stroke();
+        ctx.restore();
+
+        const colP = easeOutCubic(seg(t, 4.1, 4.7));
+        const resPop = easeOutBack(seg(t, 6.8, 7.4));
+
+        // Left: SPEED
+        if (colP > 0.01) {
+          drawSans("SPEED (SCALAR)", 190, 565, 19, "800", COLORS.ink, env * colP, 260);
+          drawMono(`d = ${curPathM} m`, 190, 618, 24, "800", COLORS.slate, env * colP, 250);
+          drawMono("120 ÷ 10", 190, 672, 24, "800", COLORS.ink, env * colP, 250);
+
+          if (resPop > 0.01) {
+            const sc = lerp(0.84, 1.0, clamp(resPop, 0, 1.15));
+            drawExtrudedMono("12 m/s", 190, 795, 62, COLORS.ink, COLORS.hairline, 4, env * clamp(resPop * 2, 0, 1), sc);
+            drawSans("Magnitude only", 190, 862, 18, "700", COLORS.slate, env * clamp(resPop, 0, 1), 240);
+          }
+        }
+
+        // Right: VELOCITY
+        if (colP > 0.01) {
+          drawSans("VELOCITY (VECTOR)", 530, 565, 19, "800", COLORS.coral, env * colP, 260);
+          drawMono(`Δx = +${curDispM} m E`, 530, 618, 24, "800", COLORS.rust, env * colP, 260);
+          drawMono("80 ÷ 10", 530, 672, 24, "800", COLORS.coral, env * colP, 250);
+
+          if (resPop > 0.01) {
+            const sc = lerp(0.84, 1.0, clamp(resPop, 0, 1.15));
+            drawExtrudedMono("8 m/s E", 530, 795, 58, COLORS.coral, COLORS.rust, 4, env * clamp(resPop * 2, 0, 1), sc);
+            drawSans("Magnitude + direction", 530, 862, 18, "800", COLORS.rust, env * clamp(resPop, 0, 1), 250);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 2 (11.5s - 21.0s): ACCELERATION CONCEPT WITH GROWING/SHRINKING VECTORS
+       * =========================================================================
+       */
+      function renderBeat2AccelerationConcept(t) {
+        if (t < 11.45 || t > 21.1) return;
+        const env = envelope(t, 11.5, 11.9, 20.5, 21.0);
+        if (env <= 0.005) return;
+
+        drawChapterTracker(2, env);
+        drawSans("PART 2  •  WHAT IS ACCELERATION?", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("How fast velocity changes over time", 360, 206, 26, "800", COLORS.ink, env, 650);
+
+        // Formula Banner
+        const fP = easeOutCubic(seg(t, 11.8, 12.35));
+        drawExtrudedMono("a  =  (v − u) / t", 360, 278, 44, COLORS.ink, COLORS.faint, 3, env * fP, 1.0);
+        drawMono("u = initial velocity   •   v = final velocity", 360, 326, 18, "700", COLORS.slate, env * fP, 650);
+
+        // Sub-beat A (12.4s - 16.2s): Growing Velocity Vector (u -> v)
+        // Sub-beat B (16.2s - 21.0s): Shrinking Velocity Vector (u -> v)
+        const modeShrink = t >= 16.2;
+        const subEnv = modeShrink
+          ? envelope(t, 16.2, 16.55, 20.5, 21.0)
+          : envelope(t, 12.4, 12.75, 15.85, 16.25);
+
+        const animP = modeShrink
+          ? easeInOutCubic(seg(t, 16.7, 19.2))
+          : easeInOutCubic(seg(t, 12.9, 15.1));
+
+        const vecStartX = 150;
+        const vecY = 445;
+
+        const curArrowLen = modeShrink
+          ? lerp(390, 130, animP)
+          : lerp(130, 390, animP);
+
+        const curVelDisplay = modeShrink
+          ? Math.round(lerp(30, 10, animP))
+          : Math.round(lerp(10, 30, animP));
+
+        drawSans(
+          modeShrink ? "VECTOR SHRINKS WHEN SLOWING DOWN" : "VECTOR GROWS WHEN SPEEDING UP",
+          360,
+          388,
+          19,
+          "800",
+          modeShrink ? COLORS.rust : COLORS.coral,
+          env * subEnv,
+          640
+        );
+
+        // Baseline anchor dot
+        ctx.save();
+        ctx.globalAlpha = env * subEnv;
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(vecStartX, vecY, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        drawVectorArrow(
+          vecStartX,
+          vecY,
+          vecStartX + curArrowLen,
+          vecY,
+          modeShrink ? COLORS.rust : COLORS.coral,
+          7,
+          env * subEnv,
+          `v(t) = ${curVelDisplay} m/s`,
+          -24
+        );
+
+        // Ghost reference of starting vector u
+        const initLen = modeShrink ? 390 : 130;
+        ctx.save();
+        ctx.globalAlpha = env * subEnv * 0.28;
+        ctx.strokeStyle = COLORS.slate;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(vecStartX, vecY + 18);
+        ctx.lineTo(vecStartX + initLen, vecY + 18);
+        ctx.stroke();
+        ctx.restore();
+
+        drawMono(
+          modeShrink ? "Start u = 30 m/s" : "Start u = 10 m/s",
+          vecStartX + initLen / 2,
+          vecY + 38,
+          17,
+          "800",
+          COLORS.slate,
+          env * subEnv,
+          240
+        );
+
+        drawHairline(110, 610, 520, env * 0.85);
+
+        // Lower Stage Explanation (y = 575..960)
+        const noteP = easeOutCubic(seg(t, 13.3, 13.85));
+        if (noteP > 0.01) {
+          drawSans("CHANGE IN VELOCITY (Δv = v − u)", 360, 585, 20, "800", COLORS.ink, env * noteP, 640);
+          drawMono(
+            modeShrink ? "Δv = 10 − 30 = −20 m/s  (Negative)" : "Δv = 30 − 10 = +20 m/s  (Positive)",
+            360,
+            642,
+            26,
+            "800",
+            modeShrink ? COLORS.rust : COLORS.coral,
+            env * noteP,
+            650
+          );
+          drawSans("Divide Δv by elapsed time t to get m/s²", 360, 708, 22, "700", COLORS.slate, env * noteP, 640);
+        }
+
+        const unitPop = easeOutBack(seg(t, 14.3, 14.85));
+        if (unitPop > 0.01) {
+          const sc = lerp(0.84, 1.0, clamp(unitPop, 0, 1.15));
+          drawExtrudedMono("UNIT = m/s²", 360, 825, 58, COLORS.coral, COLORS.rust, 4, env * clamp(unitPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 3 (21.0s - 29.5s): POSITIVE ACCELERATION VS DECELERATION COMPARISON
+       * =========================================================================
+       */
+      function renderBeat3PosVsDecel(t) {
+        if (t < 20.95 || t > 29.6) return;
+        const env = envelope(t, 21.0, 21.4, 29.0, 29.5);
+        if (env <= 0.005) return;
+
+        drawChapterTracker(3, env);
+        drawSans("PART 3  •  ACCELERATION VS DECELERATION", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Compare speeding up (+a) vs braking (−a)", 360, 206, 26, "800", COLORS.ink, env, 650);
+
+        const moveP = easeInOutCubic(seg(t, 21.8, 25.8));
+
+        // --- TOP LANE (y = 335): POSITIVE ACCELERATION (+a, speeds up 5 -> 25 m/s) ---
+        const topTrackY = 355;
+        const posX = lerp(130, 560, easeInOutCubic(Math.pow(moveP, 0.85)));
+        const posLen = lerp(85, 210, moveP);
+
+        drawSans("POSITIVE ACCELERATION (+a > 0)", 360, 262, 19, "800", COLORS.coral, env, 640);
+        drawTrackLane(80, 640, topTrackY, env, true);
+        drawCarCapsule(posX, topTrackY, 84, 28, COLORS.coral, env, "");
+        drawVectorArrow(
+          posX + 46,
+          topTrackY - 16,
+          posX + 46 + posLen * 0.55,
+          topTrackY - 16,
+          COLORS.coral,
+          4.5,
+          env,
+          "v ↑",
+          -18
+        );
+        drawMono("v and a point SAME way  →  Speed INCREASES", 360, topTrackY + 34, 18, "800", COLORS.coral, env, 650);
+
+        drawHairline(110, 610, 435, env * 0.85);
+
+        // --- BOTTOM LANE (y = 565): DECELERATION / BRAKING (-a < 0, slows 25 -> 5 m/s) ---
+        const botTrackY = 585;
+        const decX = lerp(130, 560, easeInOutCubic(Math.pow(moveP, 1.2)));
+        const decLen = lerp(210, 85, moveP);
+
+        drawSans("DECELERATION / BRAKING (−a < 0)", 360, 472, 19, "800", COLORS.rust, env, 640);
+        drawTrackLane(80, 640, botTrackY, env, true);
+        drawCarCapsule(decX, botTrackY, 84, 28, COLORS.ink, env, "");
+        drawVectorArrow(
+          decX + 46,
+          botTrackY - 16,
+          decX + 46 + decLen * 0.55,
+          botTrackY - 16,
+          COLORS.ink,
+          4.5,
+          env,
+          "v ↓",
+          -18
+        );
+        drawMono("v and a point OPPOSITE  →  Speed DECREASES", 360, botTrackY + 34, 18, "800", COLORS.rust, env, 650);
+
+        drawHairline(110, 610, 652, env * 0.85);
+
+        // Summary Comparison Lines (y = 705..940)
+        const cP = easeOutCubic(seg(t, 22.6, 23.2));
+        if (cP > 0.01) {
+          drawMono("Speeding up:  v > u  →  a > 0 (+)", 360, 712, 26, "800", COLORS.coral, env * cP, 650);
+          drawMono("Slowing down: v < u  →  a < 0 (−)", 360, 768, 26, "800", COLORS.rust, env * cP, 650);
+          drawSans("Deceleration is negative acceleration opposite to motion", 360, 835, 21, "700", COLORS.slate, env * cP, 650);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 4 (29.5s - 37.5s): WORKED EXAMPLE — u = 10 -> v = 30 IN t = 5s -> a = 4 m/s^2
+       * =========================================================================
+       */
+      function renderBeat4ExampleAccel(t) {
+        if (t < 29.45 || t > 37.6) return;
+        const env = envelope(t, 29.5, 29.9, 37.0, 37.5);
+        if (env <= 0.005) return;
+
+        drawChapterTracker(4, env);
+        drawSans("WORKED EXAMPLE 1  •  SPEEDING UP", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Car accelerates from u = 10 m/s to v = 30 m/s in t = 5 s", 360, 206, 24, "800", COLORS.ink, env, 650);
+
+        // Live Track & Growing Velocity Vector (y = 355)
+        const runP = easeInOutCubic(seg(t, 30.2, 33.4));
+        const curX = lerp(135, 555, runP);
+        const curV = lerp(10, 30, runP);
+        const curTime = (5 * runP).toFixed(1);
+        const arrowLen = lerp(120, 320, runP);
+
+        drawTrackLane(85, 635, 365, env, true);
+        drawCarCapsule(curX, 365, 84, 28, COLORS.coral, env, "");
+
+        // Velocity vector bar from x=130 to x=130+arrowLen at y=285
+        drawVectorArrow(130, 285, 130 + arrowLen, 285, COLORS.coral, 6, env, `v = ${curV.toFixed(1)} m/s`, -22);
+        drawMono(`t = ${curTime} s / 5.0 s`, 360, 412, 20, "800", COLORS.rust, env, 300);
+
+        drawHairline(110, 610, 455, env * 0.85);
+
+        // Live Step-by-Step Calculation (y = 505..985)
+        const s1P = easeOutCubic(seg(t, 30.4, 31.0));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  FIND VELOCITY CHANGE (v − u)", 360, 505, 18, "800", COLORS.slate, env * s1P, 640);
+          drawMono("v − u  =  30 − 10  =  20 m/s", 360, 552, 30, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 31.8, 32.4));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  DIVIDE BY TIME (t = 5 s)", 360, 618, 18, "800", COLORS.rust, env * s2P, 640);
+          drawMono("a  =  20 m/s ÷ 5 s", 360, 665, 32, "800", COLORS.rust, env * s2P, 640);
+        }
+
+        const ansPop = easeOutBack(seg(t, 33.2, 33.8));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("a = 4 m/s²", 360, 815, 84, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          drawMono("Gains +4 m/s every second", 360, 902, 23, "800", COLORS.ink, env * clamp(ansPop, 0, 1), 620);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 5 (37.5s - 44.0s): WORKED EXAMPLE — BRAKING u = 24 -> v = 0 IN t = 6s -> a = -4 m/s^2
+       * =========================================================================
+       */
+      function renderBeat5ExampleBrake(t) {
+        if (t < 37.45 || t > 44.1) return;
+        const env = envelope(t, 37.5, 37.9, 43.5, 44.0);
+        if (env <= 0.005) return;
+
+        drawChapterTracker(5, env);
+        drawSans("WORKED EXAMPLE 2  •  BRAKING TO STOP", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Braking from u = 24 m/s to v = 0 m/s in t = 6 s", 360, 206, 24, "800", COLORS.ink, env, 650);
+
+        // Live Track & Shrinking Velocity Vector (y = 355)
+        const brakeP = easeInOutCubic(seg(t, 38.2, 41.2));
+        const curX = lerp(135, 555, easeOutCubic(brakeP));
+        const curV = lerp(24, 0, brakeP);
+        const curTime = (6 * brakeP).toFixed(1);
+        const arrowLen = lerp(340, 0, brakeP);
+
+        drawTrackLane(85, 635, 365, env, true);
+        drawCarCapsule(curX, 365, 84, 28, COLORS.ink, env, "");
+
+        if (arrowLen > 8) {
+          drawVectorArrow(130, 285, 130 + arrowLen, 285, COLORS.rust, 6, env, `v = ${curV.toFixed(1)} m/s`, -22);
+        } else {
+          drawMono("STOPPED (v = 0 m/s)", 300, 265, 20, "800", COLORS.coral, env, 260);
+        }
+        drawMono(`t = ${curTime} s / 6.0 s`, 360, 412, 20, "800", COLORS.slate, env, 300);
+
+        drawHairline(110, 610, 455, env * 0.85);
+
+        // Live Step-by-Step Calculation (y = 505..985)
+        const s1P = easeOutCubic(seg(t, 38.4, 39.0));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  FIND VELOCITY CHANGE (v − u)", 360, 505, 18, "800", COLORS.slate, env * s1P, 640);
+          drawMono("v − u  =  0 − 24  =  −24 m/s", 360, 552, 30, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 39.8, 40.4));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  DIVIDE BY TIME (t = 6 s)", 360, 618, 18, "800", COLORS.rust, env * s2P, 640);
+          drawMono("a  =  −24 m/s ÷ 6 s", 360, 665, 32, "800", COLORS.rust, env * s2P, 640);
+        }
+
+        const ansPop = easeOutBack(seg(t, 41.0, 41.6));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("a = −4 m/s²", 360, 815, 84, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          drawMono("Loses 4 m/s every second (deceleration)", 360, 902, 22, "800", COLORS.ink, env * clamp(ansPop, 0, 1), 650);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 6 (44.0s - 48.0s): CLEAN 3-FORMULA SUMMARY RECAP & SEAMLESS LOOP
+       * =========================================================================
+       */
+      function renderBeat6Recap(t) {
+        if (t < 43.95) return;
+        const env = envelope(t, 44.0, 44.4, 47.4, 48.0);
+        if (env <= 0.005) return;
+
+        const headP = easeOutCubic(seg(t, 44.05, 44.45));
+        drawSans("3 CORE FORMULAS RECAP", 360, 165, 28, "900", COLORS.coral, env * headP, 640);
+        drawSans("SPEED • VELOCITY • ACCELERATION", 360, 215, 20, "700", COLORS.slate, env * headP, 640);
+
+        drawHairline(80, 640, 265, env * headP * 0.85);
+
+        const cards = [
+          {
+            title: "SPEED",
+            formula: "v = d / t",
+            detail: "Scalar • Total path distance ÷ time",
+            color: COLORS.ink,
+            delay: 44.25,
+            y: 385
+          },
+          {
+            title: "VELOCITY",
+            formula: "v⃗ = Δx / Δt",
+            detail: "Vector • Displacement ÷ time + direction",
+            color: COLORS.coral,
+            delay: 44.5,
+            y: 585
+          },
+          {
+            title: "ACCELERATION",
+            formula: "a = (v − u) / t",
+            detail: "Rate of velocity change (+ speed up, − brake)",
+            color: COLORS.rust,
+            delay: 44.75,
+            y: 785
+          }
+        ];
+
+        for (let i = 0; i < cards.length; i++) {
+          const c = cards[i];
+          const p = easeOutBack(seg(t, c.delay, c.delay + 0.45));
+          const a = env * clamp(seg(t, c.delay, c.delay + 0.25), 0, 1);
+          const sc = lerp(0.86, 1.0, clamp(p, 0, 1.12));
+
+          drawSans(c.title, 360, c.y - 52, 20, "800", c.color, a, 600);
+          drawExtrudedMono(c.formula, 360, c.y, 44, c.color, COLORS.faint, 3, a, sc);
+          drawSans(c.detail, 360, c.y + 46, 20, "700", COLORS.slate, a, 640);
+
+          if (i < cards.length - 1) {
+            drawHairline(110, 610, c.y + 98, a * 0.65);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (1152 FRAMES @ 24FPS = 48.0s LOOP)
+       * =========================================================================
+       */
+      function renderFrame(frameIdx) {
+        const wrappedFrame = ((frameIdx % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const t = wrappedFrame / FPS;
+
+        // Pure white #FFFFFF canvas background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Choreographed 7-Beat Visual Sequence
+        renderBeat0Hook(t);
+        renderBeat1SpeedVsVelocity(t);
+        renderBeat2AccelerationConcept(t);
+        renderBeat3PosVsDecel(t);
+        renderBeat4ExampleAccel(t);
+        renderBeat5ExampleBrake(t);
+        renderBeat6Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI controls)
+        const progress = wrappedFrame / TOTAL_FRAMES;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

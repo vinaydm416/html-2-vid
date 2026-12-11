@@ -1,0 +1,1636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Inductor — Magnetic Energy Storage</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    #stage {
+      display: block;
+      aspect-ratio: 9 / 16;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * INDUCTOR — MAGNETIC ENERGY STORAGE & FLUX DYNAMICS EXPLAINER
+       * 720x1280 (9:16 Vertical) @ 24 FPS | Exactly 60.0 Seconds (1,440 Frames)
+       * Pure self-contained HTML5 Canvas 2D, zero external dependencies, zero UI.
+       * ============================================================================
+       */
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION_SEC = 60.0;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames
+
+      // Editorial Tactile Palette
+      const PALETTE = {
+        bg: "#FFFFFF",
+        stone: "#F3EFEA",
+        stoneDeep: "#E2DBD2",
+        ink: "#1F2421",
+        slate: "#68706B",
+        slateFaint: "#A3AAA6",
+        coral: "#E07846",
+        coralLight: "#F5CBB6",
+        rust: "#9E4A24",
+        copper: "#D97D48",
+        copperBright: "#F09A67",
+        copperDark: "#873D1B",
+        teal: "#2A8C82",
+        tealSoft: "#CBE7E4",
+        ferrite: "#323735",
+        ferriteLight: "#4B524F",
+        ferriteDark: "#1C201E",
+        metal: "#9CA4AC",
+        metalLight: "#CFD5DB"
+      };
+
+      const SANS = "'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+      // ============================================================================
+      // MATHEMATICAL & DETERMINISTIC INTERPOLATION UTILITIES
+      // ============================================================================
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function invLerp(a, b, v) {
+        if (a === b) return 0;
+        return clamp((v - a) / (b - a), 0, 1);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInCubic(t) {
+        t = clamp(t, 0, 1);
+        return t * t * t;
+      }
+
+      function easeOutQuart(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 4);
+      }
+
+      // Smoothly fades in over [inStart, inEnd] and fades out over [outStart, outEnd]
+      function windowEnvelope(frame, inStart, inEnd, outStart, outEnd) {
+        if (frame <= inStart || frame >= outEnd) return 0;
+        if (frame < inEnd) return easeInOutCubic(invLerp(inStart, inEnd, frame));
+        if (frame > outStart) return 1 - easeInOutCubic(invLerp(outStart, outEnd, frame));
+        return 1;
+      }
+
+      // ============================================================================
+      // SHARED BORDERLESS TYPOGRAPHY & ANNOTATION HELPERS
+      // ============================================================================
+
+      function drawActHeader(ctx, stepTag, title, subtitle, alpha, yShift = 0) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Eyebrow index in terracotta coral
+        ctx.font = `700 17px ${MONO}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.fillText(stepTag, 54, 78 + yShift);
+
+        // Minimalist coral accent rule
+        ctx.fillRect(54, 106 + yShift, 34, 3);
+
+        // Bold charcoal headline
+        ctx.font = `800 42px ${SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText(title, 54, 122 + yShift);
+
+        // Clean subtitle
+        if (subtitle) {
+          ctx.font = `500 20px ${SANS}`;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText(subtitle, 54, 178 + yShift);
+        }
+
+        ctx.restore();
+      }
+
+      function drawLeaderAnnotation(ctx, opts) {
+        const {
+          ax, ay,
+          ex, ey,
+          tx, ty,
+          align = "left",
+          title,
+          detail,
+          accent = PALETTE.coral,
+          progress = 1
+        } = opts;
+
+        if (progress <= 0.005) return;
+        const p = easeOutCubic(progress);
+
+        ctx.save();
+        ctx.globalAlpha = p;
+
+        // Anchor node
+        ctx.beginPath();
+        ctx.arc(ax, ay, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = accent;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(ax, ay, 9.5 * p, 0, Math.PI * 2);
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Two-segment leader line
+        const s1 = clamp(p * 2, 0, 1);
+        const s2 = clamp((p - 0.35) / 0.65, 0, 1);
+        const curEx = lerp(ax, ex, s1);
+        const curEy = lerp(ay, ey, s1);
+
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(curEx, curEy);
+        if (s2 > 0) {
+          ctx.lineTo(lerp(ex, tx, s2), lerp(ey, ty, s2));
+        }
+        ctx.strokeStyle = PALETTE.slate;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Text fade-in
+        const tAlpha = clamp((p - 0.35) / 0.65, 0, 1);
+        if (tAlpha > 0) {
+          ctx.globalAlpha = tAlpha;
+          const pad = align === "left" ? 10 : -10;
+          ctx.textAlign = align;
+          ctx.textBaseline = "bottom";
+          ctx.font = `700 20px ${SANS}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fillText(title, tx + pad, ty - 2);
+
+          if (detail) {
+            ctx.textBaseline = "top";
+            ctx.font = `500 15px ${MONO}`;
+            ctx.fillStyle = PALETTE.slate;
+            ctx.fillText(detail, tx + pad, ty + 4);
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // 3D-EXTRUDED COPPER HELICAL COIL & MAGNETIC FLUX RENDERER
+      // ============================================================================
+
+      /**
+       * Renders a tactile 3D-extruded copper coil aligned horizontally along X,
+       * with back-half turns, optional inner core cylinder, front-half turns,
+       * animated current pulses, and concentric magnetic flux loops.
+       */
+      function drawExtrudedCopperCoil(ctx, opts) {
+        const {
+          cx, cy,
+          turns = 7,
+          pitchX = 44,
+          radiusY = 76,
+          wireRadius = 11,
+          perspectiveX = 14,
+          alpha = 1,
+          buildProgress = 1,
+          fluxStrength = 1,
+          fluxSpread = 1.0,       // 1.0 = air core dispersed, 0.42 = ferrite concentrated
+          coreType = "none",      // "none" | "air" | "ferrite"
+          coreReveal = 0,
+          currentPhase = 0,
+          showDirectionArrows = false
+        } = opts;
+
+        if (alpha <= 0.005 || buildProgress <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const totalSpan = (turns - 1) * pitchX;
+        const startX = cx - totalSpan * 0.5;
+        const endX = cx + totalSpan * 0.5;
+
+        // 1. Subtle ground contact shadow beneath coil
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.14 * buildProgress;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + radiusY + 46, totalSpan * 0.58 + 30, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 2. Magnetic Flux Loops (Back / Outer Ellipses in Teal)
+        if (fluxStrength > 0.01) {
+          const numLoops = 3;
+          for (let l = 0; l < numLoops; l++) {
+            const loopFactor = 1 + l * 0.46 * fluxSpread;
+            const rx = totalSpan * 0.5 + 78 * loopFactor;
+            const ry = radiusY * (1.28 + l * 0.44 * fluxSpread);
+            const loopAlpha = alpha * fluxStrength * (0.52 - l * 0.12);
+
+            ctx.save();
+            ctx.globalAlpha = Math.max(0.06, loopAlpha);
+            ctx.strokeStyle = PALETTE.teal;
+            ctx.lineWidth = l === 0 ? 2.4 : 1.75;
+            ctx.setLineDash([8, 6]);
+            ctx.lineDashOffset = -currentPhase * 120;
+
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+
+            // Directional magnetic flux arrowheads on top & bottom arcs
+            if (showDirectionArrows && l < 2) {
+              ctx.save();
+              ctx.globalAlpha = alpha * fluxStrength * 0.85;
+              ctx.fillStyle = PALETTE.teal;
+              // Top arc arrow pointing left (magnetic return path outside solenoid)
+              drawSmallArrow(ctx, cx, cy - ry, Math.PI, 7);
+              // Bottom arc arrow pointing left
+              drawSmallArrow(ctx, cx, cy + ry, Math.PI, 7);
+              ctx.restore();
+            }
+          }
+        }
+
+        // 3. Lead-in & Lead-out Straight Copper Terminals
+        const leadLen = 84 * buildProgress;
+        // Left lead (enters back of first turn)
+        drawWireSegment(
+          ctx,
+          startX - perspectiveX - leadLen,
+          cy + radiusY * 0.72,
+          startX - perspectiveX,
+          cy + radiusY * 0.72,
+          wireRadius * 0.88,
+          PALETTE.copperDark,
+          PALETTE.copper
+        );
+        // Right lead (exits front of last turn)
+        drawWireSegment(
+          ctx,
+          endX + perspectiveX,
+          cy + radiusY * 0.72,
+          endX + perspectiveX + leadLen,
+          cy + radiusY * 0.72,
+          wireRadius * 0.88,
+          PALETTE.copperDark,
+          PALETTE.copper
+        );
+
+        // 4. Back Half of Helical Turns (deep extrusion rust #9E4A24 for 3D depth)
+        const visibleTurns = turns * buildProgress;
+        for (let i = 0; i < turns; i++) {
+          const turnAlpha = clamp(visibleTurns - i, 0, 1);
+          if (turnAlpha <= 0) continue;
+
+          const tx = startX + i * pitchX;
+          ctx.save();
+          ctx.globalAlpha = alpha * turnAlpha;
+
+          // Back arc goes from bottom-right behind core to top-left
+          const p0x = tx + pitchX * 0.5 - perspectiveX;
+          const p0y = cy + radiusY;
+          const p1x = tx - perspectiveX;
+          const p1y = cy - radiusY;
+
+          // Outer dark extrusion border
+          ctx.strokeStyle = PALETTE.copperDark;
+          ctx.lineWidth = wireRadius * 2 + 2;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(p0x, p0y);
+          ctx.quadraticCurveTo(tx - perspectiveX * 1.6, cy, p1x, p1y);
+          ctx.stroke();
+
+          // Rust inner shading
+          ctx.strokeStyle = PALETTE.rust;
+          ctx.lineWidth = wireRadius * 1.75;
+          ctx.beginPath();
+          ctx.moveTo(p0x, p0y);
+          ctx.quadraticCurveTo(tx - perspectiveX * 1.6, cy, p1x, p1y);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // 5. Optional Cylindrical Core Inside the Windings (Air Frame or Ferrite Rod)
+        if (coreType !== "none" && coreReveal > 0.01) {
+          const coreW = totalSpan + pitchX * 1.35;
+          const coreH = radiusY * 1.38;
+          const coreX = cx - coreW * 0.5;
+          const coreY = cy - coreH * 0.5;
+
+          ctx.save();
+          ctx.globalAlpha = alpha * coreReveal;
+
+          if (coreType === "ferrite") {
+            // Tactile dark sintered ferrite cylinder with subtle cylindrical specular band
+            const grad = ctx.createLinearGradient(0, coreY, 0, coreY + coreH);
+            grad.addColorStop(0, PALETTE.ferriteDark);
+            grad.addColorStop(0.28, PALETTE.ferriteLight);
+            grad.addColorStop(0.65, PALETTE.ferrite);
+            grad.addColorStop(1, PALETTE.ferriteDark);
+
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.roundRect(coreX, coreY, coreW, coreH, 16);
+            ctx.fill();
+
+            // Right cylinder end-cap ellipse for 3D solidity
+            ctx.fillStyle = PALETTE.ferriteLight;
+            ctx.beginPath();
+            ctx.ellipse(coreX + coreW - 6, cy, 12, coreH * 0.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (coreType === "air") {
+            // Subtle dashed outline indicating hollow non-magnetic air space
+            ctx.strokeStyle = PALETTE.slateFaint;
+            ctx.lineWidth = 1.75;
+            ctx.setLineDash([6, 6]);
+            ctx.beginPath();
+            ctx.roundRect(coreX, coreY, coreW, coreH, 16);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        // 6. Central Axial Magnetic Flux Lines passing straight through the coil core
+        if (fluxStrength > 0.01) {
+          const coreLines = coreType === "ferrite" ? 5 : 3;
+          const spanH = radiusY * (coreType === "ferrite" ? 0.96 : 0.72);
+          ctx.save();
+          ctx.globalAlpha = alpha * fluxStrength * (coreType === "ferrite" ? 0.92 : 0.65);
+          ctx.strokeStyle = PALETTE.teal;
+          ctx.lineWidth = coreType === "ferrite" ? 2.6 : 2.0;
+
+          for (let k = 0; k < coreLines; k++) {
+            const u = coreLines === 1 ? 0 : (k / (coreLines - 1)) * 2 - 1;
+            const fy = cy + u * spanH * 0.5;
+            const lineLen = totalSpan + 170;
+
+            ctx.beginPath();
+            ctx.moveTo(cx - lineLen * 0.5, fy);
+            ctx.lineTo(cx + lineLen * 0.5, fy);
+            ctx.stroke();
+
+            // Animated flux arrowhead moving rightward (+B direction) along core axis
+            const arrowU = ((currentPhase * 1.4 + k * 0.18) % 1);
+            const ax = lerp(cx - lineLen * 0.42, cx + lineLen * 0.42, arrowU);
+            ctx.fillStyle = PALETTE.teal;
+            drawSmallArrow(ctx, ax, fy, 0, 6.5);
+          }
+          ctx.restore();
+        }
+
+        // 7. Front Half of Helical Turns (warm terracotta coral #E07846 + specular highlight)
+        for (let i = 0; i < turns; i++) {
+          const turnAlpha = clamp(visibleTurns - i, 0, 1);
+          if (turnAlpha <= 0) continue;
+
+          const tx = startX + i * pitchX;
+          ctx.save();
+          ctx.globalAlpha = alpha * turnAlpha;
+
+          const p0x = tx - perspectiveX;
+          const p0y = cy - radiusY;
+          const p1x = tx + pitchX * 0.5 - perspectiveX;
+          const p1y = cy + radiusY;
+          const ctrlX = tx + pitchX * 0.25 + perspectiveX * 1.35;
+
+          // Deep extrusion shadow edge
+          ctx.strokeStyle = PALETTE.rust;
+          ctx.lineWidth = wireRadius * 2 + 2;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(p0x, p0y);
+          ctx.quadraticCurveTo(ctrlX, cy, p1x, p1y);
+          ctx.stroke();
+
+          // Primary terracotta copper body
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = wireRadius * 1.82;
+          ctx.beginPath();
+          ctx.moveTo(p0x, p0y);
+          ctx.quadraticCurveTo(ctrlX, cy, p1x, p1y);
+          ctx.stroke();
+
+          // Tactile enameled specular highlight strip
+          ctx.strokeStyle = PALETTE.copperBright;
+          ctx.lineWidth = wireRadius * 0.52;
+          ctx.beginPath();
+          ctx.moveTo(p0x - 2, p0y + 2);
+          ctx.quadraticCurveTo(ctrlX - 3, cy, p1x - 2, p1y - 2);
+          ctx.stroke();
+
+          // Animated current charge pulse riding down the front copper turn
+          if (fluxStrength > 0.05) {
+            const pulseT = (currentPhase * 2.4 + i * 0.27) % 1;
+            const qx = (1 - pulseT) * (1 - pulseT) * p0x + 2 * (1 - pulseT) * pulseT * ctrlX + pulseT * pulseT * p1x;
+            const qy = (1 - pulseT) * (1 - pulseT) * p0y + 2 * (1 - pulseT) * pulseT * cy + pulseT * pulseT * p1y;
+
+            ctx.beginPath();
+            ctx.arc(qx, qy, 5.2, 0, Math.PI * 2);
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(qx, qy, 9.5, 0, Math.PI * 2);
+            ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
+            ctx.fill();
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function drawWireSegment(ctx, x0, y0, x1, y1, radius, borderCol, fillCol) {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = radius * 2 + 2;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        ctx.strokeStyle = fillCol;
+        ctx.lineWidth = radius * 1.75;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawSmallArrow(ctx, x, y, angleRad, size) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angleRad);
+        ctx.beginPath();
+        ctx.moveTo(size, 0);
+        ctx.lineTo(-size * 0.75, -size * 0.58);
+        ctx.lineTo(-size * 0.4, 0);
+        ctx.lineTo(-size * 0.75, size * 0.58);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // ACT I (00:00 - 00:12 | FRAMES 0 - 288): TITLE & MAGNETIC ENERGY STORAGE
+      // ============================================================================
+
+      function renderAct1(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 0, 16, 264, 290);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(2, 26, frame));
+        const headerOut = 1 - easeInCubic(invLerp(260, 288, frame));
+
+        drawActHeader(
+          ctx,
+          "01 / MAGNETIC ENERGY STORAGE",
+          "Inductor",
+          "Stores electrical energy in a concentrated magnetic field.",
+          actAlpha * headerIn * headerOut,
+          (1 - headerIn) * 16
+        );
+
+        // Subtle geometric polar field rings in background
+        const bgRingAlpha = windowEnvelope(frame, 10, 36, 258, 286) * 0.45;
+        if (bgRingAlpha > 0) {
+          ctx.save();
+          ctx.globalAlpha = bgRingAlpha;
+          ctx.strokeStyle = PALETTE.stoneDeep;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(360, 560, 240, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 3D Copper Coil Build & Flux Emergence (Frames 8 - 288)
+        const coilBuild = easeOutCubic(invLerp(8, 58, frame));
+        const fluxBuild = easeInOutCubic(invLerp(48, 104, frame));
+        const currentPhase = frame * 0.016;
+
+        drawExtrudedCopperCoil(ctx, {
+          cx: 360,
+          cy: 560,
+          turns: 7,
+          pitchX: 46,
+          radiusY: 82,
+          wireRadius: 11.5,
+          perspectiveX: 15,
+          alpha: actAlpha,
+          buildProgress: coilBuild,
+          fluxStrength: fluxBuild,
+          fluxSpread: 1.05,
+          coreType: "none",
+          coreReveal: 0,
+          currentPhase,
+          showDirectionArrows: true
+        });
+
+        // Leader Annotations for Copper Winding & Magnetic Flux (Frames 95 - 245)
+        const calloutEnv = windowEnvelope(frame, 92, 114, 240, 260);
+        drawLeaderAnnotation(ctx, {
+          ax: 265, ay: 482,
+          ex: 205, ey: 396,
+          tx: 185, ty: 396,
+          align: "right",
+          title: "Copper Windings",
+          detail: "Enameled Helical Turns",
+          accent: PALETTE.coral,
+          progress: calloutEnv
+        });
+
+        drawLeaderAnnotation(ctx, {
+          ax: 495, ay: 432,
+          ex: 540, ey: 365,
+          tx: 560, ty: 365,
+          align: "left",
+          title: "Magnetic Flux (Φ)",
+          detail: "Induced Field Loops",
+          accent: PALETTE.teal,
+          progress: easeOutCubic(invLerp(106, 128, frame)) * (1 - easeInCubic(invLerp(240, 260, frame)))
+        });
+
+        // Core Faraday-Lenz Equation & Schematic Symbol (Frames 125 - 275)
+        const eqAlpha = windowEnvelope(frame, 122, 150, 252, 280);
+        if (eqAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * eqAlpha;
+
+          const eqY = 855;
+
+          // Primary Inductor Equation in crisp JetBrains Mono
+          ctx.font = `700 44px ${MONO}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("V = L · (dI / dt)", 360, eqY);
+
+          // Explanatory breakdown line
+          ctx.font = `500 19px ${SANS}`;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText("Induced voltage opposes any rapid change in current.", 360, eqY + 50);
+
+          // Minimalist IEEE / IEC Inductor Schematic Symbol below equation
+          const symY = eqY + 125;
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 3;
+          ctx.lineCap = "round";
+
+          // Left & right schematic leads
+          ctx.beginPath();
+          ctx.moveTo(220, symY);
+          ctx.lineTo(276, symY);
+          ctx.moveTo(444, symY);
+          ctx.lineTo(500, symY);
+          ctx.stroke();
+
+          // 4 classic semicircular inductor humps
+          for (let h = 0; h < 4; h++) {
+            const hx = 297 + h * 42;
+            ctx.beginPath();
+            ctx.arc(hx, symY, 21, Math.PI, 0, false);
+            ctx.stroke();
+          }
+
+          ctx.font = `700 18px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fillText("L  (HENRYS, H)", 360, symY + 38);
+
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // ACT II (00:12 - 00:25 | FRAMES 288 - 600): CORE MATERIALS & FLUX CONCENTRATION
+      // ============================================================================
+
+      function renderAct2(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 278, 304, 578, 604);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(282, 308, frame));
+        const headerOut = 1 - easeInCubic(invLerp(574, 600, frame));
+
+        drawActHeader(
+          ctx,
+          "02 / CORE PERMEABILITY",
+          "Air vs. Ferrite Core",
+          "High-permeability cores concentrate magnetic flux density.",
+          actAlpha * headerIn * headerOut,
+          (1 - headerIn) * 16
+        );
+
+        const staggerTop = easeOutQuart(invLerp(292, 326, frame));
+        const staggerBot = easeOutQuart(invLerp(324, 360, frame));
+        const currentPhase = frame * 0.015;
+
+        // 1. TOP ROW: AIR CORE INDUCTOR (Low Permeability μ_r ≈ 1, Dispersed Flux)
+        const topY = 415;
+        ctx.save();
+        ctx.globalAlpha = actAlpha * staggerTop;
+
+        // Subtle borderless stone backdrop pill behind coil
+        ctx.fillStyle = PALETTE.stone;
+        ctx.beginPath();
+        ctx.roundRect(54, topY - 125, 612, 250, 22);
+        ctx.fill();
+
+        drawExtrudedCopperCoil(ctx, {
+          cx: 245,
+          cy: topY,
+          turns: 6,
+          pitchX: 34,
+          radiusY: 54,
+          wireRadius: 8.5,
+          perspectiveX: 11,
+          alpha: actAlpha * staggerTop,
+          buildProgress: 1,
+          fluxStrength: 0.85,
+          fluxSpread: 1.25,
+          coreType: "air",
+          coreReveal: 1,
+          currentPhase,
+          showDirectionArrows: false
+        });
+
+        // Right-side specification readout for Air Core
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.font = `700 24px ${SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("Air Core", 448, topY - 68);
+
+        ctx.font = `600 17px ${MONO}`;
+        ctx.fillStyle = PALETTE.slate;
+        ctx.fillText("μ_r ≈ 1  (NON-MAGNETIC)", 448, topY - 34);
+
+        ctx.font = `500 16px ${SANS}`;
+        ctx.fillStyle = PALETTE.slate;
+        ctx.fillText("Dispersed magnetic flux", 448, topY + 2);
+        ctx.fillText("Zero core saturation", 448, topY + 26);
+
+        ctx.font = `700 18px ${MONO}`;
+        ctx.fillStyle = PALETTE.slate;
+        ctx.fillText("INDUCTANCE: LOW (L)", 448, topY + 62);
+        ctx.restore();
+
+        // 2. BOTTOM ROW: FERRITE CORE INDUCTOR (High Permeability μ_r ≈ 2,000, Concentrated Flux)
+        const botY = 720;
+        const ferriteHighlight = easeInOutCubic(invLerp(380, 430, frame));
+        ctx.save();
+        ctx.globalAlpha = actAlpha * staggerBot;
+
+        ctx.fillStyle = PALETTE.stone;
+        ctx.beginPath();
+        ctx.roundRect(54, botY - 125, 612, 250, 22);
+        ctx.fill();
+
+        drawExtrudedCopperCoil(ctx, {
+          cx: 245,
+          cy: botY,
+          turns: 6,
+          pitchX: 34,
+          radiusY: 54,
+          wireRadius: 8.5,
+          perspectiveX: 11,
+          alpha: actAlpha * staggerBot,
+          buildProgress: 1,
+          fluxStrength: 1.0,
+          fluxSpread: lerp(0.85, 0.36, ferriteHighlight),
+          coreType: "ferrite",
+          coreReveal: 1,
+          currentPhase,
+          showDirectionArrows: true
+        });
+
+        // Right-side specification readout for Ferrite Core
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.font = `700 24px ${SANS}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.fillText("Ferrite Core", 448, botY - 68);
+
+        ctx.font = `700 17px ${MONO}`;
+        ctx.fillStyle = PALETTE.teal;
+        ctx.fillText("μ_r ≈ 100 – 10,000", 448, botY - 34);
+
+        ctx.font = `500 16px ${SANS}`;
+        ctx.fillStyle = PALETTE.slate;
+        ctx.fillText("Concentrated core flux", 448, botY + 2);
+        ctx.fillText("High energy density", 448, botY + 26);
+
+        ctx.font = `700 18px ${MONO}`;
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillText("INDUCTANCE: HIGH (L ↑)", 448, botY + 62);
+        ctx.restore();
+
+        // 3. Inductance Geometry & Permeability Formula at Bottom (Frames 415 - 585)
+        const eqAlpha = windowEnvelope(frame, 412, 442, 570, 596);
+        if (eqAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * eqAlpha;
+
+          ctx.font = `700 38px ${MONO}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("L = (μ · N² · A) / l", 360, 965);
+
+          // Variable Legend Row (borderless monospace tags)
+          const vars = [
+            { sym: "μ", desc: "Core Permeability" },
+            { sym: "N²", desc: "Coil Turns Squared" },
+            { sym: "A / l", desc: "Area / Length" }
+          ];
+          for (let v = 0; v < vars.length; v++) {
+            const vx = 152 + v * 208;
+            ctx.font = `700 20px ${MONO}`;
+            ctx.fillStyle = PALETTE.coral;
+            ctx.fillText(vars[v].sym, vx, 1035);
+
+            ctx.font = `500 15px ${SANS}`;
+            ctx.fillStyle = PALETTE.slate;
+            ctx.fillText(vars[v].desc, vx, 1064);
+          }
+
+          ctx.restore();
+        }
+      }
+
+      // ============================================================================
+      // ACT III (00:25 - 00:40 | FRAMES 600 - 960): LENZ'S LAW & FLYBACK RELEASE
+      // ============================================================================
+
+      function renderAct3(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 590, 616, 938, 964);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(594, 620, frame));
+        const headerOut = 1 - easeInCubic(invLerp(934, 960, frame));
+
+        drawActHeader(
+          ctx,
+          "03 / FARADAY & LENZ'S LAW",
+          "Current Inertia",
+          "Opposes sudden surges and releases stored energy at turn-off.",
+          actAlpha * headerIn * headerOut,
+          (1 - headerIn) * 16
+        );
+
+        // Timeline inside Act III (Frames 600 - 960 -> 360 frames):
+        // Phase A (600..775): SWITCH CLOSED -> Current I(t) rises exponentially (1 - e^(-t/τ)), magnetic field expands
+        // Phase B (775..960): SWITCH OPENED -> Field collapses, inductor induces flyback polarity to sustain current
+        const isSwitchClosed = frame < 775;
+        const phaseA = invLerp(615, 765, frame);
+        const phaseB = invLerp(775, 935, frame);
+
+        // Normalized current I(t) in [0, 1]
+        let currentLevel = 0;
+        let voltageLevel = 0; // Normalized induced voltage V_L in [-1, 1]
+        if (isSwitchClosed) {
+          currentLevel = 1 - Math.exp(-phaseA * 4.2);
+          voltageLevel = Math.exp(-phaseA * 4.2);
+        } else {
+          currentLevel = Math.exp(-phaseB * 4.5);
+          // Sharp negative flyback spike right at switch opening (phaseB ≈ 0)
+          voltageLevel = -1.35 * Math.exp(-phaseB * 6.5);
+        }
+
+        ctx.save();
+        ctx.globalAlpha = actAlpha;
+
+        // 1. TOP SCHEMATIC CIRCUIT DIAGRAM (y = 260..535)
+        const cLeft = 110;
+        const cRight = 610;
+        const cTop = 305;
+        const cBot = 495;
+
+        // Circuit wire loop
+        ctx.strokeStyle = PALETTE.stoneDeep;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Left vertical branch (DC Voltage Source V_S)
+        ctx.beginPath();
+        ctx.moveTo(cLeft, cTop);
+        ctx.lineTo(cLeft, 378);
+        ctx.moveTo(cLeft, 422);
+        ctx.lineTo(cLeft, cBot);
+        // Bottom return rail
+        ctx.lineTo(cRight, cBot);
+        // Top rail up to switch
+        ctx.moveTo(cLeft, cTop);
+        ctx.lineTo(240, cTop);
+        // Top rail after switch to inductor
+        ctx.moveTo(315, cTop);
+        ctx.lineTo(cRight, cTop);
+        ctx.lineTo(cRight, 332);
+        // Below inductor to bottom rail
+        ctx.moveTo(cRight, 468);
+        ctx.lineTo(cRight, cBot);
+        ctx.stroke();
+
+        // Battery DC Source Symbol on Left Branch
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(cLeft - 24, 382);
+        ctx.lineTo(cLeft + 24, 382); // Long + plate
+        ctx.moveTo(cLeft - 13, 396);
+        ctx.lineTo(cLeft + 13, 396); // Short - plate
+        ctx.moveTo(cLeft - 24, 410);
+        ctx.lineTo(cLeft + 24, 410);
+        ctx.moveTo(cLeft - 13, 422);
+        ctx.lineTo(cLeft + 13, 422);
+        ctx.stroke();
+
+        ctx.font = `700 17px ${MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText("V_IN", cLeft - 32, 400);
+
+        // Animated Mechanical Switch at Top (x = 240..315, y = cTop)
+        const switchAngle = isSwitchClosed ? 0 : -0.58;
+        ctx.save();
+        ctx.translate(240, cTop);
+        ctx.rotate(switchAngle);
+        ctx.strokeStyle = isSwitchClosed ? PALETTE.teal : PALETTE.coral;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(75, 0);
+        ctx.stroke();
+        ctx.restore();
+
+        // Switch terminal dots
+        [240, 315].forEach((sx) => {
+          ctx.beginPath();
+          ctx.arc(sx, cTop, 5.5, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.ink;
+          ctx.fill();
+        });
+
+        ctx.font = `700 16px ${MONO}`;
+        ctx.fillStyle = isSwitchClosed ? PALETTE.teal : PALETTE.coral;
+        ctx.textAlign = "center";
+        ctx.fillText(isSwitchClosed ? "SWITCH CLOSED" : "SWITCH OPENED", 278, cTop - 32);
+
+        // Vertical Inductor Coil on Right Branch (x = cRight, y = 332..468)
+        // Expanding / Collapsing Magnetic Flux Halo around Inductor
+        if (currentLevel > 0.02) {
+          for (let r = 0; r < 3; r++) {
+            const rx = (34 + r * 24) * currentLevel;
+            const ry = (64 + r * 18) * (0.5 + 0.5 * currentLevel);
+            ctx.strokeStyle = PALETTE.teal;
+            ctx.lineWidth = 2;
+            ctx.globalAlpha = actAlpha * currentLevel * (0.55 - r * 0.14);
+            ctx.beginPath();
+            ctx.ellipse(cRight, 400, rx, ry, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = actAlpha;
+        }
+
+        // 4 vertical copper coil loops
+        const loopCount = 4;
+        const loopSpan = 136;
+        const loopStep = loopSpan / loopCount;
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 4.5;
+        for (let k = 0; k < loopCount; k++) {
+          const ly = 332 + (k + 0.5) * loopStep;
+          ctx.beginPath();
+          ctx.arc(cRight, ly, loopStep * 0.5, -Math.PI * 0.5, Math.PI * 0.5, false);
+          ctx.stroke();
+        }
+
+        // Induced Polarity (+ / −) across Inductor showing Lenz's Law reversal!
+        ctx.font = `700 20px ${MONO}`;
+        ctx.textAlign = "right";
+        if (isSwitchClosed) {
+          // Opposes rising current: + at top, − at bottom
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fillText("+ V_L", cRight - 26, 336);
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText("−", cRight - 26, 464);
+        } else {
+          // Collapsing field reverses polarity to keep current flowing: − at top, + at bottom
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText("−", cRight - 26, 336);
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fillText("+ FLYBACK", cRight - 26, 464);
+        }
+
+        // Animated Current Particles circulating around the circuit loop
+        if (currentLevel > 0.03) {
+          const speed = 0.018 * currentLevel;
+          const numDots = 8;
+          for (let d = 0; d < numDots; d++) {
+            const u = ((frame - 600) * speed + d / numDots) % 1;
+            const pt = sampleRectLoopPoint(u, cLeft, cTop, cRight, cBot);
+            // If switch is open, hide particles along the broken top-left segment
+            if (!isSwitchClosed && pt.y === cTop && pt.x < 315) continue;
+
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 5.2, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.teal;
+            ctx.fill();
+          }
+        }
+
+        // 2. DUAL SYNCHRONIZED WAVEFORMS BELOW CIRCUIT (y = 580..935)
+        const gx = 96;
+        const gw = 534;
+
+        // Top Graph: Current I(t) — Smooth Exponential Ramp & Decay (No instantaneous jump!)
+        const g1ZeroY = 710;
+        const g1Height = 115;
+        drawWaveformAxes(ctx, gx, g1ZeroY, gw, g1Height, "CURRENT  I(t)", PALETTE.teal);
+
+        // Bottom Graph: Induced Voltage V_L(t) — Initial surge + Negative Flyback Spike!
+        const g2ZeroY = 885;
+        const g2Height = 72;
+        drawWaveformAxes(ctx, gx, g2ZeroY, gw, g2Height, "INDUCED VOLTAGE  V_L(t)", PALETTE.coral, true);
+
+        // Plot curves up to current normalized timeline uNow in [0, 1]
+        const uNow = invLerp(615, 935, frame);
+        const switchU = invLerp(615, 935, 775); // ~0.50
+
+        // Vertical dashed switch-open marker line across both graphs
+        const splitX = gx + gw * switchU;
+        ctx.save();
+        ctx.strokeStyle = PALETTE.slateFaint;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.moveTo(splitX, g1ZeroY - g1Height - 10);
+        ctx.lineTo(splitX, g2ZeroY + g2Height + 10);
+        ctx.stroke();
+        ctx.restore();
+
+        // Draw Current Curve I(t)
+        ctx.save();
+        ctx.strokeStyle = PALETTE.teal;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        const steps = 140;
+        for (let s = 0; s <= steps; s++) {
+          const u = (s / steps) * uNow;
+          const px = gx + u * gw;
+          let iVal = 0;
+          if (u < switchU) {
+            const loc = u / switchU;
+            iVal = 1 - Math.exp(-loc * 4.2);
+          } else {
+            const loc = (u - switchU) / (1 - switchU);
+            iVal = Math.exp(-loc * 4.5);
+          }
+          const py = g1ZeroY - iVal * (g1Height * 0.88);
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Draw Induced Voltage Curve V_L(t)
+        ctx.save();
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        for (let s = 0; s <= steps; s++) {
+          const u = (s / steps) * uNow;
+          const px = gx + u * gw;
+          let vVal = 0;
+          if (u < switchU) {
+            const loc = u / switchU;
+            vVal = Math.exp(-loc * 4.2);
+          } else {
+            const loc = (u - switchU) / (1 - switchU);
+            vVal = -1.15 * Math.exp(-loc * 6.5);
+          }
+          const py = g2ZeroY - vVal * (g2Height * 0.78);
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Stored Magnetic Energy Equation & Live Meter at Bottom (y = 1030..1150)
+        const energyRatio = currentLevel * currentLevel; // E = 1/2 L I^2
+        ctx.font = `700 34px ${MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("E = ½ · L · I²", 360, 1035);
+
+        // Energy Storage Bar
+        const barW = 460;
+        const barX = 360 - barW * 0.5;
+        const barY = 1076;
+        ctx.fillStyle = PALETTE.stone;
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, barW, 10, 5);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.teal;
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, barW * energyRatio, 10, 5);
+        ctx.fill();
+
+        ctx.font = `600 16px ${MONO}`;
+        ctx.fillStyle = isSwitchClosed ? PALETTE.teal : PALETTE.coral;
+        ctx.fillText(
+          isSwitchClosed
+            ? "STORING MAGNETIC FIELD ENERGY"
+            : "RELEASING ENERGY → FLYBACK PULSE",
+          360,
+          1114
+        );
+
+        ctx.restore();
+      }
+
+      function sampleRectLoopPoint(u, x0, y0, x1, y1) {
+        const w = x1 - x0;
+        const h = y1 - y0;
+        const perim = 2 * (w + h);
+        let d = u * perim;
+        if (d < w) return { x: x0 + d, y: y0 };
+        d -= w;
+        if (d < h) return { x: x1, y: y0 + d };
+        d -= h;
+        if (d < w) return { x: x1 - d, y: y1 };
+        d -= w;
+        return { x: x0, y: y1 - d };
+      }
+
+      function drawWaveformAxes(ctx, x, zeroY, w, h, label, accentColor, bipolar = false) {
+        ctx.save();
+        ctx.strokeStyle = PALETTE.stoneDeep;
+        ctx.lineWidth = 1.75;
+        ctx.beginPath();
+        ctx.moveTo(x, zeroY - h);
+        ctx.lineTo(x, bipolar ? zeroY + h : zeroY);
+        ctx.moveTo(x, zeroY);
+        ctx.lineTo(x + w, zeroY);
+        ctx.stroke();
+
+        ctx.font = `700 15px ${MONO}`;
+        ctx.fillStyle = accentColor;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(label, x + 8, zeroY - h + 6);
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // ACT IV (00:40 - 00:52 | FRAMES 960 - 1248): FREQUENCY IMPEDANCE & FORM FACTORS
+      // ============================================================================
+
+      function renderAct4(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 950, 976, 1226, 1252);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(954, 980, frame));
+        const headerOut = 1 - easeInCubic(invLerp(1222, 1248, frame));
+
+        drawActHeader(
+          ctx,
+          "04 / FREQUENCY & PACKAGES",
+          "AC Choking & Forms",
+          "Passes steady DC freely while blocking high-frequency AC.",
+          actAlpha * headerIn * headerOut,
+          (1 - headerIn) * 16
+        );
+
+        ctx.save();
+        ctx.globalAlpha = actAlpha;
+
+        // 1. TOP SECTION: INDUCTIVE REACTANCE X_L = 2π f L (y = 265..620)
+        ctx.font = `700 34px ${MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("X_L = 2π · f · L", 360, 265);
+
+        // Two clean comparison lanes: Low-Frequency / DC vs High-Frequency AC
+        const lanes = [
+          {
+            y: 375,
+            tag: "LOW f / DC",
+            sub: "X_L ≈ 0 Ω  →  PASSES FREELY",
+            freq: 0.04,
+            outAmp: 22,
+            color: PALETTE.teal
+          },
+          {
+            y: 525,
+            tag: "HIGH f  (AC)",
+            sub: "X_L ↑↑  →  CHOKED / BLOCKED",
+            freq: 0.34,
+            outAmp: 3.5,
+            color: PALETTE.coral
+          }
+        ];
+
+        for (let idx = 0; idx < lanes.length; idx++) {
+          const lane = lanes[idx];
+          const ly = lane.y;
+
+          // Subtle stone lane band
+          ctx.fillStyle = PALETTE.stone;
+          ctx.beginPath();
+          ctx.roundRect(54, ly - 54, 612, 108, 18);
+          ctx.fill();
+
+          // Left Label
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.font = `700 17px ${MONO}`;
+          ctx.fillStyle = lane.color;
+          ctx.fillText(lane.tag, 76, ly - 16);
+
+          ctx.font = `600 13px ${MONO}`;
+          ctx.fillStyle = PALETTE.slate;
+          ctx.fillText(lane.sub, 76, ly + 16);
+
+          // Input Signal Wave (x = 295..395) -> Coil Icon (x = 425) -> Output Wave (x = 465..635)
+          drawSignalWave(ctx, 295, ly, 95, 22, lane.freq, frame * 0.25, lane.color);
+
+          // Mini Coil Symbol in middle of lane
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 3;
+          for (let c = 0; c < 3; c++) {
+            ctx.beginPath();
+            ctx.arc(406 + c * 16, ly, 8, Math.PI, 0, false);
+            ctx.stroke();
+          }
+
+          // Output Signal Wave (attenuated for High f!)
+          drawSignalWave(ctx, 462, ly, 175, lane.outAmp, lane.freq, frame * 0.25, lane.color);
+        }
+
+        // 2. BOTTOM SECTION: COMMON INDUCTOR PACKAGE FORMS (y = 665..1140)
+        const pkgReveal = easeOutCubic(invLerp(1015, 1055, frame));
+        if (pkgReveal > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * pkgReveal;
+
+          ctx.font = `700 18px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.textAlign = "left";
+          ctx.fillText("COMMON PACKAGE ARCHITECTURES", 54, 650);
+
+          const cards = [
+            {
+              title: "Toroidal Core Inductor",
+              spec: "Closed donut ferrite ring • Minimal EMI leakage",
+              type: "toroid"
+            },
+            {
+              title: "Axial / Drum Choke",
+              spec: "Cylindrical bobbin winding • Classic through-hole",
+              type: "axial"
+            },
+            {
+              title: "SMD Shielded Power Inductor",
+              spec: "Molded ferrite composite • Compact PCB regulators",
+              type: "smd"
+            }
+          ];
+
+          for (let i = 0; i < cards.length; i++) {
+            const cIn = easeOutQuart(invLerp(1025 + i * 18, 1058 + i * 18, frame));
+            if (cIn <= 0.005) continue;
+
+            const cy = 740 + i * 142;
+            const slideX = (1 - cIn) * 26;
+
+            ctx.save();
+            ctx.globalAlpha = actAlpha * cIn;
+
+            // Left Icon Box (borderless stone rounded tile, 128 x 106)
+            const ix = 54 + slideX;
+            const iy = cy - 53;
+            ctx.fillStyle = PALETTE.stone;
+            ctx.beginPath();
+            ctx.roundRect(ix, iy, 128, 106, 16);
+            ctx.fill();
+
+            drawPackageIcon(ctx, ix + 64, cy, cards[i].type);
+
+            // Right Text Description
+            const tx = 206 + slideX * 0.6;
+            ctx.textAlign = "left";
+            ctx.textBaseline = "top";
+            ctx.font = `700 22px ${SANS}`;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillText(cards[i].title, tx, iy + 20);
+
+            ctx.font = `500 16px ${SANS}`;
+            ctx.fillStyle = PALETTE.slate;
+            ctx.fillText(cards[i].spec, tx, iy + 54);
+
+            if (i < 2) {
+              ctx.fillStyle = PALETTE.stoneDeep;
+              ctx.fillRect(54, cy + 71, 612, 1.5);
+            }
+
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function drawSignalWave(ctx, startX, cy, width, amp, freq, phase, color) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        const steps = 48;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = startX + u * width;
+          const y = cy + Math.sin(u * width * freq - phase) * amp;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawPackageIcon(ctx, cx, cy, type) {
+        ctx.save();
+        if (type === "toroid") {
+          // Dark ferrite donut ring
+          ctx.strokeStyle = PALETTE.ferrite;
+          ctx.lineWidth = 16;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 28, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Radial copper wire turns wrapped around torus
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.lineWidth = 4;
+          for (let a = 0; a < 10; a++) {
+            const ang = (a / 10) * Math.PI * 2;
+            const r0 = 18;
+            const r1 = 38;
+            ctx.beginPath();
+            ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+            ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+            ctx.stroke();
+          }
+        } else if (type === "axial") {
+          // Leads
+          ctx.strokeStyle = PALETTE.metal;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(cx - 48, cy);
+          ctx.lineTo(cx + 48, cy);
+          ctx.stroke();
+
+          // Ferrite end flanges
+          ctx.fillStyle = PALETTE.ferrite;
+          ctx.fillRect(cx - 32, cy - 22, 8, 44);
+          ctx.fillRect(cx + 24, cy - 22, 8, 44);
+
+          // Copper coil turns
+          for (let t = 0; t < 5; t++) {
+            ctx.fillStyle = t % 2 === 0 ? PALETTE.coral : PALETTE.rust;
+            ctx.fillRect(cx - 24 + t * 9.6, cy - 19, 8.5, 38);
+          }
+        } else if (type === "smd") {
+          // Shielded molded square SMD body
+          ctx.fillStyle = PALETTE.ferrite;
+          ctx.beginPath();
+          ctx.roundRect(cx - 32, cy - 28, 64, 56, 10);
+          ctx.fill();
+
+          // Silver solder pads
+          ctx.fillStyle = PALETTE.metalLight;
+          ctx.fillRect(cx - 36, cy - 16, 6, 32);
+          ctx.fillRect(cx + 30, cy - 16, 6, 32);
+
+          // Subtle embossed "4R7" value mark
+          ctx.font = `700 16px ${MONO}`;
+          ctx.fillStyle = "#F3EFEA";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("4R7", cx, cy);
+        }
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // ACT V (00:52 - 01:00 | FRAMES 1248 - 1440): BUCK CONVERTER SMOOTHING & CLOSURE
+      // ============================================================================
+
+      function renderAct5(ctx, frame) {
+        const actAlpha = windowEnvelope(frame, 1236, 1262, 1441, 1445);
+        if (actAlpha <= 0.005) return;
+
+        const headerIn = easeOutCubic(invLerp(1240, 1266, frame));
+        const resolveToHero = easeInOutCubic(invLerp(1355, 1425, frame));
+
+        drawActHeader(
+          ctx,
+          "05 / POWER REGULATION",
+          "Switching Smoothing",
+          "Converts pulsed PWM switching into clean, steady DC output.",
+          actAlpha * headerIn * (1 - resolveToHero * 0.85),
+          (1 - headerIn) * 16
+        );
+
+        // 1. Buck Converter PWM -> Inductor -> Steady DC Diagram (Frames 1248 - 1375)
+        const diagramAlpha = actAlpha * (1 - resolveToHero);
+        if (diagramAlpha > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = diagramAlpha;
+
+          const rowY = 445;
+
+          // Left Input: Pulsed Square PWM Switching Waveform
+          ctx.font = `700 16px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.textAlign = "center";
+          ctx.fillText("PULSED PWM IN", 150, rowY - 82);
+
+          drawPWMInputWave(ctx, 64, rowY, 172, 42, frame * 0.14);
+
+          // Center Component: Power Inductor Smoothing Choke
+          drawExtrudedCopperCoil(ctx, {
+            cx: 360,
+            cy: rowY,
+            turns: 5,
+            pitchX: 28,
+            radiusY: 44,
+            wireRadius: 7.5,
+            perspectiveX: 9,
+            alpha: diagramAlpha,
+            buildProgress: 1,
+            fluxStrength: 0.9,
+            fluxSpread: 0.45,
+            coreType: "ferrite",
+            coreReveal: 1,
+            currentPhase: frame * 0.018,
+            showDirectionArrows: false
+          });
+
+          // Right Output: Smooth Regulated DC Line with tiny ripple
+          ctx.font = `700 16px ${MONO}`;
+          ctx.fillStyle = PALETTE.teal;
+          ctx.fillText("STEADY DC OUT", 570, rowY - 82);
+
+          drawSignalWave(ctx, 484, rowY - 12, 172, 3.2, 0.18, frame * 0.25, PALETTE.teal);
+
+          // Reference 0V dashed line on right
+          ctx.strokeStyle = PALETTE.stoneDeep;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 5]);
+          ctx.beginPath();
+          ctx.moveTo(484, rowY + 38);
+          ctx.lineTo(656, rowY + 38);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Key Applications Summary List (borderless)
+          const apps = [
+            { tag: "DC–DC CONVERTERS", desc: "Buck & boost voltage regulation" },
+            { tag: "LC & EMI FILTERS", desc: "Suppresses high-frequency switching noise" },
+            { tag: "RF TUNING", desc: "Resonant tank circuits with capacitors" }
+          ];
+          for (let a = 0; a < apps.length; a++) {
+            const ay = 670 + a * 96;
+            const aIn = easeOutCubic(invLerp(1265 + a * 16, 1295 + a * 16, frame));
+            ctx.save();
+            ctx.globalAlpha = diagramAlpha * aIn;
+            ctx.textAlign = "center";
+
+            ctx.font = `700 18px ${MONO}`;
+            ctx.fillStyle = PALETTE.coral;
+            ctx.fillText(apps[a].tag, 360, ay);
+
+            ctx.font = `500 18px ${SANS}`;
+            ctx.fillStyle = PALETTE.ink;
+            ctx.fillText(apps[a].desc, 360, ay + 28);
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }
+
+        // 2. Final Loop Closure: Iconic Glowing Magnetic Coil Emblem resolving at 01:00
+        if (resolveToHero > 0.005) {
+          ctx.save();
+          ctx.globalAlpha = actAlpha * resolveToHero;
+
+          drawExtrudedCopperCoil(ctx, {
+            cx: 360,
+            cy: 560,
+            turns: 7,
+            pitchX: 46,
+            radiusY: 82,
+            wireRadius: 11.5,
+            perspectiveX: 15,
+            alpha: actAlpha * resolveToHero,
+            buildProgress: 1,
+            fluxStrength: 1.0,
+            fluxSpread: 1.05,
+            coreType: "none",
+            coreReveal: 0,
+            currentPhase: frame * 0.016,
+            showDirectionArrows: true
+          });
+
+          ctx.font = `800 38px ${SANS}`;
+          ctx.fillStyle = PALETTE.ink;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("Inductor", 360, 845);
+
+          ctx.font = `700 18px ${MONO}`;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fillText("MAGNETIC ENERGY STORAGE  •  V = L (dI / dt)", 360, 895);
+
+          ctx.restore();
+        }
+      }
+
+      function drawPWMInputWave(ctx, startX, cy, width, amp, phase) {
+        ctx.save();
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 2.8;
+        ctx.lineJoin = "miter";
+        ctx.beginPath();
+
+        const period = 44;
+        const duty = 0.52;
+        const steps = 86;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = startX + u * width;
+          const local = ((u * width + phase * 18) % period) / period;
+          const y = local < duty ? cy - amp : cy + amp;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // TOP PROGRESS BAR & RUNNING TIME COUNTER (00:00 – 01:00)
+      // ============================================================================
+
+      function renderTopHUD(ctx, frame) {
+        const clampedFrame = clamp(frame, 0, TOTAL_FRAMES);
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        ctx.save();
+        // Full-width minimal 4px progress track
+        ctx.fillStyle = PALETTE.stone;
+        ctx.fillRect(0, 0, W, 4);
+
+        // Terracotta coral progress fill
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fillRect(0, 0, W * progress, 4);
+
+        // Running time counter (00:00 – 01:00) in top-right
+        const totalSec = Math.floor(clampedFrame / FPS);
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+
+        ctx.font = `600 18px ${MONO}`;
+        ctx.fillStyle = PALETTE.ink;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(timeStr, W - 28, 18);
+        ctx.restore();
+      }
+
+      // ============================================================================
+      // MASTER DETERMINISTIC FRAME RENDERER (24 FPS, 1440 FRAMES)
+      // ============================================================================
+
+      function renderFrame(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        renderAct1(ctx, frame);
+        renderAct2(ctx, frame);
+        renderAct3(ctx, frame);
+        renderAct4(ctx, frame);
+        renderAct5(ctx, frame);
+
+        renderTopHUD(ctx, frame);
+      }
+
+      // ============================================================================
+      // DETERMINISTIC 24 FPS PLAYBACK LOOP (CONTINUOUS 60s CYCLE)
+      // ============================================================================
+
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+
+        const elapsedSec = (nowMs - startTimeMs) / 1000;
+        const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedSec * FPS));
+
+        if (currentFrame !== lastRenderedFrame) {
+          renderFrame(currentFrame);
+          lastRenderedFrame = currentFrame;
+        }
+
+        if (currentFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        } else {
+          // Hold cleanly at 01:00 for 1.5s before seamless continuous loop restart
+          setTimeout(() => {
+            startTimeMs = performance.now();
+            lastRenderedFrame = -1;
+            requestAnimationFrame(tick);
+          }, 1500);
+        }
+      }
+
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

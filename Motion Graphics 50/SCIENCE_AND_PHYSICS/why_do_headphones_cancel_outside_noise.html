@@ -1,0 +1,1402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why Do Headphones Cancel Outside Noise?</title>
+  <style>
+    /* Zero-clutter viewport centering, no scrollbars, deep acoustic obsidian framing */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #060911;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #0B0F19;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.9), 0 0 1px rgba(0, 229, 255, 0.3);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="ancCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC TIMELINE CONSTANTS
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones
+      const SAFE_X = 52; // >= 48px horizontal margins
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px max safe width
+      const HEADER_Y = 56; // <= 85px top fixed title
+      const CONTENT_TOP = 132; // >= 120px top safe margin
+
+      // Acoustic Physics Color Palette
+      const PALETTE = {
+        bg: "#0B0F19",
+        bgDeep: "#060912",
+        cyan: "#00E5FF",       // Incoming ambient sound wave
+        coral: "#FF3B6B",      // Anti-noise 180° inverted wave
+        amber: "#FF9F1C",      // Chaotic outside noise burst
+        emerald: "#10B981",    // Silence / destructive cancellation node
+        white: "#FFFFFF",
+        slate: "#64748B",
+        shellDark: "#141B2D",
+        shellMid: "#1E293B",
+        grid: "rgba(0, 229, 255, 0.055)"
+      };
+
+      const canvas = document.getElementById("ancCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * MATH, INTERPOLATION & CUBIC/QUINTIC EASING CURVES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeInOutQuint = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Deterministic pseudo-random generator
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * HIGH-DPI VIEWPORT SCALING
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetAspect = LOGIC_W / LOGIC_H;
+        const viewAspect = vw / vh;
+
+        let displayW, displayH;
+        if (viewAspect < targetAspect) {
+          displayW = vw;
+          displayH = vw / targetAspect;
+        } else {
+          displayH = vh;
+          displayW = vh * targetAspect;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * AMBIENT AIR MOLECULES (CONTINUOUS ACOUSTIC MEDIUM)
+       * ============================================================================
+       */
+      const rand = seededRandom(7331);
+      const ambientDust = Array.from({ length: 44 }, (_, i) => ({
+        baseX: rand() * LOGIC_W,
+        baseY: rand() * LOGIC_H,
+        r: 1.2 + rand() * 2.4,
+        freq: 0.03 + rand() * 0.04,
+        amp: 6 + rand() * 14,
+        phase: rand() * Math.PI * 2,
+        color: i % 3 === 0 ? PALETTE.cyan : i % 3 === 1 ? PALETTE.emerald : PALETTE.coral,
+        alpha: 0.14 + rand() * 0.25
+      }));
+
+      /**
+       * ============================================================================
+       * STRICT BOUNDARY-CLAMPED TYPOGRAPHY & GEOMETRY HELPERS
+       * ============================================================================
+       */
+      function drawClampedText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.white,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          glowColor = null,
+          glowBlur = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        ctx.font = `${weight} ${size}px ${family}`;
+
+        const computeWidth = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        // Clamp font size strictly within maxWidth so zero text ever clips
+        while (computeWidth(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        // Clamp x coordinate so rendered text stays inside [SAFE_X, LOGIC_W - SAFE_X]
+        const finalW = computeWidth(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + finalW / 2, LOGIC_W - SAFE_X - finalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - finalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + finalW, LOGIC_W - SAFE_X);
+        }
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (glowColor && glowBlur > 0) {
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = glowBlur;
+        }
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, y);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - finalW / 2;
+          else if (align === "right") cursorX = safeX - finalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, y);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      function roundRectPath(x, y, w, h, r) {
+        const rad = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rad);
+        ctx.arcTo(x + w, y + h, x, y + h, rad);
+        ctx.arcTo(x, y + h, x, y, rad);
+        ctx.arcTo(x, y, x + w, y, rad);
+        ctx.closePath();
+      }
+
+      /**
+       * ============================================================================
+       * SLEEK VECTOR OVER-EAR HEADPHONES RENDERER
+       * ============================================================================
+       */
+      function drawOverEarHeadphones(cx, cy, scale, silenceGlow, frame) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        // Ambient acoustic halo behind headphones
+        const haloGrad = ctx.createRadialGradient(0, 10, 30, 0, 10, 230);
+        haloGrad.addColorStop(0, silenceGlow > 0.5 ? "rgba(16, 185, 129, 0.22)" : "rgba(255, 59, 107, 0.16)");
+        haloGrad.addColorStop(1, "rgba(11, 15, 25, 0)");
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.arc(0, 10, 230, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Padded Headband Arch
+        ctx.save();
+        ctx.strokeStyle = "#1E293B";
+        ctx.lineWidth = 28;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(0, 10, 148, Math.PI * 1.06, Math.PI * 1.94, false);
+        ctx.stroke();
+
+        // Metallic Inner Spring Band
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.arc(0, 10, 148, Math.PI * 1.03, Math.PI * 1.97, false);
+        ctx.stroke();
+
+        // Top Cushion Highlight
+        ctx.strokeStyle = silenceGlow > 0.5 ? PALETTE.emerald : PALETTE.cyan;
+        ctx.lineWidth = 3;
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        ctx.arc(0, 10, 162, Math.PI * 1.25, Math.PI * 1.75, false);
+        ctx.stroke();
+        ctx.restore();
+
+        // Left & Right Earcups + Yokes
+        [-1, 1].forEach((dir) => {
+          ctx.save();
+          ctx.translate(dir * 144, 48);
+          ctx.rotate(dir * -0.08);
+
+          // Yoke Stem
+          ctx.strokeStyle = "#64748B";
+          ctx.lineWidth = 10;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(0, -56);
+          ctx.lineTo(0, 0);
+          ctx.stroke();
+
+          // Plush Ear Cushion (Inner)
+          ctx.fillStyle = "#0F172A";
+          roundRectPath(dir === -1 ? 8 : -34, -56, 26, 112, 13);
+          ctx.fill();
+          ctx.strokeStyle = "#334155";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          // Outer Acoustic Earcup Shell
+          const shellX = dir === -1 ? -38 : -10;
+          const shellW = 48;
+          const shellH = 122;
+
+          ctx.save();
+          ctx.shadowColor = silenceGlow > 0.5 ? PALETTE.emerald : PALETTE.cyan;
+          ctx.shadowBlur = 18 + silenceGlow * 16;
+          const shellGrad = ctx.createLinearGradient(shellX, -61, shellX + shellW, 61);
+          shellGrad.addColorStop(0, "#1E293B");
+          shellGrad.addColorStop(1, "#0F172A");
+          ctx.fillStyle = shellGrad;
+          roundRectPath(shellX, -61, shellW, shellH, 22);
+          ctx.fill();
+          ctx.restore();
+
+          // Glowing ANC Status Ring on Earcup
+          ctx.strokeStyle = silenceGlow > 0.5 ? PALETTE.emerald : PALETTE.cyan;
+          ctx.lineWidth = 3;
+          roundRectPath(shellX, -61, shellW, shellH, 22);
+          ctx.stroke();
+
+          // Feedforward Microphone Mesh Dot
+          const micX = dir === -1 ? shellX + 12 : shellX + shellW - 12;
+          const micPulse = 0.6 + 0.4 * Math.sin(frame * 0.25);
+          ctx.fillStyle = silenceGlow > 0.5 ? PALETTE.emerald : PALETTE.cyan;
+          ctx.globalAlpha = micPulse;
+          ctx.beginPath();
+          ctx.arc(micX, -24, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.restore();
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * PERSISTENT ACOUSTIC BACKGROUND & MINIMAL TOP HUD
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        // Deep acoustic obsidian/indigo radial backdrop
+        const bgGrad = ctx.createRadialGradient(
+          LOGIC_W * 0.5,
+          LOGIC_H * 0.46,
+          40,
+          LOGIC_W * 0.5,
+          LOGIC_H * 0.5,
+          LOGIC_H * 0.78
+        );
+        bgGrad.addColorStop(0, "#11182C");
+        bgGrad.addColorStop(0.58, PALETTE.bg);
+        bgGrad.addColorStop(1, PALETTE.bgDeep);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        // Subtle drifting oscilloscope grid
+        const shiftX = (frame * 0.5) % 60;
+        ctx.strokeStyle = PALETTE.grid;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = shiftX; x < LOGIC_W; x += 60) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, LOGIC_H);
+        }
+        for (let y = 120; y < LOGIC_H; y += 60) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(LOGIC_W, y);
+        }
+        ctx.stroke();
+
+        // Continuous subtle oscillating air particles
+        for (let i = 0; i < ambientDust.length; i++) {
+          const p = ambientDust[i];
+          const px = p.baseX + Math.sin(frame * p.freq + p.phase) * p.amp;
+          const py = ((p.baseY - frame * 0.28) % LOGIC_H + LOGIC_H) % LOGIC_H;
+          ctx.save();
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(px, py, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderTopHUD(frame) {
+        // Thin 4px progress bar along very top edge
+        const progress = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 4);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * progress, 0);
+        barGrad.addColorStop(0, PALETTE.cyan);
+        barGrad.addColorStop(0.55, PALETTE.coral);
+        barGrad.addColorStop(1, PALETTE.emerald);
+
+        ctx.save();
+        ctx.shadowColor = PALETTE.cyan;
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * progress, 4);
+        ctx.restore();
+
+        // Fixed topic title centered at top (y <= 85px)
+        drawClampedText("Why Do Headphones Cancel Outside Noise?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 23,
+          weight: "800",
+          color: PALETTE.white,
+          letterSpacing: 0.4,
+          alpha: 0.95
+        });
+
+        // Minimal hairline divider
+        ctx.save();
+        ctx.strokeStyle = "rgba(0, 229, 255, 0.2)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X + 60, HEADER_Y + 28);
+        ctx.lineTo(LOGIC_W - SAFE_X - 60, HEADER_Y + 28);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 1: HOOK (Frames 0 - 143 | 0 - 6 sec)
+       * Sleek over-ear headphones centered in chaotic incoming red/amber noise ripples
+       * ("OUTSIDE NOISE"). Smooth camera push-in as noise waves collapse into a
+       * calm glowing zero-line ring around the earcup ("SILENCE WITHOUT BLOCKING").
+       * ============================================================================
+       */
+      function renderAct1Hook(frame) {
+        const localF = frame; // 0..143
+        const enterT = easeOutQuint(invLerp(0, 22, localF));
+        const collapseT = easeInOutQuint(invLerp(68, 108, localF));
+        const exitT = easeInCubic(invLerp(126, 144, localF));
+        const sceneAlpha = enterT * (1 - exitT);
+
+        // Smooth camera push-in during wave collapse
+        const camScale = lerp(0.9, 1.14, easeInOutCubic(invLerp(0, 140, localF))) + exitT * 0.15;
+        const centerX = LOGIC_W / 2;
+        const centerY = LOGIC_H * 0.51;
+
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha;
+        ctx.translate(centerX, centerY);
+        ctx.scale(camScale, camScale);
+
+        // Chaotic Incoming Red/Amber Noise Ripples (collapse as ANC engages)
+        const noiseStrength = 1 - collapseT;
+        if (noiseStrength > 0.01) {
+          const numRings = 6;
+          for (let i = 0; i < numRings; i++) {
+            const phase = ((localF * 0.025) + i / numRings) % 1;
+            // Ripples travel inward from outer edge toward headphones
+            const baseR = lerp(390, 145, phase) * lerp(0.65, 1.0, noiseStrength);
+            const ringAlpha = Math.sin(phase * Math.PI) * 0.65 * noiseStrength;
+
+            ctx.save();
+            ctx.globalAlpha = ringAlpha;
+            ctx.strokeStyle = i % 2 === 0 ? PALETTE.coral : PALETTE.amber;
+            ctx.lineWidth = 3.5;
+            ctx.beginPath();
+
+            const steps = 96;
+            for (let s = 0; s <= steps; s++) {
+              const ang = (s / steps) * Math.PI * 2;
+              // Jagged acoustic noise distortion
+              const jagged =
+                Math.sin(ang * 9 + localF * 0.35 + i) * 14 * noiseStrength +
+                Math.cos(ang * 17 - localF * 0.5) * 8 * noiseStrength;
+              const r = baseR + jagged;
+              const px = Math.cos(ang) * r;
+              const py = Math.sin(ang) * (r * 0.92);
+              if (s === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Calm Glowing Zero-Line Silence Ring expanding around earcups
+        if (collapseT > 0.05) {
+          const ringR = lerp(135, 228, easeOutCubic(collapseT));
+          ctx.save();
+          ctx.globalAlpha = collapseT;
+          ctx.strokeStyle = PALETTE.emerald;
+          ctx.lineWidth = 4;
+          ctx.shadowColor = PALETTE.emerald;
+          ctx.shadowBlur = 24;
+          ctx.beginPath();
+          ctx.arc(0, 22, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Inner subtle harmonic ring
+          ctx.strokeStyle = "rgba(16, 185, 129, 0.32)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(0, 22, ringR - 16, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Render Sleek Over-Ear Headphones
+        drawOverEarHeadphones(0, 0, 1.05, collapseT, localF);
+
+        ctx.restore();
+
+        // Top & Bottom Kinetic Callouts (1–4 words max)
+        const outsideAlpha = enterT * (1 - easeOutCubic(invLerp(64, 86, localF))) * sceneAlpha;
+        drawClampedText("OUTSIDE NOISE", LOGIC_W / 2, CONTENT_TOP + 48, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.amber,
+          letterSpacing: 2,
+          glowColor: PALETTE.coral,
+          glowBlur: 14,
+          alpha: outsideAlpha
+        });
+
+        const silenceLabelT = easeOutQuint(invLerp(82, 108, localF));
+        drawClampedText("SILENCE WITHOUT BLOCKING", LOGIC_W / 2, LOGIC_H - 135, {
+          fontSize: 32,
+          weight: "900",
+          color: PALETTE.emerald,
+          letterSpacing: 1.5,
+          glowColor: PALETTE.emerald,
+          glowBlur: 16,
+          alpha: silenceLabelT * sceneAlpha
+        });
+      }
+
+      /**
+       * ============================================================================
+       * ACT 2: SOUND WAVES & MICROPHONES (Frames 144 - 431 | 6 - 18 sec)
+       * Zoom into cross-section of headphone earcup. Longitudinal air particles
+       * compress and rarefy into a clean transverse sine wave (+A peak, -A trough,
+       * "SOUND = WAVES"). External microphone sensor pulses cyan, capturing the
+       * incoming waveform in real time ("MIC DETECTS WAVE").
+       * ============================================================================
+       */
+      function renderAct2WavesAndMic(frame) {
+        const localF = frame - 144; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const waveMorphT = easeInOutCubic(invLerp(45, 110, localF));
+        const micDetectT = easeOutQuint(invLerp(120, 165, localF));
+        const exitT = easeInCubic(invLerp(266, 288, localF));
+        const sceneAlpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha;
+
+        // Top Callout Transition: "SOUND = WAVES" -> "MIC DETECTS WAVE"
+        const label1Alpha = 1 - easeInOutCubic(invLerp(125, 155, localF));
+        const label2Alpha = easeInOutCubic(invLerp(135, 165, localF));
+
+        drawClampedText("SOUND = WAVES", LOGIC_W / 2, CONTENT_TOP + 42, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.cyan,
+          letterSpacing: 2,
+          glowColor: PALETTE.cyan,
+          glowBlur: 14,
+          alpha: label1Alpha
+        });
+
+        drawClampedText("MIC DETECTS WAVE", LOGIC_W / 2, CONTENT_TOP + 42, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.cyan,
+          letterSpacing: 2,
+          glowColor: PALETTE.cyan,
+          glowBlur: 16,
+          alpha: label2Alpha
+        });
+
+        // ------------------------------------------------------------------------
+        // UPPER-MID STAGE: LONGITUDINAL AIR PARTICLES -> TRANSVERSE SINE WAVE
+        // ------------------------------------------------------------------------
+        const waveY = 460;
+        const leftX = SAFE_X + 16;
+        const rightX = LOGIC_W - SAFE_X - 180; // Ends right at the earcup outer shell
+        const spanW = rightX - leftX;
+        const waveFreq = (Math.PI * 2) / 175;
+        const phaseSpeed = localF * 0.16;
+        const waveAmp = 76;
+
+        // Zero-axis baseline
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(leftX, waveY);
+        ctx.lineTo(rightX, waveY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Longitudinal Air Compression/Rarefaction Particles (fade smoothly as transverse wave solidifies)
+        const numCols = 26;
+        const numRows = 5;
+        for (let c = 0; c < numCols; c++) {
+          const basePx = leftX + (c / (numCols - 1)) * spanW;
+          const phase = basePx * waveFreq - phaseSpeed;
+          // Longitudinal horizontal displacement
+          const dispX = Math.cos(phase) * 16 * (1 - waveMorphT * 0.45);
+          // Transverse vertical displacement grows with waveMorphT
+          const dispY = -Math.sin(phase) * waveAmp * waveMorphT;
+
+          for (let r = 0; r < numRows; r++) {
+            const rowOffset = (r - (numRows - 1) / 2) * 26 * (1 - waveMorphT * 0.88);
+            const px = basePx + dispX;
+            const py = waveY + rowOffset + dispY;
+            const compression = 0.5 + 0.5 * Math.sin(phase);
+
+            ctx.save();
+            ctx.globalAlpha = lerp(0.85, 0.35, waveMorphT) * (0.4 + 0.6 * compression);
+            ctx.fillStyle = PALETTE.cyan;
+            ctx.beginPath();
+            ctx.arc(px, py, lerp(3.4, 2.5, waveMorphT), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // Crisp Transverse Sine Wave Curve
+        if (waveMorphT > 0.05) {
+          ctx.save();
+          ctx.globalAlpha = waveMorphT;
+          ctx.strokeStyle = PALETTE.cyan;
+          ctx.lineWidth = 5;
+          ctx.shadowColor = PALETTE.cyan;
+          ctx.shadowBlur = 16;
+          ctx.beginPath();
+          for (let x = leftX; x <= rightX; x += 3) {
+            const y = waveY - Math.sin(x * waveFreq - phaseSpeed) * waveAmp;
+            if (x === leftX) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+          ctx.restore();
+
+          // +A Peak and -A Trough Monospace Markers
+          const peakX = leftX + 75;
+          const peakY = waveY - waveAmp - 26;
+          const troughX = leftX + 162;
+          const troughY = waveY + waveAmp + 28;
+
+          drawClampedText("+A PEAK", peakX, peakY, {
+            fontSize: 18,
+            weight: "700",
+            family: '"JetBrains Mono", monospace',
+            color: PALETTE.cyan,
+            alpha: waveMorphT
+          });
+
+          drawClampedText("-A TROUGH", troughX, troughY, {
+            fontSize: 18,
+            weight: "700",
+            family: '"JetBrains Mono", monospace',
+            color: PALETTE.cyan,
+            alpha: waveMorphT
+          });
+        }
+
+        // ------------------------------------------------------------------------
+        // RIGHT-SIDE CROSS-SECTION: HEADPHONE EARCUP SHELL & FEEDFORWARD MIC
+        // ------------------------------------------------------------------------
+        const cupX = rightX + 18;
+        const cupY = waveY;
+
+        ctx.save();
+        ctx.translate(cupX, cupY);
+
+        // Outer Acoustic Housing Cross-Section
+        ctx.fillStyle = PALETTE.shellDark;
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 4;
+        roundRectPath(0, -165, 118, 330, 38);
+        ctx.fill();
+        ctx.stroke();
+
+        // Acoustic Foam Cushion Layer
+        ctx.fillStyle = "#1E293B";
+        roundRectPath(92, -145, 34, 290, 16);
+        ctx.fill();
+
+        // Miniature External Feedforward Microphone Sensor on Left Shell Edge
+        const micY = 0;
+        const micPulseR = 14 + Math.sin(localF * 0.3) * 4;
+        ctx.fillStyle = PALETTE.cyan;
+        ctx.shadowColor = PALETTE.cyan;
+        ctx.shadowBlur = 22;
+        ctx.beginPath();
+        ctx.arc(0, micY, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        // Expanding Sonar Detection Rings from Microphone
+        if (micDetectT > 0.05) {
+          for (let rIdx = 0; rIdx < 3; rIdx++) {
+            const p = ((localF * 0.035) + rIdx / 3) % 1;
+            ctx.save();
+            ctx.globalAlpha = (1 - p) * 0.7 * micDetectT;
+            ctx.strokeStyle = PALETTE.cyan;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(0, micY, 16 + p * 68, Math.PI * 0.55, Math.PI * 1.45);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Internal DSP Circuit Trace Inside Earcup
+        ctx.strokeStyle = micDetectT > 0.2 ? PALETTE.cyan : "rgba(100, 116, 139, 0.35)";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(12, micY);
+        ctx.lineTo(48, micY);
+        ctx.lineTo(48, 82);
+        ctx.stroke();
+
+        // DSP Chip Node
+        ctx.fillStyle = micDetectT > 0.4 ? PALETTE.cyan : "#334155";
+        roundRectPath(28, 72, 40, 40, 8);
+        ctx.fill();
+
+        drawClampedText("MIC", -28, -32, {
+          fontSize: 17,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.cyan,
+          alpha: micDetectT
+        });
+
+        ctx.restore();
+
+        // ------------------------------------------------------------------------
+        // LOWER STAGE: REAL-TIME CAPTURED DIGITAL WAVEFORM MONITOR
+        // ------------------------------------------------------------------------
+        if (micDetectT > 0.02) {
+          const monY = 890;
+          const monLeft = SAFE_X + 24;
+          const monRight = LOGIC_W - SAFE_X - 24;
+
+          ctx.save();
+          ctx.globalAlpha = micDetectT;
+
+          // Subtle oscilloscope baseline & boundary brackets
+          ctx.strokeStyle = "rgba(0, 229, 255, 0.25)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(monLeft, monY);
+          ctx.lineTo(monRight, monY);
+          ctx.stroke();
+
+          // Captured Digital Waveform matching incoming phase
+          ctx.strokeStyle = PALETTE.cyan;
+          ctx.lineWidth = 4.5;
+          ctx.shadowColor = PALETTE.cyan;
+          ctx.shadowBlur = 14;
+          ctx.beginPath();
+          for (let x = monLeft; x <= monRight; x += 3) {
+            const y = monY - Math.sin(x * waveFreq - phaseSpeed) * 62;
+            if (x === monLeft) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+
+          // Live Sampling Pulse Dot
+          const sampleX = monRight;
+          const sampleY = monY - Math.sin(sampleX * waveFreq - phaseSpeed) * 62;
+          ctx.fillStyle = PALETTE.white;
+          ctx.beginPath();
+          ctx.arc(sampleX, sampleY, 7, 0, Math.PI * 2);
+          ctx.fill();
+
+          drawClampedText("SIGNAL CAPTURED", LOGIC_W / 2, monY + 115, {
+            fontSize: 22,
+            weight: "800",
+            family: '"JetBrains Mono", monospace',
+            color: PALETTE.cyan,
+            letterSpacing: 1.5
+          });
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 3: PHASE INVERSION / ANTI-NOISE (Frames 432 - 767 | 18 - 32 sec)
+       * Dual-track physics comparison. Internal DSP chip lights up, flipping the
+       * captured cyan sine wave by exact 180° phase shift into a coral-magenta
+       * mirror wave ("180° OPPOSITE PHASE", "ANTI-NOISE WAVE"). Shows crests
+       * aligning directly over troughs with vertical phase-lock dashed connectors.
+       * ============================================================================
+       */
+      function renderAct3PhaseInversion(frame) {
+        const localF = frame - 432; // 0..335
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const flipT = easeInOutQuint(invLerp(52, 132, localF));
+        const lockT = easeOutQuint(invLerp(145, 195, localF));
+        const exitT = easeInCubic(invLerp(312, 336, localF));
+        const sceneAlpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha;
+
+        // Top Kinetic Title
+        drawClampedText("180° OPPOSITE PHASE", LOGIC_W / 2, CONTENT_TOP + 42, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.coral,
+          letterSpacing: 1.8,
+          glowColor: PALETTE.coral,
+          glowBlur: 16
+        });
+
+        const trackLeft = SAFE_X + 20;
+        const trackRight = LOGIC_W - SAFE_X - 20;
+        const trackW = trackRight - trackLeft;
+        const waveFreq = (Math.PI * 2) / 190;
+        const phaseSpeed = localF * 0.14;
+        const amp = 78;
+
+        // Track 1 (Upper): INCOMING SOUND (+y)
+        const y1Base = 370;
+        drawClampedText("INCOMING SOUND (+y)", trackLeft, y1Base - 115, {
+          fontSize: 20,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.cyan,
+          align: "left",
+          letterSpacing: 1
+        });
+
+        ctx.strokeStyle = "rgba(0, 229, 255, 0.2)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(trackLeft, y1Base);
+        ctx.lineTo(trackRight, y1Base);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 5;
+        ctx.shadowColor = PALETTE.cyan;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        for (let x = trackLeft; x <= trackRight; x += 3) {
+          const y = y1Base - Math.sin(x * waveFreq - phaseSpeed) * amp;
+          if (x === trackLeft) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // ------------------------------------------------------------------------
+        // CENTER DSP PHASE-INVERTER NODE
+        // ------------------------------------------------------------------------
+        const dspY = 595;
+        const dspGlow = clamp(flipT * 1.4);
+
+        // Vertical energy flow beam from Track 1 -> DSP -> Track 2
+        ctx.save();
+        const beamGrad = ctx.createLinearGradient(0, y1Base + 40, 0, 820 - 40);
+        beamGrad.addColorStop(0, PALETTE.cyan);
+        beamGrad.addColorStop(0.5, PALETTE.white);
+        beamGrad.addColorStop(1, PALETTE.coral);
+        ctx.strokeStyle = beamGrad;
+        ctx.lineWidth = 3;
+        ctx.globalAlpha = 0.45 + 0.35 * Math.sin(localF * 0.2);
+        ctx.beginPath();
+        ctx.moveTo(LOGIC_W / 2, y1Base + 45);
+        ctx.lineTo(LOGIC_W / 2, 775);
+        ctx.stroke();
+        ctx.restore();
+
+        // Sleek DSP Chip Emblem
+        ctx.save();
+        ctx.translate(LOGIC_W / 2, dspY);
+        ctx.shadowColor = dspGlow > 0.3 ? PALETTE.coral : PALETTE.cyan;
+        ctx.shadowBlur = 22 * dspGlow;
+        ctx.fillStyle = PALETTE.shellDark;
+        ctx.strokeStyle = dspGlow > 0.5 ? PALETTE.coral : PALETTE.cyan;
+        ctx.lineWidth = 3.5;
+        roundRectPath(-108, -32, 216, 64, 16);
+        ctx.fill();
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        const phaseDeg = Math.round(lerp(0, 180, flipT));
+        drawClampedText(`DSP SHIFT: ${phaseDeg}°`, 0, 1, {
+          fontSize: 20,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: dspGlow > 0.5 ? PALETTE.coral : PALETTE.white,
+          maxWidth: 196
+        });
+        ctx.restore();
+
+        // ------------------------------------------------------------------------
+        // TRACK 2 (LOWER): ANTI-NOISE WAVE (180° INVERTED MIRROR WAVE)
+        // ------------------------------------------------------------------------
+        const y2Base = 835;
+        // Phase shifts continuously from 0 to Math.PI (180 degrees)
+        const currentShift = flipT * Math.PI;
+
+        drawClampedText("ANTI-NOISE WAVE", trackLeft, y2Base + 122, {
+          fontSize: 22,
+          weight: "900",
+          color: PALETTE.coral,
+          align: "left",
+          letterSpacing: 1.5,
+          glowColor: PALETTE.coral,
+          glowBlur: 12,
+          alpha: clamp(flipT * 1.5)
+        });
+
+        ctx.strokeStyle = "rgba(255, 59, 107, 0.2)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(trackLeft, y2Base);
+        ctx.lineTo(trackRight, y2Base);
+        ctx.stroke();
+
+        // Color transitions from cyan to coral-magenta as it flips 180°
+        const wave2Color = flipT > 0.45 ? PALETTE.coral : PALETTE.cyan;
+        ctx.save();
+        ctx.strokeStyle = wave2Color;
+        ctx.lineWidth = 5;
+        ctx.shadowColor = wave2Color;
+        ctx.shadowBlur = 16;
+        ctx.beginPath();
+        for (let x = trackLeft; x <= trackRight; x += 3) {
+          const y = y2Base - Math.sin(x * waveFreq - phaseSpeed + currentShift) * amp;
+          if (x === trackLeft) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // ------------------------------------------------------------------------
+        // VERTICAL PHASE-LOCK DASHED CONNECTORS (CRESTS ALIGNING OVER TROUGHS)
+        // ------------------------------------------------------------------------
+        if (lockT > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = lockT;
+
+          // Find exact crests & troughs traveling inside [trackLeft, trackRight]
+          const period = (Math.PI * 2) / waveFreq;
+          const firstK = Math.ceil((trackLeft * waveFreq - phaseSpeed - Math.PI / 2) / Math.PI);
+          const lastK = Math.floor((trackRight * waveFreq - phaseSpeed - Math.PI / 2) / Math.PI);
+
+          for (let k = firstK; k <= lastK; k++) {
+            const xExtremum = (k * Math.PI + Math.PI / 2 + phaseSpeed) / waveFreq;
+            if (xExtremum < trackLeft + 18 || xExtremum > trackRight - 18) continue;
+
+            const sinVal = Math.sin(xExtremum * waveFreq - phaseSpeed); // +1 (crest) or -1 (trough)
+            const topY = y1Base - sinVal * amp;
+            const botY = y2Base + sinVal * amp; // Opposite extremum!
+
+            // Vertical dashed phase-lock line
+            ctx.strokeStyle = "rgba(16, 185, 129, 0.72)";
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash([7, 7]);
+            ctx.beginPath();
+            ctx.moveTo(xExtremum, topY);
+            ctx.lineTo(xExtremum, botY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Top Node (+A or -A)
+            ctx.fillStyle = PALETTE.cyan;
+            ctx.beginPath();
+            ctx.arc(xExtremum, topY, 6.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Bottom Mirror Node (-A or +A)
+            ctx.fillStyle = PALETTE.coral;
+            ctx.beginPath();
+            ctx.arc(xExtremum, botY, 6.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // +1 / -1 Phase Polarity Badges
+            drawClampedText(sinVal > 0 ? "+1" : "-1", xExtremum, topY - (sinVal > 0 ? 22 : -22), {
+              fontSize: 16,
+              weight: "800",
+              family: '"JetBrains Mono", monospace',
+              color: PALETTE.cyan
+            });
+            drawClampedText(sinVal > 0 ? "-1" : "+1", xExtremum, botY + (sinVal > 0 ? 22 : -22), {
+              fontSize: 16,
+              weight: "800",
+              family: '"JetBrains Mono", monospace',
+              color: PALETTE.coral
+            });
+          }
+
+          ctx.restore();
+        }
+
+        // Bottom Callout
+        drawClampedText("CREST MEETS TROUGH", LOGIC_W / 2, LOGIC_H - 130, {
+          fontSize: 32,
+          weight: "900",
+          color: PALETTE.emerald,
+          letterSpacing: 1.5,
+          alpha: lockT
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 4: DESTRUCTIVE INTERFERENCE EXPERIMENT (Frames 768 - 1151 | 32 - 48 sec)
+       * Dynamic wave superposition physics demonstration! Both waves (+y cyan and
+       * -y coral) converge toward the central superposition axis and merge:
+       * y_total = y_1 + y_2 = 0. Peaks and troughs cancel point-by-point into a
+       * razor-sharp flat zero-amplitude line ("DESTRUCTIVE INTERFERENCE",
+       * "AMPLITUDE -> 0").
+       * ============================================================================
+       */
+      function renderAct4DestructiveInterference(frame) {
+        const localF = frame - 768; // 0..383
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        // Waves converge vertically onto the central axis between frames 55 and 165
+        const convergeT = easeInOutQuint(invLerp(55, 165, localF));
+        // Cancellation sweep travels across x from left to right between frames 150 and 275
+        const cancelSweepT = easeInOutCubic(invLerp(145, 270, localF));
+        const exitT = easeInCubic(invLerp(360, 384, localF));
+        const sceneAlpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha;
+
+        // Top Callout
+        drawClampedText("DESTRUCTIVE INTERFERENCE", LOGIC_W / 2, CONTENT_TOP + 42, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.white,
+          letterSpacing: 1.5,
+          glowColor: PALETTE.emerald,
+          glowBlur: 14
+        });
+
+        // Superposition Formula Readout
+        drawClampedText("y_total = y_1 + y_2 = 0", LOGIC_W / 2, CONTENT_TOP + 96, {
+          fontSize: 22,
+          weight: "700",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.emerald,
+          letterSpacing: 0.8
+        });
+
+        const leftX = SAFE_X + 16;
+        const rightX = LOGIC_W - SAFE_X - 16;
+        const spanW = rightX - leftX;
+        const centerAxisY = 635;
+        const waveFreq = (Math.PI * 2) / 185;
+        const phaseSpeed = localF * 0.14;
+        const amp = 88;
+
+        // Vertical separation shrinks from 155px to 0px as waves merge onto centerAxisY
+        const trackOffset = lerp(155, 0, convergeT);
+        const sweepX = lerp(leftX - 30, rightX + 30, cancelSweepT);
+
+        // Reference Center Zero-Axis
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(leftX, centerAxisY);
+        ctx.lineTo(rightX, centerAxisY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 1. Incoming Wave y_1 (Cyan)
+        ctx.save();
+        ctx.globalAlpha = lerp(1.0, 0.32, cancelSweepT);
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 4.5;
+        ctx.shadowColor = PALETTE.cyan;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        for (let x = leftX; x <= rightX; x += 3) {
+          const y1 = centerAxisY - trackOffset - Math.sin(x * waveFreq - phaseSpeed) * amp;
+          if (x === leftX) ctx.moveTo(x, y1);
+          else ctx.lineTo(x, y1);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. Anti-Noise Wave y_2 (Coral-Magenta, 180° inverted)
+        ctx.save();
+        ctx.globalAlpha = lerp(1.0, 0.32, cancelSweepT);
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 4.5;
+        ctx.shadowColor = PALETTE.coral;
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        for (let x = leftX; x <= rightX; x += 3) {
+          const y2 = centerAxisY + trackOffset + Math.sin(x * waveFreq - phaseSpeed) * amp;
+          if (x === leftX) ctx.moveTo(x, y2);
+          else ctx.lineTo(x, y2);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 3. Resultant Superposition Wave (y_total = y_1 + y_2)
+        // As convergeT -> 1 and sweep passes x, resultant amplitude collapses smoothly to 0!
+        if (convergeT > 0.25) {
+          const resAlpha = invLerp(0.25, 0.75, convergeT);
+          ctx.save();
+          ctx.globalAlpha = resAlpha;
+          ctx.strokeStyle = PALETTE.emerald;
+          ctx.lineWidth = 6;
+          ctx.shadowColor = PALETTE.emerald;
+          ctx.shadowBlur = 22;
+          ctx.beginPath();
+
+          for (let x = leftX; x <= rightX; x += 3) {
+            // Local cancellation factor behind the sweeping superposition front
+            const localCancel = clamp((sweepX - x) / 70);
+            const residualAmp = amp * (1 - localCancel) * (1 - convergeT * 0.35);
+            const yRes = centerAxisY - Math.sin(x * waveFreq - phaseSpeed) * residualAmp;
+            if (x === leftX) ctx.moveTo(x, yRes);
+            else ctx.lineTo(x, yRes);
+          }
+          ctx.stroke();
+          ctx.restore();
+
+          // Glowing Cancellation Spark Front at sweepX
+          if (cancelSweepT > 0.01 && cancelSweepT < 0.99 && sweepX >= leftX && sweepX <= rightX) {
+            ctx.save();
+            ctx.fillStyle = PALETTE.white;
+            ctx.shadowColor = PALETTE.emerald;
+            ctx.shadowBlur = 28;
+            ctx.beginPath();
+            ctx.arc(sweepX, centerAxisY, 10, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Vertical laser scanline at point of annihilation
+            ctx.strokeStyle = "rgba(16, 185, 129, 0.55)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(sweepX, centerAxisY - 125);
+            ctx.lineTo(sweepX, centerAxisY + 125);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Zero-Node Dots along cancelled segment
+          for (let nx = leftX + 35; nx < Math.min(rightX - 20, sweepX - 15); nx += 92) {
+            ctx.save();
+            ctx.fillStyle = PALETTE.emerald;
+            ctx.shadowColor = PALETTE.emerald;
+            ctx.shadowBlur = 12;
+            ctx.beginPath();
+            ctx.arc(nx, centerAxisY, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // Dynamic Live Amplitude Gauge Bar at Bottom
+        const currentAmpRatio = Math.max(0, 1 - cancelSweepT);
+        const gaugeY = 935;
+        const gaugeW = 360;
+        const gaugeX = (LOGIC_W - gaugeW) / 2;
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+        roundRectPath(gaugeX, gaugeY, gaugeW, 14, 7);
+        ctx.fill();
+
+        if (currentAmpRatio > 0.005) {
+          ctx.save();
+          ctx.fillStyle = currentAmpRatio > 0.3 ? PALETTE.cyan : PALETTE.emerald;
+          ctx.shadowColor = PALETTE.emerald;
+          ctx.shadowBlur = 12;
+          roundRectPath(gaugeX, gaugeY, gaugeW * currentAmpRatio, 14, 7);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        const ampReadout = currentAmpRatio < 0.02 ? "AMPLITUDE -> 0 dB" : `AMPLITUDE: ${Math.round(currentAmpRatio * 100)}%`;
+        drawClampedText(ampReadout, LOGIC_W / 2, gaugeY + 46, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: currentAmpRatio < 0.02 ? PALETTE.emerald : PALETTE.white,
+          letterSpacing: 1
+        });
+
+        // Bottom Kinetic Payoff
+        drawClampedText("AMPLITUDE -> 0", LOGIC_W / 2, LOGIC_H - 125, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.emerald,
+          letterSpacing: 2,
+          glowColor: PALETTE.emerald,
+          glowBlur: 18,
+          alpha: easeOutQuint(invLerp(200, 250, localF))
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 5: PAYOFF & LOOP TRANSITION (Frames 1152 - 1439 | 48 - 60 sec)
+       * Pull-back reveal showing chaotic external wave bursts continuously
+       * neutralized at the headphone boundary into a serene flatline inside the
+       * earcup ("SOUND + ANTI-SOUND = SILENCE"), smoothly resetting for a seamless
+       * 1440-frame loop.
+       * ============================================================================
+       */
+      function renderAct5Payoff(frame) {
+        const localF = frame - 1152; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 28, localF));
+        // Smooth transition back to Act 1 framing in final 36 frames
+        const loopResetT = easeInOutCubic(invLerp(246, 288, localF));
+
+        ctx.save();
+        ctx.globalAlpha = enterT;
+
+        // Pull-back camera scale matching Act 1 Frame 0 (0.9) at end of loop
+        const camScale = lerp(1.04, 0.9, loopResetT);
+        const centerX = LOGIC_W / 2;
+        const centerY = LOGIC_H * 0.50;
+
+        ctx.translate(centerX, centerY);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-centerX, -centerY);
+
+        // Top Equation Callout
+        drawClampedText("SOUND + ANTI-SOUND", LOGIC_W / 2, CONTENT_TOP + 36, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.white,
+          letterSpacing: 1.5,
+          alpha: 1 - loopResetT * 0.6
+        });
+
+        drawClampedText("= SILENCE", LOGIC_W / 2, CONTENT_TOP + 86, {
+          fontSize: 44,
+          weight: "900",
+          color: PALETTE.emerald,
+          letterSpacing: 2.5,
+          glowColor: PALETTE.emerald,
+          glowBlur: 20,
+          alpha: 1 - loopResetT * 0.6
+        });
+
+        // Acoustic Boundary Line at Left Earcup Shell (x = 225)
+        const boundaryX = 232;
+        const midY = centerY + 38;
+        const phaseSpeed = localF * 0.18;
+
+        // 1. Chaotic External Wave Bursts on Left (x from SAFE_X to boundaryX)
+        ctx.save();
+        ctx.globalAlpha = 1 - loopResetT * 0.35;
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 4.5;
+        ctx.shadowColor = PALETTE.coral;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        for (let x = SAFE_X; x <= boundaryX; x += 3) {
+          const distToShell = clamp((boundaryX - x) / 35);
+          const chaoticY =
+            (Math.sin(x * 0.045 - phaseSpeed) * 52 +
+              Math.cos(x * 0.095 - phaseSpeed * 1.4) * 28) *
+            distToShell;
+          if (x === SAFE_X) ctx.moveTo(x, midY + chaoticY);
+          else ctx.lineTo(x, midY + chaoticY);
+        }
+        ctx.stroke();
+
+        // Anti-Noise Counter-Wave Emitted at Boundary (Coral)
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        for (let x = boundaryX - 95; x <= boundaryX; x += 3) {
+          const fade = clamp((x - (boundaryX - 95)) / 95);
+          const antiY =
+            -(Math.sin(x * 0.045 - phaseSpeed) * 52 +
+              Math.cos(x * 0.095 - phaseSpeed * 1.4) * 28) *
+            fade;
+          if (x === boundaryX - 95) ctx.moveTo(x, midY + antiY);
+          else ctx.lineTo(x, midY + antiY);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // 2. Serene Emerald Flatline Inside the Earcup (x from boundaryX to LOGIC_W - boundaryX)
+        ctx.save();
+        ctx.strokeStyle = PALETTE.emerald;
+        ctx.lineWidth = 5;
+        ctx.shadowColor = PALETTE.emerald;
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.moveTo(boundaryX, midY);
+        ctx.lineTo(LOGIC_W - boundaryX, midY);
+        ctx.stroke();
+
+        // Neutralization Spark Node right on the Earcup Acoustic Boundary
+        const pulse = 8 + Math.sin(localF * 0.3) * 2.5;
+        ctx.fillStyle = PALETTE.white;
+        ctx.beginPath();
+        ctx.arc(boundaryX, midY, pulse, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // 3. Sleek Over-Ear Headphones Centered Over the Acoustic Boundary
+        drawOverEarHeadphones(centerX, centerY, 1.05, 1 - loopResetT * 0.85, localF);
+
+        // Bottom Tagline
+        drawClampedText("SOUND FIGHTING SOUND", LOGIC_W / 2, LOGIC_H - 135, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.cyan,
+          letterSpacing: 1.8,
+          glowColor: PALETTE.cyan,
+          glowBlur: 14,
+          alpha: 1 - loopResetT
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & 24FPS DETERMINISTIC CLOCK
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 144) {
+          renderAct1Hook(frame);
+        } else if (frame < 432) {
+          renderAct2WavesAndMic(frame);
+        } else if (frame < 768) {
+          renderAct3PhaseInversion(frame);
+        } else if (frame < 1152) {
+          renderAct4DestructiveInterference(frame);
+        } else {
+          renderAct5Payoff(frame);
+        }
+
+        renderTopHUD(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        // Deterministic 24fps stepping
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately upon load and start auto-loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

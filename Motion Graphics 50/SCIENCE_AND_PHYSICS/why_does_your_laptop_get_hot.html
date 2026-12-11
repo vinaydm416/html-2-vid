@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why Does Your Laptop Get Hot?</title>
+  <style>
+    /* Zero-scroll viewport framing, no buttons, no overlays, auto-running 24fps canvas */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F4F5F7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 26px 84px rgba(15, 23, 42, 0.14), 0 0 1px rgba(15, 23, 42, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="laptopThermalCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+       * Stage: 720x1200 (9:16 vertical) | 1,440 frames @ 24fps (60.0s seamless loop)
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones: >= 48px horizontal edge padding & >= 110px below top progress bar + header
+      const SAFE_X = 52;
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px
+      const HEADER_Y = 48;
+      const CONTENT_TOP = 124;
+
+      // Visual Identity Palette on Pure White (#FFFFFF)
+      const PALETTE = {
+        bg: "#FFFFFF",
+        blue: "#2563EB",       // Electric Blue
+        violet: "#7C3AED",     // Violet
+        coral: "#EF4444",      // Coral Red
+        orange: "#F97316",     // Warm Coral-Orange
+        yellow: "#EAB308",     // Yellow
+        mint: "#10B981",       // Mint Green
+        ink: "#0F172A",        // Crisp dark ink for typography & outlines
+        inkSoft: "#475569",    // Secondary technical label ink
+        copper: "#D97706",     // Copper heatsink accent
+        pcbDark: "#1E293B",    // 3D motherboard dark substrate
+        pcbMid: "#334155",     // 3D motherboard mid substrate
+        rule: "rgba(15, 23, 42, 0.12)"
+      };
+
+      const canvas = document.getElementById("laptopThermalCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & DAMPED SPRING PHYSICS UTILITIES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeInOutQuint = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Damped harmonic spring curve for physical mechanical motion
+      function springValue(t, omega = 13.5, zeta = 0.62) {
+        if (t <= 0) return 0;
+        const wd = omega * Math.sqrt(Math.max(0.05, 1 - zeta * zeta));
+        return 1 - Math.exp(-zeta * omega * t) * Math.cos(wd * t);
+      }
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * RESPONSIVE HIGH-DPI VIEWPORT SCALING (720x1200 LOGICAL STAGE)
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * CONTINUOUS AMBIENT MOTES (EVERY SINGLE FRAME HAS SUBTLE MOTION)
+       * ============================================================================
+       */
+      const rand = seededRandom(7202460);
+      const ambientMotes = Array.from({ length: 36 }, (_, i) => {
+        const cols = [PALETTE.blue, PALETTE.violet, PALETTE.coral, PALETTE.yellow, PALETTE.mint];
+        return {
+          baseX: SAFE_X + rand() * SAFE_MAX_W,
+          baseY: CONTENT_TOP + 22 + rand() * (LOGIC_H - CONTENT_TOP - 82),
+          r: 1.5 + rand() * 2.4,
+          speed: 0.025 + rand() * 0.035,
+          ampX: 7 + rand() * 12,
+          ampY: 6 + rand() * 10,
+          phase: rand() * Math.PI * 2,
+          color: cols[i % cols.length],
+          alpha: 0.15 + rand() * 0.2
+        };
+      });
+
+      /**
+       * ============================================================================
+       * SAFE-CLAMPED TYPOGRAPHY & 3D ISOMETRIC GEOMETRY HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.ink,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        const measure = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        while (measure(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        const totalW = measure(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + totalW / 2, LOGIC_W - SAFE_X - totalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - totalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + totalW, LOGIC_W - SAFE_X);
+        }
+
+        const safeY = clamp(y, 24, LOGIC_H - 24);
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, safeY);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - totalW / 2;
+          else if (align === "right") cursorX = safeX - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, safeY);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Isometric 3D projection:
+      // u = right-down floor axis, v = left-down floor axis, z = vertical height up
+      function isoPt(ox, oy, u, v, z = 0) {
+        const c30 = 0.866025;
+        const s30 = 0.5;
+        return {
+          x: ox + (u - v) * c30,
+          y: oy + (u + v) * s30 - z
+        };
+      }
+
+      // Extruded 3D box in isometric projection
+      function drawIsoBox(ox, oy, u0, v0, du, dv, z0, dz, colors) {
+        const p000 = isoPt(ox, oy, u0, v0, z0);
+        const p100 = isoPt(ox, oy, u0 + du, v0, z0);
+        const p110 = isoPt(ox, oy, u0 + du, v0 + dv, z0);
+        const p010 = isoPt(ox, oy, u0, v0 + dv, z0);
+
+        const p001 = isoPt(ox, oy, u0, v0, z0 + dz);
+        const p101 = isoPt(ox, oy, u0 + du, v0, z0 + dz);
+        const p111 = isoPt(ox, oy, u0 + du, v0 + dv, z0 + dz);
+        const p011 = isoPt(ox, oy, u0, v0 + dv, z0 + dz);
+
+        ctx.save();
+        ctx.lineJoin = "round";
+
+        if (colors.left) {
+          ctx.fillStyle = colors.left;
+          ctx.beginPath();
+          ctx.moveTo(p000.x, p000.y);
+          ctx.lineTo(p100.x, p100.y);
+          ctx.lineTo(p101.x, p101.y);
+          ctx.lineTo(p001.x, p001.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        if (colors.right) {
+          ctx.fillStyle = colors.right;
+          ctx.beginPath();
+          ctx.moveTo(p100.x, p100.y);
+          ctx.lineTo(p110.x, p110.y);
+          ctx.lineTo(p111.x, p111.y);
+          ctx.lineTo(p101.x, p101.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        if (colors.top) {
+          ctx.fillStyle = colors.top;
+          ctx.beginPath();
+          ctx.moveTo(p001.x, p001.y);
+          ctx.lineTo(p101.x, p101.y);
+          ctx.lineTo(p111.x, p111.y);
+          ctx.lineTo(p011.x, p011.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        if (colors.stroke) {
+          ctx.strokeStyle = colors.stroke;
+          ctx.lineWidth = colors.lineWidth || 2.2;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Draws an animated directional arrow between two 2D points
+      function drawAnimatedArrow(x1, y1, x2, y2, color, lineWidth = 3.2, headSize = 10) {
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - Math.cos(ang - 0.52) * headSize, y2 - Math.sin(ang - 0.52) * headSize);
+        ctx.lineTo(x2 - Math.cos(ang + 0.52) * headSize, y2 - Math.sin(ang + 0.52) * headSize);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draws a cooling fan with curved blades, hub, and outer ring
+      function drawCoolingFan(cx, cy, radius, angleRad, bladeCount, bladeColor, ringColor, hubColor) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // Outer fan ring
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Subtle inner ring
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.85, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Rotating blades
+        ctx.save();
+        ctx.rotate(angleRad);
+        for (let b = 0; b < bladeCount; b++) {
+          const bAng = (b / bladeCount) * Math.PI * 2;
+          ctx.save();
+          ctx.rotate(bAng);
+          ctx.fillStyle = bladeColor;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(radius * 0.22, -4);
+          ctx.quadraticCurveTo(radius * 0.56, -radius * 0.28, radius * 0.82, -6);
+          ctx.lineTo(radius * 0.80, radius * 0.14);
+          ctx.quadraticCurveTo(radius * 0.52, radius * 0.04, radius * 0.22, 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Center motor hub
+        ctx.fillStyle = hubColor;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * PURE WHITE CANVAS BACKDROP & MINIMAL TOP PROGRESS + HEADER CHROME
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        for (let i = 0; i < ambientMotes.length; i++) {
+          const m = ambientMotes[i];
+          const mx = m.baseX + Math.sin(frame * m.speed + m.phase) * m.ampX;
+          const my = m.baseY + Math.cos(frame * m.speed * 0.85 + m.phase) * m.ampY;
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderPersistentTopChrome(frame) {
+        // Thin top progress bar across 1,440 frames
+        const prog = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * prog, 0);
+        barGrad.addColorStop(0, PALETTE.blue);
+        barGrad.addColorStop(0.25, PALETTE.violet);
+        barGrad.addColorStop(0.5, PALETTE.coral);
+        barGrad.addColorStop(0.75, PALETTE.yellow);
+        barGrad.addColorStop(1, PALETTE.mint);
+
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * prog, 5);
+
+        // Fixed header title 'Why Does Your Laptop Get Hot?'
+        drawSafeText("Why Does Your Laptop Get Hot?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 23,
+          weight: "800",
+          color: PALETTE.ink,
+          letterSpacing: 0.3
+        });
+
+        // Clean hairline divider below fixed title
+        ctx.save();
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X, HEADER_Y + 28);
+        ctx.lineTo(LOGIC_W - SAFE_X, HEADER_Y + 28);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 1 (00–10s, frames 0–240):
+       * Laptop lid opens with 3D perspective and coral/yellow heat waves rise
+       * with the hook "Tiny heating machine".
+       * ============================================================================
+       */
+      function renderBeat1LaptopOpening(frame) {
+        const localF = frame; // 0..240
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const lidSpring = springValue(invLerp(8, 92, localF), 11, 0.64);
+        const exitT = easeInCubic(invLerp(218, 240, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const camZoom = lerp(0.92, 1.05, easeInOutCubic(invLerp(0, 220, localF))) + exitT * 0.25;
+        const ox = LOGIC_W / 2;
+        const oy = 635;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(ox, oy);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-ox, -oy);
+
+        // Hook callout ("Tiny heating machine")
+        const hookPop = easeOutBack(invLerp(6, 38, localF));
+        drawSafeText("Tiny heating machine", LOGIC_W / 2, CONTENT_TOP + 38 + (1 - hookPop) * 18, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6,
+          alpha: hookPop
+        });
+
+        // Lower 3D Chassis Base
+        drawIsoBox(ox, oy, -165, -115, 330, 230, -14, 14, {
+          left: PALETTE.pcbMid,
+          right: PALETTE.pcbDark,
+          top: "#E2E8F0",
+          stroke: PALETTE.ink,
+          lineWidth: 2.5
+        });
+
+        // Keyboard & Trackpad Deck
+        drawIsoBox(ox, oy, -135, -88, 175, 118, 0, 3, {
+          left: "#CBD5E1",
+          right: "#94A3B8",
+          top: "#F8FAFC",
+          stroke: PALETTE.inkSoft,
+          lineWidth: 1.5
+        });
+        drawIsoBox(ox, oy, 62, -62, 72, 72, 0, 3, {
+          left: "#CBD5E1",
+          right: "#94A3B8",
+          top: "#F1F5F9",
+          stroke: PALETTE.inkSoft,
+          lineWidth: 1.5
+        });
+
+        // Hinged 3D Lid Opening Upward
+        const lidAngle = lerp(0.06, 1.18, lidSpring);
+        const lidSpanV = 225;
+        const lidTopV = -115 - Math.cos(lidAngle) * lidSpanV;
+        const lidTopZ = Math.sin(lidAngle) * lidSpanV;
+
+        const hingeA = isoPt(ox, oy, -165, -115, 0);
+        const hingeB = isoPt(ox, oy, 165, -115, 0);
+        const topA = isoPt(ox, oy, -165, lidTopV, lidTopZ);
+        const topB = isoPt(ox, oy, 165, lidTopV, lidTopZ);
+
+        ctx.save();
+        ctx.fillStyle = PALETTE.pcbDark;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.moveTo(hingeA.x, hingeA.y);
+        ctx.lineTo(hingeB.x, hingeB.y);
+        ctx.lineTo(topB.x, topB.y);
+        ctx.lineTo(topA.x, topA.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Display Panel inside Open Lid
+        const m = 0.14;
+        const s0 = isoPt(ox, oy, lerp(-165, 165, m), lerp(-115, lidTopV, m), lerp(0, lidTopZ, m));
+        const s1 = isoPt(ox, oy, lerp(165, -165, m), lerp(-115, lidTopV, m), lerp(0, lidTopZ, m));
+        const s2 = isoPt(ox, oy, lerp(165, -165, m), lerp(-115, lidTopV, 1 - m), lerp(0, lidTopZ, 1 - m));
+        const s3 = isoPt(ox, oy, lerp(-165, 165, m), lerp(-115, lidTopV, 1 - m), lerp(0, lidTopZ, 1 - m));
+
+        ctx.fillStyle = PALETTE.blue;
+        ctx.beginPath();
+        ctx.moveTo(s0.x, s0.y);
+        ctx.lineTo(s1.x, s1.y);
+        ctx.lineTo(s2.x, s2.y);
+        ctx.lineTo(s3.x, s3.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Rising Coral & Yellow Heat Waves above Laptop
+        const heatOriginY = oy - 42;
+        for (let w = 0; w < 4; w++) {
+          const phase = ((localF * 0.026) + w / 4) % 1;
+          const riseY = heatOriginY - phase * 255;
+          const waveAmp = (16 + phase * 14) * (1 - phase * 0.35);
+          const wAlpha = Math.sin(phase * Math.PI) * 0.85;
+          const col = w % 2 === 0 ? PALETTE.coral : PALETTE.yellow;
+
+          ctx.save();
+          ctx.globalAlpha = wAlpha;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 4;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          for (let dx = -155; dx <= 155; dx += 8) {
+            const wx = ox + dx;
+            const wy = riseY + Math.sin(dx * 0.045 + localF * 0.22 + w * 1.5) * waveAmp;
+            if (dx === -155) ctx.moveTo(wx, wy);
+            else ctx.lineTo(wx, wy);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Animated Upward Heat Arrows
+        for (let a = 0; a < 3; a++) {
+          const ax = ox + (a - 1) * 115;
+          const aPhase = ((localF * 0.032) + a * 0.33) % 1;
+          const ay1 = oy - 65 - aPhase * 120;
+          const ay2 = ay1 - 54;
+          ctx.save();
+          ctx.globalAlpha = Math.sin(aPhase * Math.PI) * 0.9;
+          drawAnimatedArrow(ax, ay1, ax, ay2, a === 1 ? PALETTE.coral : PALETTE.orange, 3.5, 11);
+          ctx.restore();
+        }
+
+        drawSafeText("HEAT WAVES RISING", LOGIC_W / 2, LOGIC_H - 98, {
+          fontSize: 25,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.coral,
+          letterSpacing: 1
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 2 (10–25s, frames 240–600):
+       * Camera zooms inside into a 3D exploded motherboard view revealing the
+       * CPU die, GPU die, heatpipes, and copper heatsink.
+       * ============================================================================
+       */
+      function renderBeat2ExplodedMotherboard(frame) {
+        const localF = frame - 240; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 28, localF));
+        const explodeSpring = springValue(invLerp(24, 135, localF), 10.5, 0.65);
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const camZoom = lerp(0.92, 1.07, easeInOutCubic(invLerp(0, 320, localF))) + exitT * 0.14;
+        const ox = LOGIC_W / 2;
+        const oy = 640;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(ox, oy);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-ox, -oy);
+
+        drawSafeText("3D EXPLODED BOARD", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.2
+        });
+
+        // Base PCB Motherboard Layer
+        const pcbZ = -24 * explodeSpring;
+        drawIsoBox(ox, oy, -175, -130, 350, 260, pcbZ - 14, 14, {
+          left: PALETTE.pcbDark,
+          right: "#0F172A",
+          top: PALETTE.pcbMid,
+          stroke: PALETTE.ink,
+          lineWidth: 2.5
+        });
+
+        // Copper Heatsink Fin Array above PCB
+        const finZ = 22 * explodeSpring;
+        for (let f = 0; f < 6; f++) {
+          const fu = -135 + f * 20;
+          drawIsoBox(ox, oy, fu, -108, 10, 58, finZ, 26, {
+            left: PALETTE.copper,
+            right: "#B45309",
+            top: PALETTE.yellow,
+            stroke: PALETTE.ink,
+            lineWidth: 1.6
+          });
+        }
+
+        // Elevated CPU Die (Electric Blue) & GPU Die (Violet)
+        const dieZ = 52 * explodeSpring;
+        const cpuU = -66;
+        const cpuV = -24;
+        const gpuU = 42;
+        const gpuV = 28;
+
+        drawIsoBox(ox, oy, cpuU - 34, cpuV - 34, 68, 68, dieZ, 12, {
+          left: "#1D4ED8",
+          right: "#1E40AF",
+          top: PALETTE.blue,
+          stroke: PALETTE.ink,
+          lineWidth: 2.4
+        });
+
+        drawIsoBox(ox, oy, gpuU - 36, gpuV - 36, 72, 72, dieZ, 12, {
+          left: "#6D28D9",
+          right: "#5B21B6",
+          top: PALETTE.violet,
+          stroke: PALETTE.ink,
+          lineWidth: 2.4
+        });
+
+        // Copper Heatpipes linking CPU & GPU dies
+        const pipeZ = dieZ + 24 + 34 * explodeSpring;
+        const pCpuTop = isoPt(ox, oy, cpuU, cpuV, dieZ + 12);
+        const pCpuPipe = isoPt(ox, oy, cpuU, cpuV, pipeZ);
+        const pMidPipe = isoPt(ox, oy, -12, 2, pipeZ + 10);
+        const pGpuPipe = isoPt(ox, oy, gpuU, gpuV, pipeZ);
+        const pGpuTop = isoPt(ox, oy, gpuU, gpuV, dieZ + 12);
+
+        ctx.save();
+        ctx.strokeStyle = PALETTE.copper;
+        ctx.lineWidth = 10;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(pCpuTop.x, pCpuTop.y);
+        ctx.lineTo(pCpuPipe.x, pCpuPipe.y);
+        ctx.lineTo(pMidPipe.x, pMidPipe.y);
+        ctx.lineTo(pGpuPipe.x, pGpuPipe.y);
+        ctx.lineTo(pGpuTop.x, pGpuTop.y);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.yellow;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(pCpuPipe.x, pCpuPipe.y - 2);
+        ctx.lineTo(pMidPipe.x, pMidPipe.y - 2);
+        ctx.lineTo(pGpuPipe.x, pGpuPipe.y - 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Monospace Technical Callouts (1–4 words max)
+        const cpuPt = isoPt(ox, oy, cpuU - 38, cpuV - 38, dieZ + 42);
+        drawSafeText("CPU DIE", cpuPt.x - 34, cpuPt.y - 22, {
+          fontSize: 19,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.blue,
+          maxWidth: 160
+        });
+
+        const gpuPt = isoPt(ox, oy, gpuU + 38, gpuV + 38, dieZ + 42);
+        drawSafeText("GPU DIE", gpuPt.x + 34, gpuPt.y + 32, {
+          fontSize: 19,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.violet,
+          maxWidth: 160
+        });
+
+        drawSafeText("HEATPIPES & HEATSINK", pMidPipe.x, pMidPipe.y - 34, {
+          fontSize: 19,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.copper,
+          maxWidth: 260
+        });
+
+        drawSafeText("SILICON & COPPER LAYERS", LOGIC_W / 2, LOGIC_H - 98, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          letterSpacing: 0.8
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 3 (25–40s, frames 600–960):
+       * Animated electrons surge through logic lanes and gates in electric blue/violet
+       * while thermal energy builds into coral/yellow heat zones.
+       * ============================================================================
+       */
+      function renderBeat3ElectronsAndHeat(frame) {
+        const localF = frame - 600; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const heatBuildT = easeInOutCubic(invLerp(75, 215, localF));
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 585;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("ELECTRONS TO HEAT", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.2
+        });
+
+        // Coral / Yellow Thermal Zones building behind logic lanes
+        if (heatBuildT > 0.02) {
+          for (let z = 0; z < 3; z++) {
+            const zx = cx + (z - 1) * 165;
+            const zy = cy;
+            const zr = (58 + z * 18) * heatBuildT * (0.9 + 0.1 * Math.sin(localF * 0.2 + z));
+            const zGrad = ctx.createRadialGradient(zx, zy, 6, zx, zy, zr);
+            zGrad.addColorStop(0, z % 2 === 0 ? "rgba(239, 68, 68, 0.34)" : "rgba(234, 179, 8, 0.30)");
+            zGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+            ctx.fillStyle = zGrad;
+            ctx.beginPath();
+            ctx.arc(zx, zy, zr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Logic Lanes & Gates with Surging Electric Blue / Violet Electrons
+        const laneL = SAFE_X + 24;
+        const laneR = LOGIC_W - SAFE_X - 24;
+        const laneYs = [395, 535, 675];
+
+        laneYs.forEach((ly, lIdx) => {
+          const laneCol = lIdx % 2 === 0 ? PALETTE.blue : PALETTE.violet;
+
+          ctx.strokeStyle = PALETTE.rule;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(laneL, ly);
+          ctx.lineTo(laneR, ly);
+          ctx.stroke();
+
+          // Logic Gate Node
+          const gateX = cx + (lIdx - 1) * 85;
+          ctx.fillStyle = PALETTE.bg;
+          ctx.strokeStyle = laneCol;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.roundRect(gateX - 30, ly - 22, 60, 44, 10);
+          ctx.fill();
+          ctx.stroke();
+
+          const pulse = 0.65 + 0.35 * Math.sin(localF * 0.28 + lIdx * 1.5);
+          drawSafeText(lIdx === 0 ? "NAND" : lIdx === 1 ? "XOR" : "GATE", gateX, ly + 1, {
+            fontSize: 15,
+            weight: "800",
+            family: '"JetBrains Mono", monospace',
+            color: laneCol,
+            alpha: pulse,
+            maxWidth: 54
+          });
+
+          // Surging Electrons (Electric Blue & Violet)
+          for (let e = 0; e < 7; e++) {
+            const p = ((localF * 0.036) + e / 7 + lIdx * 0.17) % 1;
+            const ex = lerp(laneL, laneR, p);
+            const ey = ly + Math.sin(p * Math.PI * 4 + localF * 0.2) * (4 + heatBuildT * 5);
+            const eCol = e % 2 === 0 ? PALETTE.blue : PALETTE.violet;
+
+            ctx.save();
+            ctx.fillStyle = eCol;
+            ctx.strokeStyle = PALETTE.ink;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(ex, ey, 7.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+        });
+
+        // Rising Coral / Yellow Thermal Energy Particles
+        for (let hp = 0; hp < 16; hp++) {
+          const hProg = ((localF * 0.025) + hp / 16) % 1;
+          const hx = cx + Math.sin(hp * 2.1 + localF * 0.1) * 210;
+          const hy = cy + 95 - hProg * 280;
+          const hCol = hp % 2 === 0 ? PALETTE.coral : PALETTE.yellow;
+
+          ctx.save();
+          ctx.globalAlpha = (1 - hProg) * 0.88 * clamp(0.35 + heatBuildT);
+          ctx.fillStyle = hCol;
+          ctx.beginPath();
+          ctx.arc(hx, hy, lerp(6, 2.5, hProg), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        drawSafeText("LOGIC GATES GENERATE HEAT", LOGIC_W / 2, LOGIC_H - 98, {
+          fontSize: 25,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.coral,
+          letterSpacing: 0.8
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 4 (40–55s, frames 960–1320):
+       * Cooling fan blades spin rapidly with animated intake/exhaust airflow arrows
+       * and mint/blue cool air particles sweeping across the dies and out side vents.
+       * ============================================================================
+       */
+      function renderBeat4CoolingFanAndAirflow(frame) {
+        const localF = frame - 960; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const spinSpring = springValue(invLerp(8, 95, localF), 10, 0.58);
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const fanAngle = localF * (0.3 + spinSpring * 0.36);
+        const fanX = LOGIC_W / 2;
+        const fanY = 575;
+        const fanR = 122;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("ACTIVE VENT AIRFLOW", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.mint,
+          letterSpacing: 1.2
+        });
+
+        // CPU & GPU Die Blocks swept by Cool Airflow
+        const cpuBoxX = fanX - 185;
+        const gpuBoxX = fanX + 185;
+        [
+          { x: cpuBoxX, label: "CPU", col: PALETTE.blue },
+          { x: gpuBoxX, label: "GPU", col: PALETTE.violet }
+        ].forEach((die) => {
+          ctx.save();
+          ctx.translate(die.x, fanY - 145);
+          ctx.fillStyle = die.col;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.roundRect(-36, -24, 72, 48, 10);
+          ctx.fill();
+          ctx.stroke();
+          drawSafeText(die.label, 0, 1, {
+            fontSize: 16,
+            weight: "800",
+            family: '"JetBrains Mono", monospace',
+            color: PALETTE.bg,
+            maxWidth: 64
+          });
+          ctx.restore();
+        });
+
+        // Mint & Blue Cool Air Particles sweeping across dies & fan into side vents
+        for (let i = 0; i < 18; i++) {
+          const p = ((localF * 0.036) + i / 18) % 1;
+          const sweepX = lerp(SAFE_X + 16, LOGIC_W - SAFE_X - 16, p);
+          const row = i % 5;
+          const baseLaneY = fanY - 85 + row * 42;
+          const sweepY = baseLaneY + Math.sin(p * Math.PI * 3 + i) * 14;
+          const pCol = i % 2 === 0 ? PALETTE.mint : PALETTE.blue;
+
+          ctx.save();
+          ctx.globalAlpha = Math.sin(p * Math.PI) * 0.92;
+          ctx.fillStyle = pCol;
+          ctx.beginPath();
+          ctx.arc(sweepX, sweepY, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Animated Intake Arrows (Left) & Exhaust Arrows (Right Side Vents)
+        drawAnimatedArrow(SAFE_X + 18, fanY - 125, SAFE_X + 108, fanY - 125, PALETTE.mint, 3.5, 11);
+        drawAnimatedArrow(SAFE_X + 18, fanY + 125, SAFE_X + 108, fanY + 125, PALETTE.blue, 3.5, 11);
+
+        drawAnimatedArrow(LOGIC_W - SAFE_X - 108, fanY - 125, LOGIC_W - SAFE_X - 18, fanY - 125, PALETTE.coral, 3.5, 11);
+        drawAnimatedArrow(LOGIC_W - SAFE_X - 108, fanY + 125, LOGIC_W - SAFE_X - 18, fanY + 125, PALETTE.yellow, 3.5, 11);
+
+        // Rapidly Spinning Cooling Fan
+        drawCoolingFan(fanX, fanY, fanR, fanAngle, 9, PALETTE.mint, PALETTE.blue, PALETTE.yellow);
+
+        drawSafeText("INTAKE", SAFE_X + 62, fanY + 160, {
+          fontSize: 18,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint,
+          maxWidth: 150
+        });
+
+        drawSafeText("EXHAUST", LOGIC_W - SAFE_X - 62, fanY + 160, {
+          fontSize: 18,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.coral,
+          maxWidth: 150
+        });
+
+        drawSafeText("COOL AIR SWEEPS SIDE VENTS", LOGIC_W / 2, LOGIC_H - 98, {
+          fontSize: 25,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          letterSpacing: 0.8
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BEAT 5 (55–60s, frames 1320–1440):
+       * Closing synthesis visual showing "Processing creates heat." and
+       * "Cooling keeps it alive." with balanced thermal equilibrium, blending
+       * cleanly back into Frame 0 for a seamless 1,440-frame loop.
+       * ============================================================================
+       */
+      function renderBeat5ClosingSynthesis(frame) {
+        const localF = frame - 1320; // 0..120
+        const enterT = easeOutQuint(invLerp(0, 22, localF));
+        const loopBlendT = easeInOutCubic(invLerp(96, 120, localF));
+        const alpha = enterT * (1 - loopBlendT * 0.85);
+
+        const cx = LOGIC_W / 2;
+        const cy = 480;
+        const fanAngle = localF * 0.42;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Balanced Thermal Equilibrium: Heat Core (Coral/Yellow) + Cool Fan (Mint/Blue)
+        const heatNodeX = cx - 180;
+        const coolNodeX = cx + 180;
+
+        // Heat Core Node (Coral / Yellow)
+        ctx.save();
+        ctx.translate(heatNodeX, cy);
+        ctx.fillStyle = PALETTE.coral;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.roundRect(-48, -48, 96, 96, 18);
+        ctx.fill();
+        ctx.stroke();
+        drawSafeText("HEAT", 0, 1, {
+          fontSize: 22,
+          weight: "900",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.bg,
+          maxWidth: 84
+        });
+        ctx.restore();
+
+        // Cool Node (Mint Green)
+        ctx.save();
+        ctx.translate(coolNodeX, cy);
+        ctx.fillStyle = PALETTE.mint;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.roundRect(-48, -48, 96, 96, 18);
+        ctx.fill();
+        ctx.stroke();
+        drawSafeText("COOL", 0, 1, {
+          fontSize: 22,
+          weight: "900",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.bg,
+          maxWidth: 84
+        });
+        ctx.restore();
+
+        // Central Spinning Equilibrium Fan
+        drawCoolingFan(cx, cy, 86, fanAngle, 8, PALETTE.mint, PALETTE.blue, PALETTE.yellow);
+
+        // Bold Synthesis Callouts
+        const line1T = easeOutBack(invLerp(8, 36, localF));
+        const line2T = easeOutBack(invLerp(20, 48, localF));
+
+        drawSafeText("Processing creates heat.", LOGIC_W / 2, 718 + (1 - line1T) * 20, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.coral,
+          letterSpacing: 0.6,
+          alpha: line1T
+        });
+
+        drawSafeText("Cooling keeps it alive.", LOGIC_W / 2, 788 + (1 - line2T) * 20, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.mint,
+          letterSpacing: 0.6,
+          alpha: line2T
+        });
+
+        drawSafeText("THERMAL EQUILIBRIUM", LOGIC_W / 2, LOGIC_H - 98, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          letterSpacing: 1.4,
+          alpha: line2T
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & DETERMINISTIC 24FPS CLOCK (1440 FRAMES = 60S)
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 240) {
+          renderBeat1LaptopOpening(frame);
+        } else if (frame < 600) {
+          renderBeat2ExplodedMotherboard(frame);
+        } else if (frame < 960) {
+          renderBeat3ElectronsAndHeat(frame);
+        } else if (frame < 1320) {
+          renderBeat4CoolingFanAndAirflow(frame);
+        } else {
+          renderBeat5ClosingSynthesis(frame);
+        }
+
+        renderPersistentTopChrome(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately upon load and run deterministic 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

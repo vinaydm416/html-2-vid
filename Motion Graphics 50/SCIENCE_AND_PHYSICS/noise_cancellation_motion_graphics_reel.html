@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How Does Noise Cancellation Actually Work?</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Lock viewport cleanly so there are never scrollbars or unintended clipping */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #dcecf7;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Full-bleed cool studio backdrop centering the 720x1200 logical stage */
+    #viewport-shell {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #eef5fa 0%, #dcecf7 100%);
+      overflow: hidden;
+    }
+
+    /* Logical 720x1200 stage scaled proportionally to fit any screen */
+    #stage-frame {
+      position: relative;
+      width: 720px;
+      height: 1200px;
+      transform-origin: center center;
+      overflow: hidden;
+      background: linear-gradient(180deg, #eef5fa 0%, #dcecf7 100%);
+      box-shadow: 0 24px 70px rgba(15, 23, 42, 0.14);
+    }
+
+    /* Thin progress bar pinned to the very top edge */
+    #top-progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: rgba(15, 23, 42, 0.08);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #top-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #0077ff 0%, #0ea5e9 55%, #ff5a5f 100%);
+      transition: none;
+    }
+
+    /* Minimal fixed topic header directly below top progress bar */
+    #topic-header {
+      position: absolute;
+      top: 14px;
+      left: 48px;
+      right: 48px;
+      z-index: 20;
+      pointer-events: none;
+      text-align: center;
+    }
+
+    #topic-title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: #0f172a;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #reel-canvas {
+      display: block;
+      width: 720px;
+      height: 1200px;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport-shell">
+    <div id="stage-frame">
+      <div id="top-progress-track">
+        <div id="top-progress-fill"></div>
+      </div>
+      <header id="topic-header">
+        <h1 id="topic-title">HOW DOES NOISE CANCELLATION ACTUALLY WORK?</h1>
+      </header>
+      <canvas id="reel-canvas"></canvas>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // STAGE & TIMELINE CONSTANTS (60s @ 24fps = 1440 frames)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1200;
+      const FPS = 24;
+      const FRAME_DURATION_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 60 * FPS; // 1440 frames (0..1439)
+
+      // Strict safe-zone boundaries (>= 48px horizontal, >= 110px from top)
+      const SAFE_EDGE = 48;
+      const SAFE_TOP = 114;
+      const SAFE_BOTTOM = LOGICAL_HEIGHT - 48;
+      const SAFE_LEFT = SAFE_EDGE;
+      const SAFE_RIGHT = LOGICAL_WIDTH - SAFE_EDGE;
+      const SAFE_CENTER_X = LOGICAL_WIDTH * 0.5;
+
+      const PALETTE = {
+        bgTop: '#eef5fa',
+        bgBottom: '#dcecf7',
+        inkDark: '#0f172a',
+        inkSlate: '#334155',
+        inkMuted: '#64748b',
+        electricBlue: '#0077ff',
+        coral: '#ff5a5f',
+        amber: '#f59e0b',
+        emerald: '#059669',
+        wavePrimary: '#1e293b',
+        gridLine: 'rgba(15, 23, 42, 0.06)',
+        axisLine: 'rgba(15, 23, 42, 0.18)'
+      };
+
+      // DOM References
+      const stageFrame = document.getElementById('stage-frame');
+      const progressFill = document.getElementById('top-progress-fill');
+      const canvas = document.getElementById('reel-canvas');
+      const ctx = canvas.getContext('2d');
+
+      // Playback State (auto-starts immediately on load at frame 0, locked to 24fps)
+      let currentFrame = 0;
+      let lastTimestamp = performance.now();
+      let accumulatorMs = 0;
+
+      // =========================================================================
+      // EASING & INTERPOLATION HELPERS
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function progressInRange(frame, startFrame, endFrame) {
+        if (endFrame <= startFrame) return 1;
+        return clamp((frame - startFrame) / (endFrame - startFrame), 0, 1);
+      }
+
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        const c = clamp(t, 0, 1);
+        const s = 1.70158;
+        return 1 + (s + 1) * Math.pow(c - 1, 3) + s * Math.pow(c - 1, 2);
+      }
+
+      function easeOutQuint(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 5);
+      }
+
+      // =========================================================================
+      // RESPONSIVE SCALING & HIGH-DPI CANVAS SETUP
+      // =========================================================================
+      function updateViewportScale() {
+        try {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const scale = Math.min(vw / LOGICAL_WIDTH, vh / LOGICAL_HEIGHT);
+          stageFrame.style.transform = `scale(${scale.toFixed(5)})`;
+        } catch (err) {
+          console.error('Viewport scale error:', err);
+        }
+      }
+
+      function setupHighDPICanvas() {
+        try {
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          canvas.width = LOGICAL_WIDTH * dpr;
+          canvas.height = LOGICAL_HEIGHT * dpr;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        } catch (err) {
+          console.error('High-DPI canvas setup error:', err);
+        }
+      }
+
+      function drawRoundedRectPath(x, y, w, h, r) {
+        const radius = Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      // =========================================================================
+      // KINETIC KARAOKE SUBTITLES (TOP SAFE ZONE, 2-3 LINES, NO BOXES/CARDS)
+      // =========================================================================
+      const BEAT_SUBTITLES = [
+        {
+          start: 0,
+          end: 240,
+          lines: [
+            ['Can', 'you', 'destroy', 'noise'],
+            ['using', 'more', 'noise?']
+          ]
+        },
+        {
+          start: 240,
+          end: 600,
+          lines: [
+            ['Tiny', 'mics', 'sample'],
+            ['incoming', 'sound', 'waves'],
+            ['in', 'real', 'time.']
+          ]
+        },
+        {
+          start: 600,
+          end: 960,
+          lines: [
+            ['Processor', 'flips', 'wave'],
+            ['into', 'electric', 'blue'],
+            ['opposite', 'phase.']
+          ]
+        },
+        {
+          start: 960,
+          end: 1320,
+          lines: [
+            ['Waves', 'collide', 'together'],
+            ['and', 'shrink', 'down', 'to'],
+            ['a', 'quiet', 'whisper.']
+          ]
+        },
+        {
+          start: 1320,
+          end: 1440,
+          lines: [
+            ['Destructive', 'interference.'],
+            ['Science', 'is', 'wild!']
+          ]
+        }
+      ];
+
+      function drawTopKaraokeSubtitles(frame) {
+        let activeBeat = null;
+        for (let i = 0; i < BEAT_SUBTITLES.length; i++) {
+          if (frame >= BEAT_SUBTITLES[i].start && frame < BEAT_SUBTITLES[i].end) {
+            activeBeat = BEAT_SUBTITLES[i];
+            break;
+          }
+        }
+        if (!activeBeat) return;
+
+        const beatLen = activeBeat.end - activeBeat.start;
+        const beatProg = clamp((frame - activeBeat.start) / beatLen, 0, 1);
+
+        // Flatten words to pace karaoke highlight smoothly across the beat
+        const totalWords = activeBeat.lines.reduce((acc, ln) => acc + ln.length, 0);
+        const karaokeCursor = clamp(beatProg * (totalWords * 1.15), 0, totalWords - 0.001);
+        const activeWordIdx = Math.floor(karaokeCursor);
+        const wordEmphasisT = easeOutBack(clamp((karaokeCursor - activeWordIdx) * 2.2, 0, 1));
+
+        // Entrance and gentle exit fade within the beat
+        const enterAlpha = easeOutQuint(progressInRange(frame, activeBeat.start, activeBeat.start + 12));
+        const exitAlpha = 1 - easeInOutCubic(progressInRange(frame, activeBeat.end - 10, activeBeat.end));
+        const groupAlpha = clamp(enterAlpha * exitAlpha, 0, 1);
+
+        ctx.save();
+        ctx.globalAlpha = groupAlpha;
+
+        const baseFontSize = activeBeat.lines.length === 3 ? 31 : 35;
+        const lineHeight = activeBeat.lines.length === 3 ? 42 : 46;
+        const wordGap = 13;
+        const startY = SAFE_TOP + 22;
+
+        let runningWordIndex = 0;
+
+        for (let l = 0; l < activeBeat.lines.length; l++) {
+          const words = activeBeat.lines[l];
+          const lineY = startY + l * lineHeight;
+
+          // Measure total width of the line so we can center it cleanly within safe margins
+          ctx.font = `800 ${baseFontSize}px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif`;
+          const wordWidths = words.map((w) => ctx.measureText(w).width);
+          const totalLineW =
+            wordWidths.reduce((a, b) => a + b, 0) + wordGap * Math.max(0, words.length - 1);
+
+          let cursorX = SAFE_CENTER_X - totalLineW * 0.5;
+          // Ensure line never crosses left/right safe boundaries
+          if (cursorX < SAFE_LEFT) cursorX = SAFE_LEFT;
+
+          for (let w = 0; w < words.length; w++) {
+            const word = words[w];
+            const ww = wordWidths[w];
+            const wordCenterX = cursorX + ww * 0.5;
+
+            const isCurrent = runningWordIndex === activeWordIdx;
+            const isPast = runningWordIndex < activeWordIdx;
+
+            let wordColor = PALETTE.inkSlate;
+            let scale = 1.0;
+
+            if (isCurrent) {
+              wordColor = runningWordIndex % 2 === 0 ? PALETTE.electricBlue : PALETTE.coral;
+              scale = lerp(1.0, 1.13, wordEmphasisT);
+            } else if (isPast) {
+              wordColor = PALETTE.inkDark;
+              scale = 1.0;
+            }
+
+            ctx.save();
+            ctx.translate(wordCenterX, lineY);
+            ctx.scale(scale, scale);
+            ctx.font = `800 ${baseFontSize}px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            // Crisp light halo so dark/blue/coral text stays ultra-legible over cool backdrop
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = 'rgba(238, 245, 250, 0.85)';
+            ctx.strokeText(word, 0, 0);
+
+            ctx.fillStyle = wordColor;
+            ctx.fillText(word, 0, 0);
+            ctx.restore();
+
+            cursorX += ww + wordGap;
+            runningWordIndex++;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SHARED ACOUSTIC MOTION GRAPHICS (COOL STUDIO BACKDROP, WAVES, METER)
+      // =========================================================================
+      function drawCoolStudioBackdrop() {
+        const grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, PALETTE.bgTop);
+        grad.addColorStop(1, PALETTE.bgBottom);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle cool acoustic reference grid inside safe area
+        ctx.save();
+        ctx.strokeStyle = PALETTE.gridLine;
+        ctx.lineWidth = 1;
+        const step = 64;
+        for (let x = SAFE_LEFT; x <= SAFE_RIGHT; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, SAFE_TOP + 120);
+          ctx.lineTo(x, SAFE_BOTTOM - 90);
+          ctx.stroke();
+        }
+        for (let y = SAFE_TOP + 120; y <= SAFE_BOTTOM - 90; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(SAFE_LEFT, y);
+          ctx.lineTo(SAFE_RIGHT, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Brief 1-4 word callout placed cleanly inside safe zone (no boxes or cards)
+      function drawBriefCallout(text, x, y, color, alpha, align, sizePx) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `800 ${sizePx || 18}px 'Inter', sans-serif`;
+        ctx.textAlign = align || 'center';
+        ctx.textBaseline = 'middle';
+
+        const cx = clamp(x, SAFE_LEFT + 6, SAFE_RIGHT - 6);
+        const cy = clamp(y, SAFE_TOP + 120, SAFE_BOTTOM - 16);
+
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(238, 245, 250, 0.9)';
+        ctx.strokeText(text, cx, cy);
+
+        ctx.fillStyle = color;
+        ctx.fillText(text, cx, cy);
+        ctx.restore();
+      }
+
+      // Sample incoming noise wave value at normalized horizontal position u in [0..1]
+      function sampleIncomingNoise(u, frame, ampScale) {
+        const phase = frame * 0.24;
+        const primary = Math.sin(u * Math.PI * 5.0 - phase);
+        const harmonic = 0.28 * Math.sin(u * Math.PI * 11.0 - phase * 1.65);
+        const envelope = 0.86 + 0.14 * Math.sin(u * Math.PI * 2.0 + frame * 0.08);
+        return (primary + harmonic) * envelope * ampScale;
+      }
+
+      function drawWaveformPath(opts) {
+        const {
+          xStart,
+          xEnd,
+          centerY,
+          amplitude,
+          frame,
+          phaseShift = 0,
+          color = PALETTE.wavePrimary,
+          lineWidth = 4.5,
+          fillGradient = false,
+          showCrests = false
+        } = opts;
+
+        ctx.save();
+        const steps = 140;
+        const span = xEnd - xStart;
+
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const x = xStart + u * span;
+          const phase = frame * 0.24 + phaseShift;
+          const raw =
+            Math.sin(u * Math.PI * 5.0 - phase) +
+            0.28 * Math.sin(u * Math.PI * 11.0 - phase * 1.65);
+          const env = 0.86 + 0.14 * Math.sin(u * Math.PI * 2.0 + frame * 0.08);
+          const y = centerY - raw * env * amplitude;
+
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+
+        if (fillGradient) {
+          ctx.save();
+          ctx.lineTo(xEnd, centerY);
+          ctx.lineTo(xStart, centerY);
+          ctx.closePath();
+          const fGrad = ctx.createLinearGradient(0, centerY - amplitude, 0, centerY + amplitude);
+          fGrad.addColorStop(0, color + '26');
+          fGrad.addColorStop(0.5, color + '08');
+          fGrad.addColorStop(1, color + '26');
+          ctx.fillStyle = fGrad;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+
+        // Optional pressure crest / trough markers
+        if (showCrests && amplitude > 12) {
+          for (let i = 4; i < steps - 4; i += 24) {
+            const u = i / steps;
+            const x = xStart + u * span;
+            const phase = frame * 0.24 + phaseShift;
+            const raw =
+              Math.sin(u * Math.PI * 5.0 - phase) +
+              0.28 * Math.sin(u * Math.PI * 11.0 - phase * 1.65);
+            const env = 0.86 + 0.14 * Math.sin(u * Math.PI * 2.0 + frame * 0.08);
+            const y = centerY - raw * env * amplitude;
+
+            ctx.beginPath();
+            ctx.arc(x, y, 5, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Draw animated sound meter bar + dB readout within safe bottom area
+      function drawAnimatedSoundMeter(frame, dbValue) {
+        const clampedDb = clamp(dbValue, 15, 105);
+        const norm = (clampedDb - 15) / (105 - 15);
+
+        const meterW = SAFE_RIGHT - SAFE_LEFT;
+        const meterH = 18;
+        const meterX = SAFE_LEFT;
+        const meterY = SAFE_BOTTOM - 58;
+
+        ctx.save();
+
+        // Meter label & live dB number above bar
+        ctx.font = "800 20px 'JetBrains Mono', ui-monospace, Menlo, monospace";
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillStyle = PALETTE.inkSlate;
+        ctx.fillText('SOUND LEVEL', meterX, meterY - 8);
+
+        const meterColor =
+          clampedDb >= 78 ? PALETTE.coral : clampedDb >= 52 ? PALETTE.electricBlue : PALETTE.emerald;
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = meterColor;
+        ctx.fillText(`${Math.round(clampedDb)} dB`, meterX + meterW, meterY - 8);
+
+        // Meter track
+        drawRoundedRectPath(meterX, meterY, meterW, meterH, 9);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.10)';
+        ctx.fill();
+
+        // Active bar fill with subtle high-frequency jitter
+        const jitter = Math.sin(frame * 1.1) * 0.015 * norm;
+        const fillW = Math.max(14, meterW * clamp(norm + jitter, 0.04, 1));
+        drawRoundedRectPath(meterX, meterY, fillW, meterH, 9);
+        ctx.fillStyle = meterColor;
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Draw acoustic feed-forward microphone capsule at a given position
+      function drawMicrophoneCapsule(x, y, frame, lockStrength) {
+        const lock = clamp(lockStrength, 0, 1);
+        ctx.save();
+        ctx.translate(x, y);
+
+        // Wave-lock expanding rings when sampling incoming waves
+        if (lock > 0.02) {
+          for (let r = 0; r < 2; r++) {
+            const ringPhase = ((frame * 0.045 + r * 0.5) % 1);
+            const radius = lerp(34, 92, ringPhase);
+            const ringAlpha = (1 - ringPhase) * 0.65 * lock;
+            ctx.beginPath();
+            ctx.arc(0, 0, radius, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(0, 119, 255, ${ringAlpha.toFixed(3)})`;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
+        }
+
+        // Microphone body capsule
+        drawRoundedRectPath(-24, -42, 48, 84, 22);
+        ctx.fillStyle = PALETTE.inkDark;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = PALETTE.electricBlue;
+        ctx.stroke();
+
+        // Acoustic mesh grille lines
+        ctx.strokeStyle = 'rgba(238, 245, 250, 0.55)';
+        ctx.lineWidth = 2;
+        for (let gy = -22; gy <= 6; gy += 9) {
+          ctx.beginPath();
+          ctx.moveTo(-12, gy);
+          ctx.lineTo(12, gy);
+          ctx.stroke();
+        }
+
+        // Active sampling indicator LED
+        ctx.beginPath();
+        ctx.arc(0, 24, 6, 0, Math.PI * 2);
+        ctx.fillStyle = lock > 0.4 ? PALETTE.coral : PALETTE.electricBlue;
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // BEAT 1 (00-10s / FRAMES 0-240): LOUD INCOMING WAVES & HIGH dB METER
+      // =========================================================================
+      function renderBeat1_LoudWaves(frame) {
+        const waveY = LOGICAL_HEIGHT * 0.54;
+        const enter = easeOutQuint(progressInRange(frame, 0, 24));
+        const amp = lerp(25, 138, enter) + Math.sin(frame * 0.32) * 10 * enter;
+
+        // Horizontal baseline axis
+        ctx.save();
+        ctx.strokeStyle = PALETTE.axisLine;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_LEFT, waveY);
+        ctx.lineTo(SAFE_RIGHT, waveY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Secondary trailing wave + primary loud pressure wave
+        drawWaveformPath({
+          xStart: SAFE_LEFT,
+          xEnd: SAFE_RIGHT,
+          centerY: waveY,
+          amplitude: amp * 0.58,
+          frame: frame,
+          phaseShift: 0.7,
+          color: PALETTE.coral,
+          lineWidth: 2.5,
+          fillGradient: false,
+          showCrests: false
+        });
+
+        drawWaveformPath({
+          xStart: SAFE_LEFT,
+          xEnd: SAFE_RIGHT,
+          centerY: waveY,
+          amplitude: amp,
+          frame: frame,
+          phaseShift: 0,
+          color: PALETTE.inkDark,
+          lineWidth: 5,
+          fillGradient: true,
+          showCrests: true
+        });
+
+        const dbVal = 88 + Math.sin(frame * 0.35) * 6;
+        drawAnimatedSoundMeter(frame, dbVal);
+
+        const calloutAlpha =
+          progressInRange(frame, 18, 42) * (1 - progressInRange(frame, 215, 238));
+        drawBriefCallout(
+          'HIGH PRESSURE WAVES',
+          SAFE_CENTER_X,
+          waveY - 178,
+          PALETTE.coral,
+          calloutAlpha,
+          'center',
+          19
+        );
+      }
+
+      // =========================================================================
+      // BEAT 2 (10-25s / FRAMES 240-600): MICROPHONE SAMPLES INCOMING WAVES
+      // =========================================================================
+      function renderBeat2_MicSampling(frame) {
+        const waveY = LOGICAL_HEIGHT * 0.54;
+        const micX = SAFE_LEFT + 115;
+        const lockProg = easeInOutCubic(progressInRange(frame, 248, 300));
+        const amp = 126 + Math.sin(frame * 0.25) * 8;
+
+        // Axis line
+        ctx.save();
+        ctx.strokeStyle = PALETTE.axisLine;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_LEFT, waveY);
+        ctx.lineTo(SAFE_RIGHT, waveY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Incoming sound wave passing through microphone
+        drawWaveformPath({
+          xStart: SAFE_LEFT,
+          xEnd: SAFE_RIGHT,
+          centerY: waveY,
+          amplitude: amp,
+          frame: frame,
+          phaseShift: 0,
+          color: PALETTE.inkDark,
+          lineWidth: 4.5,
+          fillGradient: true,
+          showCrests: true
+        });
+
+        // Sampled digital signal ticks streaming rightward from mic
+        const sampleCount = 12;
+        ctx.save();
+        for (let i = 0; i < sampleCount; i++) {
+          const u = clamp((micX - SAFE_LEFT) / (SAFE_RIGHT - SAFE_LEFT) + (i / sampleCount) * 0.62, 0, 1);
+          const sx = SAFE_LEFT + u * (SAFE_RIGHT - SAFE_LEFT);
+          const sy = waveY - sampleIncomingNoise(u, frame, amp);
+
+          ctx.beginPath();
+          ctx.moveTo(sx, waveY);
+          ctx.lineTo(sx, sy);
+          ctx.strokeStyle = 'rgba(0, 119, 255, 0.45)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.electricBlue;
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Microphone capsule positioned above wave axis
+        drawMicrophoneCapsule(micX, waveY - 122, frame, lockProg);
+
+        drawAnimatedSoundMeter(frame, 86 + Math.cos(frame * 0.28) * 5);
+
+        const c1 = progressInRange(frame, 260, 286) * (1 - progressInRange(frame, 410, 435));
+        const c2 = progressInRange(frame, 425, 452) * (1 - progressInRange(frame, 578, 598));
+        drawBriefCallout('FEED-FORWARD MIC', micX + 18, waveY - 186, PALETTE.electricBlue, c1, 'left', 18);
+        drawBriefCallout('PEAK-TROUGH SAMPLING', SAFE_RIGHT, waveY - 176, PALETTE.electricBlue, c2, 'right', 18);
+      }
+
+      // =========================================================================
+      // BEAT 3 (25-40s / FRAMES 600-960): 180-DEGREE INVERSION IN ELECTRIC BLUE
+      // =========================================================================
+      function renderBeat3_OppositePhase(frame) {
+        const waveY = LOGICAL_HEIGHT * 0.54;
+        const flipProg = easeInOutCubic(progressInRange(frame, 612, 705));
+        const amp = 118;
+
+        // Horizontal axis
+        ctx.save();
+        ctx.strokeStyle = PALETTE.axisLine;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_LEFT, waveY);
+        ctx.lineTo(SAFE_RIGHT, waveY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Faded incoming reference wave
+        drawWaveformPath({
+          xStart: SAFE_LEFT,
+          xEnd: SAFE_RIGHT,
+          centerY: waveY,
+          amplitude: amp,
+          frame: frame,
+          phaseShift: 0,
+          color: 'rgba(15, 23, 42, 0.34)',
+          lineWidth: 3,
+          fillGradient: false,
+          showCrests: false
+        });
+
+        // Electric-blue anti-noise wave morphing from phase 0 -> PI (180 deg)
+        const antiPhase = lerp(0, Math.PI, flipProg);
+        drawWaveformPath({
+          xStart: SAFE_LEFT,
+          xEnd: SAFE_RIGHT,
+          centerY: waveY,
+          amplitude: amp,
+          frame: frame,
+          phaseShift: antiPhase,
+          color: PALETTE.electricBlue,
+          lineWidth: 5,
+          fillGradient: true,
+          showCrests: true
+        });
+
+        // Vertical 180-degree phase-inversion markers across the wave
+        if (flipProg > 0.35) {
+          const markerAlpha = clamp((flipProg - 0.35) / 0.65, 0, 1);
+          ctx.save();
+          ctx.globalAlpha = markerAlpha;
+          for (let k = 1; k <= 4; k++) {
+            const u = k / 5;
+            const mx = SAFE_LEFT + u * (SAFE_RIGHT - SAFE_LEFT);
+            const yOrig = waveY - sampleIncomingNoise(u, frame, amp);
+            const yInv = waveY + sampleIncomingNoise(u, frame, amp);
+
+            ctx.beginPath();
+            ctx.setLineDash([4, 4]);
+            ctx.moveTo(mx, yOrig);
+            ctx.lineTo(mx, yInv);
+            ctx.strokeStyle = PALETTE.coral;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.restore();
+        }
+
+        drawAnimatedSoundMeter(frame, 85 + Math.sin(frame * 0.22) * 4);
+
+        const c1 = progressInRange(frame, 625, 650) * (1 - progressInRange(frame, 935, 958));
+        drawBriefCallout('180° PHASE FLIP', SAFE_CENTER_X, waveY - 178, PALETTE.electricBlue, c1, 'center', 20);
+      }
+
+      // =========================================================================
+      // BEAT 4 (40-55s / FRAMES 960-1320): WAVE COMBINATION & SHARP dB DROP
+      // =========================================================================
+      function renderBeat4_CombineAndShrink(frame) {
+        const waveY = LOGICAL_HEIGHT * 0.54;
+        const mergeProg = easeInOutCubic(progressInRange(frame, 972, 1180));
+        const fullAmp = 114;
+
+        // Axis line
+        ctx.save();
+        ctx.strokeStyle = PALETTE.axisLine;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_LEFT, waveY);
+        ctx.lineTo(SAFE_RIGHT, waveY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Separating component waves fade as they merge into single attenuated wave
+        const compAlpha = 1 - easeInOutCubic(progressInRange(mergeProg, 0.25, 0.85));
+        if (compAlpha > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = compAlpha;
+          drawWaveformPath({
+            xStart: SAFE_LEFT,
+            xEnd: SAFE_RIGHT,
+            centerY: waveY - lerp(44, 0, mergeProg),
+            amplitude: fullAmp * lerp(0.75, 0.16, mergeProg),
+            frame: frame,
+            phaseShift: 0,
+            color: PALETTE.inkSlate,
+            lineWidth: 3,
+            fillGradient: false,
+            showCrests: false
+          });
+
+          drawWaveformPath({
+            xStart: SAFE_LEFT,
+            xEnd: SAFE_RIGHT,
+            centerY: waveY + lerp(44, 0, mergeProg),
+            amplitude: fullAmp * lerp(0.75, 0.16, mergeProg),
+            frame: frame,
+            phaseShift: Math.PI,
+            color: PALETTE.electricBlue,
+            lineWidth: 3,
+            fillGradient: false,
+            showCrests: false
+          });
+          ctx.restore();
+        }
+
+        // Combined resulting wave shrinks noticeably in amplitude
+        const residualAmp = lerp(fullAmp * 0.85, 16, mergeProg) + Math.sin(frame * 0.25) * 2.5 * (1 - mergeProg * 0.7);
+        drawWaveformPath({
+          xStart: SAFE_LEFT,
+          xEnd: SAFE_RIGHT,
+          centerY: waveY,
+          amplitude: Math.max(8, residualAmp),
+          frame: frame,
+          phaseShift: 0,
+          color: mergeProg > 0.65 ? PALETTE.emerald : PALETTE.electricBlue,
+          lineWidth: 4.5,
+          fillGradient: true,
+          showCrests: false
+        });
+
+        // Sound meter drops sharply from ~86 dB down to ~31 dB
+        const dbVal = lerp(86, 31, mergeProg) + Math.sin(frame * 0.3) * 1.8;
+        drawAnimatedSoundMeter(frame, dbVal);
+
+        const c1 = progressInRange(frame, 985, 1012) * (1 - progressInRange(frame, 1295, 1318));
+        drawBriefCallout(
+          'AMPLITUDE COLLAPSES',
+          SAFE_CENTER_X,
+          waveY - 178,
+          mergeProg > 0.6 ? PALETTE.emerald : PALETTE.electricBlue,
+          c1,
+          'center',
+          20
+        );
+      }
+
+      // =========================================================================
+      // BEAT 5 (55-60s / FRAMES 1320-1440): KINETIC PAYOFF & NEAR-ZERO WAVE
+      // =========================================================================
+      function renderBeat5_KineticPayoff(frame) {
+        const localFrame = frame - 1320; // 0..119
+        const burstProg = easeOutBack(progressInRange(localFrame, 0, 26));
+        const loopFade = progressInRange(localFrame, 102, 119);
+        const waveY = LOGICAL_HEIGHT * 0.64;
+
+        // Calm near-zero residual wave
+        ctx.save();
+        ctx.strokeStyle = PALETTE.axisLine;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_LEFT, waveY);
+        ctx.lineTo(SAFE_RIGHT, waveY);
+        ctx.stroke();
+        ctx.restore();
+
+        drawWaveformPath({
+          xStart: SAFE_LEFT,
+          xEnd: SAFE_RIGHT,
+          centerY: waveY,
+          amplitude: 9 + Math.sin(frame * 0.22) * 1.5,
+          frame: frame,
+          phaseShift: 0,
+          color: PALETTE.emerald,
+          lineWidth: 4,
+          fillGradient: false,
+          showCrests: false
+        });
+
+        // Bold kinetic payoff centerpiece (clean typography, zero boxes/cards)
+        ctx.save();
+        const centerY = LOGICAL_HEIGHT * 0.43;
+        const scale = lerp(0.55, 1.05, burstProg) - 0.05 * easeInOutCubic(progressInRange(localFrame, 26, 48));
+        ctx.translate(SAFE_CENTER_X, centerY);
+        ctx.scale(scale, scale);
+
+        const lines = [
+          { text: 'DESTRUCTIVE', color: PALETTE.electricBlue, size: 48 },
+          { text: 'INTERFERENCE.', color: PALETTE.inkDark, size: 46 },
+          { text: 'SCIENCE IS WILD!', color: PALETTE.coral, size: 44 }
+        ];
+
+        const lineSpacing = 62;
+        const startY = -((lines.length - 1) * lineSpacing) * 0.5;
+
+        for (let i = 0; i < lines.length; i++) {
+          const item = lines[i];
+          const itemAlpha = easeOutQuint(progressInRange(localFrame, i * 4, i * 4 + 16));
+          ctx.save();
+          ctx.globalAlpha = itemAlpha;
+          ctx.font = `900 ${item.size}px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          ctx.lineWidth = 5;
+          ctx.strokeStyle = 'rgba(238, 245, 250, 0.92)';
+          ctx.strokeText(item.text, 0, startY + i * lineSpacing);
+
+          ctx.fillStyle = item.color;
+          ctx.fillText(item.text, 0, startY + i * lineSpacing);
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // Sound meter settled cleanly around 24 dB
+        drawAnimatedSoundMeter(frame, 24 + Math.sin(frame * 0.2) * 1.2);
+
+        // Seamless loop fade at final frames
+        if (loopFade > 0) {
+          ctx.fillStyle = `rgba(238, 245, 250, ${loopFade.toFixed(3)})`;
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        }
+      }
+
+      // =========================================================================
+      // MASTER RENDERER & 24FPS FIXED TIMESTEP LOOP
+      // =========================================================================
+      function renderFrame(frame) {
+        try {
+          ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+          // Update top progress indicator (0% -> 100% over 1440 frames)
+          const progressPct = ((frame + 1) / TOTAL_FRAMES) * 100;
+          progressFill.style.width = `${progressPct.toFixed(2)}%`;
+
+          drawCoolStudioBackdrop();
+
+          if (frame < 240) {
+            renderBeat1_LoudWaves(frame);
+          } else if (frame < 600) {
+            renderBeat2_MicSampling(frame);
+          } else if (frame < 960) {
+            renderBeat3_OppositePhase(frame);
+          } else if (frame < 1320) {
+            renderBeat4_CombineAndShrink(frame);
+          } else {
+            renderBeat5_KineticPayoff(frame);
+          }
+
+          // Top karaoke kinetic subtitles rendered cleanly near top safe zone
+          drawTopKaraokeSubtitles(frame);
+        } catch (err) {
+          console.error('Render frame error at ' + frame + ':', err);
+        }
+      }
+
+      function tick(now) {
+        try {
+          const dt = Math.min(now - lastTimestamp, 250);
+          lastTimestamp = now;
+          accumulatorMs += dt;
+
+          let stepped = false;
+          while (accumulatorMs >= FRAME_DURATION_MS) {
+            accumulatorMs -= FRAME_DURATION_MS;
+            currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+            stepped = true;
+          }
+
+          if (stepped) {
+            renderFrame(currentFrame);
+          }
+        } catch (err) {
+          console.error('Animation loop error:', err);
+        }
+
+        window.requestAnimationFrame(tick);
+      }
+
+      window.addEventListener('resize', function () {
+        updateViewportScale();
+        setupHighDPICanvas();
+        renderFrame(currentFrame);
+      });
+
+      updateViewportScale();
+      setupHighDPICanvas();
+      renderFrame(0);
+      window.requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

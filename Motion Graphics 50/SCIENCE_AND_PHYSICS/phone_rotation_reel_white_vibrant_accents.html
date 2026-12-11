@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How Does Your Phone Know You're Rotating It?</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Lock viewport with zero scrollbars */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #ffffff;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Full-bleed white stage centering the scaled 720x1200 logical frame */
+    #viewport-shell {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #ffffff;
+      overflow: hidden;
+    }
+
+    /* 720x1200 logical stage scaled cleanly to fit any viewport aspect ratio */
+    #stage-frame {
+      position: relative;
+      width: 720px;
+      height: 1200px;
+      transform-origin: center center;
+      overflow: hidden;
+      background-color: #ffffff;
+    }
+
+    /* Thin progress bar pinned to top edge */
+    #top-progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: rgba(15, 23, 42, 0.08);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #top-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2563eb 0%, #7c3aed 45%, #f97316 78%, #10b981 100%);
+      transition: none;
+    }
+
+    /* Clean fixed topic header directly below top progress bar */
+    #topic-header {
+      position: absolute;
+      top: 14px;
+      left: 48px;
+      right: 48px;
+      z-index: 20;
+      pointer-events: none;
+      text-align: center;
+    }
+
+    #topic-title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: #0f172a;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #reel-canvas {
+      display: block;
+      width: 720px;
+      height: 1200px;
+      background-color: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport-shell">
+    <div id="stage-frame">
+      <div id="top-progress-track">
+        <div id="top-progress-fill"></div>
+      </div>
+      <header id="topic-header">
+        <h1 id="topic-title">HOW DOES YOUR PHONE KNOW YOU'RE ROTATING IT?</h1>
+      </header>
+      <canvas id="reel-canvas"></canvas>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // TIMELINE & STAGE CONSTANTS (60s @ 24fps = 1440 frames)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1200;
+      const FPS = 24;
+      const FRAME_DURATION_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 60 * FPS; // 1440 frames (0..1439)
+
+      // Safe-zone boundaries (>=48px from all edges, >=110px below top)
+      const SAFE_EDGE = 48;
+      const SAFE_TOP = 114;
+      const SAFE_BOTTOM = LOGICAL_HEIGHT - 48;
+      const SAFE_LEFT = SAFE_EDGE;
+      const SAFE_RIGHT = LOGICAL_WIDTH - SAFE_EDGE;
+      const SAFE_CENTER_X = LOGICAL_WIDTH * 0.5;
+
+      const PALETTE = {
+        bgWhite: '#ffffff',
+        inkDark: '#0f172a',
+        inkSoft: '#475569',
+        electricBlue: '#2563eb',
+        violet: '#7c3aed',
+        coral: '#f97316',
+        coralBright: '#ff5a5f',
+        yellow: '#eab308',
+        mint: '#10b981',
+        phoneFrame: '#1e293b',
+        phoneScreen: '#f8fafc',
+        gridDot: 'rgba(15, 23, 42, 0.11)'
+      };
+
+      // DOM elements
+      const stageFrame = document.getElementById('stage-frame');
+      const progressFill = document.getElementById('top-progress-fill');
+      const canvas = document.getElementById('reel-canvas');
+      const ctx = canvas.getContext('2d');
+
+      // Playback state (auto-starts immediately on load, locked to 24fps)
+      let currentFrame = 0;
+      let lastTimestamp = performance.now();
+      let accumulatorMs = 0;
+
+      // =========================================================================
+      // EASING & INTERPOLATION UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function progressInRange(frame, start, end) {
+        if (end <= start) return 1;
+        return clamp((frame - start) / (end - start), 0, 1);
+      }
+
+      function easeOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      function easeSpringOut(t) {
+        const c = clamp(t, 0, 1);
+        if (c === 0 || c === 1) return c;
+        return 1 - Math.pow(2, -10 * c) * Math.cos(c * Math.PI * 3.2);
+      }
+
+      function seededRand(seed) {
+        const x = Math.sin(seed * 91.3458 + 17.13) * 47453.5453;
+        return x - Math.floor(x);
+      }
+
+      // =========================================================================
+      // RESPONSIVE SCALING & HIGH-DPI CANVAS SETUP
+      // =========================================================================
+      function updateViewportScale() {
+        try {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const scale = Math.min(vw / LOGICAL_WIDTH, vh / LOGICAL_HEIGHT);
+          stageFrame.style.transform = `scale(${scale.toFixed(5)})`;
+        } catch (err) {
+          console.error('Viewport scale error:', err);
+        }
+      }
+
+      function setupHighDPICanvas() {
+        try {
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          canvas.width = LOGICAL_WIDTH * dpr;
+          canvas.height = LOGICAL_HEIGHT * dpr;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        } catch (err) {
+          console.error('DPI canvas setup error:', err);
+        }
+      }
+
+      function drawRoundedRectPath(x, y, w, h, r) {
+        const radius = Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      // =========================================================================
+      // 3D VECTOR PROJECTION & SHARED DRAWING HELPERS
+      // =========================================================================
+      function vec3(x, y, z) {
+        return { x: x, y: y, z: z };
+      }
+
+      function rotateXYZ(p, rx, ry, rz) {
+        let x = p.x;
+        let y = p.y;
+        let z = p.z;
+
+        if (rx !== 0) {
+          const cx = Math.cos(rx);
+          const sx = Math.sin(rx);
+          const ny = y * cx - z * sx;
+          const nz = y * sx + z * cx;
+          y = ny;
+          z = nz;
+        }
+
+        if (ry !== 0) {
+          const cy = Math.cos(ry);
+          const sy = Math.sin(ry);
+          const nx = x * cy + z * sy;
+          const nz = -x * sy + z * cy;
+          x = nx;
+          z = nz;
+        }
+
+        if (rz !== 0) {
+          const cz = Math.cos(rz);
+          const sz = Math.sin(rz);
+          const nx = x * cz - y * sz;
+          const ny = x * sz + y * cz;
+          x = nx;
+          y = ny;
+        }
+
+        return { x: x, y: y, z: z };
+      }
+
+      function project3D(p, cx, cy, fov, dist) {
+        const denom = Math.max(140, dist - p.z);
+        const f = fov / denom;
+        return {
+          x: cx + p.x * f,
+          y: cy + p.y * f,
+          scale: f,
+          z: p.z
+        };
+      }
+
+      // Pure white background with subtle precision dot matrix & floating particles
+      function drawWhiteCanvasField(frame, accentColor) {
+        ctx.fillStyle = PALETTE.bgWhite;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Soft tinted ambient aura in center
+        const aura = ctx.createRadialGradient(
+          SAFE_CENTER_X,
+          LOGICAL_HEIGHT * 0.5,
+          20,
+          SAFE_CENTER_X,
+          LOGICAL_HEIGHT * 0.5,
+          390
+        );
+        aura.addColorStop(0, accentColor ? accentColor + '16' : 'rgba(37, 99, 235, 0.08)');
+        aura.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = aura;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Precision dot grid inside safe zone
+        ctx.fillStyle = PALETTE.gridDot;
+        const step = 48;
+        for (let x = SAFE_LEFT; x <= SAFE_RIGHT; x += step) {
+          for (let y = SAFE_TOP + 12; y <= SAFE_BOTTOM - 12; y += step) {
+            ctx.beginPath();
+            ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Subtle drifting accent particles
+        const accList = [
+          PALETTE.electricBlue,
+          PALETTE.violet,
+          PALETTE.coral,
+          PALETTE.yellow,
+          PALETTE.mint
+        ];
+        for (let i = 0; i < 16; i++) {
+          const sx = seededRand(i * 13 + 1);
+          const sy = seededRand(i * 29 + 7);
+          const px = lerp(SAFE_LEFT + 12, SAFE_RIGHT - 12, sx) + Math.sin(frame * 0.035 + i) * 14;
+          const py = lerp(SAFE_TOP + 20, SAFE_BOTTOM - 20, sy) + Math.cos(frame * 0.03 + i * 1.4) * 14;
+          ctx.beginPath();
+          ctx.arc(px, py, 3 + (i % 3), 0, Math.PI * 2);
+          ctx.fillStyle = accList[i % accList.length] + '55';
+          ctx.fill();
+        }
+      }
+
+      // Monospaced technical callout (1-4 words max, no boxes/cards)
+      function drawTechCallout(text, x, y, color, alpha, align, sizePx) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `700 ${sizePx || 18}px 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace`;
+        ctx.textAlign = align || 'center';
+        ctx.textBaseline = 'middle';
+
+        const cx = clamp(x, SAFE_LEFT + 4, SAFE_RIGHT - 4);
+        const cy = clamp(y, SAFE_TOP + 16, SAFE_BOTTOM - 16);
+
+        ctx.fillStyle = color;
+        ctx.fillText(text, cx, cy);
+        ctx.restore();
+      }
+
+      // Draw a curved 2D directional arrow arc
+      function drawCurvedArrowArc(cx, cy, radius, startAng, endAng, color, lineWidth, headAtEnd) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lineWidth || 3;
+        ctx.lineCap = 'round';
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, startAng, endAng, endAng < startAng);
+        ctx.stroke();
+
+        const tipAng = headAtEnd ? endAng : startAng;
+        const dirSign = headAtEnd ? (endAng >= startAng ? 1 : -1) : (endAng >= startAng ? -1 : 1);
+        const tangent = tipAng + dirSign * Math.PI * 0.5;
+
+        const tipX = cx + Math.cos(tipAng) * radius;
+        const tipY = cy + Math.sin(tipAng) * radius;
+        const headLen = 12;
+
+        ctx.beginPath();
+        ctx.moveTo(tipX, tipY);
+        ctx.lineTo(
+          tipX - Math.cos(tangent - 0.55) * headLen,
+          tipY - Math.sin(tangent - 0.55) * headLen
+        );
+        ctx.lineTo(
+          tipX - Math.cos(tangent + 0.55) * headLen,
+          tipY - Math.sin(tangent + 0.55) * headLen
+        );
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw a 3D smartphone body with dynamic screen UI and optional sensor highlights
+      function drawPhone3D(opts) {
+        const {
+          cx,
+          cy,
+          rx,
+          ry,
+          rz,
+          w = 196,
+          h = 396,
+          depth = 20,
+          fov = 900,
+          dist = 960,
+          accentColor = PALETTE.electricBlue,
+          screenRot = 0,
+          isLandscapeUI = false,
+          showSensorChip = false,
+          alpha = 1
+        } = opts;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        const hw = w * 0.5;
+        const hh = h * 0.5;
+        const hd = depth * 0.5;
+
+        const frontLocal = [
+          vec3(-hw, -hh, hd),
+          vec3(hw, -hh, hd),
+          vec3(hw, hh, hd),
+          vec3(-hw, hh, hd)
+        ];
+        const backLocal = [
+          vec3(-hw, -hh, -hd),
+          vec3(hw, -hh, -hd),
+          vec3(hw, hh, -hd),
+          vec3(-hw, hh, -hd)
+        ];
+
+        const frontW = frontLocal.map((p) => rotateXYZ(p, rx, ry, rz));
+        const backW = backLocal.map((p) => rotateXYZ(p, rx, ry, rz));
+
+        const front2D = frontW.map((p) => project3D(p, cx, cy, fov, dist));
+        const back2D = backW.map((p) => project3D(p, cx, cy, fov, dist));
+
+        const frontZ = (frontW[0].z + frontW[1].z + frontW[2].z + frontW[3].z) * 0.25;
+        const backZ = (backW[0].z + backW[1].z + backW[2].z + backW[3].z) * 0.25;
+        const frontCloser = frontZ >= backZ;
+
+        function quad(pts, fill, stroke, lw) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.closePath();
+          if (fill) {
+            ctx.fillStyle = fill;
+            ctx.fill();
+          }
+          if (stroke) {
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = lw || 2;
+            ctx.stroke();
+          }
+        }
+
+        // Side walls
+        for (let i = 0; i < 4; i++) {
+          const next = (i + 1) % 4;
+          const avgZ = (frontW[i].z + frontW[next].z + backW[next].z + backW[i].z) * 0.25;
+          quad(
+            [front2D[i], front2D[next], back2D[next], back2D[i]],
+            avgZ > 0 ? '#cbd5e1' : '#94a3b8',
+            accentColor,
+            1.4
+          );
+        }
+
+        const farPts = frontCloser ? back2D : front2D;
+        const nearPts = frontCloser ? front2D : back2D;
+
+        quad(farPts, '#e2e8f0', '#64748b', 1.6);
+        quad(nearPts, PALETTE.phoneFrame, accentColor, 2.8);
+
+        if (frontCloser) {
+          const p0 = front2D[0];
+          const p1 = front2D[1];
+          const p3 = front2D[3];
+
+          const ux = (p1.x - p0.x) / w;
+          const uy = (p1.y - p0.y) / w;
+          const vx = (p3.x - p0.x) / h;
+          const vy = (p3.y - p0.y) / h;
+
+          ctx.save();
+          ctx.transform(ux, uy, vx, vy, p0.x, p0.y);
+
+          const pad = 11;
+          drawRoundedRectPath(pad, pad, w - pad * 2, h - pad * 2, 22);
+          ctx.fillStyle = PALETTE.phoneScreen;
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.stroke();
+
+          // Screen layout rotates smoothly between portrait and landscape
+          ctx.save();
+          ctx.translate(w * 0.5, h * 0.5);
+          ctx.rotate(screenRot);
+
+          const tileColors = [
+            PALETTE.electricBlue,
+            PALETTE.violet,
+            PALETTE.coral,
+            PALETTE.yellow,
+            PALETTE.mint,
+            PALETTE.electricBlue
+          ];
+
+          if (isLandscapeUI) {
+            const cols = 3;
+            const rows = 2;
+            const tw = 44;
+            const th = 34;
+            const gap = 10;
+            const sx = -((cols * tw + (cols - 1) * gap) * 0.5);
+            const sy = -((rows * th + (rows - 1) * gap) * 0.5);
+            for (let r = 0; r < rows; r++) {
+              for (let c = 0; c < cols; c++) {
+                const idx = r * cols + c;
+                drawRoundedRectPath(sx + c * (tw + gap), sy + r * (th + gap), tw, th, 8);
+                ctx.fillStyle = tileColors[idx] + '24';
+                ctx.fill();
+                ctx.strokeStyle = tileColors[idx];
+                ctx.lineWidth = 2;
+                ctx.stroke();
+              }
+            }
+          } else {
+            const cols = 2;
+            const rows = 3;
+            const tw = 56;
+            const th = 44;
+            const gap = 12;
+            const sx = -((cols * tw + (cols - 1) * gap) * 0.5);
+            const sy = -((rows * th + (rows - 1) * gap) * 0.5) + 8;
+            for (let r = 0; r < rows; r++) {
+              for (let c = 0; c < cols; c++) {
+                const idx = r * cols + c;
+                drawRoundedRectPath(sx + c * (tw + gap), sy + r * (th + gap), tw, th, 9);
+                ctx.fillStyle = tileColors[idx] + '22';
+                ctx.fill();
+                ctx.strokeStyle = tileColors[idx];
+                ctx.lineWidth = 2;
+                ctx.stroke();
+              }
+            }
+
+            // Top camera pill
+            drawRoundedRectPath(-30, -168, 60, 14, 7);
+            ctx.fillStyle = PALETTE.phoneFrame;
+            ctx.fill();
+          }
+
+          if (showSensorChip) {
+            drawRoundedRectPath(-28, -28, 56, 56, 10);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+            ctx.strokeStyle = PALETTE.violet;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(0, 0, 10, 0, Math.PI * 2);
+            ctx.fillStyle = PALETTE.coral;
+            ctx.fill();
+          }
+
+          ctx.restore();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // BEAT 1 (00–10s / FRAMES 0–239): 3D PHONE ROTATION + QUESTION MARK
+      // =========================================================================
+      function renderBeat1_PhoneAndQuestion(frame) {
+        const t = progressInRange(frame, 0, 240);
+        const angle = t * Math.PI * 2;
+        const qAppear = easeSpringOut(progressInRange(frame, 36, 90));
+        const qPulse = 1 + 0.06 * Math.sin(frame * 0.18);
+
+        drawWhiteCanvasField(frame, PALETTE.electricBlue);
+
+        const cx = SAFE_CENTER_X;
+        const cy = LOGICAL_HEIGHT * 0.55;
+
+        // Rotating 3D phone
+        drawPhone3D({
+          cx: cx,
+          cy: cy,
+          rx: Math.sin(angle) * 0.36,
+          ry: angle * 1.15,
+          rz: Math.sin(angle * 0.8) * 0.24,
+          w: 204,
+          h: 408,
+          depth: 22,
+          accentColor: PALETTE.electricBlue,
+          alpha: easeOutCubic(progressInRange(frame, 0, 20))
+        });
+
+        // Orbiting rotation arrows around the phone
+        drawCurvedArrowArc(cx, cy, 248, -0.65 + angle * 0.4, 0.55 + angle * 0.4, PALETTE.violet, 3.2, true);
+        drawCurvedArrowArc(cx, cy, 248, Math.PI - 0.55 - angle * 0.4, Math.PI + 0.65 - angle * 0.4, PALETTE.coral, 3.2, true);
+
+        // Animated question mark floating above the rotating phone
+        if (qAppear > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = clamp(qAppear, 0, 1) * (1 - progressInRange(frame, 215, 238));
+          const qY = SAFE_TOP + 115 + Math.sin(frame * 0.14) * 10;
+          ctx.translate(cx, qY);
+          ctx.scale(qPulse, qPulse);
+
+          ctx.font = "900 96px 'Inter', sans-serif";
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = PALETTE.violet;
+          ctx.fillText('?', 0, 0);
+          ctx.restore();
+        }
+
+        const labelAlpha = progressInRange(frame, 24, 48) * (1 - progressInRange(frame, 215, 238));
+        drawTechCallout('3D ROTATION', SAFE_LEFT, SAFE_TOP + 22, PALETTE.electricBlue, labelAlpha, 'left', 18);
+        drawTechCallout('HOW DOES IT KNOW?', SAFE_RIGHT, SAFE_BOTTOM - 24, PALETTE.violet, labelAlpha, 'right', 18);
+      }
+
+      // =========================================================================
+      // BEAT 2 (10–25s / FRAMES 240–599): MAGNIFIED ACCELEROMETER & GYROSCOPE
+      // =========================================================================
+      function renderBeat2_SensorsReveal(frame) {
+        const enterProg = easeSpringOut(progressInRange(frame, 240, 275));
+        const exitProg = progressInRange(frame, 572, 598);
+
+        drawWhiteCanvasField(frame, PALETTE.violet);
+
+        ctx.save();
+        ctx.globalAlpha = enterProg * (1 - exitProg);
+
+        // Top sensor diagram: ACCELEROMETER (vibrating proof mass + springs + electric blue/yellow)
+        const accTop = SAFE_TOP + 48;
+        const accH = 385;
+        const accW = SAFE_RIGHT - SAFE_LEFT;
+
+        drawRoundedRectPath(SAFE_LEFT, accTop, accW, accH, 28);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = PALETTE.electricBlue;
+        ctx.stroke();
+
+        const accCy = accTop + accH * 0.56;
+        const massShift = Math.sin(frame * 0.55) * 34;
+
+        // Left & right spring coils
+        ctx.strokeStyle = PALETTE.yellow;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_LEFT + 54, accCy);
+        ctx.lineTo(SAFE_LEFT + 90, accCy - 18);
+        ctx.lineTo(SAFE_LEFT + 120, accCy + 18);
+        ctx.lineTo(SAFE_CENTER_X - 64 + massShift, accCy);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(SAFE_RIGHT - 54, accCy);
+        ctx.lineTo(SAFE_RIGHT - 90, accCy - 18);
+        ctx.lineTo(SAFE_RIGHT - 120, accCy + 18);
+        ctx.lineTo(SAFE_CENTER_X + 64 + massShift, accCy);
+        ctx.stroke();
+
+        // Proof mass block
+        drawRoundedRectPath(SAFE_CENTER_X - 64 + massShift, accCy - 54, 128, 108, 16);
+        ctx.fillStyle = PALETTE.electricBlue + '22';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = PALETTE.electricBlue;
+        ctx.stroke();
+
+        // Sense fingers inside proof mass
+        ctx.strokeStyle = PALETTE.mint;
+        ctx.lineWidth = 2.5;
+        for (let f = -36; f <= 36; f += 24) {
+          ctx.beginPath();
+          ctx.moveTo(SAFE_CENTER_X + f + massShift, accCy - 30);
+          ctx.lineTo(SAFE_CENTER_X + f + massShift, accCy + 30);
+          ctx.stroke();
+        }
+
+        // Bottom sensor diagram: GYROSCOPE (rotating ring + orthogonal Coriolis motion)
+        const gyroTop = accTop + accH + 44;
+        const gyroH = 385;
+
+        drawRoundedRectPath(SAFE_LEFT, gyroTop, accW, gyroH, 28);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = PALETTE.violet;
+        ctx.stroke();
+
+        const gyroCy = gyroTop + gyroH * 0.56;
+        const spin = frame * 0.09;
+        const coriolisOffset = Math.sin(frame * 0.22) * 22;
+
+        // Outer gyro ring
+        ctx.beginPath();
+        ctx.arc(SAFE_CENTER_X, gyroCy, 102, 0, Math.PI * 2);
+        ctx.strokeStyle = PALETTE.violet;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Rotating inner rotor disc
+        ctx.save();
+        ctx.translate(SAFE_CENTER_X + coriolisOffset, gyroCy);
+        ctx.rotate(spin);
+
+        drawRoundedRectPath(-46, -46, 92, 92, 18);
+        ctx.fillStyle = PALETTE.coral + '24';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, 14, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.yellow;
+        ctx.fill();
+        ctx.restore();
+
+        // Curved angular rate arrow around gyroscope
+        drawCurvedArrowArc(SAFE_CENTER_X, gyroCy, 122, -0.7, 0.7, PALETTE.mint, 3.2, true);
+
+        ctx.restore();
+
+        const calloutAlpha = progressInRange(frame, 265, 290) * (1 - exitProg);
+        drawTechCallout('ACCELEROMETER', SAFE_LEFT + 22, accTop + 28, PALETTE.electricBlue, calloutAlpha, 'left', 17);
+        drawTechCallout('GYROSCOPE', SAFE_LEFT + 22, gyroTop + 28, PALETTE.violet, calloutAlpha, 'left', 17);
+      }
+
+      // =========================================================================
+      // BEAT 3 (25–40s / FRAMES 600–959): THREE COLOURED XYZ AXES ROTATING
+      // =========================================================================
+      function renderBeat3_XYZAxes(frame) {
+        const t = progressInRange(frame, 600, 960);
+        const exitProg = progressInRange(frame, 935, 958);
+
+        drawWhiteCanvasField(frame, PALETTE.mint);
+
+        const cx = SAFE_CENTER_X;
+        const cy = LOGICAL_HEIGHT * 0.53;
+
+        const yaw = t * Math.PI * 2.5;
+        const pitch = Math.sin(t * Math.PI * 2) * 0.42;
+        const roll = Math.cos(t * Math.PI * 2) * 0.35;
+
+        // Draw phone in center
+        drawPhone3D({
+          cx: cx,
+          cy: cy,
+          rx: pitch,
+          ry: yaw * 0.45,
+          rz: roll,
+          w: 176,
+          h: 352,
+          depth: 18,
+          accentColor: PALETTE.electricBlue,
+          showSensorChip: true,
+          alpha: 1 - exitProg
+        });
+
+        // Three distinct coloured XYZ axes rotating in 3D space around phone
+        const axisLen = 235;
+        const axesSpec = [
+          { label: 'X', vec: vec3(axisLen, 0, 0), color: PALETTE.coral },
+          { label: 'Y', vec: vec3(0, -axisLen, 0), color: PALETTE.mint },
+          { label: 'Z', vec: vec3(0, 0, axisLen), color: PALETTE.electricBlue }
+        ];
+
+        ctx.save();
+        ctx.globalAlpha = 1 - exitProg;
+
+        for (let i = 0; i < axesSpec.length; i++) {
+          const spec = axesSpec[i];
+          const pStart = project3D(rotateXYZ(vec3(-spec.vec.x * 0.55, -spec.vec.y * 0.55, -spec.vec.z * 0.55), pitch, yaw, roll), cx, cy, 900, 960);
+          const pEnd = project3D(rotateXYZ(spec.vec, pitch, yaw, roll), cx, cy, 900, 960);
+
+          ctx.beginPath();
+          ctx.moveTo(pStart.x, pStart.y);
+          ctx.lineTo(pEnd.x, pEnd.y);
+          ctx.strokeStyle = spec.color;
+          ctx.lineWidth = 4;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+
+          // Axis endpoint node
+          ctx.beginPath();
+          ctx.arc(pEnd.x, pEnd.y, 8, 0, Math.PI * 2);
+          ctx.fillStyle = spec.color;
+          ctx.fill();
+
+          // Axis letter tag
+          ctx.font = "900 22px 'JetBrains Mono', monospace";
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = spec.color;
+          ctx.fillText(spec.label, pEnd.x, pEnd.y - 18);
+        }
+
+        // Rotation sweep arc around Y axis
+        drawCurvedArrowArc(cx, cy, 195, 0.2 + yaw * 0.3, 1.45 + yaw * 0.3, PALETTE.yellow, 3.4, true);
+
+        ctx.restore();
+
+        const labelAlpha = progressInRange(frame, 615, 640) * (1 - exitProg);
+        drawTechCallout('X · Y · Z AXES', SAFE_LEFT, SAFE_TOP + 22, PALETTE.inkDark, labelAlpha, 'left', 18);
+        drawTechCallout('PITCH · ROLL · YAW', SAFE_RIGHT, SAFE_BOTTOM - 24, PALETTE.electricBlue, labelAlpha, 'right', 18);
+      }
+
+      // =========================================================================
+      // BEAT 4 (40–55s / FRAMES 960–1319): SCREEN ORIENTATION RESPONSE
+      // =========================================================================
+      function renderBeat4_OrientationResponse(frame) {
+        const localT = progressInRange(frame, 960, 1320);
+        const exitProg = progressInRange(frame, 1295, 1318);
+
+        drawWhiteCanvasField(frame, PALETTE.yellow);
+
+        const cx = SAFE_CENTER_X;
+        const cy = LOGICAL_HEIGHT * 0.53;
+
+        // Smoothly tilt from upright portrait (0 rad) to sideways landscape (-1.35 rad) and back
+        const tiltWave = Math.sin(localT * Math.PI * 2);
+        const rollAngle = tiltWave * 1.32;
+        const isLandscape = Math.abs(rollAngle) > 0.72;
+        const targetScreenRot = isLandscape ? -Math.PI * 0.5 : 0;
+
+        drawPhone3D({
+          cx: cx,
+          cy: cy,
+          rx: 0.14 * Math.cos(localT * Math.PI * 2),
+          ry: 0.18 * tiltWave,
+          rz: rollAngle,
+          w: 196,
+          h: 396,
+          depth: 20,
+          accentColor: isLandscape ? PALETTE.mint : PALETTE.electricBlue,
+          screenRot: targetScreenRot,
+          isLandscapeUI: isLandscape,
+          alpha: 1 - exitProg
+        });
+
+        // Directional tilt arrows showing physical turn direction
+        drawCurvedArrowArc(
+          cx,
+          cy,
+          255,
+          -0.85,
+          -0.1,
+          isLandscape ? PALETTE.mint : PALETTE.coral,
+          3.5,
+          rollAngle >= 0
+        );
+        drawCurvedArrowArc(
+          cx,
+          cy,
+          255,
+          0.1,
+          0.85,
+          isLandscape ? PALETTE.mint : PALETTE.coral,
+          3.5,
+          rollAngle < 0
+        );
+
+        const alpha = progressInRange(frame, 975, 1000) * (1 - exitProg);
+        drawTechCallout(
+          isLandscape ? 'LANDSCAPE UI' : 'PORTRAIT UI',
+          SAFE_LEFT,
+          SAFE_TOP + 22,
+          isLandscape ? PALETTE.mint : PALETTE.electricBlue,
+          alpha,
+          'left',
+          18
+        );
+        drawTechCallout(
+          'AUTO-ROTATE',
+          SAFE_RIGHT,
+          SAFE_BOTTOM - 24,
+          PALETTE.violet,
+          alpha,
+          'right',
+          18
+        );
+      }
+
+      // =========================================================================
+      // BEAT 5 (55–60s / FRAMES 1320–1439): "TINY SENSORS. BIG INTELLIGENCE."
+      // =========================================================================
+      function renderBeat5_FinalPayoff(frame) {
+        const localFrame = frame - 1320; // 0..119
+        const springIn = easeSpringOut(progressInRange(localFrame, 0, 28));
+        const loopFade = progressInRange(localFrame, 102, 119);
+
+        drawWhiteCanvasField(frame, PALETTE.violet);
+
+        ctx.save();
+
+        // Bursting multi-colour particles around central kinetic headline
+        const accColors = [
+          PALETTE.electricBlue,
+          PALETTE.violet,
+          PALETTE.coral,
+          PALETTE.yellow,
+          PALETTE.mint
+        ];
+
+        const centerY = LOGICAL_HEIGHT * 0.5;
+        for (let i = 0; i < 36; i++) {
+          const ang = (i / 36) * Math.PI * 2 + seededRand(i) * 0.3;
+          const dist = easeOutCubic(progressInRange(localFrame, 0, 68)) * (110 + seededRand(i + 50) * 210);
+          const px = SAFE_CENTER_X + Math.cos(ang) * dist;
+          const py = centerY + Math.sin(ang) * dist * 1.1;
+          const pAlpha = (1 - progressInRange(localFrame, 30, 96)) * (1 - loopFade);
+
+          if (pAlpha > 0.01) {
+            ctx.beginPath();
+            ctx.arc(px, py, 3.5 + seededRand(i + 90) * 4, 0, Math.PI * 2);
+            ctx.fillStyle = accColors[i % accColors.length];
+            ctx.globalAlpha = clamp(pAlpha, 0, 1);
+            ctx.fill();
+          }
+        }
+
+        // Kinetic typography payoff: "Tiny sensors. Big intelligence."
+        ctx.globalAlpha = clamp(springIn, 0, 1) * (1 - loopFade);
+        const scale = lerp(0.72, 1.0, springIn);
+        ctx.translate(SAFE_CENTER_X, centerY);
+        ctx.scale(scale, scale);
+
+        ctx.font = "900 46px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        ctx.fillStyle = PALETTE.electricBlue;
+        ctx.fillText('Tiny sensors.', 0, -34);
+
+        ctx.fillStyle = PALETTE.inkDark;
+        ctx.fillText('Big intelligence.', 0, 34);
+
+        ctx.restore();
+
+        if (loopFade > 0) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${loopFade.toFixed(3)})`;
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        }
+      }
+
+      // =========================================================================
+      // MASTER FRAME DISPATCH & 24FPS FIXED TIMESTEP LOOP
+      // =========================================================================
+      function renderFrame(frame) {
+        try {
+          ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+          const progressPct = ((frame + 1) / TOTAL_FRAMES) * 100;
+          progressFill.style.width = `${progressPct.toFixed(2)}%`;
+
+          if (frame < 240) {
+            renderBeat1_PhoneAndQuestion(frame);
+          } else if (frame < 600) {
+            renderBeat2_SensorsReveal(frame);
+          } else if (frame < 960) {
+            renderBeat3_XYZAxes(frame);
+          } else if (frame < 1320) {
+            renderBeat4_OrientationResponse(frame);
+          } else {
+            renderBeat5_FinalPayoff(frame);
+          }
+        } catch (err) {
+          console.error('Frame render error at frame ' + frame + ':', err);
+        }
+      }
+
+      function tick(now) {
+        try {
+          const dt = Math.min(now - lastTimestamp, 250);
+          lastTimestamp = now;
+          accumulatorMs += dt;
+
+          let stepped = false;
+          while (accumulatorMs >= FRAME_DURATION_MS) {
+            accumulatorMs -= FRAME_DURATION_MS;
+            currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+            stepped = true;
+          }
+
+          if (stepped) {
+            renderFrame(currentFrame);
+          }
+        } catch (err) {
+          console.error('Animation loop error:', err);
+        }
+
+        window.requestAnimationFrame(tick);
+      }
+
+      window.addEventListener('resize', function () {
+        updateViewportScale();
+        setupHighDPICanvas();
+        renderFrame(currentFrame);
+      });
+
+      updateViewportScale();
+      setupHighDPICanvas();
+      renderFrame(0);
+      window.requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

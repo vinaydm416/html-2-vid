@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>How Does a QR Code Store Information?</title>
+  <style>
+    /* Full-bleed pure white stage framing with zero scrollbars, zero buttons, zero overlays */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F4F5F7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 26px 84px rgba(15, 23, 42, 0.14), 0 0 1px rgba(15, 23, 42, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="qrCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+       * Stage: 720x1200 (9:16 vertical 720p stage) | 1,440 frames @ 24fps (60.0s)
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60.0 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones: >= 48px horizontal padding & >= 115px below top header
+      const SAFE_X = 52;
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px
+      const HEADER_Y = 46;
+      const CONTENT_TOP = 124; // >= 115px below top header
+
+      // Visual Identity Palette on Pure White (#FFFFFF)
+      const PALETTE = {
+        bg: "#FFFFFF",
+        ink: "#0F172A",        // Deep dark ink for crisp QR modules & labels
+        inkSoft: "#475569",    // Secondary technical slate ink
+        blue: "#2563EB",       // Electric Blue (finder patterns)
+        violet: "#7C3AED",     // Violet (timing / version markers)
+        coral: "#EF4444",      // Coral (encoded data & laser scan)
+        yellow: "#F59E0B",     // Yellow (alignment pattern & bit highlights)
+        mint: "#10B981",       // Mint Green (encoded data & decoded website lock)
+        rule: "rgba(15, 23, 42, 0.12)"
+      };
+
+      const canvas = document.getElementById("qrCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & SPRING PHYSICS UTILITIES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Damped harmonic spring response for snappy module settling
+      function spring(t, omega = 14.5, zeta = 0.62) {
+        if (t <= 0) return 0;
+        const wd = omega * Math.sqrt(Math.max(0.05, 1 - zeta * zeta));
+        return 1 - Math.exp(-zeta * omega * t) * Math.cos(wd * t);
+      }
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * HIGH-DPI RESPONSIVE VIEWPORT SCALING (720x1200 LOGICAL STAGE)
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * DETERMINISTIC 15x15 QR MATRIX MODEL (FINDERS, TIMING, ALIGNMENT, DATA)
+       * ============================================================================
+       */
+      const QR_SIZE = 15;
+      const rand = seededRandom(15152026);
+
+      // Build structured 15x15 QR matrix with authentic finder patterns, timing lines,
+      // alignment marker, and deterministic pseudo-random data modules.
+      const qrModules = [];
+      for (let r = 0; r < QR_SIZE; r++) {
+        for (let c = 0; c < QR_SIZE; c++) {
+          let isDark = false;
+          let role = "data"; // 'finder', 'timing', 'alignment', 'data'
+
+          // Top-Left, Top-Right, Bottom-Left 7x7 Finder Patterns
+          const inTL = r < 7 && c < 7;
+          const inTR = r < 7 && c >= QR_SIZE - 7;
+          const inBL = r >= QR_SIZE - 7 && c < 7;
+
+          if (inTL || inTR || inBL) {
+            role = "finder";
+            const lr = inTL ? r : inTR ? r : r - (QR_SIZE - 7);
+            const lc = inTL ? c : inTR ? c - (QR_SIZE - 7) : c;
+            const onOuterBorder = lr === 0 || lr === 6 || lc === 0 || lc === 6;
+            const inInnerCore = lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4;
+            isDark = onOuterBorder || inInnerCore;
+          } else if (r === 6 || c === 6) {
+            // Timing pattern axes along row 6 and col 6
+            role = "timing";
+            isDark = (r + c) % 2 === 0;
+          } else if (r >= 9 && r <= 11 && c >= 9 && c <= 11) {
+            // Bottom-right alignment pattern (3x3)
+            role = "alignment";
+            isDark = (r === 9 || r === 11 || c === 9 || c === 11) || (r === 10 && c === 10);
+          } else {
+            role = "data";
+            isDark = rand() > 0.44;
+          }
+
+          // Deterministic stagger order for "square by square" assembly
+          const assemblyOrder = (r * QR_SIZE + c) / (QR_SIZE * QR_SIZE);
+          qrModules.push({
+            r,
+            c,
+            isDark,
+            role,
+            assemblyOrder,
+            dataAccent: (r + c) % 2 === 0 ? PALETTE.mint : PALETTE.coral,
+            phase: rand() * Math.PI * 2
+          });
+        }
+      }
+
+      // Ambient background motes for continuous motion in every frame
+      const ambientMotes = Array.from({ length: 30 }, (_, i) => {
+        const cols = [PALETTE.blue, PALETTE.violet, PALETTE.coral, PALETTE.yellow, PALETTE.mint];
+        return {
+          baseX: SAFE_X + rand() * SAFE_MAX_W,
+          baseY: CONTENT_TOP + 20 + rand() * (LOGIC_H - CONTENT_TOP - 80),
+          r: 1.5 + rand() * 2.2,
+          speed: 0.022 + rand() * 0.032,
+          ampX: 6 + rand() * 11,
+          ampY: 5 + rand() * 9,
+          phase: rand() * Math.PI * 2,
+          color: cols[i % cols.length],
+          alpha: 0.12 + rand() * 0.16
+        };
+      });
+
+      /**
+       * ============================================================================
+       * SAFE-CLAMPED TYPOGRAPHY & VECTOR DRAWING HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.ink,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        const measure = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        while (measure(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        const totalW = measure(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + totalW / 2, LOGIC_W - SAFE_X - totalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - totalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + totalW, LOGIC_W - SAFE_X);
+        }
+
+        const safeY = clamp(y, 24, LOGIC_H - 24);
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, safeY);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - totalW / 2;
+          else if (align === "right") cursorX = safeX - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, safeY);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders the 15x15 QR matrix centered at (cx, cy) with given total matrix size.
+       * Supports:
+       * - per-module spring / easeOutBack assembly
+       * - colored functional roles (finder = blue, alignment = yellow, timing = violet, data = mint/coral)
+       * - cell boundary grid overlay & bit pulse highlights
+       */
+      function drawQrMatrix(cx, cy, matrixSize, frame, opts = {}) {
+        const {
+          assemblyProgress = 1,
+          coloredRoles = false,
+          showCellGrid = false,
+          scanNormY = null,
+          alpha = 1
+        } = opts;
+
+        const cellSize = matrixSize / QR_SIZE;
+        const startX = cx - matrixSize / 2;
+        const startY = cy - matrixSize / 2;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha);
+
+        // Outer quiet-zone frame border
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(startX - 10, startY - 10, matrixSize + 20, matrixSize + 20);
+
+        for (let i = 0; i < qrModules.length; i++) {
+          const m = qrModules[i];
+
+          // Staggered module appearance for square-by-square assembly
+          const modStart = m.assemblyOrder * 0.78;
+          const modRaw = clamp((assemblyProgress - modStart) / 0.22);
+          if (modRaw <= 0) continue;
+
+          const backT = easeOutBack(modRaw);
+          const sp = spring(modRaw, 15, 0.65);
+          const settleScale = lerp(0.15, 1.0, clamp(backT * 0.7 + sp * 0.3, 0, 1.15));
+          const dropY = (1 - easeOutQuint(modRaw)) * (cellSize * 1.4);
+
+          const cellX = startX + m.c * cellSize;
+          const cellY = startY + m.r * cellSize;
+          const midX = cellX + cellSize / 2;
+          const midY = cellY + cellSize / 2 + dropY;
+
+          // Subtle bit pulse wave across matrix
+          const bitPulse = 0.5 + 0.5 * Math.sin(frame * 0.14 + m.phase);
+
+          // Check if laser scanner beam is currently sweeping over this row
+          let scannedBoost = 0;
+          if (scanNormY !== null) {
+            const rowNorm = (m.r + 0.5) / QR_SIZE;
+            const dist = Math.abs(rowNorm - scanNormY);
+            if (dist < 0.09) {
+              scannedBoost = 1 - dist / 0.09;
+            }
+          }
+
+          // Determine module fill color
+          let fillCol = m.isDark ? PALETTE.ink : PALETTE.bg;
+          if (coloredRoles) {
+            if (m.role === "finder") {
+              fillCol = m.isDark ? PALETTE.blue : "rgba(37, 99, 235, 0.10)";
+            } else if (m.role === "alignment") {
+              fillCol = m.isDark ? PALETTE.yellow : "rgba(245, 158, 11, 0.12)";
+            } else if (m.role === "timing") {
+              fillCol = m.isDark ? PALETTE.violet : "rgba(124, 58, 237, 0.10)";
+            } else {
+              // Data modules
+              fillCol = m.isDark ? m.dataAccent : "rgba(15, 23, 42, 0.03)";
+            }
+          } else if (scannedBoost > 0.15 && m.isDark) {
+            fillCol = PALETTE.coral;
+          }
+
+          const drawW = cellSize * 0.92 * settleScale;
+          const drawH = cellSize * 0.92 * settleScale;
+
+          if (m.isDark || coloredRoles) {
+            ctx.save();
+            ctx.globalAlpha = clamp(alpha) * (m.isDark ? 1 : 0.85);
+            ctx.fillStyle = fillCol;
+            ctx.fillRect(midX - drawW / 2, midY - drawH / 2, drawW, drawH);
+
+            // Subtle bit-pulse highlight on dark data/finder modules
+            if (m.isDark && bitPulse > 0.82 && assemblyProgress > 0.95) {
+              ctx.fillStyle = coloredRoles ? PALETTE.yellow : PALETTE.blue;
+              ctx.globalAlpha = (bitPulse - 0.82) * 2.2;
+              ctx.fillRect(midX - drawW * 0.25, midY - drawH * 0.25, drawW * 0.5, drawH * 0.5);
+            }
+            ctx.restore();
+          }
+
+          // Crisp cell boundary outline during macro inspection or colored grid mode
+          if (showCellGrid || coloredRoles) {
+            ctx.save();
+            ctx.strokeStyle = "rgba(15, 23, 42, 0.22)";
+            ctx.lineWidth = 1;
+            ctx.strokeRect(cellX, cellY, cellSize, cellSize);
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a clean vector website browser / globe emblem at (cx, cy).
+       */
+      function drawWebsiteGlobeIcon(cx, cy, radius, scale, frame, highlightColor = PALETTE.mint) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        // Soft pulse ring
+        const pulse = 0.65 + 0.35 * Math.sin(frame * 0.18);
+        ctx.save();
+        ctx.globalAlpha = pulse * 0.25;
+        ctx.fillStyle = highlightColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 1.24, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Globe sphere
+        ctx.fillStyle = "#EFF6FF";
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Clip globe meridians & parallels
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, radius - 2, 0, Math.PI * 2);
+        ctx.clip();
+
+        // Equator & parallels
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 2.4;
+        [-0.45, 0, 0.45].forEach((lat) => {
+          const yOff = lat * radius;
+          const rH = Math.sqrt(Math.max(0.05, 1 - lat * lat)) * radius;
+          ctx.beginPath();
+          ctx.ellipse(0, yOff, rH, rH * 0.28, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+
+        // Rotating meridian ellipse
+        const rotX = Math.cos(frame * 0.05) * radius * 0.68;
+        ctx.strokeStyle = highlightColor;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, Math.max(4, Math.abs(rotX)), radius, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * PURE WHITE BACKGROUND & MINIMAL TOP PROGRESS + HEADER CHROME
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        for (let i = 0; i < ambientMotes.length; i++) {
+          const m = ambientMotes[i];
+          const mx = m.baseX + Math.sin(frame * m.speed + m.phase) * m.ampX;
+          const my = m.baseY + Math.cos(frame * m.speed * 0.85 + m.phase) * m.ampY;
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderPersistentTopChrome(frame) {
+        // Thin top progress bar across 1,440 frames
+        const prog = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * prog, 0);
+        barGrad.addColorStop(0, PALETTE.blue);
+        barGrad.addColorStop(0.25, PALETTE.violet);
+        barGrad.addColorStop(0.5, PALETTE.coral);
+        barGrad.addColorStop(0.75, PALETTE.yellow);
+        barGrad.addColorStop(1, PALETTE.mint);
+
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * prog, 5);
+
+        // Fixed topic title cleanly at top
+        drawSafeText("How Does a QR Code Store Information?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 23,
+          weight: "800",
+          color: PALETTE.ink,
+          letterSpacing: 0.25
+        });
+
+        // Clean hairline separator below fixed title
+        ctx.save();
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X, HEADER_Y + 26);
+        ctx.lineTo(LOGIC_W - SAFE_X, HEADER_Y + 26);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 00–10s (Frames 0 - 240):
+       * "A bunch of black squares can contain a website!" QR code assembles
+       * module by module with spring and easeOutBack settle, subtle bit pulses,
+       * and clean micro-labels ("QR MATRIX", "SQUARE BY SQUARE").
+       * ============================================================================
+       */
+      function renderAct1Assembly(frame) {
+        const localF = frame; // 0..240
+        const enterT = easeOutQuint(invLerp(0, 20, localF));
+        const assemblyProg = easeOutCubic(invLerp(8, 185, localF));
+        const exitT = easeInCubic(invLerp(218, 240, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 595;
+        const size = 435;
+        const camZoom = lerp(0.94, 1.03, easeInOutCubic(invLerp(0, 220, localF))) + exitT * 0.16;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-cx, -cy);
+
+        drawSafeText("QR MATRIX", LOGIC_W / 2, CONTENT_TOP + 36, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.2
+        });
+
+        drawQrMatrix(cx, cy, size, localF, {
+          assemblyProgress: assemblyProg,
+          coloredRoles: false,
+          showCellGrid: false,
+          alpha: 1
+        });
+
+        // Live assembled module counter in monospace
+        const builtCount = Math.min(qrModules.length, Math.round(assemblyProg * qrModules.length));
+        drawSafeText(`MODULES: ${builtCount}/${qrModules.length}`, LOGIC_W / 2, cy + size / 2 + 44, {
+          fontSize: 19,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.inkSoft
+        });
+
+        drawSafeText("SQUARE BY SQUARE", LOGIC_W / 2, LOGIC_H - 94, {
+          fontSize: 25,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.blue,
+          letterSpacing: 1
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 10–25s (Frames 240 - 600):
+       * Camera zooms smoothly into the high-contrast black-and-white QR matrix,
+       * revealing crisp cell boundaries, subtle parallax depth, and binary bit
+       * stream accents ("MACRO MATRIX", "01011010").
+       * ============================================================================
+       */
+      function renderAct2MacroMatrix(frame) {
+        const localF = frame - 240; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        // Smooth camera zoom into high-contrast QR matrix with subtle parallax drift
+        const zoomScale = lerp(0.96, 1.22, easeInOutCubic(invLerp(0, 320, localF))) + exitT * 0.14;
+        const parallaxX = Math.sin(localF * 0.03) * 14;
+        const parallaxY = Math.cos(localF * 0.025) * 10;
+
+        const cx = LOGIC_W / 2;
+        const cy = 595;
+        const size = 435;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("MACRO MATRIX", LOGIC_W / 2, CONTENT_TOP + 36, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.2
+        });
+
+        // Subtle background parallax binary stream strips
+        const bitSequences = ["01011010", "11001010", "00110101", "10100110"];
+        for (let b = 0; b < 4; b++) {
+          const bx = SAFE_X + 24 + ((b * 175 + localF * 1.4) % (SAFE_MAX_W - 40));
+          const by = 265 + b * 225 + parallaxY * 0.5;
+          drawSafeText(bitSequences[b], bx, by, {
+            fontSize: 16,
+            weight: "700",
+            family: '"JetBrains Mono", monospace',
+            color: b % 2 === 0 ? PALETTE.blue : PALETTE.violet,
+            maxWidth: 150,
+            alpha: 0.35
+          });
+        }
+
+        // Macro Zoomed High-Contrast QR Matrix with Crisp Cell Boundaries
+        ctx.save();
+        ctx.translate(cx + parallaxX, cy + parallaxY);
+        ctx.scale(zoomScale, zoomScale);
+        ctx.translate(-cx, -cy);
+
+        drawQrMatrix(cx, cy, size, localF, {
+          assemblyProgress: 1,
+          coloredRoles: false,
+          showCellGrid: true,
+          alpha: 1
+        });
+        ctx.restore();
+
+        // Foreground Monospace Bit Stream Callout ("01011010")
+        const bitShift = localF % 8;
+        const baseBits = "0101101011010010";
+        const rollingBits = baseBits.slice(bitShift) + baseBits.slice(0, bitShift);
+        drawSafeText(rollingBits.slice(0, 8), LOGIC_W / 2, LOGIC_H - 94, {
+          fontSize: 28,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          letterSpacing: 3
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 25–40s (Frames 600 - 960):
+       * Coloured grid highlights the three corner finder patterns (electric blue),
+       * alignment/timing markers (yellow/violet), and encoded data modules (mint
+       * green & coral) with animated data-stream pulses ("FINDER PATTERNS",
+       * "DATA MODULES").
+       * ============================================================================
+       */
+      function renderAct3ColoredRoles(frame) {
+        const localF = frame - 600; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const colorMorphT = easeInOutCubic(invLerp(12, 72, localF));
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 590;
+        const size = 435;
+        const cellSize = size / QR_SIZE;
+        const startX = cx - size / 2;
+        const startY = cy - size / 2;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top callout alternates smoothly between "FINDER PATTERNS" and "DATA MODULES"
+        const roleSwitch = Math.floor(localF / 120) % 2 === 0;
+        drawSafeText(roleSwitch ? "FINDER PATTERNS" : "DATA MODULES", LOGIC_W / 2, CONTENT_TOP + 36, {
+          fontSize: 35,
+          weight: "900",
+          color: roleSwitch ? PALETTE.blue : PALETTE.mint,
+          letterSpacing: 1.1
+        });
+
+        // Colored QR Matrix
+        drawQrMatrix(cx, cy, size, localF, {
+          assemblyProgress: 1,
+          coloredRoles: colorMorphT > 0.25,
+          showCellGrid: true,
+          alpha: 1
+        });
+
+        // Finder Pattern Corner Brackets (Electric Blue) & Alignment Callout (Yellow)
+        if (colorMorphT > 0.2) {
+          const corners = [
+            { x: startX, y: startY, w: cellSize * 7, h: cellSize * 7 },
+            { x: startX + cellSize * 8, y: startY, w: cellSize * 7, h: cellSize * 7 },
+            { x: startX, y: startY + cellSize * 8, w: cellSize * 7, h: cellSize * 7 }
+          ];
+
+          corners.forEach((box, idx) => {
+            const pulse = 0.7 + 0.3 * Math.sin(localF * 0.18 + idx);
+            ctx.save();
+            ctx.globalAlpha = colorMorphT * pulse;
+            ctx.strokeStyle = PALETTE.blue;
+            ctx.lineWidth = 3.5;
+            ctx.strokeRect(box.x - 4, box.y - 4, box.w + 8, box.h + 8);
+            ctx.restore();
+          });
+
+          // Animated Data-Stream Pulses flowing across data cells
+          for (let p = 0; p < 12; p++) {
+            const prog = ((localF * 0.03) + p / 12) % 1;
+            const px = lerp(startX + cellSize * 8, startX + size, prog);
+            const py = startY + cellSize * (2 + (p % 11));
+            const pCol = p % 2 === 0 ? PALETTE.mint : PALETTE.coral;
+
+            ctx.save();
+            ctx.globalAlpha = Math.sin(prog * Math.PI) * 0.9;
+            ctx.fillStyle = pCol;
+            ctx.beginPath();
+            ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // Concise Color Legend Strip at Bottom (5 color swatches + 1-2 word labels)
+        const legendY = LOGIC_H - 96;
+        const swatches = [
+          { label: "FINDER", col: PALETTE.blue, x: 122 },
+          { label: "TIMING", col: PALETTE.violet, x: 256 },
+          { label: "ALIGN", col: PALETTE.yellow, x: 392 },
+          { label: "DATA", col: PALETTE.mint, x: 522 },
+          { label: "PARITY", col: PALETTE.coral, x: 626 }
+        ];
+
+        swatches.forEach((sw) => {
+          ctx.fillStyle = sw.col;
+          ctx.beginPath();
+          ctx.arc(sw.x - 30, legendY, 6, 0, Math.PI * 2);
+          ctx.fill();
+          drawSafeText(sw.label, sw.x + 6, legendY, {
+            fontSize: 14,
+            weight: "800",
+            family: '"JetBrains Mono", monospace',
+            color: PALETTE.ink,
+            maxWidth: 95
+          });
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 40–55s (Frames 960 - 1320):
+       * A laser scanner beam sweeps across the QR matrix, decoding bits into a
+       * data stream that resolves into a clean animated website browser/globe
+       * icon and URL flow ("LASER SCAN", "WEBSITE DECODED").
+       * ============================================================================
+       */
+      function renderAct4LaserDecode(frame) {
+        const localF = frame - 960; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const qrY = 455;
+        const qrSize = 335;
+        const globeY = 855;
+
+        // Sweeping laser scan norm (0..1) across QR height
+        const scanCycle = ((localF * 0.012) % 1);
+        const scanNormY = easeInOutCubic(scanCycle);
+        const laserY = qrY - qrSize / 2 + scanNormY * qrSize;
+
+        const decodeRevealT = easeOutQuint(invLerp(45, 195, localF));
+        const globeSpring = spring(invLerp(65, 155, localF), 12, 0.64);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText(decodeRevealT > 0.65 ? "WEBSITE DECODED" : "LASER SCAN", LOGIC_W / 2, CONTENT_TOP + 34, {
+          fontSize: 35,
+          weight: "900",
+          color: decodeRevealT > 0.65 ? PALETTE.mint : PALETTE.coral,
+          letterSpacing: 1.2
+        });
+
+        // QR Matrix being scanned
+        drawQrMatrix(cx, qrY, qrSize, localF, {
+          assemblyProgress: 1,
+          coloredRoles: false,
+          showCellGrid: false,
+          scanNormY,
+          alpha: 1
+        });
+
+        // Glowing Coral / Yellow Laser Scanner Beam & Scanline
+        ctx.save();
+        const beamGrad = ctx.createLinearGradient(0, laserY - 18, 0, laserY + 18);
+        beamGrad.addColorStop(0, "rgba(239, 68, 68, 0)");
+        beamGrad.addColorStop(0.5, "rgba(239, 68, 68, 0.26)");
+        beamGrad.addColorStop(1, "rgba(239, 68, 68, 0)");
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(cx - qrSize / 2 - 22, laserY - 18, qrSize + 44, 36);
+
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - qrSize / 2 - 24, laserY);
+        ctx.lineTo(cx + qrSize / 2 + 24, laserY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Data Stream Flow from Scanned QR Matrix down to Website Globe Icon
+        const streamTopY = qrY + qrSize / 2 + 12;
+        const streamBotY = globeY - 64;
+
+        ctx.save();
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(cx, streamTopY);
+        ctx.lineTo(cx, streamBotY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        for (let d = 0; d < 7; d++) {
+          const p = ((localF * 0.04) + d / 7) % 1;
+          const dy = lerp(streamTopY, streamBotY, p);
+          const dx = cx + Math.sin(p * Math.PI * 2 + d) * 14;
+          ctx.save();
+          ctx.globalAlpha = Math.sin(p * Math.PI) * 0.9;
+          ctx.fillStyle = d % 2 === 0 ? PALETTE.mint : PALETTE.yellow;
+          ctx.beginPath();
+          ctx.arc(dx, dy, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Animated Website Globe Icon
+        drawWebsiteGlobeIcon(cx, globeY, 48, globeSpring, localF, PALETTE.mint);
+
+        // Decoded URL Flow Label below Globe
+        drawSafeText("https://example.app", LOGIC_W / 2, globeY + 76, {
+          fontSize: 22,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.blue,
+          alpha: decodeRevealT
+        });
+
+        drawSafeText("OPTICAL BIT STREAM", LOGIC_W / 2, LOGIC_H - 94, {
+          fontSize: 22,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 55–60s (Frames 1320 - 1440):
+       * Closing payoff: "Patterns can carry digital information." with cohesive
+       * kinetic motion across matrix modules, scanner beam, and website icon
+       * before looping cleanly at frame 1440.
+       * ============================================================================
+       */
+      function renderAct5ClosingPayoff(frame) {
+        const localF = frame - 1320; // 0..120
+        const enterT = easeOutQuint(invLerp(0, 22, localF));
+        const loopBlendT = easeInOutCubic(invLerp(96, 120, localF));
+        const alpha = enterT * (1 - loopBlendT * 0.85);
+
+        const cx = LOGIC_W / 2;
+        const cy = 515;
+        const scanNormY = 0.5 + 0.42 * Math.sin(localF * 0.14);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Cohesive QR Matrix with Colored Roles + Scanner Pulse + Globe Emblem
+        drawQrMatrix(cx, cy, 290, localF, {
+          assemblyProgress: 1,
+          coloredRoles: true,
+          showCellGrid: false,
+          scanNormY,
+          alpha: 1
+        });
+
+        // Orbiting Website Globe Badge beside Matrix
+        const badgeAng = localF * 0.05;
+        const gx = cx + Math.cos(badgeAng) * 185;
+        const gy = cy + Math.sin(badgeAng) * 125;
+        drawWebsiteGlobeIcon(gx, gy, 34, 0.95, localF, PALETTE.mint);
+
+        // Bold Closing Payoff Typography: "Patterns can carry digital information."
+        const pop1 = easeOutBack(invLerp(6, 34, localF));
+        const pop2 = easeOutBack(invLerp(18, 46, localF));
+
+        drawSafeText("Patterns can carry", LOGIC_W / 2, 765 + (1 - pop1) * 18, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.5,
+          alpha: pop1
+        });
+
+        drawSafeText("digital information.", LOGIC_W / 2, 826 + (1 - pop2) * 18, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.blue,
+          letterSpacing: 0.5,
+          alpha: pop2
+        });
+
+        drawSafeText("ENCODED 2D MODULES", LOGIC_W / 2, LOGIC_H - 94, {
+          fontSize: 22,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint,
+          letterSpacing: 1.2,
+          alpha: pop2
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & DETERMINISTIC 24FPS CLOCK (1440 FRAMES = 60S)
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 240) {
+          renderAct1Assembly(frame);
+        } else if (frame < 600) {
+          renderAct2MacroMatrix(frame);
+        } else if (frame < 960) {
+          renderAct3ColoredRoles(frame);
+        } else if (frame < 1320) {
+          renderAct4LaserDecode(frame);
+        } else {
+          renderAct5ClosingPayoff(frame);
+        }
+
+        renderPersistentTopChrome(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately on load and run continuous 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

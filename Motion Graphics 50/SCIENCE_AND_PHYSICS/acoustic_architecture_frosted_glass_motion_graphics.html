@@ -1,0 +1,908 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Acoustic Architecture — Frosted Glass Motion Graphics</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #141E28;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 9 / 16;
+      box-shadow: 0 28px 80px rgba(6, 12, 18, 0.55);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c" width="720" height="1280"></canvas>
+
+  <script>
+    /**
+     * ACOUSTIC ARCHITECTURE
+     * Frosted Glass Diffused Silhouette Motion Graphics
+     * 720x1280 (9:16), deterministic 24 FPS, exact 60s (1440 frames: 0..1439)
+     * Zero external dependencies, zero off-canvas elements, zero UI chrome.
+     */
+    (function () {
+      const canvas = document.getElementById("c");
+      const ctx = canvas.getContext("2d");
+
+      // Canvas & Deterministic Timeline Constants
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const DURATION = 60;
+      const TOTAL_FRAMES = FPS * DURATION; // 1440 frames (0 .. 1439)
+
+      // Exact Color Palette
+      const PALETTE = {
+        frostCenter: "#E6F0F5",
+        frostEdge: "#C9DCE6",
+        silhouetteCore: "#0C151F",
+        midDiffusion: "#4A657A",
+        edgeBleed: "#8DA8BA",
+        accentCrimson: "#9E2A2B",
+        accentAmber: "#D4A373",
+        inkPrimary: "#182633",
+        inkSecondary: "#546A7B"
+      };
+
+      // Typography Stacks
+      const FONT_DISPLAY = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+      const FONT_MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+
+      // -----------------------------------------------------------------------
+      // Deterministic Math, Easing & Timeline Helpers
+      // -----------------------------------------------------------------------
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function progress(frame, startF, endF) {
+        return clamp((frame - startF) / Math.max(1, endF - startF), 0, 1);
+      }
+
+      function envelope(frame, startF, inEndF, outStartF, endF) {
+        if (frame < startF || frame > endF) return 0;
+        if (frame < inEndF) {
+          return easeInOutCubic((frame - startF) / Math.max(1, inEndF - startF));
+        }
+        if (frame > outStartF) {
+          return 1 - easeInOutCubic((frame - outStartF) / Math.max(1, endF - outStartF));
+        }
+        return 1;
+      }
+
+      function formatClock(frame) {
+        if (frame >= TOTAL_FRAMES - 1) {
+          return "01:00 / 01:00";
+        }
+        const elapsedSec = Math.floor(frame / FPS);
+        const mins = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+        const secs = String(elapsedSec % 60).padStart(2, "0");
+        return `${mins}:${secs} / 01:00`;
+      }
+
+      // Deterministic pseudo-random generator for frosted glass micro-grain
+      function hash2(x, y) {
+        const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+        return n - Math.floor(n);
+      }
+
+      // -----------------------------------------------------------------------
+      // Frosted Diffusion Drawing Primitives (Multi-Pass Gaussian & Bleed)
+      // -----------------------------------------------------------------------
+
+      /**
+       * Renders a multi-layered frosted silhouette by executing a wide atmospheric
+       * bleed pass (#8DA8BA / #4A657A) followed by a tighter diffused core pass (#0C151F),
+       * completely eliminating crisp vector boundaries.
+       */
+      function renderDiffusedPass(drawCallback, alpha, baseBlur, bleedMultiplier = 2.2) {
+        if (alpha <= 0.002) return;
+
+        // Pass 1: Wide outer frosted light-scatter bleed (#8DA8BA)
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.42;
+        ctx.filter = `blur(${Math.max(2, baseBlur * bleedMultiplier).toFixed(1)}px)`;
+        drawCallback(PALETTE.edgeBleed, "bleed");
+        ctx.restore();
+
+        // Pass 2: Mid-diffusion penumbra (#4A657A)
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.65;
+        ctx.filter = `blur(${Math.max(1.5, baseBlur * 1.35).toFixed(1)}px)`;
+        drawCallback(PALETTE.midDiffusion, "mid");
+        ctx.restore();
+
+        // Pass 3: Deep silhouette core pressed close to the frosted glass (#0C151F)
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.94;
+        ctx.filter = `blur(${Math.max(1, baseBlur * 0.72).toFixed(1)}px)`;
+        drawCallback(PALETTE.silhouetteCore, "core");
+        ctx.restore();
+      }
+
+      function drawRoundedCup(x, y, w, h, r) {
+        const rad = Math.min(r, w * 0.5, h * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+
+      // -----------------------------------------------------------------------
+      // Subject 0 & Conclusion: Iconic Over-Ear Studio Headphone Silhouette
+      // (Inspired by Reference 1000028938.jpg)
+      // -----------------------------------------------------------------------
+      function drawHeadphoneSilhouette(cx, cy, scale, alpha, blurRadius, warmGlintIntensity) {
+        if (alpha <= 0.002) return;
+
+        renderDiffusedPass(
+          (color, layer) => {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(scale, scale);
+
+            // 1. Main Over-Ear Headband Arch
+            ctx.strokeStyle = color;
+            ctx.lineCap = "round";
+            ctx.lineWidth = layer === "core" ? 24 : layer === "mid" ? 32 : 42;
+            ctx.beginPath();
+            ctx.arc(0, -18, 224, Math.PI * 0.96, Math.PI * 2.04, false);
+            ctx.stroke();
+
+            // 2. Left & Right Yoke Slider Arms descending to Ear Cups
+            ctx.lineWidth = layer === "core" ? 16 : 24;
+            [-1, 1].forEach((side) => {
+              ctx.beginPath();
+              ctx.moveTo(side * 222, -4);
+              ctx.bezierCurveTo(
+                side * 226,
+                55,
+                side * 195,
+                115,
+                side * 138,
+                156
+              );
+              ctx.stroke();
+            });
+
+            // 3. Twin Rectangular-Rounded Studio Ear Cups pressed together at center-bottom
+            ctx.fillStyle = color;
+            drawRoundedCup(-134, 86, 126, 178, 34);
+            ctx.fill();
+            drawRoundedCup(8, 86, 126, 178, 34);
+            ctx.fill();
+
+            // 4. Subtle Dual Y-Cable Leads emerging softly from lower cup housings
+            ctx.lineWidth = layer === "core" ? 8 : 13;
+            [-1, 1].forEach((side) => {
+              ctx.beginPath();
+              ctx.moveTo(side * 114, 195);
+              ctx.quadraticCurveTo(side * 155, 182, side * 196, 148);
+              ctx.stroke();
+            });
+
+            ctx.restore();
+          },
+          alpha,
+          blurRadius
+        );
+
+        // Warm Crimson & Amber Internal Driver/Cable Glints peeking through frost
+        if (warmGlintIntensity > 0.01) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.scale(scale, scale);
+          ctx.globalAlpha = alpha * warmGlintIntensity;
+          ctx.filter = `blur(${Math.max(4, blurRadius * 0.85).toFixed(1)}px)`;
+
+          [-1, 1].forEach((side) => {
+            // Subtle crimson cable/yoke glint (#9E2A2B)
+            ctx.strokeStyle = PALETTE.accentCrimson;
+            ctx.lineWidth = 7;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(side * 116, 192);
+            ctx.quadraticCurveTo(side * 154, 178, side * 192, 148);
+            ctx.stroke();
+
+            // Warm amber internal driver glow (#D4A373)
+            const driverGrad = ctx.createRadialGradient(
+              side * 70,
+              174,
+              4,
+              side * 70,
+              174,
+              52
+            );
+            driverGrad.addColorStop(0, "rgba(212, 163, 115, 0.55)");
+            driverGrad.addColorStop(0.55, "rgba(158, 42, 43, 0.25)");
+            driverGrad.addColorStop(1, "rgba(158, 42, 43, 0)");
+            ctx.fillStyle = driverGrad;
+            ctx.beginPath();
+            ctx.arc(side * 70, 174, 52, 0, Math.PI * 2);
+            ctx.fill();
+          });
+
+          ctx.restore();
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 1 (00:04–00:13, Frames 96–312): 01 · SUSPENSION BAND
+      // -----------------------------------------------------------------------
+      function drawSubtopic1(frame) {
+        const env = envelope(frame, 96, 134, 282, 312);
+        if (env <= 0.002) return;
+
+        // 00:09–00:13 (frames 216–312): Focus breathes sharper then eases outward
+        const focusBreath = envelope(frame, 216, 254, 276, 312);
+        const blur = lerp(22, 8.5, focusBreath);
+        const driftX = lerp(-24, 0, easeOutCubic(progress(frame, 96, 145)));
+        const floatY = Math.sin(frame * 0.055) * 6;
+
+        const cx = 240 + driftX;
+        const cy = 670 + floatY;
+
+        renderDiffusedPass(
+          (color, layer) => {
+            ctx.save();
+            ctx.translate(cx, cy);
+
+            // Outer structural steel arch
+            ctx.strokeStyle = color;
+            ctx.lineCap = "round";
+            ctx.lineWidth = layer === "core" ? 18 : 28;
+            ctx.beginPath();
+            ctx.arc(0, 20, 178, Math.PI * 1.06, Math.PI * 1.94, false);
+            ctx.stroke();
+
+            // Inner floating leather suspension strap
+            ctx.lineWidth = layer === "core" ? 11 : 18;
+            ctx.beginPath();
+            ctx.arc(0, 48, 152, Math.PI * 1.12, Math.PI * 1.88, false);
+            ctx.stroke();
+
+            // Gimbal pivot nodes at left & right extremities
+            ctx.fillStyle = color;
+            [-1, 1].forEach((side) => {
+              ctx.beginPath();
+              ctx.arc(side * 172, 46, layer === "core" ? 18 : 25, 0, Math.PI * 2);
+              ctx.fill();
+            });
+
+            ctx.restore();
+          },
+          env,
+          blur
+        );
+
+        // Warm amber tension distribution glow along apex during focus sharpen
+        if (focusBreath > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = env * focusBreath * 0.55;
+          ctx.filter = "blur(12px)";
+          const apexGrad = ctx.createRadialGradient(cx, cy - 148, 8, cx, cy - 148, 120);
+          apexGrad.addColorStop(0, PALETTE.accentAmber);
+          apexGrad.addColorStop(0.5, PALETTE.accentCrimson);
+          apexGrad.addColorStop(1, "rgba(158, 42, 43, 0)");
+          ctx.fillStyle = apexGrad;
+          ctx.beginPath();
+          ctx.arc(cx, cy - 148, 120, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Floating Labels on Open Right Margin
+        const labelEnv = envelope(frame, 114, 144, 286, 312);
+        const subPhraseEnv = envelope(frame, 216, 244, 286, 312);
+        drawFloatingNote(
+          "01 · SUSPENSION BAND",
+          "ERGONOMIC ARCH",
+          subPhraseEnv > 0.05 ? "DISTRIBUTED CLAMP FORCE" : "BALANCED CROWN GEOMETRY",
+          664,
+          440,
+          "right",
+          labelEnv,
+          lerp(12, 0, easeOutCubic(progress(frame, 114, 144)))
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 2 (00:13–00:22, Frames 312–528): 02 · ACOUSTIC CHAMBER
+      // -----------------------------------------------------------------------
+      function drawSubtopic2(frame) {
+        const env = envelope(frame, 312, 350, 498, 528);
+        if (env <= 0.002) return;
+
+        // Glides in from the right during 00:13–00:18
+        const glideT = easeOutCubic(progress(frame, 312, 376));
+        const cx = lerp(520, 430, glideT);
+        const cy = 665 + Math.sin(frame * 0.05) * 6;
+
+        // 00:18–00:22 (frames 432–528): Subtle warm accent tint & focus settle
+        const warmTint = envelope(frame, 432, 464, 498, 528);
+        const blur = lerp(20, 10, warmTint);
+
+        renderDiffusedPass(
+          (color, layer) => {
+            ctx.save();
+            ctx.translate(cx, cy);
+
+            // Dual diffused ear-cup acoustic enclosures
+            [-1, 1].forEach((side) => {
+              const cupX = side * 96 - 68;
+              const cupY = -98;
+              ctx.fillStyle = color;
+              drawRoundedCup(cupX, cupY, 136, 196, 42);
+              ctx.fill();
+            });
+
+            ctx.restore();
+          },
+          env,
+          blur
+        );
+
+        // Internal resonant volume cavities (warm crimson/amber acoustic glow)
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.globalAlpha = env * lerp(0.28, 0.72, warmTint);
+        ctx.filter = `blur(${(blur * 0.85).toFixed(1)}px)`;
+        [-1, 1].forEach((side) => {
+          const resGrad = ctx.createRadialGradient(
+            side * 96,
+            0,
+            6,
+            side * 96,
+            0,
+            64
+          );
+          resGrad.addColorStop(0, PALETTE.accentAmber);
+          resGrad.addColorStop(0.55, PALETTE.accentCrimson);
+          resGrad.addColorStop(1, "rgba(158, 42, 43, 0)");
+          ctx.fillStyle = resGrad;
+          ctx.beginPath();
+          ctx.ellipse(side * 96, 0, 46, 68, 0, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+
+        // Floating Labels on Open Left Margin
+        const labelEnv = envelope(frame, 326, 356, 500, 528);
+        drawFloatingNote(
+          "02 · ACOUSTIC CHAMBER",
+          "SEALED ENCLOSURE",
+          warmTint > 0.15 ? "ISOLATED RESONANCE" : "DAMPED INTERNAL VOLUME",
+          56,
+          410,
+          "left",
+          labelEnv,
+          lerp(12, 0, easeOutCubic(progress(frame, 326, 356)))
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 3 (00:22–00:31, Frames 528–744): 03 · PLANAR TRANSDUCER
+      // -----------------------------------------------------------------------
+      function drawSubtopic3(frame) {
+        const env = envelope(frame, 528, 566, 714, 744);
+        if (env <= 0.002) return;
+
+        // 00:27–00:31 (frames 648–744): Label settles quietly & diaphragm pulses softly
+        const settleT = envelope(frame, 648, 678, 714, 744);
+        const cx = 360;
+        const cy = 670 + Math.sin(frame * 0.05) * 5;
+        const wavePulse = Math.sin(frame * 0.11) * 6;
+        const blur = lerp(18, 9.5, settleT);
+
+        renderDiffusedPass(
+          (color, layer) => {
+            ctx.save();
+            ctx.translate(cx, cy);
+
+            // Outer circular planar magnetic housing ring
+            ctx.strokeStyle = color;
+            ctx.lineWidth = layer === "core" ? 18 : 26;
+            ctx.beginPath();
+            ctx.arc(0, 0, 168 + wavePulse * 0.4, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Concentric acoustic wave ring
+            ctx.lineWidth = layer === "core" ? 10 : 16;
+            ctx.beginPath();
+            ctx.arc(0, 0, 108 - wavePulse * 0.5, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Central micro-diaphragm core disc
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(0, 0, 44 + wavePulse * 0.35, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+          },
+          env,
+          blur
+        );
+
+        // Subtle warm voice-coil trace ring
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.globalAlpha = env * lerp(0.24, 0.52, settleT);
+        ctx.filter = "blur(9px)";
+        ctx.strokeStyle = PALETTE.accentAmber;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 76 + wavePulse * 0.3, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // Borderless Label in Upper-Middle Open Frosted Space
+        const labelEnv = envelope(frame, 544, 574, 716, 744);
+        const subEnv = envelope(frame, 648, 676, 716, 744);
+        drawFloatingNote(
+          "03 · PLANAR TRANSDUCER",
+          "UNIFORM WAVEFRONT",
+          subEnv > 0.1 ? "MICRO-DIAPHRAGM RESPONSE" : "ZERO BREAKUP DISTORTION",
+          360,
+          310,
+          "center",
+          labelEnv,
+          lerp(12, 0, easeOutCubic(progress(frame, 544, 574)))
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 4 (00:31–00:40, Frames 744–960): 04 · SIGNAL PATHWAY
+      // -----------------------------------------------------------------------
+      function drawSubtopic4(frame) {
+        const env = envelope(frame, 744, 782, 930, 960);
+        if (env <= 0.002) return;
+
+        // 00:36–00:40 (frames 864–960): Subtle contrast pulse & phrase highlight
+        const pulseT = envelope(frame, 864, 896, 930, 960);
+        const swayX = Math.sin(frame * 0.045) * 14;
+        const cx = 360 + swayX;
+        const cy = 675;
+        const blur = lerp(18, 9, pulseT);
+
+        renderDiffusedPass(
+          (color, layer) => {
+            ctx.save();
+            ctx.translate(cx, cy);
+
+            // Dual braided symmetric analog conduits
+            [-1, 1].forEach((side) => {
+              ctx.strokeStyle = color;
+              ctx.lineCap = "round";
+              ctx.lineWidth = layer === "core" ? 15 : 23;
+              ctx.beginPath();
+              ctx.moveTo(side * 124, -195);
+              ctx.bezierCurveTo(
+                side * 150,
+                -65,
+                side * 42,
+                35,
+                side * 46,
+                165
+              );
+              ctx.stroke();
+
+              // Connector barrel nodes at top entry & bottom Y-split
+              ctx.fillStyle = color;
+              drawRoundedCup(side * 124 - 16, -218, 32, 48, 14);
+              ctx.fill();
+            });
+
+            // Unified Y-splitter junction block
+            ctx.fillStyle = color;
+            drawRoundedCup(-58, 152, 116, 68, 26);
+            ctx.fill();
+
+            ctx.restore();
+          },
+          env,
+          blur
+        );
+
+        // Warm copper-crimson analog signal pulses traveling down conduits
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.globalAlpha = env * lerp(0.35, 0.78, pulseT);
+        ctx.filter = "blur(10px)";
+        [-1, 1].forEach((side) => {
+          ctx.strokeStyle = side === -1 ? PALETTE.accentCrimson : PALETTE.accentAmber;
+          ctx.lineWidth = 7;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(side * 124, -185);
+          ctx.bezierCurveTo(
+            side * 146,
+            -65,
+            side * 44,
+            35,
+            side * 46,
+            155
+          );
+          ctx.stroke();
+        });
+        ctx.restore();
+
+        // Borderless Floating Labels
+        const labelEnv = envelope(frame, 760, 790, 932, 960);
+        const phraseEnv = envelope(frame, 864, 892, 932, 960);
+        drawFloatingNote(
+          "04 · SIGNAL PATHWAY",
+          "DUAL-ENTRY CONDUITS",
+          phraseEnv > 0.1 ? "ZERO-LOSS ANALOG FEED" : "ISOLATED CHANNEL SEPARATION",
+          360,
+          310,
+          "center",
+          labelEnv,
+          lerp(12, 0, easeOutCubic(progress(frame, 760, 790)))
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // Subtopic 5 (00:40–00:49, Frames 960–1176): 05 · HARMONIC BALANCE
+      // -----------------------------------------------------------------------
+      function drawSubtopic5(frame) {
+        const env = envelope(frame, 960, 998, 1146, 1176);
+        if (env <= 0.002) return;
+
+        // 00:45–00:49 (frames 1080–1176): Gentle focus settle & phase coherence note
+        const settleT = envelope(frame, 1080, 1112, 1146, 1176);
+        const cx = 360;
+        const cy = 670;
+        const blur = lerp(18, 8.5, settleT);
+
+        // 5 vertical harmonic nodes aligned calmly along the central vertical axis
+        const nodeOffsetsY = [-176, -88, 0, 88, 176];
+        const nodeWidths = [110, 176, 236, 176, 110];
+
+        renderDiffusedPass(
+          (color, layer) => {
+            ctx.save();
+            ctx.translate(cx, cy);
+
+            // Subtle central vertical axis beam
+            ctx.strokeStyle = color;
+            ctx.lineWidth = layer === "core" ? 6 : 12;
+            ctx.beginPath();
+            ctx.moveTo(0, -210);
+            ctx.lineTo(0, 210);
+            ctx.stroke();
+
+            // Symmetric harmonic bars
+            nodeOffsetsY.forEach((ny, idx) => {
+              const breathe = Math.sin(frame * 0.06 + idx * 0.7) * 6 * (1 - settleT * 0.65);
+              const bw = nodeWidths[idx] + breathe;
+              const bh = idx === 2 ? 32 : 22;
+              ctx.fillStyle = color;
+              drawRoundedCup(-bw * 0.5, ny - bh * 0.5, bw, bh, bh * 0.5);
+              ctx.fill();
+            });
+
+            ctx.restore();
+          },
+          env,
+          blur
+        );
+
+        // Warm amber-crimson center equilibrium node
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.globalAlpha = env * lerp(0.3, 0.68, settleT);
+        ctx.filter = "blur(11px)";
+        const centerGlow = ctx.createRadialGradient(0, 0, 6, 0, 0, 88);
+        centerGlow.addColorStop(0, PALETTE.accentAmber);
+        centerGlow.addColorStop(0.55, PALETTE.accentCrimson);
+        centerGlow.addColorStop(1, "rgba(158, 42, 43, 0)");
+        ctx.fillStyle = centerGlow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 88, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Borderless Floating Labels
+        const labelEnv = envelope(frame, 976, 1006, 1148, 1176);
+        const noteEnv = envelope(frame, 1080, 1108, 1148, 1176);
+        drawFloatingNote(
+          "05 · HARMONIC BALANCE",
+          "SYMMETRIC SPECTRUM",
+          noteEnv > 0.1 ? "FLAT PHASE COHERENCE" : "ALIGNED STEREO IMAGING",
+          360,
+          310,
+          "center",
+          labelEnv,
+          lerp(12, 0, easeOutCubic(progress(frame, 976, 1006)))
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // Borderless Floating Text Helper
+      // -----------------------------------------------------------------------
+      function drawFloatingNote(kicker, heading, subphrase, x, y, align, alpha, offsetY = 0) {
+        if (alpha <= 0.002) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = align;
+        ctx.textBaseline = "top";
+
+        // Kicker (tabular monospace in #546A7B)
+        if (kicker) {
+          ctx.fillStyle = PALETTE.inkSecondary;
+          ctx.font = `600 15px ${FONT_MONO}`;
+          if ("letterSpacing" in ctx) ctx.letterSpacing = "2.2px";
+          ctx.fillText(kicker, x, y + offsetY);
+        }
+
+        // Primary geometric sans-serif heading (#182633)
+        if (heading) {
+          ctx.fillStyle = PALETTE.inkPrimary;
+          ctx.font = `600 30px ${FONT_DISPLAY}`;
+          if ("letterSpacing" in ctx) ctx.letterSpacing = "1.4px";
+          ctx.fillText(heading, x, y + 28 + offsetY);
+        }
+
+        // Secondary floating takeaway phrase (#546A7B)
+        if (subphrase) {
+          ctx.fillStyle = PALETTE.inkSecondary;
+          ctx.font = `500 19px ${FONT_DISPLAY}`;
+          if ("letterSpacing" in ctx) ctx.letterSpacing = "1.1px";
+          ctx.fillText(subphrase, x, y + 68 + offsetY);
+        }
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Procedural Frosted Glass Micro-Grain Overlay
+      // -----------------------------------------------------------------------
+      function drawFrostedMicroGrain(frame) {
+        // Subtle deterministic grain drift across the frosted glass pane
+        const driftX = Math.sin(frame * 0.035) * 4;
+        const driftY = Math.cos(frame * 0.03) * 4;
+
+        ctx.save();
+        ctx.translate(driftX, driftY);
+
+        // Render fine translucent ice-crystal speckles in safe interior grid
+        const step = 18;
+        for (let gx = 12; gx < W - 12; gx += step) {
+          for (let gy = 18; gy < H - 18; gy += step) {
+            const h = hash2(gx, gy);
+            if (h > 0.42) {
+              const px = gx + (hash2(gy, gx) - 0.5) * 14;
+              const py = gy + (hash2(gx + 7, gy + 13) - 0.5) * 14;
+              const isLight = h > 0.72;
+              ctx.fillStyle = isLight
+                ? "rgba(255, 255, 255, 0.22)"
+                : "rgba(74, 101, 122, 0.095)";
+              ctx.fillRect(px, py, 1.6, 1.6);
+            }
+          }
+        }
+
+        // Soft diagonal frosted glass specular sheen
+        const sheenGrad = ctx.createLinearGradient(0, 0, W, H);
+        sheenGrad.addColorStop(0, "rgba(255, 255, 255, 0.14)");
+        sheenGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.0)");
+        sheenGrad.addColorStop(0.75, "rgba(230, 240, 245, 0.08)");
+        sheenGrad.addColorStop(1, "rgba(201, 220, 230, 0.14)");
+        ctx.fillStyle = sheenGrad;
+        ctx.fillRect(-10, -10, W + 20, H + 20);
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Master Deterministic Frame Renderer (Frames 0 .. 1439)
+      // -----------------------------------------------------------------------
+      function renderFrame(frame) {
+        const f = clamp(Math.floor(frame), 0, TOTAL_FRAMES - 1);
+
+        // 1. Pale Frosty Ice-Blue Radial Light-Dispersion Studio Field
+        // Center: #E6F0F5 -> Edge / Haze: #C9DCE6
+        const bgGrad = ctx.createRadialGradient(
+          W * 0.5,
+          H * 0.48,
+          60,
+          W * 0.5,
+          H * 0.5,
+          780
+        );
+        bgGrad.addColorStop(0, PALETTE.frostCenter);
+        bgGrad.addColorStop(0.62, "#D8E7EF");
+        bgGrad.addColorStop(1, PALETTE.frostEdge);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // 2. Primary Over-Ear Studio Headphone Silhouette Choreography
+        // Active in Intro (00:00–00:04), shifts left during Subtopic 1 (00:04–00:13),
+        // dissolves softly through mid-sections, and recenters for Conclusion (00:49–01:00).
+        let hpAlpha = 0;
+        let hpX = 360;
+        let hpY = 650 + Math.sin(f * 0.045) * 5;
+        let hpScale = 1.0;
+        let hpBlur = 12;
+        let hpWarmGlint = 0.72;
+
+        if (f < 96) {
+          // 00:00–00:04: Emerges smoothly from light frost haze at center (360, 650)
+          const emergeT = easeOutCubic(progress(f, 0, 56));
+          hpAlpha = emergeT;
+          hpX = 360;
+          hpScale = lerp(0.95, 1.0, emergeT);
+          hpBlur = lerp(34, 11.5, emergeT);
+          hpWarmGlint = lerp(0.25, 0.78, emergeT);
+        } else if (f < 312) {
+          // 00:04–00:13: Gently shifts left & fades into haze as Subtopic 1 takes focus
+          const shiftT = easeInOutCubic(progress(f, 96, 150));
+          const fadeOutT = easeInOutCubic(progress(f, 150, 220));
+          hpAlpha = 1 - fadeOutT;
+          hpX = lerp(360, 175, shiftT);
+          hpScale = lerp(1.0, 0.86, shiftT);
+          hpBlur = lerp(11.5, 28, fadeOutT);
+          hpWarmGlint = lerp(0.78, 0.2, fadeOutT);
+        } else if (f >= 1176) {
+          // 00:49–01:00: Recenters cleanly at (360, 650) with serene concluding hold
+          const returnT = easeInOutCubic(progress(f, 1176, 1255));
+          hpAlpha = returnT;
+          hpX = 360;
+          hpScale = lerp(0.96, 1.0, returnT);
+          hpBlur = lerp(32, 11, returnT);
+          hpWarmGlint = lerp(0.2, 0.82, returnT);
+        }
+
+        drawHeadphoneSilhouette(hpX, hpY, hpScale, hpAlpha, hpBlur, hpWarmGlint);
+
+        // 3. Render Subtopics 1–5
+        drawSubtopic1(f);
+        drawSubtopic2(f);
+        drawSubtopic3(f);
+        drawSubtopic4(f);
+        drawSubtopic5(f);
+
+        // 4. Conclusion Floating Labels (00:49–01:00, Frames 1176–1439)
+        if (f >= 1176) {
+          const concLabelEnv = easeOutCubic(progress(f, 1206, 1254));
+          const takeawayEnv = easeOutCubic(progress(f, 1296, 1344));
+
+          drawFloatingNote(
+            "SYNTHESIS",
+            "PURE SOUNDSTAGE",
+            null,
+            360,
+            235,
+            "center",
+            concLabelEnv,
+            lerp(12, 0, concLabelEnv)
+          );
+
+          if (takeawayEnv > 0.002) {
+            ctx.save();
+            ctx.globalAlpha = takeawayEnv;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            ctx.fillStyle = PALETTE.inkSecondary;
+            ctx.font = `500 20px ${FONT_DISPLAY}`;
+            if ("letterSpacing" in ctx) ctx.letterSpacing = "2.4px";
+            ctx.fillText(
+              "ENGINEERED FOR CLARITY",
+              360,
+              308 + lerp(10, 0, takeawayEnv)
+            );
+            ctx.restore();
+          }
+        }
+
+        // 5. Fine Procedural Frosted Glass Micro-Grain Overlay
+        drawFrostedMicroGrain(f);
+
+        // 6. Ultra-Thin Top Progress Bar (y = 0, height = 3px, #182633)
+        const timelineRatio = f / (TOTAL_FRAMES - 1);
+        ctx.fillStyle = "rgba(84, 106, 123, 0.22)";
+        ctx.fillRect(0, 0, W, 3);
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.fillRect(0, 0, W * timelineRatio, 3);
+
+        // 7. Fixed Top Safe-Zone Title & Deterministic Clock Readout
+        const headerAlpha = easeOutCubic(progress(f, 0, 36));
+        ctx.save();
+        ctx.globalAlpha = headerAlpha;
+        ctx.textBaseline = "middle";
+
+        // Top-left Fixed Title: "ACOUSTIC ARCHITECTURE" (x = 56px, y = 78px)
+        ctx.fillStyle = PALETTE.inkPrimary;
+        ctx.font = `600 18px ${FONT_DISPLAY}`;
+        if ("letterSpacing" in ctx) ctx.letterSpacing = "2.2px";
+        ctx.textAlign = "left";
+        ctx.fillText("ACOUSTIC ARCHITECTURE", 56, 78);
+
+        // Top-right Tabular Monospace Clock: "00:00 / 01:00" (x = 664px, y = 78px)
+        ctx.fillStyle = PALETTE.inkSecondary;
+        ctx.font = `500 16px ${FONT_MONO}`;
+        if ("letterSpacing" in ctx) ctx.letterSpacing = "0.8px";
+        ctx.textAlign = "right";
+        ctx.fillText(formatClock(f), 664, 78);
+
+        ctx.restore();
+      }
+
+      // -----------------------------------------------------------------------
+      // Deterministic 24 FPS Animation Loop (Exact 60s -> Lands at Frame 1439)
+      // -----------------------------------------------------------------------
+      let startTimestamp = null;
+      let lastDrawnFrame = -1;
+
+      function step(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+
+        const elapsedSeconds = (now - startTimestamp) / 1000;
+        const targetFrame = Math.min(
+          TOTAL_FRAMES - 1,
+          Math.floor(elapsedSeconds * FPS)
+        );
+
+        if (targetFrame !== lastDrawnFrame) {
+          renderFrame(targetFrame);
+          lastDrawnFrame = targetFrame;
+        }
+
+        if (targetFrame < TOTAL_FRAMES - 1) {
+          requestAnimationFrame(step);
+        }
+      }
+
+      // Render Frame 0 immediately, then run deterministic 24 FPS playback
+      renderFrame(0);
+      lastDrawnFrame = 0;
+      requestAnimationFrame(step);
+    })();
+  </script>
+</body>
+</html>

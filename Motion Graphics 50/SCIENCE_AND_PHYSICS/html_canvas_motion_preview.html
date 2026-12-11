@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>HTML Canvas Motion Preview</title>
+  <style>
+    /* Pure editorial framing with zero scrollbars, zero buttons, zero overlays */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F4F5F6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 24px 72px rgba(31, 36, 33, 0.15), 0 0 1px rgba(31, 36, 33, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="motionPreviewCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps (frames 1..1440 conceptually)
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones (>=48px horizontal edge padding & >=110px top clearance)
+      const SAFE_X = 52;
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px
+      const HEADER_Y = 48;
+      const CONTENT_TOP = 126;
+
+      // Editorial Vector Palette
+      const PALETTE = {
+        bg: "#FFFFFF",
+        coral: "#E07846",      // Terracotta coral primary accent
+        rust: "#9E4A24",       // Deep extrusion rust secondary / depth
+        ink: "#1F2421",        // Charcoal ink typography & strokes
+        inkSoft: "#525B56",    // Muted charcoal secondary ink
+        rule: "rgba(31, 36, 33, 0.14)",
+        tintCoral: "rgba(224, 120, 70, 0.14)",
+        tintRust: "rgba(158, 74, 36, 0.14)"
+      };
+
+      const canvas = document.getElementById("motionPreviewCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & INTERPOLATION FUNCTIONS
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeInOutQuint = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      };
+      const easeOutExpo = (t) => {
+        t = clamp(t);
+        return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * RESPONSIVE HIGH-DPI VIEWPORT SCALING (720x1200 LOGICAL RESOLUTION)
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * CONTINUOUS SUBTLE AMBIENT COORDINATE MOTES (EVERY FRAME HAS MOTION)
+       * ============================================================================
+       */
+      const rand = seededRandom(241440);
+      const ambientMotes = Array.from({ length: 30 }, (_, i) => ({
+        baseX: SAFE_X + rand() * SAFE_MAX_W,
+        baseY: CONTENT_TOP + 24 + rand() * (LOGIC_H - CONTENT_TOP - 84),
+        r: 1.5 + rand() * 2.3,
+        speed: 0.025 + rand() * 0.035,
+        ampX: 7 + rand() * 12,
+        ampY: 6 + rand() * 10,
+        phase: rand() * Math.PI * 2,
+        color: i % 2 === 0 ? PALETTE.coral : PALETTE.rust,
+        alpha: 0.14 + rand() * 0.18
+      }));
+
+      /**
+       * ============================================================================
+       * SAFE BOUNDARY TYPOGRAPHY & EXTRUDED GEOMETRY HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.ink,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        const measure = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        while (measure(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        const totalW = measure(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + totalW / 2, LOGIC_W - SAFE_X - totalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - totalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + totalW, LOGIC_W - SAFE_X);
+        }
+
+        const safeY = clamp(y, 24, LOGIC_H - 24);
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, safeY);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - totalW / 2;
+          else if (align === "right") cursorX = safeX - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, safeY);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Draws a polygon with deep extrusion rust thickness and charcoal ink stroke
+      function drawExtrudedPolygon(cx, cy, radius, sides, rotation, extrudeDepth, fillColor, strokeColor, alpha = 1) {
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha);
+
+        const getPts = (ox, oy) => {
+          const pts = [];
+          for (let i = 0; i < sides; i++) {
+            const ang = rotation + (i / sides) * Math.PI * 2 - Math.PI / 2;
+            pts.push({
+              x: ox + Math.cos(ang) * radius,
+              y: oy + Math.sin(ang) * radius
+            });
+          }
+          return pts;
+        };
+
+        const frontPts = getPts(cx, cy);
+        const backPts = getPts(cx + extrudeDepth * 0.45, cy + extrudeDepth);
+
+        // Extruded depth side faces
+        ctx.fillStyle = PALETTE.rust;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 2.5;
+        for (let i = 0; i < sides; i++) {
+          const next = (i + 1) % sides;
+          ctx.beginPath();
+          ctx.moveTo(frontPts[i].x, frontPts[i].y);
+          ctx.lineTo(frontPts[next].x, frontPts[next].y);
+          ctx.lineTo(backPts[next].x, backPts[next].y);
+          ctx.lineTo(backPts[i].x, backPts[i].y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Front polygon face
+        ctx.fillStyle = fillColor;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        frontPts.forEach((p, idx) => {
+          if (idx === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * PURE WHITE BACKGROUND & PERSISTENT TOP CHROME
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        // Continuous subtle ambient motes in every frame
+        for (let i = 0; i < ambientMotes.length; i++) {
+          const m = ambientMotes[i];
+          const mx = m.baseX + Math.sin(frame * m.speed + m.phase) * m.ampX;
+          const my = m.baseY + Math.cos(frame * m.speed * 0.85 + m.phase) * m.ampY;
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderPersistentTopChrome(frame) {
+        // Thin top progress bar across 1,440 frames
+        const prog = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(31, 36, 33, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * prog, 0);
+        barGrad.addColorStop(0, PALETTE.coral);
+        barGrad.addColorStop(0.65, PALETTE.rust);
+        barGrad.addColorStop(1, PALETTE.ink);
+
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * prog, 5);
+
+        // Crisp fixed title 'HTML Canvas Motion Preview' at top
+        drawSafeText("HTML Canvas Motion Preview", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 23,
+          weight: "800",
+          color: PALETTE.ink,
+          letterSpacing: 0.3
+        });
+
+        // Clean hairline rule below fixed title
+        ctx.save();
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X, HEADER_Y + 28);
+        ctx.lineTo(LOGIC_W - SAFE_X, HEADER_Y + 28);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 1 (0–12s, frames 1–288 | index 0..287):
+       * High-DPI Coordinate Grid & Kinetic Origin Pulse with X/Y axes and rotating
+       * vector markers.
+       * ============================================================================
+       */
+      function renderAct1CoordinateGrid(frame) {
+        const localF = frame; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const gridWipeT = easeInOutQuint(invLerp(12, 90, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const ox = LOGIC_W / 2;
+        const oy = 575;
+        const gridSpan = 260;
+        const step = 52;
+        const camZoom = lerp(0.92, 1.04, easeInOutCubic(invLerp(0, 240, localF)));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(ox, oy);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-ox, -oy);
+
+        drawSafeText("COORDINATE GRID", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.5
+        });
+
+        // Shape Wipe Clip for Coordinate Grid
+        ctx.save();
+        const wipeHalf = gridSpan * gridWipeT;
+        ctx.beginPath();
+        ctx.rect(ox - wipeHalf, oy - wipeHalf, wipeHalf * 2, wipeHalf * 2);
+        ctx.clip();
+
+        // Minor Grid Lines
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        for (let d = -gridSpan; d <= gridSpan; d += step) {
+          ctx.beginPath();
+          ctx.moveTo(ox + d, oy - gridSpan);
+          ctx.lineTo(ox + d, oy + gridSpan);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(ox - gridSpan, oy + d);
+          ctx.lineTo(ox + gridSpan, oy + d);
+          ctx.stroke();
+        }
+
+        // Major X & Y Axes in Charcoal Ink
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(ox - gridSpan, oy);
+        ctx.lineTo(ox + gridSpan, oy);
+        ctx.moveTo(ox, oy - gridSpan);
+        ctx.lineTo(ox, oy + gridSpan);
+        ctx.stroke();
+
+        // Axis Labels ("X" and "Y")
+        drawSafeText("X", ox + gridSpan - 22, oy - 24, {
+          fontSize: 20,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          maxWidth: 60
+        });
+        drawSafeText("Y", ox + 22, oy - gridSpan + 18, {
+          fontSize: 20,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          maxWidth: 60
+        });
+
+        // Rotating Vector Markers around Origin
+        for (let v = 0; v < 3; v++) {
+          const vAng = localF * (0.035 + v * 0.012) + (v * Math.PI * 2) / 3;
+          const vLen = 155 + v * 28;
+          const vx = ox + Math.cos(vAng) * vLen;
+          const vy = oy + Math.sin(vAng) * vLen;
+          const vCol = v % 2 === 0 ? PALETTE.coral : PALETTE.rust;
+
+          ctx.save();
+          ctx.strokeStyle = vCol;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(ox, oy);
+          ctx.lineTo(vx, vy);
+          ctx.stroke();
+
+          // Vector Tip Arrowhead / Marker Node
+          ctx.fillStyle = vCol;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(vx, vy, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore(); // End Grid Wipe Clip
+
+        // Kinetic Origin Pulse Rings
+        for (let p = 0; p < 3; p++) {
+          const phase = ((localF * 0.025) + p / 3) % 1;
+          const pulseR = 14 + phase * 115;
+          ctx.save();
+          ctx.globalAlpha = (1 - phase) * 0.55;
+          ctx.strokeStyle = p % 2 === 0 ? PALETTE.coral : PALETTE.rust;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(ox, oy, pulseR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Origin Center Dot
+        ctx.fillStyle = PALETTE.coral;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(ox, oy, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Bottom Metric Callout
+        drawSafeText("ORIGIN PULSE & VECTORS", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 28,
+          weight: "800",
+          color: PALETTE.coral,
+          letterSpacing: 1.2
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 2 (12–24s, frames 289–576 | index 288..575):
+       * Cubic & Quintic Easing Curves with live easeOutExpo / easeInOutCubic /
+       * easeOutBack motion tracks.
+       * ============================================================================
+       */
+      function renderAct2EasingCurves(frame) {
+        const localF = frame - 288; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        // Smooth camera pan across the easing tracks
+        const panX = Math.sin(localF * 0.022) * 14;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(panX, 0);
+
+        drawSafeText("EASING MOTION TRACKS", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.5
+        });
+
+        const trackL = SAFE_X + 24;
+        const trackR = LOGIC_W - SAFE_X - 24;
+        const trackW = trackR - trackL;
+
+        // Animated travel progress repeating cleanly across the act
+        const cycleProg = easeInOutCubic(invLerp(16, 235, localF));
+
+        const curves = [
+          {
+            name: "EASE OUT EXPO",
+            y: 385,
+            color: PALETTE.coral,
+            fn: easeOutExpo
+          },
+          {
+            name: "EASE IN OUT CUBIC",
+            y: 615,
+            color: PALETTE.rust,
+            fn: easeInOutCubic
+          },
+          {
+            name: "EASE OUT BACK",
+            y: 845,
+            color: PALETTE.ink,
+            fn: easeOutBack
+          }
+        ];
+
+        curves.forEach((c, idx) => {
+          const laneY = c.y;
+          const easedT = c.fn(cycleProg);
+          const knobX = trackL + trackW * clamp(easedT, -0.06, 1.08);
+
+          // Label in Monospace
+          drawSafeText(c.name, trackL, laneY - 46, {
+            fontSize: 20,
+            weight: "800",
+            family: '"JetBrains Mono", monospace',
+            color: c.color,
+            align: "left",
+            letterSpacing: 1
+          });
+
+          // Track Baseline
+          ctx.strokeStyle = PALETTE.rule;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(trackL, laneY);
+          ctx.lineTo(trackR, laneY);
+          ctx.stroke();
+
+          // Eased Progress Trail
+          ctx.strokeStyle = c.color;
+          ctx.lineWidth = 6;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(trackL, laneY);
+          ctx.lineTo(knobX, laneY);
+          ctx.stroke();
+
+          // Extruded Depth Shadow under Knob
+          ctx.fillStyle = PALETTE.tintRust;
+          ctx.beginPath();
+          ctx.arc(knobX + 4, laneY + 6, 18, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Active Motion Knob
+          ctx.fillStyle = c.color;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(knobX, laneY, 17, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+
+        drawSafeText("CUBIC • QUINTIC • EXPO CURVES", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 26,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.rust,
+          letterSpacing: 0.8
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 3 (24–36s, frames 577–864 | index 576..863):
+       * Morphing Polygon & Orbital Harmonics with smooth vertex interpolation and
+       * radial phase rings.
+       * ============================================================================
+       */
+      function renderAct3MorphingHarmonics(frame) {
+        const localF = frame - 576; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 575;
+        const morphPhase = easeInOutQuint(invLerp(24, 240, localF));
+        // Smoothly interpolate vertex count & radius breathing
+        const sides = Math.round(lerp(3, 8, Math.sin(morphPhase * Math.PI)));
+        const polyRadius = 112 + 18 * Math.sin(localF * 0.1);
+        const rot = localF * 0.035;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("MORPHING HARMONICS", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.5
+        });
+
+        // Radial Phase Rings around Morphing Polygon
+        const ringRadii = [155, 198, 240];
+        ringRadii.forEach((rr, idx) => {
+          const rAng = localF * (idx % 2 === 0 ? 0.025 : -0.02) + idx * 0.7;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(rAng);
+          ctx.strokeStyle = idx === 1 ? PALETTE.coral : PALETTE.ink;
+          ctx.lineWidth = idx === 1 ? 3 : 2;
+          ctx.setLineDash([28 + idx * 14, 16]);
+          ctx.beginPath();
+          ctx.arc(0, 0, rr, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Orbiting Harmonic Node on Ring
+          const nodeAng = localF * (0.06 + idx * 0.02);
+          const nx = Math.cos(nodeAng) * rr;
+          const ny = Math.sin(nodeAng) * rr;
+          ctx.fillStyle = idx === 0 ? PALETTE.coral : idx === 1 ? PALETTE.rust : PALETTE.ink;
+          ctx.beginPath();
+          ctx.arc(nx, ny, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+
+        // Extruded Morphing Polygon at Center
+        drawExtrudedPolygon(
+          cx,
+          cy,
+          polyRadius,
+          sides,
+          rot,
+          18,
+          PALETTE.coral,
+          PALETTE.ink,
+          1
+        );
+
+        // Monospace Vertex Count Readout
+        drawSafeText(`VERTICES: ${sides} • PHASE LOCK`, LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.coral,
+          letterSpacing: 1
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 4 (36–48s, frames 865–1152 | index 864..1151):
+       * Whip-Pan Camera & Parallax Depth Layers moving through foreground,
+       * midground, and background vector strata.
+       * ============================================================================
+       */
+      function renderAct4WhipPanParallax(frame) {
+        const localF = frame - 864; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        // Whip-pan horizontal sweep with strong cubic/quintic acceleration
+        const panNorm = Math.sin(easeInOutQuint(invLerp(16, 260, localF)) * Math.PI * 1.5);
+        const bgOffsetX = panNorm * 32;
+        const midOffsetX = panNorm * 78;
+        const fgOffsetX = panNorm * 135;
+        const whipTilt = panNorm * 0.025;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("PARALLAX DEPTH LAYERS", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.4
+        });
+
+        const centerY = 575;
+
+        // 1. Background Stratum (Slowest pan, soft tint)
+        ctx.save();
+        ctx.translate(LOGIC_W / 2 + bgOffsetX, centerY);
+        ctx.rotate(whipTilt * 0.4);
+        drawExtrudedPolygon(-145, -75, 68, 6, localF * 0.015, 10, PALETTE.tintRust, PALETTE.rule, 0.85);
+        drawExtrudedPolygon(155, 70, 78, 4, -localF * 0.012, 10, PALETTE.tintCoral, PALETTE.rule, 0.85);
+        ctx.restore();
+
+        // 2. Midground Stratum (Medium pan, rust & coral geometry)
+        ctx.save();
+        ctx.translate(LOGIC_W / 2 + midOffsetX, centerY);
+        ctx.rotate(whipTilt * 0.75);
+        drawExtrudedPolygon(-85, 55, 76, 5, localF * 0.03, 16, PALETTE.rust, PALETTE.ink, 1);
+        drawExtrudedPolygon(105, -75, 66, 3, -localF * 0.028, 16, PALETTE.coral, PALETTE.ink, 1);
+        ctx.restore();
+
+        // 3. Foreground Stratum (Fastest whip-pan, crisp high-contrast ink & coral)
+        ctx.save();
+        ctx.translate(LOGIC_W / 2 + fgOffsetX, centerY);
+        ctx.rotate(whipTilt);
+        drawExtrudedPolygon(0, 10, 92, 4, localF * 0.045, 22, PALETTE.coral, PALETTE.ink, 1);
+        ctx.restore();
+
+        drawSafeText("BG • MID • FG STRATA", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 25,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          letterSpacing: 1.2
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 5 (48–60s, frames 1153–1440 | index 1152..1439):
+       * 24fps Frame Counter & Seamless Loop Lock payoff uniting grid, easing arc,
+       * and harmonic ring into a clean closing emblem, blending smoothly to Frame 0.
+       * ============================================================================
+       */
+      function renderAct5LoopLockEmblem(frame) {
+        const localF = frame - 1152; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const loopBlendT = easeInOutCubic(invLerp(248, 288, localF));
+        const alpha = enterT * (1 - loopBlendT * 0.85);
+
+        const cx = LOGIC_W / 2;
+        const cy = 555;
+        const emblemScale = lerp(0.88, 1.04, easeOutBack(invLerp(0, 48, localF)));
+        const humanFrameNum = frame + 1; // 1..1440
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("SEAMLESS LOOP LOCK", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.5
+        });
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(emblemScale, emblemScale);
+
+        // Layer 1: United Coordinate Crosshair Grid
+        const gSpan = 165;
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        for (let d = -gSpan; d <= gSpan; d += 55) {
+          ctx.beginPath();
+          ctx.moveTo(d, -gSpan);
+          ctx.lineTo(d, gSpan);
+          ctx.moveTo(-gSpan, d);
+          ctx.lineTo(gSpan, d);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(-gSpan, 0);
+        ctx.lineTo(gSpan, 0);
+        ctx.moveTo(0, -gSpan);
+        ctx.lineTo(0, gSpan);
+        ctx.stroke();
+
+        // Layer 2: United Easing Arc
+        const arcProg = easeInOutCubic(invLerp(10, 95, localF));
+        ctx.strokeStyle = PALETTE.rust;
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(0, 0, 122, -Math.PI * 0.85, -Math.PI * 0.85 + Math.PI * 1.45 * arcProg);
+        ctx.stroke();
+
+        // Layer 3: United Harmonic Ring
+        ctx.save();
+        ctx.rotate(localF * 0.04);
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([24, 14]);
+        ctx.beginPath();
+        ctx.arc(0, 0, 152, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Center Emblem Core
+        drawExtrudedPolygon(0, 0, 56, 6, localF * 0.03, 12, PALETTE.coral, PALETTE.ink, 1);
+
+        ctx.restore();
+
+        // Live 24fps Frame Counter in Monospace
+        const paddedFrame = String(humanFrameNum).padStart(4, "0");
+        drawSafeText(`FRAME ${paddedFrame} / 1440 • 24FPS`, LOGIC_W / 2, 825, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink,
+          letterSpacing: 1.2
+        });
+
+        drawSafeText("60S DETERMINISTIC CYCLE", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 22,
+          weight: "700",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.coral,
+          letterSpacing: 1.4
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & DETERMINISTIC 24FPS CLOCK (1440 FRAMES = 60S)
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 288) {
+          renderAct1CoordinateGrid(frame);
+        } else if (frame < 576) {
+          renderAct2EasingCurves(frame);
+        } else if (frame < 864) {
+          renderAct3MorphingHarmonics(frame);
+        } else if (frame < 1152) {
+          renderAct4WhipPanParallax(frame);
+        } else {
+          renderAct5LoopLockEmblem(frame);
+        }
+
+        renderPersistentTopChrome(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 1 (index 0) immediately on load and run continuous 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

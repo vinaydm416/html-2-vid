@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why Does a Wet Road Look Shiny?</title>
+  <style>
+    /* Zero scrollbars, zero HTML buttons or overlays, centered 720x1200 (9:15) stage */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F4F5F7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 26px 84px rgba(15, 23, 42, 0.14), 0 0 1px rgba(15, 23, 42, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="wetRoadShinyCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+       * Stage: 720x1200 (9:15) | 1,440 frames @ 24fps (60.0s seamless loop)
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones: >= 48px horizontal padding & >= 110px below top progress bar + header
+      const SAFE_X = 52;
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px
+      const HEADER_Y = 48;
+      const CONTENT_TOP = 124;
+
+      // Visual Identity Palette on Pure White (#FFFFFF)
+      const PALETTE = {
+        bg: "#FFFFFF",
+        blue: "#2563EB",       // Electric Blue (water film, raindrop & specular reflection)
+        violet: "#7C3AED",     // Violet (optical normal & refracted ray)
+        coral: "#EF4444",      // Coral (scattered / diffuse rays & rough peak stress)
+        yellow: "#F59E0B",     // Yellow (incident light source & mirror sheen highlight)
+        mint: "#10B981",       // Mint Green (smooth reflection lock & wet sheen)
+        ink: "#0F172A",        // Crisp dark ink for typography & surface profiles
+        inkSoft: "#475569",    // Secondary technical slate ink
+        asphaltDark: "#1E293B",
+        asphaltMid: "#334155",
+        rule: "rgba(15, 23, 42, 0.12)"
+      };
+
+      const canvas = document.getElementById("wetRoadShinyCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & DAMPED SPRING PHYSICS UTILITIES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeInOutQuint = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Damped harmonic spring response for physical surface morphs & ripples
+      function spring(t, omega = 13.5, zeta = 0.62) {
+        if (t <= 0) return 0;
+        const wd = omega * Math.sqrt(Math.max(0.05, 1 - zeta * zeta));
+        return 1 - Math.exp(-zeta * omega * t) * Math.cos(wd * t);
+      }
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * HIGH-DPI RESPONSIVE VIEWPORT SCALING (720x1200 LOGICAL STAGE)
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * DETERMINISTIC RAIN & MICRO-OPTICAL MOTES (CONTINUOUS MOTION EVERY FRAME)
+       * ============================================================================
+       */
+      const rand = seededRandom(720202699);
+
+      const rainDrops = Array.from({ length: 28 }, (_, i) => ({
+        xNorm: 0.08 + rand() * 0.84,
+        speed: 0.026 + rand() * 0.018,
+        phase: rand(),
+        length: 22 + rand() * 16,
+        color: i % 3 === 0 ? PALETTE.blue : i % 3 === 1 ? PALETTE.mint : PALETTE.yellow
+      }));
+
+      const ambientMotes = Array.from({ length: 32 }, (_, i) => {
+        const cols = [PALETTE.blue, PALETTE.violet, PALETTE.coral, PALETTE.yellow, PALETTE.mint];
+        return {
+          baseX: SAFE_X + rand() * SAFE_MAX_W,
+          baseY: CONTENT_TOP + 22 + rand() * (LOGIC_H - CONTENT_TOP - 82),
+          r: 1.5 + rand() * 2.3,
+          speed: 0.025 + rand() * 0.035,
+          ampX: 7 + rand() * 12,
+          ampY: 6 + rand() * 10,
+          phase: rand() * Math.PI * 2,
+          color: cols[i % cols.length],
+          alpha: 0.14 + rand() * 0.2
+        };
+      });
+
+      /**
+       * ============================================================================
+       * SAFE-CLAMPED TYPOGRAPHY & OPTICAL RAY GEOMETRY HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.ink,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        const measure = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        while (measure(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        const totalW = measure(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + totalW / 2, LOGIC_W - SAFE_X - totalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - totalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + totalW, LOGIC_W - SAFE_X);
+        }
+
+        const safeY = clamp(y, 24, LOGIC_H - 24);
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, safeY);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - totalW / 2;
+          else if (align === "right") cursorX = safeX - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, safeY);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // Draws a light ray with a crisp arrowhead and optional animated photon pulse
+      function drawOpticalRay(x1, y1, x2, y2, color, lineWidth = 3.2, headSize = 10, pulseT = null, dashed = false) {
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lineWidth;
+        ctx.lineCap = "round";
+
+        if (dashed) {
+          ctx.setLineDash([7, 7]);
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        if (dashed) {
+          ctx.setLineDash([]);
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - Math.cos(ang - 0.52) * headSize, y2 - Math.sin(ang - 0.52) * headSize);
+        ctx.lineTo(x2 - Math.cos(ang + 0.52) * headSize, y2 - Math.sin(ang + 0.52) * headSize);
+        ctx.closePath();
+        ctx.fill();
+
+        if (pulseT !== null) {
+          const px = lerp(x1, x2, clamp(pulseT));
+          const py = lerp(y1, y2, clamp(pulseT));
+          ctx.fillStyle = PALETTE.yellow;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Evaluates microscopic asphalt roughness elevation at normalized x in [0..1]
+      function roughAsphaltHeight(u, amp = 26) {
+        return (
+          Math.sin(u * Math.PI * 11) * 0.45 +
+          Math.cos(u * Math.PI * 23 + 0.7) * 0.32 +
+          Math.sin(u * Math.PI * 37 - 1.2) * 0.23
+        ) * amp;
+      }
+
+      /**
+       * ============================================================================
+       * PURE WHITE CANVAS BACKDROP & MINIMAL TOP PROGRESS + HEADER CHROME
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        for (let i = 0; i < ambientMotes.length; i++) {
+          const m = ambientMotes[i];
+          const mx = m.baseX + Math.sin(frame * m.speed + m.phase) * m.ampX;
+          const my = m.baseY + Math.cos(frame * m.speed * 0.85 + m.phase) * m.ampY;
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderPersistentTopChrome(frame) {
+        // Thin top progress bar across 1,440 frames
+        const prog = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * prog, 0);
+        barGrad.addColorStop(0, PALETTE.blue);
+        barGrad.addColorStop(0.25, PALETTE.violet);
+        barGrad.addColorStop(0.5, PALETTE.coral);
+        barGrad.addColorStop(0.75, PALETTE.yellow);
+        barGrad.addColorStop(1, PALETTE.mint);
+
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * prog, 5);
+
+        // Fixed header title 'Why Does a Wet Road Look Shiny?'
+        drawSafeText("Why Does a Wet Road Look Shiny?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 23,
+          weight: "800",
+          color: PALETTE.ink,
+          letterSpacing: 0.25
+        });
+
+        // Clean hairline separator below fixed title
+        ctx.save();
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X, HEADER_Y + 28);
+        ctx.lineTo(LOGIC_W - SAFE_X, HEADER_Y + 28);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 00–10s (Frames 0 - 240):
+       * Hook "Mirror after rain?" with rain falling onto a road, expanding
+       * water droplets & surface ripples, and a rising mirror sheen.
+       * ============================================================================
+       */
+      function renderAct1RainOnRoad(frame) {
+        const localF = frame; // 0..240
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const sheenT = easeInOutCubic(invLerp(45, 195, localF));
+        const exitT = easeInCubic(invLerp(218, 240, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const roadTopY = 640;
+        const roadBotY = 965;
+        const camScale = lerp(0.95, 1.03, easeInOutCubic(invLerp(0, 220, localF))) + exitT * 0.14;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(LOGIC_W / 2, 620);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-LOGIC_W / 2, -620);
+
+        drawSafeText("Mirror after rain?", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Perspective Road Trapezoid on Pure White Canvas
+        const topLeftX = 128;
+        const topRightX = LOGIC_W - 128;
+        const botLeftX = SAFE_X;
+        const botRightX = LOGIC_W - SAFE_X;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(topLeftX, roadTopY);
+        ctx.lineTo(topRightX, roadTopY);
+        ctx.lineTo(botRightX, roadBotY);
+        ctx.lineTo(botLeftX, roadBotY);
+        ctx.closePath();
+
+        // Asphalt surface fill transitioning to mirror sheen
+        const roadGrad = ctx.createLinearGradient(0, roadTopY, 0, roadBotY);
+        roadGrad.addColorStop(0, PALETTE.asphaltDark);
+        roadGrad.addColorStop(1, PALETTE.asphaltMid);
+        ctx.fillStyle = roadGrad;
+        ctx.fill();
+
+        // Wet mirror reflection sheen overlay
+        if (sheenT > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = sheenT * 0.42;
+          const sheenGrad = ctx.createLinearGradient(0, roadTopY, 0, roadBotY);
+          sheenGrad.addColorStop(0, PALETTE.blue);
+          sheenGrad.addColorStop(0.5, PALETTE.mint);
+          sheenGrad.addColorStop(1, PALETTE.yellow);
+          ctx.fillStyle = sheenGrad;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Center dashed road lane line
+        ctx.save();
+        ctx.strokeStyle = PALETTE.yellow;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([18, 16]);
+        ctx.lineDashOffset = -localF * 1.2;
+        ctx.beginPath();
+        ctx.moveTo(LOGIC_W / 2, roadTopY + 12);
+        ctx.lineTo(LOGIC_W / 2, roadBotY - 12);
+        ctx.stroke();
+        ctx.restore();
+
+        // Expanding Surface Ripples & Reflected Light Streaks on Wet Road
+        for (let r = 0; r < 5; r++) {
+          const phase = ((localF * 0.025) + r / 5) % 1;
+          const ry = lerp(roadTopY + 38, roadBotY - 42, (r + 0.5) / 5);
+          const rx = lerp(210, 510, ((r * 37 + 19) % 100) / 100);
+          const radX = 18 + phase * 68;
+          const radY = 6 + phase * 18;
+
+          ctx.save();
+          ctx.globalAlpha = (1 - phase) * 0.72 * lerp(0.5, 1.0, sheenT);
+          ctx.strokeStyle = r % 2 === 0 ? PALETTE.blue : PALETTE.mint;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.ellipse(rx, ry, radX, radY, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Reflected vertical mirror glint streaks
+        if (sheenT > 0.15) {
+          for (let g = 0; g < 4; g++) {
+            const gx = lerp(195, 525, g / 3);
+            const gPulse = 0.5 + 0.5 * Math.sin(localF * 0.16 + g * 1.4);
+            ctx.save();
+            ctx.globalAlpha = sheenT * gPulse * 0.35;
+            ctx.strokeStyle = PALETTE.yellow;
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(gx, roadTopY + 24);
+            ctx.lineTo(gx + (gx - LOGIC_W / 2) * 0.25, roadBotY - 24);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+
+        // Falling Raindrops onto Road Surface
+        const skyTopY = CONTENT_TOP + 82;
+        for (let i = 0; i < rainDrops.length; i++) {
+          const d = rainDrops[i];
+          const p = ((localF * d.speed) + d.phase) % 1;
+          const landingY = lerp(roadTopY + 18, roadBotY - 18, ((i * 29) % 100) / 100);
+          const xAtLand = lerp(topLeftX + 24, topRightX - 24, d.xNorm);
+          const dropX = xAtLand + (1 - p) * 26;
+          const dropY = lerp(skyTopY, landingY, p);
+
+          ctx.save();
+          ctx.strokeStyle = d.color;
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(dropX, dropY);
+          ctx.lineTo(dropX + 6, dropY - d.length);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        drawSafeText("RAIN FILLS ROAD GRAIN", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 24,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.blue
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 10–25s (Frames 240 - 600):
+       * Smooth camera zoom and surface morph transforming the road into a
+       * microscopic cross-section with jagged dry asphalt peaks filling with a
+       * smooth water film ("Microscopic texture").
+       * ============================================================================
+       */
+      function renderAct2MicroscopicSurface(frame) {
+        const localF = frame - 240; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const fillSpring = spring(invLerp(36, 175, localF), 11, 0.64);
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const cy = 595;
+        const zoomScale = lerp(0.92, 1.08, easeInOutCubic(invLerp(0, 320, localF))) + exitT * 0.14;
+
+        const leftX = SAFE_X + 18;
+        const rightX = LOGIC_W - SAFE_X - 18;
+        const spanW = rightX - leftX;
+        const baseY = cy + 35;
+        const bottomY = cy + 195;
+        const amp = 34;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(cx, cy);
+        ctx.scale(zoomScale, zoomScale);
+        ctx.translate(-cx, -cy);
+
+        drawSafeText("Microscopic texture", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Smooth Water Film Level rising to level off jagged peaks
+        const waterLevelY = lerp(baseY - 38, baseY - 22, fillSpring);
+
+        // Water Film Layer (Electric Blue)
+        if (fillSpring > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = fillSpring * 0.88;
+          ctx.fillStyle = "rgba(37, 99, 235, 0.24)";
+          ctx.strokeStyle = PALETTE.blue;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(leftX, bottomY);
+          for (let x = leftX; x <= rightX; x += 4) {
+            const u = (x - leftX) / spanW;
+            const ripple = Math.sin(u * Math.PI * 8 + localF * 0.12) * 2.2 * fillSpring;
+            ctx.lineTo(x, waterLevelY + ripple);
+          }
+          ctx.lineTo(rightX, bottomY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Jagged Microscopic Asphalt Cross-Section Body
+        ctx.save();
+        ctx.fillStyle = PALETTE.asphaltDark;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(leftX, bottomY);
+        for (let x = leftX; x <= rightX; x += 3) {
+          const u = (x - leftX) / spanW;
+          const hOff = roughAsphaltHeight(u, amp);
+          ctx.lineTo(x, baseY + hOff);
+        }
+        ctx.lineTo(rightX, bottomY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Highlight Peaks & Valleys with Coral and Mint markers
+        for (let k = 1; k <= 6; k++) {
+          const u = k / 7;
+          const px = leftX + u * spanW;
+          const py = baseY + roughAsphaltHeight(u, amp);
+          const isPeak = roughAsphaltHeight(u, amp) < 0;
+
+          ctx.save();
+          ctx.fillStyle = isPeak ? PALETTE.coral : PALETTE.mint;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        drawSafeText("WATER FILM", LOGIC_W / 2, waterLevelY - 28, {
+          fontSize: 18,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.blue,
+          alpha: fillSpring
+        });
+
+        drawSafeText("ROUGH ASPHALT + WATER LAYER", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 23,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.ink
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 25–40s (Frames 600 - 960):
+       * Light rays reflect off the thin water layer ("Light rays reflect").
+       * Incoming yellow rays hit the smooth water boundary, producing a crisp
+       * specular reflection ray (mint/blue) and a refracted ray into the thin film
+       * (violet) with animated photon pulses.
+       * ============================================================================
+       */
+      function renderAct3LightRaysReflect(frame) {
+        const localF = frame - 600; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const rayT = easeInOutQuint(invLerp(16, 120, localF));
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const cx = LOGIC_W / 2;
+        const surfY = 635;
+        const filmBottomY = 715;
+        const roadBottomY = 855;
+        const leftX = SAFE_X + 18;
+        const rightX = LOGIC_W - SAFE_X - 18;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("Light rays reflect", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // Thin Water Film Band
+        ctx.fillStyle = "rgba(37, 99, 235, 0.16)";
+        ctx.fillRect(leftX, surfY, rightX - leftX, filmBottomY - surfY);
+
+        // Asphalt Base Band below Water Film
+        ctx.fillStyle = PALETTE.asphaltDark;
+        ctx.fillRect(leftX, filmBottomY, rightX - leftX, roadBottomY - filmBottomY);
+
+        // Smooth Water Surface Boundary Line
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(leftX, surfY);
+        ctx.lineTo(rightX, surfY);
+        ctx.stroke();
+
+        // Optical Normal Dashed Axis at Impact Point x = cx
+        ctx.save();
+        ctx.strokeStyle = PALETTE.slate;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(cx, surfY - 155);
+        ctx.lineTo(cx, filmBottomY + 45);
+        ctx.stroke();
+        ctx.restore();
+
+        // Three Parallel Incident Light Rays hitting the smooth water surface
+        const rayOffsets = [-125, 0, 125];
+        rayOffsets.forEach((off, idx) => {
+          const hitX = cx + off;
+          const incStartX = hitX - 115;
+          const incStartY = surfY - 175;
+          const reflEndX = hitX + 115;
+          const reflEndY = surfY - 175;
+          const refrEndX = hitX + 62;
+          const refrEndY = filmBottomY + 25;
+
+          const pulsePhase = ((localF * 0.025) + idx * 0.33) % 1;
+
+          if (rayT > 0.05) {
+            // Incident Ray (Yellow / Coral)
+            drawOpticalRay(
+              incStartX,
+              incStartY,
+              lerp(incStartX, hitX, rayT),
+              lerp(incStartY, surfY, rayT),
+              PALETTE.yellow,
+              3.5,
+              10,
+              pulsePhase < 0.5 ? pulsePhase * 2 : null
+            );
+
+            // Specular Reflected Ray (Mint Green)
+            if (rayT > 0.35) {
+              const rProg = clamp((rayT - 0.35) / 0.65);
+              drawOpticalRay(
+                hitX,
+                surfY,
+                lerp(hitX, reflEndX, rProg),
+                lerp(surfY, reflEndY, rProg),
+                PALETTE.mint,
+                3.8,
+                11,
+                pulsePhase >= 0.5 ? (pulsePhase - 0.5) * 2 : null
+              );
+            }
+
+            // Refracted Ray inside Thin Water Layer (Violet)
+            if (rayT > 0.45) {
+              const fProg = clamp((rayT - 0.45) / 0.55);
+              drawOpticalRay(
+                hitX,
+                surfY,
+                lerp(hitX, refrEndX, fProg),
+                lerp(surfY, refrEndY, fProg),
+                PALETTE.violet,
+                2.8,
+                9,
+                null,
+                true
+              );
+            }
+          }
+        });
+
+        drawSafeText("θi = θr SPECULAR REFLECTION", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 23,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 40–55s (Frames 960 - 1320):
+       * Side-by-side / top-bottom comparison of Dry Rough Surface (diffuse scatter
+       * in coral/yellow) vs. Wet Reflective Surface (uniform mirror reflection in
+       * mint/blue) ("Dry vs. wet reflection").
+       * ============================================================================
+       */
+      function renderAct4DryVsWetComparison(frame) {
+        const localF = frame - 960; // 0..360
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const compSpring = spring(invLerp(16, 110, localF), 12, 0.62);
+        const exitT = easeInCubic(invLerp(336, 360, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const leftX = SAFE_X + 18;
+        const rightX = LOGIC_W - SAFE_X - 18;
+        const spanW = rightX - leftX;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("Dry vs. wet reflection", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 36,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.6
+        });
+
+        // ----------------------------------------------------------------------
+        // TOP HALF: DRY ROUGH SURFACE (Diffuse Scatter -> Coral & Yellow)
+        // ----------------------------------------------------------------------
+        const drySurfY = 425;
+        drawSafeText("DRY ROUGH (DIFFUSE)", SAFE_X + 16, drySurfY - 125, {
+          fontSize: 20,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.coral,
+          align: "left"
+        });
+
+        // Rough dry profile
+        ctx.save();
+        ctx.fillStyle = PALETTE.asphaltDark;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(leftX, drySurfY + 48);
+        for (let x = leftX; x <= rightX; x += 4) {
+          const u = (x - leftX) / spanW;
+          ctx.lineTo(x, drySurfY + roughAsphaltHeight(u, 18));
+        }
+        ctx.lineTo(rightX, drySurfY + 48);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Scattered rays bouncing in varied directions
+        const scatterAngles = [-2.45, -1.95, -1.55, -1.15, -0.68];
+        scatterAngles.forEach((ang, idx) => {
+          const impactX = lerp(leftX + 75, rightX - 75, idx / (scatterAngles.length - 1));
+          const impactY = drySurfY + roughAsphaltHeight((impactX - leftX) / spanW, 18);
+          const incX = impactX - 42;
+          const incY = impactY - 78;
+          const outX = impactX + Math.cos(ang) * 86 * compSpring;
+          const outY = impactY + Math.sin(ang) * 86 * compSpring;
+
+          drawOpticalRay(incX, incY, impactX, impactY, PALETTE.yellow, 2.5, 8);
+          if (compSpring > 0.1) {
+            drawOpticalRay(impactX, impactY, outX, outY, idx % 2 === 0 ? PALETTE.coral : PALETTE.yellow, 2.8, 9);
+          }
+        });
+
+        // ----------------------------------------------------------------------
+        // BOTTOM HALF: WET REFLECTIVE SURFACE (Uniform Specular -> Mint & Blue)
+        // ----------------------------------------------------------------------
+        const wetSurfY = 765;
+        drawSafeText("WET SMOOTH (SPECULAR)", SAFE_X + 16, wetSurfY - 125, {
+          fontSize: 20,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint,
+          align: "left"
+        });
+
+        // Smooth water film over road base
+        ctx.fillStyle = PALETTE.asphaltDark;
+        ctx.fillRect(leftX, wetSurfY + 12, rightX - leftX, 36);
+
+        ctx.fillStyle = "rgba(37, 99, 235, 0.22)";
+        ctx.strokeStyle = PALETTE.blue;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(leftX, wetSurfY);
+        ctx.lineTo(rightX, wetSurfY);
+        ctx.lineTo(rightX, wetSurfY + 14);
+        ctx.lineTo(leftX, wetSurfY + 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Parallel incoming rays & uniform parallel reflected rays
+        const wetOffsets = [-175, -88, 0, 88, 175];
+        wetOffsets.forEach((off, idx) => {
+          const hitX = LOGIC_W / 2 + off;
+          const incX = hitX - 46;
+          const incY = wetSurfY - 82;
+          const outX = hitX + 46;
+          const outY = wetSurfY - 82 * compSpring;
+
+          drawOpticalRay(incX, incY, hitX, wetSurfY, PALETTE.yellow, 2.5, 8);
+          if (compSpring > 0.1) {
+            drawOpticalRay(hitX, wetSurfY, outX, outY, idx % 2 === 0 ? PALETTE.mint : PALETTE.blue, 3.2, 9);
+          }
+        });
+
+        drawSafeText("SMOOTH FILM = MIRROR GLARE", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 23,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.blue
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * 55–60s (Frames 1320 - 1440):
+       * Closing synthesis "Water changes reflection" with bold kinetic typography,
+       * gleaming water-wave & reflection emblem, and smooth loop blend back to
+       * frame 0.
+       * ============================================================================
+       */
+      function renderAct5ClosingPayoff(frame) {
+        const localF = frame - 1320; // 0..120
+        const enterT = easeOutQuint(invLerp(0, 22, localF));
+        const loopBlendT = easeInOutCubic(invLerp(96, 120, localF));
+        const alpha = enterT * (1 - loopBlendT * 0.85);
+
+        const cx = LOGIC_W / 2;
+        const cy = 505;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Gleaming Specular Wave Arcs & Water Droplet Emblem
+        const waveCols = [PALETTE.blue, PALETTE.mint, PALETTE.yellow, PALETTE.violet];
+        for (let w = 0; w < 4; w++) {
+          const p = ((localF * 0.032) + w / 4) % 1;
+          const rad = 52 + p * 145;
+          ctx.save();
+          ctx.globalAlpha = (1 - p) * 0.65;
+          ctx.strokeStyle = waveCols[w % waveCols.length];
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, rad, Math.PI * 1.1, Math.PI * 1.9);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Central Water Droplet & Mirror Sheen Core
+        const dropScale = 0.92 + 0.08 * Math.sin(localF * 0.22);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(dropScale, dropScale);
+
+        ctx.fillStyle = PALETTE.blue;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(0, -56);
+        ctx.bezierCurveTo(44, 4, 44, 48, 0, 52);
+        ctx.bezierCurveTo(-44, 48, -44, 4, 0, -56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Crisp specular reflection highlight inside droplet
+        ctx.strokeStyle = PALETTE.yellow;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-14, 4);
+        ctx.quadraticCurveTo(-18, 22, -6, 34);
+        ctx.stroke();
+        ctx.restore();
+
+        // Bold Kinetic Payoff: "Water changes reflection"
+        const pop1 = easeOutBack(invLerp(8, 36, localF));
+        const pop2 = easeOutBack(invLerp(20, 48, localF));
+
+        drawSafeText("Water changes", LOGIC_W / 2, 745 + (1 - pop1) * 20, {
+          fontSize: 42,
+          weight: "900",
+          color: PALETTE.blue,
+          letterSpacing: 0.5,
+          alpha: pop1
+        });
+
+        drawSafeText("reflection", LOGIC_W / 2, 812 + (1 - pop2) * 20, {
+          fontSize: 44,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 0.5,
+          alpha: pop2
+        });
+
+        drawSafeText("DIFFUSE TO SPECULAR OPTICS", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 22,
+          weight: "800",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.mint,
+          letterSpacing: 1.2,
+          alpha: pop2
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & DETERMINISTIC 24FPS CLOCK (1440 FRAMES = 60S)
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 240) {
+          renderAct1RainOnRoad(frame);
+        } else if (frame < 600) {
+          renderAct2MicroscopicSurface(frame);
+        } else if (frame < 960) {
+          renderAct3LightRaysReflect(frame);
+        } else if (frame < 1320) {
+          renderAct4DryVsWetComparison(frame);
+        } else {
+          renderAct5ClosingPayoff(frame);
+        }
+
+        renderPersistentTopChrome(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately upon load and run deterministic 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
