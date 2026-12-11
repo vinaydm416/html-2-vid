@@ -1,0 +1,1066 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why Do We See Our Faces Differently in Mirrors?</title>
+  <style>
+    /* Clean full-bleed viewport framing with zero buttons, overlays, or scrollbars */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #F4F5F7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 24px 72px rgba(31, 36, 33, 0.16), 0 0 1px rgba(31, 36, 33, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="mirrorCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones (strictly >= 48px horizontal edge padding & >= 110px top clearance)
+      const SAFE_X = 52;
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px
+      const HEADER_Y = 48;
+      const CONTENT_TOP = 124;
+
+      // Color Palette (Pure white canvas + vibrant editorial accents + charcoal ink)
+      const PALETTE = {
+        bg: "#FFFFFF",
+        coral: "#E07846",      // Mirror / familiarity warm accent
+        rust: "#9E4A24",       // Deep rust secondary / shadow contour
+        cobalt: "#2563EB",     // Photo / objective camera accent
+        teal: "#0D9488",       // Emerald teal / harmony & preference accent
+        amber: "#D97706",      // Warm amber / asymmetry highlight
+        ink: "#1F2421",        // Charcoal ink typography & primary strokes
+        inkSoft: "#525B56",    // Muted charcoal secondary ink
+        rule: "rgba(31, 36, 33, 0.12)",
+        tintCoral: "rgba(224, 120, 70, 0.14)",
+        tintCobalt: "rgba(37, 99, 235, 0.14)",
+        tintTeal: "rgba(13, 148, 136, 0.14)",
+        tintAmber: "rgba(217, 119, 6, 0.16)"
+      };
+
+      const canvas = document.getElementById("mirrorCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & MATH UTILITIES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeInOutQuint = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * HIGH-DPI RESPONSIVE VIEWPORT SCALING
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * SUBTLE CONTINUOUS OPTICAL DUST MOTES (ZERO BOXES OR CLUTTER)
+       * ============================================================================
+       */
+      const rand = seededRandom(197704);
+      const opticalMotes = Array.from({ length: 34 }, (_, i) => {
+        const paletteCycle = [PALETTE.coral, PALETTE.cobalt, PALETTE.teal, PALETTE.amber];
+        return {
+          baseX: SAFE_X + rand() * SAFE_MAX_W,
+          baseY: CONTENT_TOP + 20 + rand() * (LOGIC_H - CONTENT_TOP - 80),
+          r: 1.6 + rand() * 2.6,
+          speed: 0.025 + rand() * 0.04,
+          ampX: 8 + rand() * 14,
+          ampY: 6 + rand() * 12,
+          phase: rand() * Math.PI * 2,
+          color: paletteCycle[i % paletteCycle.length],
+          alpha: 0.16 + rand() * 0.22
+        };
+      });
+
+      /**
+       * ============================================================================
+       * SAFE-CLAMPED TYPOGRAPHY & VECTOR GEOMETRY HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.ink,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        const measure = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        while (measure(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        const totalW = measure(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + totalW / 2, LOGIC_W - SAFE_X - totalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - totalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + totalW, LOGIC_W - SAFE_X);
+        }
+
+        const safeY = clamp(y, 24, LOGIC_H - 24);
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, safeY);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - totalW / 2;
+          else if (align === "right") cursorX = safeX - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, safeY);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a stylized vector face with natural asymmetry so horizontal reflection
+       * vs. true unflipped photo view is unmistakably legible.
+       * - leftBias (+1 = natural photo left/right, -1 = horizontally mirrored)
+       * - asymmetryShift: amplifies subtle eyebrow/smile/freckle asymmetry for Act 4
+       */
+      function drawStylizedFace(cx, cy, scale, opts = {}) {
+        const {
+          mirrored = false,
+          primaryColor = PALETTE.coral,
+          secondaryColor = PALETTE.rust,
+          accentColor = PALETTE.amber,
+          landmarkProgress = 1,
+          asymmetryShift = 0,
+          blink = 0,
+          alpha = 1
+        } = opts;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha);
+        ctx.translate(cx, cy);
+        ctx.scale(scale * (mirrored ? -1 : 1), scale);
+
+        // Subtle soft face wash
+        ctx.fillStyle = mirrored ? PALETTE.tintCoral : PALETTE.tintCobalt;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 96, 124, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main Head Contour
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(0, -124);
+        ctx.bezierCurveTo(66, -124, 98, -74, 96, -8);
+        ctx.bezierCurveTo(94, 58, 52, 122, 0, 126);
+        ctx.bezierCurveTo(-52, 122, -94, 58, -96, -8);
+        ctx.bezierCurveTo(-98, -74, -66, -124, 0, -124);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Natural Asymmetry Markers:
+        // Left side (-x) has a slightly higher brow arch & distinct cheek mark;
+        // Right side (+x) has a slightly lower brow & subtle smile lift.
+        const browShiftL = -8 - asymmetryShift * 10;
+        const browShiftR = 4 + asymmetryShift * 10;
+
+        // Left Brow (-x)
+        ctx.strokeStyle = secondaryColor;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(-62, -32 + browShiftL);
+        ctx.quadraticCurveTo(-36, -48 + browShiftL, -14, -36 + browShiftL);
+        ctx.stroke();
+
+        // Right Brow (+x)
+        ctx.strokeStyle = primaryColor;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(14, -34 + browShiftR);
+        ctx.quadraticCurveTo(36, -42 + browShiftR, 62, -26 + browShiftR);
+        ctx.stroke();
+
+        // Eyes (-x and +x) with subtle blink animation
+        const eyeOpen = Math.max(0.12, 1 - blink);
+        [-38, 38].forEach((ex, idx) => {
+          const isLeft = idx === 0;
+          const ey = -12 + (isLeft ? browShiftL * 0.35 : browShiftR * 0.35);
+
+          ctx.fillStyle = PALETTE.bg;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.ellipse(ex, ey, 17, 11 * eyeOpen, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          if (eyeOpen > 0.25) {
+            ctx.fillStyle = isLeft ? accentColor : primaryColor;
+            ctx.beginPath();
+            ctx.arc(ex + (isLeft ? -2 : 2), ey, 6.5 * eyeOpen, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = PALETTE.ink;
+            ctx.beginPath();
+            ctx.arc(ex + (isLeft ? -2 : 2), ey, 3 * eyeOpen, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
+
+        // Distinctive Cheek Beauty Mark / Asymmetry Landmark on Viewer's Left (-x)
+        const markX = -52 - asymmetryShift * 6;
+        const markY = 26 + asymmetryShift * 4;
+        ctx.fillStyle = accentColor;
+        ctx.beginPath();
+        ctx.arc(markX, markY, 6 + asymmetryShift * 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Nose Bridge & Tip
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(2, -16);
+        ctx.lineTo(-5, 22);
+        ctx.quadraticCurveTo(6, 30, 14, 22);
+        ctx.stroke();
+
+        // Asymmetric Expression Smile (lifts slightly on +x side)
+        const smileLiftR = -6 - asymmetryShift * 8;
+        const smileLiftL = 2 + asymmetryShift * 4;
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(-34, 62 + smileLiftL);
+        ctx.quadraticCurveTo(0, 82, 36, 58 + smileLiftR);
+        ctx.stroke();
+
+        // Facial Landmark Crosshairs / Nodes when landmarkProgress > 0
+        if (landmarkProgress > 0.02) {
+          const lmAlpha = clamp(landmarkProgress);
+          const pts = [
+            { x: -38, y: -12, c: PALETTE.teal },
+            { x: 38, y: -12, c: PALETTE.cobalt },
+            { x: markX, y: markY, c: PALETTE.amber },
+            { x: 36, y: 58 + smileLiftR, c: PALETTE.coral }
+          ];
+
+          // Midline symmetry axis
+          ctx.save();
+          ctx.globalAlpha = lmAlpha * 0.55;
+          ctx.strokeStyle = PALETTE.inkSoft;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.moveTo(0, -138);
+          ctx.lineTo(0, 140);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+
+          pts.forEach((pt) => {
+            ctx.save();
+            ctx.globalAlpha = lmAlpha;
+            ctx.strokeStyle = pt.c;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 12, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = pt.c;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          });
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * PURE WHITE CANVAS BACKDROP & PERSISTENT TOP BAR
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        // Pure White (#FFFFFF) canvas
+        ctx.fillStyle = PALETTE.bg;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        // Delicate editorial alignment hairline grid
+        ctx.strokeStyle = "rgba(31, 36, 33, 0.04)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = SAFE_X; x <= LOGIC_W - SAFE_X; x += 154) {
+          ctx.moveTo(x, CONTENT_TOP);
+          ctx.lineTo(x, LOGIC_H - 48);
+        }
+        ctx.stroke();
+
+        // Continuous subtle floating optical motes in every frame
+        for (let i = 0; i < opticalMotes.length; i++) {
+          const m = opticalMotes[i];
+          const mx = m.baseX + Math.sin(frame * m.speed + m.phase) * m.ampX;
+          const my = m.baseY + Math.cos(frame * m.speed * 0.85 + m.phase) * m.ampY;
+          ctx.save();
+          ctx.globalAlpha = m.alpha;
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderPersistentTopChrome(frame) {
+        // Thin 5px progress bar along very top edge
+        const prog = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(31, 36, 33, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * prog, 0);
+        barGrad.addColorStop(0, PALETTE.coral);
+        barGrad.addColorStop(0.35, PALETTE.cobalt);
+        barGrad.addColorStop(0.7, PALETTE.teal);
+        barGrad.addColorStop(1, PALETTE.amber);
+
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * prog, 5);
+
+        // Fixed topic title at top
+        drawSafeText("Why Do We See Our Faces Differently in Mirrors?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 22,
+          weight: "800",
+          color: PALETTE.ink,
+          letterSpacing: 0.2
+        });
+
+        // Clean hairline separator below fixed title
+        ctx.save();
+        ctx.strokeStyle = PALETTE.rule;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X, HEADER_Y + 28);
+        ctx.lineTo(LOGIC_W - SAFE_X, HEADER_Y + 28);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 1: HOOK (Frames 0 - 287 | 0 - 12s)
+       * Mirror vs. photo face symmetry split with animated facial landmarks and
+       * "MIRROR VS PHOTO" callout.
+       * ============================================================================
+       */
+      function renderAct1Hook(frame) {
+        const localF = frame; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const splitT = easeInOutQuint(invLerp(24, 84, localF));
+        const lmT = easeOutCubic(invLerp(78, 138, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        const blinkPhase = ((localF % 84) > 78) ? Math.sin(((localF % 84) - 78) / 6 * Math.PI) : 0;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Callout
+        drawSafeText("MIRROR VS PHOTO", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 40,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.5
+        });
+
+        // Split horizontal positions from center toward left (Mirror) and right (Photo)
+        const mirrorX = lerp(LOGIC_W / 2, 205, splitT);
+        const photoX = lerp(LOGIC_W / 2, LOGIC_W - 205, splitT);
+        const faceY = 545 + Math.sin(localF * 0.06) * 8;
+        const faceScale = lerp(1.15, 0.96, splitT);
+
+        // Center vertical split line
+        if (splitT > 0.05) {
+          ctx.save();
+          ctx.globalAlpha = splitT * 0.45;
+          ctx.strokeStyle = PALETTE.ink;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 8]);
+          ctx.beginPath();
+          ctx.moveTo(LOGIC_W / 2, CONTENT_TOP + 92);
+          ctx.lineTo(LOGIC_W / 2, LOGIC_H - 135);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
+
+        // Left Face: Mirrored Reflection (Coral / Rust)
+        drawStylizedFace(mirrorX, faceY, faceScale, {
+          mirrored: true,
+          primaryColor: PALETTE.coral,
+          secondaryColor: PALETTE.rust,
+          accentColor: PALETTE.amber,
+          landmarkProgress: lmT,
+          blink: blinkPhase,
+          alpha: 1
+        });
+
+        // Right Face: True Photo Image (Cobalt / Teal)
+        if (splitT > 0.02) {
+          drawStylizedFace(photoX, faceY, faceScale, {
+            mirrored: false,
+            primaryColor: PALETTE.cobalt,
+            secondaryColor: PALETTE.teal,
+            accentColor: PALETTE.amber,
+            landmarkProgress: lmT,
+            blink: blinkPhase,
+            alpha: clamp(splitT * 1.4)
+          });
+        }
+
+        // Sub-labels under each face
+        drawSafeText("MIRROR", mirrorX, faceY + 185, {
+          fontSize: 24,
+          weight: "900",
+          color: PALETTE.coral,
+          letterSpacing: 2,
+          alpha: splitT
+        });
+
+        drawSafeText("PHOTO", photoX, faceY + 185, {
+          fontSize: 24,
+          weight: "900",
+          color: PALETTE.cobalt,
+          letterSpacing: 2,
+          alpha: splitT
+        });
+
+        // Animated Landmark Connection Line across Split
+        if (lmT > 0.2) {
+          const connY = faceY - 12;
+          const pulse = 0.5 + 0.5 * Math.sin(localF * 0.16);
+          ctx.save();
+          ctx.globalAlpha = lmT * (0.45 + 0.35 * pulse);
+          ctx.strokeStyle = PALETTE.teal;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(mirrorX + 38 * faceScale, connY);
+          ctx.lineTo(photoX - 38 * faceScale, connY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Bottom Metric Callout
+        drawSafeText("SAME FACE. OPPOSITE SIDES.", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 28,
+          weight: "800",
+          color: PALETTE.ink,
+          letterSpacing: 0.8,
+          alpha: easeOutCubic(invLerp(105, 145, localF))
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 2: FAMILIARITY & HORIZONTAL FLIP (Frames 288 - 575 | 12 - 24s)
+       * Animated mirror reflection flipping horizontally across a vertical axis
+       * with "FLIPPED HORIZONTALLY" and "HIGH FAMILIARITY".
+       * ============================================================================
+       */
+      function renderAct2HorizontalFlip(frame) {
+        const localF = frame - 288; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        // Smooth horizontal flip oscillation across vertical axis x = LOGIC_W / 2
+        const flipCycle = easeInOutQuint(invLerp(32, 130, localF)) - easeInOutQuint(invLerp(165, 245, localF)) * 0.5;
+        const cosFlip = Math.cos(flipCycle * Math.PI);
+        const isCurrentlyMirrored = cosFlip >= 0;
+        const scaleX = Math.max(0.08, Math.abs(cosFlip));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Callout
+        drawSafeText("FLIPPED HORIZONTALLY", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.coral,
+          letterSpacing: 1.2
+        });
+
+        const axisX = LOGIC_W / 2;
+        const faceY = 525;
+
+        // Vertical Horizontal-Flip Axis Line
+        ctx.save();
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 8]);
+        ctx.beginPath();
+        ctx.moveTo(axisX, CONTENT_TOP + 90);
+        ctx.lineTo(axisX, 795);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Horizontal Flip Arrow Arc Above Face
+        const arcY = faceY - 175;
+        ctx.strokeStyle = PALETTE.teal;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(axisX, arcY + 18, 95, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+
+        // Arrowhead on right end of flip arc
+        const endX = axisX + Math.cos(Math.PI * 1.85) * 95;
+        const endY = arcY + 18 + Math.sin(Math.PI * 1.85) * 95;
+        ctx.fillStyle = PALETTE.teal;
+        ctx.beginPath();
+        ctx.moveTo(endX + 8, endY - 4);
+        ctx.lineTo(endX - 8, endY - 10);
+        ctx.lineTo(endX - 2, endY + 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Horizontally Flipping Face along X-axis
+        ctx.save();
+        ctx.translate(axisX, faceY);
+        ctx.scale(scaleX, 1);
+        drawStylizedFace(0, 0, 1.12, {
+          mirrored: isCurrentlyMirrored,
+          primaryColor: isCurrentlyMirrored ? PALETTE.coral : PALETTE.cobalt,
+          secondaryColor: isCurrentlyMirrored ? PALETTE.rust : PALETTE.teal,
+          accentColor: PALETTE.amber,
+          landmarkProgress: 0.75,
+          alpha: 1
+        });
+        ctx.restore();
+
+        // Familiarity Meter Bar (Monospace metric callout + clean progress track)
+        const famProg = easeOutCubic(invLerp(45, 195, localF));
+        const meterY = 845;
+        const meterW = 420;
+        const meterX = (LOGIC_W - meterW) / 2;
+
+        drawSafeText("HIGH FAMILIARITY", LOGIC_W / 2, meterY - 34, {
+          fontSize: 28,
+          weight: "900",
+          color: PALETTE.teal,
+          letterSpacing: 1.5
+        });
+
+        ctx.strokeStyle = PALETTE.ink;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(meterX, meterY);
+        ctx.lineTo(meterX + meterW, meterY);
+        ctx.stroke();
+
+        ctx.strokeStyle = PALETTE.teal;
+        ctx.lineWidth = 8;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(meterX, meterY);
+        ctx.lineTo(meterX + meterW * famProg, meterY);
+        ctx.stroke();
+
+        const famPct = Math.round(lerp(50, 96, famProg));
+        drawSafeText(`MIRROR EXPOSURE: ${famPct}%`, LOGIC_W / 2, meterY + 34, {
+          fontSize: 20,
+          weight: "700",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.inkSoft
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 3: MITA 1977 EXPERIMENT (Frames 576 - 863 | 24 - 36s)
+       * Theodore Mita (1977) study visual showing "MITA 1977 STUDY",
+       * "SELF LIKES MIRROR", and "FRIENDS LIKE PHOTO" with animated preference
+       * arcs and markers.
+       * ============================================================================
+       */
+      function renderAct3MitaExperiment(frame) {
+        const localF = frame - 576; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const arcT = easeInOutQuint(invLerp(36, 155, localF));
+        const markerT = easeOutBack(invLerp(130, 185, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Callout
+        drawSafeText("MITA 1977 STUDY", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 40,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 1.5
+        });
+
+        // Two Preference Poles: Left = MIRROR (Coral), Right = PHOTO (Cobalt)
+        const leftPoleX = 185;
+        const rightPoleX = LOGIC_W - 185;
+        const poleY = 575;
+
+        // Left Face: Mirror Image
+        drawStylizedFace(leftPoleX, poleY, 0.88, {
+          mirrored: true,
+          primaryColor: PALETTE.coral,
+          secondaryColor: PALETTE.rust,
+          accentColor: PALETTE.amber,
+          landmarkProgress: 0.4,
+          alpha: 1
+        });
+
+        // Right Face: True Photo Image
+        drawStylizedFace(rightPoleX, poleY, 0.88, {
+          mirrored: false,
+          primaryColor: PALETTE.cobalt,
+          secondaryColor: PALETTE.teal,
+          accentColor: PALETTE.amber,
+          landmarkProgress: 0.4,
+          alpha: 1
+        });
+
+        // Upper Animated Preference Arc: "SELF LIKES MIRROR" (Coral -> Teal)
+        const selfArcProg = clamp(arcT * 1.15);
+        ctx.save();
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        const selfSteps = 60;
+        for (let i = 0; i <= Math.floor(selfSteps * selfArcProg); i++) {
+          const t = i / selfSteps;
+          const ax = lerp(LOGIC_W / 2, leftPoleX, t);
+          const ay = 345 - Math.sin(t * Math.PI) * 68;
+          if (i === 0) ctx.moveTo(ax, ay);
+          else ctx.lineTo(ax, ay);
+        }
+        ctx.stroke();
+
+        // Self Marker Dot
+        if (markerT > 0.05) {
+          const mx = lerp(LOGIC_W / 2, leftPoleX, selfArcProg);
+          const my = 345 - Math.sin(selfArcProg * Math.PI) * 68;
+          ctx.fillStyle = PALETTE.coral;
+          ctx.beginPath();
+          ctx.arc(mx, my, 11 * markerT, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        drawSafeText("SELF LIKES MIRROR", LOGIC_W / 2, 265, {
+          fontSize: 28,
+          weight: "900",
+          color: PALETTE.coral,
+          letterSpacing: 1.2,
+          alpha: clamp(arcT * 1.5)
+        });
+
+        // Lower Animated Preference Arc: "FRIENDS LIKE PHOTO" (Cobalt -> Teal)
+        const friendArcProg = easeInOutCubic(invLerp(68, 175, localF));
+        ctx.save();
+        ctx.strokeStyle = PALETTE.cobalt;
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        const friendSteps = 60;
+        for (let i = 0; i <= Math.floor(friendSteps * friendArcProg); i++) {
+          const t = i / friendSteps;
+          const ax = lerp(LOGIC_W / 2, rightPoleX, t);
+          const ay = 785 + Math.sin(t * Math.PI) * 68;
+          if (i === 0) ctx.moveTo(ax, ay);
+          else ctx.lineTo(ax, ay);
+        }
+        ctx.stroke();
+
+        // Friend Marker Dot
+        if (friendArcProg > 0.1) {
+          const fx = lerp(LOGIC_W / 2, rightPoleX, friendArcProg);
+          const fy = 785 + Math.sin(friendArcProg * Math.PI) * 68;
+          ctx.fillStyle = PALETTE.cobalt;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 11 * easeOutBack(friendArcProg), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        drawSafeText("FRIENDS LIKE PHOTO", LOGIC_W / 2, 888, {
+          fontSize: 28,
+          weight: "900",
+          color: PALETTE.cobalt,
+          letterSpacing: 1.2,
+          alpha: clamp(friendArcProg * 1.5)
+        });
+
+        // Monospace Study Citation Callout
+        drawSafeText("THEODORE MITA ET AL. • 1977", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 20,
+          weight: "700",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.teal,
+          letterSpacing: 1
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 4: UNFAMILIARITY EFFECT (Frames 864 - 1151 | 36 - 48s)
+       * True unflipped photo feature shift with "TRUE PHOTO VIEW" and
+       * "NOVEL ASYMMETRY".
+       * ============================================================================
+       */
+      function renderAct4Unfamiliarity(frame) {
+        const localF = frame - 864; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const shiftT = easeInOutQuint(invLerp(36, 155, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        // Subtle zoom-in onto facial asymmetry details
+        const camScale = lerp(0.95, 1.08, easeInOutCubic(invLerp(0, 220, localF)));
+        const asymAmt = shiftT * (0.65 + 0.35 * Math.sin(localF * 0.12));
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Top Callout
+        drawSafeText("TRUE PHOTO VIEW", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.cobalt,
+          letterSpacing: 1.5
+        });
+
+        ctx.save();
+        ctx.translate(LOGIC_W / 2, 535);
+        ctx.scale(camScale, camScale);
+
+        drawStylizedFace(0, 0, 1.18, {
+          mirrored: false,
+          primaryColor: PALETTE.cobalt,
+          secondaryColor: PALETTE.teal,
+          accentColor: PALETTE.amber,
+          landmarkProgress: 1,
+          asymmetryShift: asymAmt,
+          alpha: 1
+        });
+
+        // Radial Asymmetry Callout Vectors pointing to shifted features
+        if (shiftT > 0.25) {
+          const vAlpha = clamp((shiftT - 0.25) / 0.5);
+          ctx.save();
+          ctx.globalAlpha = vAlpha;
+          ctx.strokeStyle = PALETTE.amber;
+          ctx.lineWidth = 3;
+
+          // Left Brow Shift Vector
+          ctx.beginPath();
+          ctx.moveTo(-74, -46);
+          ctx.lineTo(-138, -74);
+          ctx.stroke();
+
+          // Cheek Landmark Shift Vector
+          ctx.beginPath();
+          ctx.moveTo(-64, 30);
+          ctx.lineTo(-142, 48);
+          ctx.stroke();
+
+          // Smile Lift Shift Vector
+          ctx.beginPath();
+          ctx.moveTo(46, 56);
+          ctx.lineTo(136, 72);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // Bottom Callout
+        drawSafeText("NOVEL ASYMMETRY", LOGIC_W / 2, 835, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.amber,
+          letterSpacing: 1.5
+        });
+
+        drawSafeText("UNFAMILIAR ≠ FLAWED", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 22,
+          weight: "700",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.inkSoft,
+          letterSpacing: 1
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 5: PAYOFF & RECAP (Frames 1152 - 1439 | 48 - 60s)
+       * Kinetic closing visual with "UNFAMILIAR NOT STRANGE" and orbiting
+       * mirror/photo badges, seamlessly blending back to Act 1 Frame 0.
+       * ============================================================================
+       */
+      function renderAct5PayoffLoop(frame) {
+        const localF = frame - 1152; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const loopBlendT = easeInOutCubic(invLerp(248, 288, localF));
+        const alpha = enterT * (1 - loopBlendT * 0.85);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const cx = LOGIC_W / 2;
+        const cy = 545;
+
+        // Orbiting Mirror & Photo Badges around central face
+        const orbitR = 225;
+        const baseAng = localF * 0.045;
+
+        for (let i = 0; i < 4; i++) {
+          const ang = baseAng + (i * Math.PI) / 2;
+          const bx = cx + Math.cos(ang) * orbitR;
+          const by = cy + Math.sin(ang) * (orbitR * 0.78);
+          const isMirrorBadge = i % 2 === 0;
+          const badgeColor = isMirrorBadge ? PALETTE.coral : PALETTE.cobalt;
+          const tag = isMirrorBadge ? "MIRROR" : "PHOTO";
+
+          ctx.save();
+          ctx.translate(bx, by);
+          ctx.fillStyle = isMirrorBadge ? PALETTE.tintCoral : PALETTE.tintCobalt;
+          ctx.strokeStyle = badgeColor;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, 48, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          drawSafeText(tag, 0, 1, {
+            fontSize: 16,
+            weight: "900",
+            family: '"JetBrains Mono", monospace',
+            color: badgeColor,
+            maxWidth: 84
+          });
+          ctx.restore();
+        }
+
+        // Central Balanced Face
+        drawStylizedFace(cx, cy, 1.02, {
+          mirrored: false,
+          primaryColor: PALETTE.teal,
+          secondaryColor: PALETTE.ink,
+          accentColor: PALETTE.amber,
+          landmarkProgress: 0.6,
+          alpha: 1
+        });
+
+        // Bold Kinetic Payoff Typography
+        const reveal1 = easeOutQuint(invLerp(16, 52, localF));
+        const reveal2 = easeOutQuint(invLerp(34, 72, localF));
+
+        drawSafeText("UNFAMILIAR", LOGIC_W / 2, 855 + (1 - reveal1) * 24, {
+          fontSize: 44,
+          weight: "900",
+          color: PALETTE.coral,
+          letterSpacing: 2,
+          alpha: reveal1
+        });
+
+        drawSafeText("NOT STRANGE", LOGIC_W / 2, 915 + (1 - reveal2) * 24, {
+          fontSize: 44,
+          weight: "900",
+          color: PALETTE.ink,
+          letterSpacing: 2,
+          alpha: reveal2
+        });
+
+        drawSafeText("MERELY UNSEEN", LOGIC_W / 2, LOGIC_H - 96, {
+          fontSize: 22,
+          weight: "700",
+          family: '"JetBrains Mono", monospace',
+          color: PALETTE.teal,
+          letterSpacing: 1.5,
+          alpha: reveal2
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & DETERMINISTIC 24FPS CLOCK (1440 FRAMES = 60S)
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 288) {
+          renderAct1Hook(frame);
+        } else if (frame < 576) {
+          renderAct2HorizontalFlip(frame);
+        } else if (frame < 864) {
+          renderAct3MitaExperiment(frame);
+        } else if (frame < 1152) {
+          renderAct4Unfamiliarity(frame);
+        } else {
+          renderAct5PayoffLoop(frame);
+        }
+
+        renderPersistentTopChrome(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately upon load and run deterministic 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

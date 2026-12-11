@@ -1,0 +1,1447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why Do We Keep Checking Our Phones?</title>
+  <style>
+    /* Reset and full-viewport dark obsidian framing with zero scrollbars */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #05060B;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #090B14;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85), 0 0 1px rgba(0, 240, 255, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="reelCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & CONSTANTS
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Color Palette
+      const PALETTE = {
+        bg: "#090B14",
+        bgDeep: "#05070E",
+        cyan: "#00F0FF",
+        magenta: "#FF2E63",
+        gold: "#FFB800",
+        white: "#F8FAFC",
+        slate: "#64748B",
+        darkGlass: "rgba(18, 24, 42, 0.88)",
+        gridLine: "rgba(0, 240, 255, 0.06)"
+      };
+
+      // Safe Zones
+      const SAFE_X = 56; // >= 48px horizontal padding
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 608px max text width
+      const HEADER_Y = 64;
+      const CONTENT_TOP = 135; // >= 115px top padding below header
+
+      const canvas = document.getElementById("reelCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & MATH UTILITIES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+      const remap = (inMin, inMax, outMin, outMax, v) => lerp(outMin, outMax, invLerp(inMin, inMax, v));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+      const easeOutElastic = (t) => {
+        t = clamp(t);
+        if (t === 0 || t === 1) return t;
+        const c4 = (2 * Math.PI) / 3;
+        return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+      };
+
+      // Deterministic pseudo-random generator for consistent visual replays
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * RESPONSIVE HIGH-DPI SCALING
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * AMBIENT PARTICLE SYSTEM (CONTINUOUS MOTION IN EVERY FRAME)
+       * ============================================================================
+       */
+      const rand = seededRandom(4209);
+      const particles = Array.from({ length: 48 }, (_, i) => ({
+        x: rand() * LOGIC_W,
+        y: rand() * LOGIC_H,
+        r: 1.2 + rand() * 2.8,
+        speedY: -0.35 - rand() * 0.75,
+        speedX: (rand() - 0.5) * 0.35,
+        phase: rand() * Math.PI * 2,
+        color: i % 3 === 0 ? PALETTE.cyan : i % 3 === 1 ? PALETTE.magenta : PALETTE.gold,
+        alpha: 0.15 + rand() * 0.35
+      }));
+
+      /**
+       * ============================================================================
+       * TYPOGRAPHY & VECTOR DRAWING HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, options = {}) {
+        const {
+          fontSize = 36,
+          weight = "800",
+          color = PALETTE.white,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          glowColor = null,
+          glowBlur = 0,
+          alpha = 1
+        } = options;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha);
+        let size = fontSize;
+        ctx.font = `${weight} ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+
+        // Auto-fit font size so text never clips or exceeds safe zone
+        let measured = ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        while (measured > maxWidth && size > 14) {
+          size -= 1;
+          ctx.font = `${weight} ${size}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`;
+          measured = ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        }
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (glowColor && glowBlur > 0) {
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = glowBlur;
+        }
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, x, y);
+        } else {
+          // Manual letter spacing with alignment support
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          const totalW = widths.reduce((a, b) => a + b, 0) + letterSpacing * (chars.length - 1);
+          let cursorX = x;
+          if (align === "center") cursorX = x - totalW / 2;
+          else if (align === "right") cursorX = x - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, y);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      function roundRectPath(x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      // Vector Icon: Heart (Like Burst)
+      function drawHeartIcon(cx, cy, size, color, glow = true) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        const s = size / 24;
+        ctx.scale(s, s);
+        if (glow) {
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 18;
+        }
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(0, 8);
+        ctx.bezierCurveTo(-14, -4, -14, -14, -6, -14);
+        ctx.bezierCurveTo(-2, -14, 0, -10, 0, -8);
+        ctx.bezierCurveTo(0, -10, 2, -14, 6, -14);
+        ctx.bezierCurveTo(14, -14, 14, -4, 0, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Vector Icon: Message Bubble
+      function drawMessageIcon(cx, cy, size, color, glow = true) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        const w = size * 1.15;
+        const h = size * 0.85;
+        if (glow) {
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 18;
+        }
+        ctx.fillStyle = color;
+        roundRectPath(-w / 2, -h / 2, w, h, h * 0.38);
+        ctx.fill();
+
+        // Tail
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.22, h / 2 - 2);
+        ctx.lineTo(-w * 0.36, h / 2 + size * 0.24);
+        ctx.lineTo(-w * 0.04, h / 2 - 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Three typing dots
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = PALETTE.bg;
+        const dotR = size * 0.075;
+        [-0.22, 0, 0.22].forEach((offset) => {
+          ctx.beginPath();
+          ctx.arc(w * offset, 0, dotR, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.restore();
+      }
+
+      // Vector Icon: Empty Dash ("NOTHING")
+      function drawEmptyDashIcon(cx, cy, size, color) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-size * 0.38, 0);
+        ctx.lineTo(size * 0.38, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Vector Icon: Padlock (Locked / Unlocked)
+      function drawPadlock(cx, cy, size, unlockProgress, color) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        const bodyW = size * 0.72;
+        const bodyH = size * 0.56;
+        const shackleR = bodyW * 0.32;
+
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = Math.max(3, size * 0.09);
+        ctx.lineCap = "round";
+
+        // Shackle lifts & rotates open
+        ctx.save();
+        const lift = unlockProgress * size * 0.16;
+        ctx.translate(shackleR, -bodyH * 0.45 - lift);
+        ctx.rotate(unlockProgress * 0.45);
+        ctx.beginPath();
+        ctx.arc(-shackleR, 0, shackleR, Math.PI, 0, false);
+        ctx.lineTo(0, bodyH * 0.35);
+        ctx.stroke();
+        ctx.restore();
+
+        // Lock Body
+        roundRectPath(-bodyW / 2, -bodyH * 0.35, bodyW, bodyH, size * 0.12);
+        ctx.fill();
+
+        // Keyhole
+        ctx.fillStyle = PALETTE.bg;
+        ctx.beginPath();
+        ctx.arc(0, -bodyH * 0.08, size * 0.07, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(-size * 0.028, -bodyH * 0.08, size * 0.056, size * 0.14);
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BACKGROUND & PERSISTENT CHROME (TOP PROGRESS BAR + FIXED TITLE)
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        // Deep Obsidian-Indigo Radial Backdrop
+        const grad = ctx.createRadialGradient(
+          LOGIC_W * 0.5,
+          LOGIC_H * 0.45,
+          40,
+          LOGIC_W * 0.5,
+          LOGIC_H * 0.5,
+          LOGIC_H * 0.75
+        );
+        grad.addColorStop(0, "#101528");
+        grad.addColorStop(0.55, PALETTE.bg);
+        grad.addColorStop(1, PALETTE.bgDeep);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        // Subtle drifting technical grid
+        const driftY = (frame * 0.45) % 64;
+        ctx.strokeStyle = PALETTE.gridLine;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 64; x < LOGIC_W; x += 64) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, LOGIC_H);
+        }
+        for (let y = driftY; y < LOGIC_H; y += 64) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(LOGIC_W, y);
+        }
+        ctx.stroke();
+
+        // Continuous Floating Ambient Particles
+        for (let i = 0; i < particles.length; i++) {
+          const p = particles[i];
+          const py = ((p.y + frame * p.speedY) % LOGIC_H + LOGIC_H) % LOGIC_H;
+          const px = ((p.x + Math.sin(frame * 0.03 + p.phase) * 18) % LOGIC_W + LOGIC_W) % LOGIC_W;
+          const pulse = 0.65 + 0.35 * Math.sin(frame * 0.08 + p.phase);
+
+          ctx.save();
+          ctx.globalAlpha = p.alpha * pulse;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(px, py, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderPersistentChrome(frame) {
+        // Top-edge Progress Bar (thin, glowing cyan-to-magenta)
+        const progress = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.fillRect(0, 0, LOGIC_W, 6);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * progress, 0);
+        barGrad.addColorStop(0, PALETTE.cyan);
+        barGrad.addColorStop(0.6, PALETTE.magenta);
+        barGrad.addColorStop(1, PALETTE.gold);
+
+        ctx.save();
+        ctx.shadowColor = PALETTE.cyan;
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * progress, 6);
+        ctx.restore();
+
+        // Fixed Topic Title in Top Safe Zone
+        drawSafeText("WHY DO WE CHECK OUR PHONES?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 24,
+          weight: "800",
+          color: PALETTE.white,
+          letterSpacing: 2.2,
+          alpha: 0.92
+        });
+
+        // Subtle underline accent below fixed header
+        ctx.save();
+        ctx.strokeStyle = "rgba(0, 240, 255, 0.22)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(LOGIC_W / 2 - 140, HEADER_Y + 26);
+        ctx.lineTo(LOGIC_W / 2 + 140, HEADER_Y + 26);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 1: THE HOOK (Frames 0 - 143 | 0 - 6 sec)
+       * Glowing smartphone in dark space unlocking repeatedly with "0 NOTIFICATIONS",
+       * swipe-up gestures, and pulsing curiosity radar wave.
+       * ============================================================================
+       */
+      function renderAct1Hook(frame) {
+        const localF = frame; // 0..143
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(126, 144, localF));
+        const sceneAlpha = 1 - exitT;
+
+        // 3 Unlock Cycles across 144 frames (every 44 frames)
+        const cycleLen = 44;
+        const cycleIdx = Math.min(2, Math.floor(localF / cycleLen));
+        const cycleF = localF % cycleLen;
+
+        // Gesture & Unlock phases within each cycle
+        const swipeT = easeInOutCubic(invLerp(6, 20, cycleF));
+        const unlockT = easeOutBack(invLerp(16, 28, cycleF));
+        const relockT = easeInCubic(invLerp(36, 43, cycleF));
+        const lockState = cycleIdx === 2 && localF > 118 ? 1 : unlockT * (1 - relockT);
+
+        // Camera breathing & micro-zoom on each check
+        const camScale = lerp(0.86, 1.0, enterT) + lockState * 0.035 + exitT * 0.12;
+        const phoneTilt = Math.sin(localF * 0.05) * 0.025 + (swipeT - 0.5) * 0.02 * (1 - relockT);
+
+        ctx.save();
+        ctx.globalAlpha = sceneAlpha;
+        ctx.translate(LOGIC_W / 2, LOGIC_H * 0.52);
+        ctx.scale(camScale, camScale);
+        ctx.rotate(phoneTilt);
+
+        // Pulsing Curiosity Radar Waves radiating from smartphone
+        for (let rIdx = 0; rIdx < 3; rIdx++) {
+          const wavePhase = ((localF * 0.022) + rIdx / 3) % 1;
+          const radius = 140 + wavePhase * 340;
+          const waveAlpha = (1 - wavePhase) * 0.34;
+          ctx.save();
+          ctx.strokeStyle = rIdx % 2 === 0 ? PALETTE.cyan : PALETTE.magenta;
+          ctx.lineWidth = 2.5 * (1 - wavePhase);
+          ctx.globalAlpha = waveAlpha;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Smartphone Chassis Dimensions
+        const phoneW = 310;
+        const phoneH = 610;
+        const cornerR = 48;
+
+        // Outer Ambient Screen Glow
+        const glowIntensity = 0.25 + lockState * 0.45;
+        ctx.save();
+        ctx.shadowColor = lockState > 0.5 ? PALETTE.cyan : PALETTE.magenta;
+        ctx.shadowBlur = 45 + lockState * 30;
+        ctx.fillStyle = "#0F1526";
+        roundRectPath(-phoneW / 2, -phoneH / 2, phoneW, phoneH, cornerR);
+        ctx.fill();
+        ctx.restore();
+
+        // Metallic Bezel Stroke
+        ctx.strokeStyle = lockState > 0.5 ? PALETTE.cyan : "rgba(248, 250, 252, 0.35)";
+        ctx.lineWidth = 4;
+        roundRectPath(-phoneW / 2, -phoneH / 2, phoneW, phoneH, cornerR);
+        ctx.stroke();
+
+        // Inner Screen Clip
+        ctx.save();
+        roundRectPath(-phoneW / 2 + 12, -phoneH / 2 + 12, phoneW - 24, phoneH - 24, cornerR - 10);
+        ctx.clip();
+
+        // Screen Wallpaper Gradient (brightens on unlock)
+        const scrGrad = ctx.createLinearGradient(0, -phoneH / 2, 0, phoneH / 2);
+        scrGrad.addColorStop(0, lockState > 0.4 ? "#13294B" : "#0B0F1D");
+        scrGrad.addColorStop(1, lockState > 0.4 ? "#1E1638" : "#080A12");
+        ctx.fillStyle = scrGrad;
+        ctx.fillRect(-phoneW / 2, -phoneH / 2, phoneW, phoneH);
+
+        // Dynamic Island / Speaker Notch
+        ctx.fillStyle = "#05070D";
+        roundRectPath(-46, -phoneH / 2 + 24, 92, 22, 11);
+        ctx.fill();
+
+        // Padlock Status at Top of Screen
+        drawPadlock(0, -185, 42, lockState, lockState > 0.5 ? PALETTE.cyan : PALETTE.white);
+
+        // Digital Clock Display
+        drawSafeText("09:41", 0, -110, {
+          fontSize: 64,
+          weight: "700",
+          color: PALETTE.white,
+          maxWidth: phoneW - 48,
+          alpha: 0.95
+        });
+
+        // "0 NOTIFICATIONS" Prominent Glowing Pill Badge
+        const badgePulse = 1 + Math.sin(localF * 0.25) * 0.04;
+        ctx.save();
+        ctx.scale(badgePulse, badgePulse);
+        ctx.fillStyle = "rgba(255, 46, 99, 0.16)";
+        ctx.strokeStyle = PALETTE.magenta;
+        ctx.lineWidth = 2.5;
+        roundRectPath(-122, -24, 244, 52, 26);
+        ctx.fill();
+        ctx.stroke();
+
+        drawSafeText("0 NOTIFICATIONS", 0, 2, {
+          fontSize: 20,
+          weight: "800",
+          color: PALETTE.magenta,
+          letterSpacing: 1.2,
+          maxWidth: 224
+        });
+        ctx.restore();
+
+        // Empty Home Screen Skeleton Grid (appears when unlocked)
+        if (lockState > 0.05) {
+          ctx.save();
+          ctx.globalAlpha = lockState * 0.55;
+          const cols = 4;
+          const rows = 2;
+          const iconSize = 42;
+          const gap = 18;
+          const gridW = cols * iconSize + (cols - 1) * gap;
+          const startX = -gridW / 2 + iconSize / 2;
+          const startY = 85;
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              ctx.strokeStyle = "rgba(0, 240, 255, 0.35)";
+              ctx.lineWidth = 1.8;
+              roundRectPath(
+                startX + c * (iconSize + gap) - iconSize / 2,
+                startY + r * (iconSize + gap) - iconSize / 2,
+                iconSize,
+                iconSize,
+                11
+              );
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        }
+
+        // Swipe-Up Gesture Finger Indicator & Trail
+        if (cycleF >= 4 && cycleF <= 24) {
+          const gestProg = invLerp(4, 22, cycleF);
+          const gestY = lerp(245, 70, easeOutCubic(gestProg));
+          const gestAlpha = Math.sin(gestProg * Math.PI);
+
+          ctx.save();
+          ctx.globalAlpha = gestAlpha * 0.85;
+          // Trail
+          const trailGrad = ctx.createLinearGradient(0, gestY, 0, gestY + 95);
+          trailGrad.addColorStop(0, PALETTE.cyan);
+          trailGrad.addColorStop(1, "rgba(0, 240, 255, 0)");
+          ctx.strokeStyle = trailGrad;
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(0, gestY);
+          ctx.lineTo(0, Math.min(255, gestY + 95));
+          ctx.stroke();
+
+          // Touch Circle
+          ctx.fillStyle = PALETTE.white;
+          ctx.shadowColor = PALETTE.cyan;
+          ctx.shadowBlur = 16;
+          ctx.beginPath();
+          ctx.arc(0, gestY, 16, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Bottom Home Bar
+        ctx.fillStyle = "rgba(248, 250, 252, 0.65)";
+        roundRectPath(-54, phoneH / 2 - 28, 108, 5, 2.5);
+        ctx.fill();
+
+        ctx.restore(); // End Screen Clip
+
+        // Check Counter Pill Floating Above Phone
+        const checkCount = cycleIdx + 1;
+        drawSafeText(`CHECK #${checkCount}`, 0, -phoneH / 2 - 48, {
+          fontSize: 26,
+          weight: "800",
+          color: PALETTE.cyan,
+          letterSpacing: 2,
+          glowColor: PALETTE.cyan,
+          glowBlur: 12
+        });
+
+        ctx.restore();
+
+        // Bottom Kinetic Callout (1-3 words max)
+        const hookLabelT = easeOutQuint(invLerp(10, 32, localF));
+        drawSafeText("EMPTY SCREEN. STILL CHECKING.", LOGIC_W / 2, LOGIC_H - 135, {
+          fontSize: 32,
+          weight: "900",
+          color: PALETTE.white,
+          alpha: hookLabelT * sceneAlpha,
+          letterSpacing: 1
+        });
+      }
+
+      /**
+       * ============================================================================
+       * ACT 2: VARIABLE REWARD PSYCHOLOGY (Frames 144 - 575 | 6 - 24 sec)
+       * Behavioral Skinner-box lever + randomized dispenser comparing:
+       * - Top Track: PREDICTABLE REWARD (Flatline / Low Repetition)
+       * - Bottom Track: VARIABLE REWARD (Rapid Spikes & Dopamine Wave Pulses)
+       * ============================================================================
+       */
+      function renderAct2VariableReward(frame) {
+        const localF = frame - 144; // 0..431
+        const enterT = easeOutQuint(invLerp(0, 24, localF));
+        const exitT = easeInCubic(invLerp(410, 432, localF));
+        const alpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Subtle camera push-in during experiment
+        const camScale = lerp(0.95, 1.02, invLerp(0, 432, localF));
+        ctx.translate(LOGIC_W / 2, LOGIC_H / 2);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-LOGIC_W / 2, -LOGIC_H / 2);
+
+        // Section Header Callout
+        drawSafeText("VARIABLE REWARD", LOGIC_W / 2, 165, {
+          fontSize: 42,
+          weight: "900",
+          color: PALETTE.gold,
+          letterSpacing: 2,
+          glowColor: PALETTE.gold,
+          glowBlur: 16
+        });
+
+        // ------------------------------------------------------------------------
+        // UPPER HALF: BEHAVIORAL LEVER & RANDOMIZED DISPENSER WHEEL
+        // ------------------------------------------------------------------------
+        const centerX = LOGIC_W / 2;
+        const rigY = 395;
+
+        // Lever press cycle (accelerates over time as conditioning kicks in!)
+        const speedFactor = lerp(1.0, 2.35, easeInOutCubic(invLerp(40, 360, localF)));
+        const leverCycle = (localF * 0.055 * speedFactor) % 1;
+        const leverPress = Math.sin(clamp(leverCycle * 2.2, 0, 1) * Math.PI);
+        const pressCount = Math.floor(localF * 0.055 * speedFactor);
+
+        // Randomized reward outcomes per press (true = reward pellet, false = empty)
+        const isRewardHit = [1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0][pressCount % 20] === 1;
+
+        // Dispenser Ring (Probability Wheel)
+        const wheelR = 96;
+        const wheelAngle = localF * 0.04 * speedFactor;
+
+        ctx.save();
+        ctx.translate(centerX - 115, rigY);
+
+        // Outer Ring
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.2)";
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.arc(0, 0, wheelR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Variable Reward Arcs (Gold & Magenta segments rotating)
+        const segments = [
+          { start: 0, span: 0.7, color: PALETTE.gold },
+          { start: 0.7, span: 1.3, color: "rgba(100, 116, 139, 0.28)" },
+          { start: 2.0, span: 0.55, color: PALETTE.magenta },
+          { start: 2.55, span: 1.5, color: "rgba(100, 116, 139, 0.28)" },
+          { start: 4.05, span: 0.85, color: PALETTE.cyan },
+          { start: 4.9, span: 1.38, color: "rgba(100, 116, 139, 0.28)" }
+        ];
+
+        segments.forEach((seg) => {
+          ctx.strokeStyle = seg.color;
+          ctx.lineWidth = 12;
+          ctx.beginPath();
+          ctx.arc(0, 0, wheelR, wheelAngle + seg.start, wheelAngle + seg.start + seg.span);
+          ctx.stroke();
+        });
+
+        // Core Orb inside Dispenser
+        const orbPulse = leverPress > 0.4 && isRewardHit ? 1.25 : 1.0;
+        ctx.fillStyle = leverPress > 0.4 && isRewardHit ? PALETTE.gold : "#161E35";
+        ctx.shadowColor = leverPress > 0.4 && isRewardHit ? PALETTE.gold : PALETTE.cyan;
+        ctx.shadowBlur = leverPress > 0.4 && isRewardHit ? 28 : 10;
+        ctx.beginPath();
+        ctx.arc(0, 0, 42 * orbPulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        drawSafeText(leverPress > 0.35 ? (isRewardHit ? "+1" : "0") : "?", 0, 2, {
+          fontSize: 32,
+          weight: "900",
+          color: leverPress > 0.35 && isRewardHit ? PALETTE.bg : PALETTE.white,
+          maxWidth: 70
+        });
+        ctx.restore();
+
+        // Interactive Behavioral Lever (Right Side of Dispenser)
+        ctx.save();
+        ctx.translate(centerX + 125, rigY + 35);
+
+        // Lever Base
+        ctx.fillStyle = "#1E293B";
+        roundRectPath(-55, 10, 110, 26, 13);
+        ctx.fill();
+
+        // Lever Arm pivoting down on press
+        const armAngle = lerp(-0.55, 0.35, leverPress);
+        ctx.save();
+        ctx.rotate(armAngle);
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 10;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(0, 12);
+        ctx.lineTo(0, -95);
+        ctx.stroke();
+
+        // Lever Knob
+        ctx.fillStyle = leverPress > 0.5 ? PALETTE.magenta : PALETTE.cyan;
+        ctx.shadowColor = leverPress > 0.5 ? PALETTE.magenta : PALETTE.cyan;
+        ctx.shadowBlur = 18;
+        ctx.beginPath();
+        ctx.arc(0, -95, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        drawSafeText("TRIGGER", 0, 62, {
+          fontSize: 18,
+          weight: "800",
+          color: PALETTE.slate,
+          letterSpacing: 1.5
+        });
+        ctx.restore();
+
+        // Dopamine Spark Wave Shooting Down from Dispenser to Graph on Hit
+        if (leverPress > 0.25 && isRewardHit) {
+          const sparkProg = invLerp(0.25, 0.95, leverPress);
+          const sparkY = lerp(rigY + 95, 680, sparkProg);
+          ctx.save();
+          ctx.fillStyle = PALETTE.gold;
+          ctx.shadowColor = PALETTE.gold;
+          ctx.shadowBlur = 24;
+          ctx.beginPath();
+          ctx.arc(centerX - 115, sparkY, 10 * (1 - sparkProg * 0.4), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // ------------------------------------------------------------------------
+        // LOWER HALF: REAL-TIME BEHAVIORAL RESPONSE CURVES
+        // ------------------------------------------------------------------------
+        const graphLeft = SAFE_X + 16;
+        const graphRight = LOGIC_W - SAFE_X - 16;
+        const graphW = graphRight - graphLeft;
+
+        // Track 1: PREDICTABLE (Flatlines)
+        const track1Y = 675;
+        drawSafeText("PREDICTABLE", graphLeft, track1Y - 42, {
+          fontSize: 20,
+          weight: "800",
+          color: PALETTE.slate,
+          align: "left",
+          letterSpacing: 1.5
+        });
+
+        ctx.save();
+        ctx.strokeStyle = PALETTE.slate;
+        ctx.lineWidth = 3.5;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        const drawProg = easeOutCubic(invLerp(10, 380, localF));
+        const activeW = graphW * drawProg;
+        for (let x = 0; x <= activeW; x += 6) {
+          const normX = x / graphW;
+          // Starts with small bumps, then decays into flatline
+          const decay = Math.max(0, 1 - normX * 2.2);
+          const yOff = -Math.abs(Math.sin(normX * Math.PI * 6)) * 28 * decay;
+          if (x === 0) ctx.moveTo(graphLeft + x, track1Y + yOff);
+          else ctx.lineTo(graphLeft + x, track1Y + yOff);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Track 2: UNPREDICTABLE (Rapid Spikes & Dopamine Wave Pulses)
+        const track2Y = 935;
+        drawSafeText("UNPREDICTABLE", graphLeft, track2Y - 145, {
+          fontSize: 22,
+          weight: "900",
+          color: PALETTE.cyan,
+          align: "left",
+          letterSpacing: 1.5,
+          glowColor: PALETTE.cyan,
+          glowBlur: 10
+        });
+
+        // Baseline
+        ctx.strokeStyle = "rgba(0, 240, 255, 0.18)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(graphLeft, track2Y);
+        ctx.lineTo(graphRight, track2Y);
+        ctx.stroke();
+
+        // Escalating Spike Curve
+        ctx.save();
+        const curveGrad = ctx.createLinearGradient(graphLeft, 0, graphRight, 0);
+        curveGrad.addColorStop(0, PALETTE.cyan);
+        curveGrad.addColorStop(0.5, PALETTE.magenta);
+        curveGrad.addColorStop(1, PALETTE.gold);
+
+        ctx.strokeStyle = curveGrad;
+        ctx.lineWidth = 4.5;
+        ctx.shadowColor = PALETTE.magenta;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+
+        let tipX = graphLeft;
+        let tipY = track2Y;
+
+        for (let x = 0; x <= activeW; x += 4) {
+          const normX = x / graphW;
+          // Frequency and amplitude climb rapidly
+          const freq = 10 + normX * 26;
+          const amp = (22 + normX * 105) * (0.65 + 0.35 * Math.sin(normX * 19));
+          const spike = Math.pow(Math.abs(Math.sin((normX * freq) - localF * 0.08)), 2.4) * amp;
+          tipX = graphLeft + x;
+          tipY = track2Y - spike;
+          if (x === 0) ctx.moveTo(tipX, tipY);
+          else ctx.lineTo(tipX, tipY);
+        }
+        ctx.stroke();
+
+        // Glowing Leading Pulse Dot on Unpredictable Curve
+        ctx.fillStyle = PALETTE.gold;
+        ctx.shadowColor = PALETTE.gold;
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Bottom Kinetic Callout
+        drawSafeText("DOPAMINE SPIKES", LOGIC_W / 2, LOGIC_H - 125, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.white,
+          letterSpacing: 1.5
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * ACT 3: THE PHONE SLOT MACHINE (Frames 576 - 1055 | 24 - 44 sec)
+       * Smooth morph from smartphone into a sleek vertical slot machine reel.
+       * Pull-to-refresh spins icons:
+       * - Heart / Like bursts (#FF2E63)
+       * - Glowing Message bubbles (#00F0FF)
+       * - Empty blank dashes ("NOTHING")
+       * ============================================================================
+       */
+      function renderAct3SlotMachine(frame) {
+        const localF = frame - 576; // 0..479
+        const enterT = easeOutQuint(invLerp(0, 28, localF));
+        const morphT = easeInOutCubic(invLerp(12, 54, localF));
+        const exitT = easeInCubic(invLerp(456, 480, localF));
+        const alpha = enterT * (1 - exitT);
+
+        // 4 Pull-to-Refresh Spins across Act 3
+        // Spin 0: NOTHING -> Spin 1: LIKE BURST -> Spin 2: NOTHING -> Spin 3: MESSAGE JACKPOT
+        const spinSchedule = [
+          { start: 36, end: 136, targetIdx: 2, label: "NOTHING", color: PALETTE.slate, burst: false },
+          { start: 144, end: 244, targetIdx: 0, label: "LIKE BURST", color: PALETTE.magenta, burst: true },
+          { start: 252, end: 352, targetIdx: 2, label: "NOTHING", color: PALETTE.slate, burst: false },
+          { start: 360, end: 460, targetIdx: 1, label: "NEW MESSAGE", color: PALETTE.cyan, burst: true }
+        ];
+
+        // Determine active spin state
+        let reelOffset = 2; // Start on NOTHING
+        let activeOutcome = spinSchedule[0];
+        let isSpinning = false;
+        let pullDownOffset = 0;
+        let burstProgress = 0;
+
+        for (let i = 0; i < spinSchedule.length; i++) {
+          const s = spinSchedule[i];
+          const prevTarget = i === 0 ? 2 : spinSchedule[i - 1].targetIdx;
+
+          if (localF >= s.start && localF <= s.end) {
+            activeOutcome = s;
+            const t = (localF - s.start) / (s.end - s.start);
+
+            if (t < 0.16) {
+              // Pull-to-refresh downward tension
+              const pullT = t / 0.16;
+              pullDownOffset = Math.sin(pullT * Math.PI) * 58;
+              reelOffset = prevTarget;
+            } else if (t < 0.72) {
+              // High-speed slot spin with quintic deceleration
+              isSpinning = true;
+              const spinT = easeOutQuint((t - 0.16) / 0.56);
+              const totalItemsToTravel = 15 + ((s.targetIdx - prevTarget + 3) % 3);
+              reelOffset = prevTarget + spinT * totalItemsToTravel;
+            } else {
+              // Locked onto outcome
+              reelOffset = s.targetIdx;
+              if (s.burst) {
+                burstProgress = (t - 0.72) / 0.28;
+              }
+            }
+            break;
+          } else if (localF > s.end) {
+            reelOffset = s.targetIdx;
+            activeOutcome = s;
+          }
+        }
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Dynamic camera impact on jackpot bursts
+        const burstKick = burstProgress > 0 ? Math.sin(clamp(burstProgress * 2.5, 0, 1) * Math.PI) * 0.045 : 0;
+        const camScale = lerp(0.92, 1.0, enterT) + burstKick;
+
+        ctx.translate(LOGIC_W / 2, LOGIC_H * 0.51 + pullDownOffset * 0.25);
+        ctx.scale(camScale, camScale);
+
+        // Morphing Chassis: Phone (310x610) -> Sleek Slot Reel Cabinet (390x560)
+        const cabinetW = lerp(310, 396, morphT);
+        const cabinetH = lerp(610, 560, morphT);
+        const cabinetR = lerp(48, 36, morphT);
+
+        // Pull-to-Refresh Spinner Indicator Above Reel
+        if (pullDownOffset > 2 || isSpinning) {
+          ctx.save();
+          const spinAlpha = pullDownOffset > 2 ? clamp(pullDownOffset / 45) : 0.75;
+          ctx.globalAlpha = spinAlpha;
+          ctx.translate(0, -cabinetH / 2 - 42 + pullDownOffset * 0.35);
+          ctx.rotate(localF * 0.35);
+          ctx.strokeStyle = PALETTE.cyan;
+          ctx.lineWidth = 4;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.arc(0, 0, 18, 0, Math.PI * 1.45);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Cabinet Outer Glow
+        ctx.save();
+        ctx.shadowColor = burstProgress > 0 ? activeOutcome.color : PALETTE.cyan;
+        ctx.shadowBlur = burstProgress > 0 ? 55 : 28;
+        ctx.fillStyle = "#0D1222";
+        roundRectPath(-cabinetW / 2, -cabinetH / 2, cabinetW, cabinetH, cabinetR);
+        ctx.fill();
+        ctx.restore();
+
+        // Metallic Dual-Layer Slot Bezel
+        ctx.strokeStyle = burstProgress > 0 ? activeOutcome.color : "rgba(0, 240, 255, 0.55)";
+        ctx.lineWidth = 4.5;
+        roundRectPath(-cabinetW / 2, -cabinetH / 2, cabinetW, cabinetH, cabinetR);
+        ctx.stroke();
+
+        // Side Slot Lever Arm (morphs in on the right edge)
+        if (morphT > 0.1) {
+          ctx.save();
+          ctx.globalAlpha = morphT;
+          ctx.translate(cabinetW / 2 + 12, 20);
+          const leverAngle = pullDownOffset > 0 ? lerp(0, 0.75, pullDownOffset / 58) : 0;
+          ctx.fillStyle = "#1E293B";
+          roundRectPath(-6, -24, 18, 48, 8);
+          ctx.fill();
+
+          ctx.save();
+          ctx.rotate(leverAngle);
+          ctx.strokeStyle = PALETTE.gold;
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(6, 0);
+          ctx.lineTo(26, -135);
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.magenta;
+          ctx.shadowColor = PALETTE.magenta;
+          ctx.shadowBlur = 14;
+          ctx.beginPath();
+          ctx.arc(26, -135, 18, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          ctx.restore();
+        }
+
+        // Inner Reel Window Clip
+        const winPad = 18;
+        ctx.save();
+        roundRectPath(
+          -cabinetW / 2 + winPad,
+          -cabinetH / 2 + winPad,
+          cabinetW - winPad * 2,
+          cabinetH - winPad * 2,
+          cabinetR - 10
+        );
+        ctx.clip();
+
+        // Dark Reel Drum Background
+        ctx.fillStyle = "#070911";
+        ctx.fillRect(-cabinetW / 2, -cabinetH / 2, cabinetW, cabinetH);
+
+        // Render Vertical Reel Symbols (0: Heart, 1: Message, 2: Nothing Dash)
+        const itemSpacing = 175;
+        const centerSlotIdx = Math.floor(reelOffset);
+        const frac = reelOffset - centerSlotIdx;
+
+        for (let offsetIdx = -2; offsetIdx <= 2; offsetIdx++) {
+          const virtualIdx = centerSlotIdx + offsetIdx;
+          const symbolType = ((virtualIdx % 3) + 3) % 3;
+          const itemY = (offsetIdx - frac) * itemSpacing;
+          const distFromCenter = Math.abs(itemY);
+          const itemScale = clamp(1 - distFromCenter / 460, 0.55, 1.08);
+          const itemAlpha = clamp(1 - distFromCenter / 310, 0.12, 1);
+
+          ctx.save();
+          ctx.translate(0, itemY);
+          ctx.scale(itemScale, itemScale);
+          ctx.globalAlpha = itemAlpha;
+
+          // Motion blur stretch when spinning fast
+          if (isSpinning) {
+            ctx.scale(0.92, 1.28);
+          }
+
+          if (symbolType === 0) {
+            drawHeartIcon(0, 0, 96, PALETTE.magenta, !isSpinning);
+          } else if (symbolType === 1) {
+            drawMessageIcon(0, 0, 92, PALETTE.cyan, !isSpinning);
+          } else {
+            drawEmptyDashIcon(0, 0, 96, PALETTE.slate);
+          }
+          ctx.restore();
+        }
+
+        // Top & Bottom Cylindrical Drum Shading
+        const drumGrad = ctx.createLinearGradient(0, -cabinetH / 2, 0, cabinetH / 2);
+        drumGrad.addColorStop(0, "rgba(5, 7, 14, 0.92)");
+        drumGrad.addColorStop(0.28, "rgba(5, 7, 14, 0)");
+        drumGrad.addColorStop(0.72, "rgba(5, 7, 14, 0)");
+        drumGrad.addColorStop(1, "rgba(5, 7, 14, 0.92)");
+        ctx.fillStyle = drumGrad;
+        ctx.fillRect(-cabinetW / 2, -cabinetH / 2, cabinetW, cabinetH);
+
+        // Center Payline Focus Frame
+        ctx.strokeStyle = burstProgress > 0 ? activeOutcome.color : "rgba(255, 184, 0, 0.55)";
+        ctx.lineWidth = 3;
+        roundRectPath(-cabinetW / 2 + 28, -82, cabinetW - 56, 164, 22);
+        ctx.stroke();
+
+        ctx.restore(); // End Reel Clip
+
+        // Radial Dopamine Confetti / Sparkle Burst on Positive Rewards
+        if (burstProgress > 0) {
+          const numSparks = 14;
+          for (let s = 0; s < numSparks; s++) {
+            const ang = (s / numSparks) * Math.PI * 2 + localF * 0.02;
+            const dist = 160 + easeOutQuint(burstProgress) * 210;
+            const sx = Math.cos(ang) * dist;
+            const sy = Math.sin(ang) * dist;
+            const sAlpha = 1 - burstProgress;
+
+            ctx.save();
+            ctx.globalAlpha = sAlpha;
+            ctx.fillStyle = s % 2 === 0 ? activeOutcome.color : PALETTE.gold;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 6 * (1 - burstProgress * 0.5), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // Dynamic Outcome Pill Above Slot Machine
+        if (!isSpinning) {
+          drawSafeText(activeOutcome.label, 0, -cabinetH / 2 - 48, {
+            fontSize: 28,
+            weight: "900",
+            color: activeOutcome.color,
+            letterSpacing: 2,
+            glowColor: activeOutcome.burst ? activeOutcome.color : null,
+            glowBlur: activeOutcome.burst ? 16 : 0
+          });
+        } else {
+          drawSafeText("REFRESHING...", 0, -cabinetH / 2 - 48, {
+            fontSize: 24,
+            weight: "800",
+            color: PALETTE.gold,
+            letterSpacing: 2
+          });
+        }
+
+        ctx.restore();
+
+        // Bottom Kinetic Callout
+        drawSafeText("PULL TO REFRESH", LOGIC_W / 2, LOGIC_H - 125, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.white,
+          letterSpacing: 1.5
+        });
+      }
+
+      /**
+       * ============================================================================
+       * ACT 4: CORE INSIGHT & STRONG ENDING (Frames 1056 - 1439 | 44 - 60 sec)
+       * Zooming into a glowing neural feedback loop between:
+       * Eye -> Dopamine Spark -> Smartphone Silhouette -> Spinning Probability Orb
+       * Ending on bold kinetic typography: "UNCERTAINTY HOOKS US"
+       * ============================================================================
+       */
+      function renderAct4CoreInsight(frame) {
+        const localF = frame - 1056; // 0..383
+        const enterT = easeOutQuint(invLerp(0, 30, localF));
+        const loopFadeT = 1 - easeInOutCubic(invLerp(190, 245, localF));
+        const payoffT = easeOutQuint(invLerp(210, 265, localF));
+
+        // Seamless loop fade at final 18 frames back into Act 1 dark space
+        const endLoopFade = 1 - easeInCubic(invLerp(366, 384, localF));
+
+        ctx.save();
+        ctx.globalAlpha = enterT * endLoopFade;
+
+        // ------------------------------------------------------------------------
+        // PHASE 4A (Frames 0..240): GLOWING NEURAL FEEDBACK LOOP
+        // ------------------------------------------------------------------------
+        if (loopFadeT > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = loopFadeT;
+
+          const zoomIn = lerp(0.9, 1.25, easeInCubic(invLerp(150, 240, localF)));
+          ctx.translate(LOGIC_W / 2, LOGIC_H * 0.48);
+          ctx.scale(zoomIn, zoomIn);
+
+          const loopR = 195;
+
+          // Glowing Triangular/Circular Neural Pathway
+          ctx.strokeStyle = "rgba(0, 240, 255, 0.25)";
+          ctx.lineWidth = 6;
+          ctx.beginPath();
+          ctx.arc(0, 0, loopR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Orbiting Dopamine Sparks Racing Around the Loop
+          for (let p = 0; p < 3; p++) {
+            const sparkAngle = localF * 0.085 + (p * Math.PI * 2) / 3;
+            const sx = Math.cos(sparkAngle) * loopR;
+            const sy = Math.sin(sparkAngle) * loopR;
+
+            // Comet tail
+            ctx.strokeStyle = p === 0 ? PALETTE.gold : p === 1 ? PALETTE.magenta : PALETTE.cyan;
+            ctx.lineWidth = 7;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.arc(0, 0, loopR, sparkAngle - 0.45, sparkAngle);
+            ctx.stroke();
+
+            ctx.fillStyle = PALETTE.white;
+            ctx.shadowColor = PALETTE.gold;
+            ctx.shadowBlur = 20;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+          }
+
+          // Node 1 (Top): THE EYE (Curiosity)
+          const eyeY = -loopR;
+          ctx.save();
+          ctx.translate(0, eyeY);
+          ctx.fillStyle = PALETTE.bg;
+          ctx.strokeStyle = PALETTE.cyan;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(0, 0, 48, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Eye Almond Shape
+          ctx.strokeStyle = PALETTE.white;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(-26, 0);
+          ctx.quadraticCurveTo(0, -22, 26, 0);
+          ctx.quadraticCurveTo(0, 22, -26, 0);
+          ctx.stroke();
+
+          ctx.fillStyle = PALETTE.cyan;
+          ctx.beginPath();
+          ctx.arc(0, 0, 9, 0, Math.PI * 2);
+          ctx.fill();
+
+          drawSafeText("CURIOSITY", 0, -68, {
+            fontSize: 20,
+            weight: "800",
+            color: PALETTE.cyan,
+            letterSpacing: 1.5
+          });
+          ctx.restore();
+
+          // Node 2 (Bottom-Right): DOPAMINE SPARK
+          const dopAng = Math.PI / 6;
+          const dopX = Math.cos(dopAng) * loopR;
+          const dopY = Math.sin(dopAng) * loopR;
+          ctx.save();
+          ctx.translate(dopX, dopY);
+          ctx.fillStyle = PALETTE.bg;
+          ctx.strokeStyle = PALETTE.gold;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(0, 0, 48, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Lightning / Spark Bolt
+          ctx.fillStyle = PALETTE.gold;
+          ctx.beginPath();
+          ctx.moveTo(4, -22);
+          ctx.lineTo(-14, 2);
+          ctx.lineTo(-2, 2);
+          ctx.lineTo(-6, 22);
+          ctx.lineTo(14, -2);
+          ctx.lineTo(2, -2);
+          ctx.closePath();
+          ctx.fill();
+
+          drawSafeText("DOPAMINE", 0, 68, {
+            fontSize: 20,
+            weight: "800",
+            color: PALETTE.gold,
+            letterSpacing: 1.5
+          });
+          ctx.restore();
+
+          // Node 3 (Bottom-Left): SMARTPHONE SILHOUETTE
+          const phAng = (5 * Math.PI) / 6;
+          const phX = Math.cos(phAng) * loopR;
+          const phY = Math.sin(phAng) * loopR;
+          ctx.save();
+          ctx.translate(phX, phY);
+          ctx.fillStyle = PALETTE.bg;
+          ctx.strokeStyle = PALETTE.magenta;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(0, 0, 48, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Mini Phone Icon
+          ctx.strokeStyle = PALETTE.white;
+          ctx.lineWidth = 3;
+          roundRectPath(-14, -24, 28, 48, 6);
+          ctx.stroke();
+
+          drawSafeText("HABIT LOOP", 0, 68, {
+            fontSize: 20,
+            weight: "800",
+            color: PALETTE.magenta,
+            letterSpacing: 1.5
+          });
+          ctx.restore();
+
+          ctx.restore();
+        }
+
+        // ------------------------------------------------------------------------
+        // PHASE 4B (Frames 210..383): SPINNING PROBABILITY ORB & FINAL PAYOFF
+        // ------------------------------------------------------------------------
+        if (payoffT > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = payoffT;
+
+          const orbCenterX = LOGIC_W / 2;
+          const orbCenterY = LOGIC_H * 0.43;
+          const orbScale = lerp(0.65, 1.0, easeOutElastic(invLerp(210, 275, localF)));
+
+          ctx.translate(orbCenterX, orbCenterY);
+          ctx.scale(orbScale, orbScale);
+
+          // Gyroscopic Spinning Probability Rings
+          const ringConfigs = [
+            { r: 165, speed: 0.045, color: PALETTE.cyan, width: 5, dash: [90, 45] },
+            { r: 132, speed: -0.065, color: PALETTE.magenta, width: 6, dash: [70, 35] },
+            { r: 98, speed: 0.09, color: PALETTE.gold, width: 5, dash: [50, 25] }
+          ];
+
+          ringConfigs.forEach((rc) => {
+            ctx.save();
+            ctx.rotate(localF * rc.speed);
+            ctx.strokeStyle = rc.color;
+            ctx.lineWidth = rc.width;
+            ctx.shadowColor = rc.color;
+            ctx.shadowBlur = 18;
+            ctx.setLineDash(rc.dash);
+            ctx.beginPath();
+            ctx.arc(0, 0, rc.r, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          });
+
+          // Luminous Probability Core Orb
+          const corePulse = 1 + Math.sin(localF * 0.18) * 0.06;
+          const coreGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, 68 * corePulse);
+          coreGrad.addColorStop(0, PALETTE.white);
+          coreGrad.addColorStop(0.45, PALETTE.cyan);
+          coreGrad.addColorStop(1, "rgba(0, 240, 255, 0)");
+
+          ctx.fillStyle = coreGrad;
+          ctx.beginPath();
+          ctx.arc(0, 0, 68 * corePulse, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Orbiting "THE POSSIBILITY" Callout Badge Above Orb
+          drawSafeText("THE POSSIBILITY", 0, -215, {
+            fontSize: 30,
+            weight: "800",
+            color: PALETTE.gold,
+            letterSpacing: 3,
+            glowColor: PALETTE.gold,
+            glowBlur: 14
+          });
+
+          ctx.restore();
+
+          // Bold High-Contrast Kinetic Typography Payoff at Lower Center
+          const textSlide1 = easeOutQuint(invLerp(232, 268, localF));
+          const textSlide2 = easeOutQuint(invLerp(246, 282, localF));
+
+          drawSafeText("UNCERTAINTY", LOGIC_W / 2, LOGIC_H * 0.72 + (1 - textSlide1) * 40, {
+            fontSize: 64,
+            weight: "900",
+            color: PALETTE.white,
+            letterSpacing: 2.5,
+            alpha: textSlide1,
+            glowColor: PALETTE.cyan,
+            glowBlur: 20
+          });
+
+          drawSafeText("HOOKS US", LOGIC_W / 2, LOGIC_H * 0.79 + (1 - textSlide2) * 40, {
+            fontSize: 68,
+            weight: "900",
+            color: PALETTE.magenta,
+            letterSpacing: 3,
+            alpha: textSlide2,
+            glowColor: PALETTE.magenta,
+            glowBlur: 24
+          });
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & 24FPS DETERMINISTIC CLOCK
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 144) {
+          renderAct1Hook(frame);
+        } else if (frame < 576) {
+          renderAct2VariableReward(frame);
+        } else if (frame < 1056) {
+          renderAct3SlotMachine(frame);
+        } else {
+          renderAct4CoreInsight(frame);
+        }
+
+        renderPersistentChrome(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        // Lock strictly to 24fps stepping
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately and launch continuous 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

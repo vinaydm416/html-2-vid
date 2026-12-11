@@ -1,0 +1,1245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Why Does Time Feel Faster When You're Having Fun?</title>
+  <style>
+    /* Zero scrollbars, zero buttons, full-bleed dark cosmos backdrop */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #050711;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #090D1C;
+      box-shadow: 0 30px 95px rgba(0, 0, 0, 0.92), 0 0 2px rgba(56, 189, 248, 0.35);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="timeCanvas"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * ============================================================================
+       * CONFIGURATION & DETERMINISTIC 24FPS TIMELINE CONSTANTS
+       * ============================================================================
+       */
+      const LOGIC_W = 720;
+      const LOGIC_H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds @ 24fps
+      const FRAME_INTERVAL = 1000 / FPS;
+
+      // Safe Zones (strictly >= 48px horizontal and >= 110px top content clearance)
+      const SAFE_X = 52;
+      const SAFE_MAX_W = LOGIC_W - SAFE_X * 2; // 616px
+      const HEADER_Y = 50;
+      const CONTENT_TOP = 126;
+
+      // Vibrant Psychology & Chronobiology Color Palette
+      const PALETTE = {
+        bg: "#090D1C",
+        bgDeep: "#050711",
+        cyan: "#00F5D4",       // Electric mint-cyan (flow / prospective)
+        blue: "#38BDF8",       // Sky neon
+        violet: "#A855F7",     // Vivid violet (retrospective memory)
+        pink: "#FF2E93",       // Neon magenta-pink (gaming / peak excitement)
+        gold: "#FFD166",       // Warm golden clock / 1:1 objective time
+        amber: "#FF9F1C",      // Energizing amber
+        emerald: "#10B981",    // Deep flow state / high focus
+        coral: "#FF595E",      // Clock-watcher tension
+        white: "#FFFFFF",
+        slate: "#64748B",
+        card: "rgba(18, 25, 48, 0.85)",
+        grid: "rgba(56, 189, 248, 0.065)"
+      };
+
+      const canvas = document.getElementById("timeCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      /**
+       * ============================================================================
+       * EASING & INTERPOLATION UTILITIES
+       * ============================================================================
+       */
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInCubic = (t) => Math.pow(clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeInOutQuint = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+      };
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      /**
+       * ============================================================================
+       * RESPONSIVE VIEWPORT SCALING (720x1200 LOGICAL RESOLUTION)
+       * ============================================================================
+       */
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = LOGIC_W / LOGIC_H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(LOGIC_W * dpr);
+        canvas.height = Math.round(LOGIC_H * dpr);
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * ============================================================================
+       * CONTINUOUS MULTICOLOR FLOATING ORBS & CONFETTI MOTES
+       * ============================================================================
+       */
+      const rand = seededRandom(90210);
+      const ambientMotes = Array.from({ length: 56 }, (_, i) => {
+        const colors = [PALETTE.cyan, PALETTE.pink, PALETTE.violet, PALETTE.gold, PALETTE.emerald];
+        return {
+          x: rand() * LOGIC_W,
+          y: rand() * LOGIC_H,
+          r: 1.5 + rand() * 3.4,
+          vx: (rand() - 0.5) * 0.7,
+          vy: -0.45 - rand() * 0.95,
+          phase: rand() * Math.PI * 2,
+          color: colors[i % colors.length],
+          alpha: 0.18 + rand() * 0.36
+        };
+      });
+
+      /**
+       * ============================================================================
+       * SAFE BOUNDARY TYPOGRAPHY & GEOMETRY HELPERS
+       * ============================================================================
+       */
+      function drawSafeText(text, x, y, opts = {}) {
+        const {
+          fontSize = 32,
+          weight = "800",
+          family = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          color = PALETTE.white,
+          align = "center",
+          baseline = "middle",
+          maxWidth = SAFE_MAX_W,
+          letterSpacing = 0,
+          glowColor = null,
+          glowBlur = 0,
+          alpha = 1
+        } = opts;
+
+        const a = clamp(alpha);
+        if (a <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = a;
+
+        let size = fontSize;
+        ctx.font = `${weight} ${size}px ${family}`;
+
+        const measure = (sz) => {
+          ctx.font = `${weight} ${sz}px ${family}`;
+          return ctx.measureText(text).width + Math.max(0, text.length - 1) * letterSpacing;
+        };
+
+        while (measure(size) > maxWidth && size > 12) {
+          size -= 1;
+        }
+
+        const totalW = measure(size);
+        let safeX = x;
+        if (align === "center") {
+          safeX = clamp(x, SAFE_X + totalW / 2, LOGIC_W - SAFE_X - totalW / 2);
+        } else if (align === "left") {
+          safeX = clamp(x, SAFE_X, LOGIC_W - SAFE_X - totalW);
+        } else if (align === "right") {
+          safeX = clamp(x, SAFE_X + totalW, LOGIC_W - SAFE_X);
+        }
+
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+
+        if (glowColor && glowBlur > 0) {
+          ctx.shadowColor = glowColor;
+          ctx.shadowBlur = glowBlur;
+        }
+
+        if (letterSpacing === 0) {
+          ctx.fillText(text, safeX, y);
+        } else {
+          const chars = text.split("");
+          const widths = chars.map((c) => ctx.measureText(c).width);
+          let cursorX = safeX;
+          if (align === "center") cursorX = safeX - totalW / 2;
+          else if (align === "right") cursorX = safeX - totalW;
+          ctx.textAlign = "left";
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cursorX, y);
+            cursorX += widths[i] + letterSpacing;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      function roundRectPath(x, y, w, h, r) {
+        const rad = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.arcTo(x + w, y, x + w, y + h, rad);
+        ctx.arcTo(x + w, y + h, x, y + h, rad);
+        ctx.arcTo(x, y + h, x, y, rad);
+        ctx.arcTo(x, y, x + w, y, rad);
+        ctx.closePath();
+      }
+
+      /**
+       * Reusable Vector Motif: Neon Game Controller with D-Pad & Colorful Action Buttons
+       */
+      function drawNeonController(cx, cy, scale, tilt, pulse, frame) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(tilt);
+        ctx.scale(scale * (1 + pulse * 0.04), scale * (1 + pulse * 0.04));
+
+        // Controller Glow Aura
+        ctx.save();
+        ctx.shadowColor = PALETTE.pink;
+        ctx.shadowBlur = 28;
+        ctx.fillStyle = "#131A33";
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 4;
+
+        // Ergonomic Controller Silhouette
+        ctx.beginPath();
+        ctx.moveTo(-85, -36);
+        ctx.quadraticCurveTo(0, -56, 85, -36);
+        ctx.bezierCurveTo(138, -24, 152, 48, 122, 74);
+        ctx.bezierCurveTo(96, 94, 72, 64, 52, 34);
+        ctx.lineTo(-52, 34);
+        ctx.bezierCurveTo(-72, 64, -96, 94, -122, 74);
+        ctx.bezierCurveTo(-152, 48, -138, -24, -85, -36);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Left D-Pad (Cyan)
+        ctx.fillStyle = PALETTE.cyan;
+        roundRectPath(-92, -16, 44, 14, 5);
+        ctx.fill();
+        roundRectPath(-77, -31, 14, 44, 5);
+        ctx.fill();
+
+        // Center Start/Select Pills
+        ctx.fillStyle = PALETTE.gold;
+        roundRectPath(-18, -14, 14, 7, 3.5);
+        ctx.fill();
+        ctx.fillStyle = PALETTE.violet;
+        roundRectPath(6, -14, 14, 7, 3.5);
+        ctx.fill();
+
+        // Right Colorful Action Buttons (Pink, Gold, Cyan, Violet)
+        const btns = [
+          { dx: 76, dy: -24, c: PALETTE.pink },
+          { dx: 76, dy: 8, c: PALETTE.gold },
+          { dx: 60, dy: -8, c: PALETTE.cyan },
+          { dx: 92, dy: -8, c: PALETTE.violet }
+        ];
+        btns.forEach((b, idx) => {
+          const active = 0.75 + 0.25 * Math.sin(frame * 0.25 + idx * 1.4);
+          ctx.save();
+          ctx.globalAlpha = active;
+          ctx.fillStyle = b.c;
+          ctx.shadowColor = b.c;
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          ctx.arc(b.dx, b.dy, 8.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * Reusable Vector Motif: Glowing Hourglass with Flowing Sand Particles
+       */
+      function drawGlowingHourglass(cx, cy, scale, sandDrainT, frame) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        const topW = 135;
+        const neckW = 14;
+        const halfH = 148;
+
+        // Outer Rainbow/Neon Glow
+        ctx.save();
+        ctx.shadowColor = PALETTE.gold;
+        ctx.shadowBlur = 32;
+
+        // Glass Bulb Outline
+        ctx.strokeStyle = PALETTE.white;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(-topW, -halfH);
+        ctx.bezierCurveTo(-topW, -32, -neckW, -28, -neckW, 0);
+        ctx.bezierCurveTo(-neckW, 28, -topW, 32, -topW, halfH);
+        ctx.lineTo(topW, halfH);
+        ctx.bezierCurveTo(topW, 32, neckW, 28, neckW, 0);
+        ctx.bezierCurveTo(neckW, -28, topW, -32, topW, -halfH);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Top & Bottom Metallic Caps
+        ctx.fillStyle = PALETTE.violet;
+        roundRectPath(-topW - 14, -halfH - 16, (topW + 14) * 2, 20, 10);
+        ctx.fill();
+        ctx.fillStyle = PALETTE.pink;
+        roundRectPath(-topW - 14, halfH - 4, (topW + 14) * 2, 20, 10);
+        ctx.fill();
+        ctx.restore();
+
+        // Clip inside glass bulb for sand fill
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(-topW + 5, -halfH + 4);
+        ctx.bezierCurveTo(-topW + 5, -32, -neckW + 2, -28, -neckW + 2, 0);
+        ctx.bezierCurveTo(-neckW + 2, 28, -topW + 5, 32, -topW + 5, halfH - 4);
+        ctx.lineTo(topW - 5, halfH - 4);
+        ctx.bezierCurveTo(topW - 5, 32, neckW - 2, 28, neckW - 2, 0);
+        ctx.bezierCurveTo(neckW - 2, -28, topW - 5, -32, topW - 5, -halfH + 4);
+        ctx.closePath();
+        ctx.clip();
+
+        // Remaining Top Sand (shrinks as sandDrainT advances 0 -> 1)
+        const remTop = clamp(1 - sandDrainT);
+        if (remTop > 0.01) {
+          const sandTopY = lerp(-12, -halfH + 14, remTop);
+          const topGrad = ctx.createLinearGradient(0, sandTopY, 0, 0);
+          topGrad.addColorStop(0, PALETTE.gold);
+          topGrad.addColorStop(1, PALETTE.pink);
+          ctx.fillStyle = topGrad;
+          ctx.fillRect(-topW - 10, sandTopY, (topW + 10) * 2, halfH);
+        }
+
+        // Accumulating Bottom Sand Mound
+        if (sandDrainT > 0.01) {
+          const sandBotY = lerp(halfH, 35, easeOutCubic(sandDrainT));
+          const botGrad = ctx.createLinearGradient(0, sandBotY, 0, halfH);
+          botGrad.addColorStop(0, PALETTE.cyan);
+          botGrad.addColorStop(1, PALETTE.violet);
+          ctx.fillStyle = botGrad;
+          ctx.beginPath();
+          ctx.moveTo(-topW - 10, halfH + 10);
+          ctx.lineTo(-topW - 10, sandBotY + 24);
+          ctx.quadraticCurveTo(0, sandBotY - 18, topW + 10, sandBotY + 24);
+          ctx.lineTo(topW + 10, halfH + 10);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Falling Sand Stream Through Neck
+        if (sandDrainT > 0.02 && sandDrainT < 0.99) {
+          ctx.strokeStyle = PALETTE.gold;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(0, -10);
+          ctx.lineTo(0, halfH - 10);
+          ctx.stroke();
+
+          // Sparkling falling grains
+          for (let g = 0; g < 8; g++) {
+            const gy = ((frame * 14 + g * 24) % (halfH + 20)) - 10;
+            const gx = Math.sin(frame * 0.7 + g * 2.1) * 5;
+            ctx.fillStyle = g % 2 === 0 ? PALETTE.white : PALETTE.cyan;
+            ctx.beginPath();
+            ctx.arc(gx, gy, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      /**
+       * Reusable Vector Motif: Crisp Analog Clock Dial with Rotating Hands
+       */
+      function drawClockDial(cx, cy, radius, angleRad, accentColor, frame) {
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // Outer Dial Halo
+        ctx.save();
+        ctx.shadowColor = accentColor;
+        ctx.shadowBlur = 22;
+        ctx.fillStyle = "#0F172E";
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // 12 Hour Tick Marks
+        for (let h = 0; h < 12; h++) {
+          const ang = (h / 12) * Math.PI * 2 - Math.PI / 2;
+          const isMajor = h % 3 === 0;
+          const rIn = radius * (isMajor ? 0.76 : 0.84);
+          const rOut = radius * 0.92;
+          ctx.strokeStyle = isMajor ? PALETTE.white : "rgba(255,255,255,0.45)";
+          ctx.lineWidth = isMajor ? 4 : 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
+          ctx.lineTo(Math.cos(ang) * rOut, Math.sin(ang) * rOut);
+          ctx.stroke();
+        }
+
+        // Minute Hand
+        const minAng = angleRad * 0.25 - Math.PI / 2;
+        ctx.strokeStyle = PALETTE.white;
+        ctx.lineWidth = 5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(minAng) * radius * 0.58, Math.sin(minAng) * radius * 0.58);
+        ctx.stroke();
+
+        // Sweeping Hand
+        const secAng = angleRad - Math.PI / 2;
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-Math.cos(secAng) * radius * 0.14, -Math.sin(secAng) * radius * 0.14);
+        ctx.lineTo(Math.cos(secAng) * radius * 0.76, Math.sin(secAng) * radius * 0.76);
+        ctx.stroke();
+
+        // Center Cap
+        ctx.fillStyle = PALETTE.gold;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * BACKGROUND & PERSISTENT MINIMAL TOP HUD
+       * ============================================================================
+       */
+      function renderBackground(frame) {
+        const bgGrad = ctx.createRadialGradient(
+          LOGIC_W * 0.5,
+          LOGIC_H * 0.44,
+          40,
+          LOGIC_W * 0.5,
+          LOGIC_H * 0.5,
+          LOGIC_H * 0.76
+        );
+        bgGrad.addColorStop(0, "#151C3A");
+        bgGrad.addColorStop(0.55, PALETTE.bg);
+        bgGrad.addColorStop(1, PALETTE.bgDeep);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGIC_W, LOGIC_H);
+
+        // Subtle moving chronometric grid
+        const drift = (frame * 0.6) % 60;
+        ctx.strokeStyle = PALETTE.grid;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = drift; x < LOGIC_W; x += 60) {
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, LOGIC_H);
+        }
+        for (let y = drift * 0.5; y < LOGIC_H; y += 60) {
+          ctx.moveTo(0, y);
+          ctx.lineTo(LOGIC_W, y);
+        }
+        ctx.stroke();
+
+        // Continuous multicolored ambient motes in every single frame
+        for (let i = 0; i < ambientMotes.length; i++) {
+          const m = ambientMotes[i];
+          const mx = ((m.x + frame * m.vx + Math.sin(frame * 0.04 + m.phase) * 14) % LOGIC_W + LOGIC_W) % LOGIC_W;
+          const my = ((m.y + frame * m.vy) % LOGIC_H + LOGIC_H) % LOGIC_H;
+          const flicker = 0.65 + 0.35 * Math.sin(frame * 0.1 + m.phase);
+
+          ctx.save();
+          ctx.globalAlpha = m.alpha * flicker;
+          ctx.fillStyle = m.color;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function renderTopHUD(frame) {
+        // Thin top progress bar across 1,440 frames
+        const prog = (frame + 1) / TOTAL_FRAMES;
+        ctx.fillStyle = "rgba(255, 255, 255, 0.09)";
+        ctx.fillRect(0, 0, LOGIC_W, 5);
+
+        const barGrad = ctx.createLinearGradient(0, 0, LOGIC_W * prog, 0);
+        barGrad.addColorStop(0, PALETTE.cyan);
+        barGrad.addColorStop(0.35, PALETTE.pink);
+        barGrad.addColorStop(0.7, PALETTE.violet);
+        barGrad.addColorStop(1, PALETTE.gold);
+
+        ctx.save();
+        ctx.shadowColor = PALETTE.cyan;
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = barGrad;
+        ctx.fillRect(0, 0, LOGIC_W * prog, 5);
+        ctx.restore();
+
+        // Fixed topic title at top
+        drawSafeText("Why Does Time Feel Faster When You're Having Fun?", LOGIC_W / 2, HEADER_Y, {
+          fontSize: 22,
+          weight: "800",
+          color: PALETTE.white,
+          letterSpacing: 0.3,
+          alpha: 0.96
+        });
+
+        // Subtle divider line below fixed title
+        ctx.save();
+        ctx.strokeStyle = "rgba(0, 245, 212, 0.22)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(SAFE_X + 40, HEADER_Y + 26);
+        ctx.lineTo(LOGIC_W - SAFE_X - 40, HEADER_Y + 26);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * CHAPTER 1: HOOK (Frames 0 - 143 | 0 - 6 sec)
+       * "1 HOUR OF GAMING" warping rapidly into "10 MINUTES" with a glowing
+       * hourglass, neon controller motifs, and rainbow speed streaks.
+       * ============================================================================
+       */
+      function renderChapter1Hook(frame) {
+        const localF = frame; // 0..143
+        const enterT = easeOutQuint(invLerp(0, 22, localF));
+        const warpT = easeInOutQuint(invLerp(24, 112, localF));
+        const exitT = easeInCubic(invLerp(124, 144, localF));
+        const alpha = enterT * (1 - exitT);
+
+        // Camera zoom & whip punch as 1 hour compresses into 10 minutes
+        const camScale = lerp(0.88, 1.12, easeInOutCubic(warpT)) + exitT * 0.14;
+        const shake = warpT > 0.15 && warpT < 0.88 ? Math.sin(localF * 1.4) * 5 * Math.sin(warpT * Math.PI) : 0;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(LOGIC_W / 2 + shake, LOGIC_H * 0.51);
+        ctx.scale(camScale, camScale);
+
+        // Colorful Warp Speed Rings & Radial Rays
+        for (let r = 0; r < 5; r++) {
+          const p = ((localF * 0.04 * (1 + warpT * 1.8)) + r / 5) % 1;
+          const rad = 110 + p * 340;
+          const ringColors = [PALETTE.pink, PALETTE.cyan, PALETTE.gold, PALETTE.violet, PALETTE.emerald];
+          ctx.save();
+          ctx.globalAlpha = (1 - p) * 0.45;
+          ctx.strokeStyle = ringColors[(r + Math.floor(localF / 6)) % ringColors.length];
+          ctx.lineWidth = 3.5 * (1 - p);
+          ctx.beginPath();
+          ctx.arc(0, 0, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Orbiting Neon Controllers Around Hourglass
+        for (let c = 0; c < 2; c++) {
+          const ang = localF * (0.045 + warpT * 0.08) + c * Math.PI;
+          const orbitR = 235;
+          const cx = Math.cos(ang) * orbitR;
+          const cy = Math.sin(ang) * (orbitR * 0.65);
+          const pulse = 0.5 + 0.5 * Math.sin(localF * 0.3 + c);
+          drawNeonController(cx, cy, 0.78, Math.sin(ang) * 0.35, pulse, localF);
+        }
+
+        // Central Glowing Hourglass Draining Fast
+        const drainProg = clamp(warpT * 1.05);
+        drawGlowingHourglass(0, 10, 1.02, drainProg, localF);
+
+        ctx.restore();
+
+        // Top Time Compression Readout: "1 HOUR GAMING" -> "10 MINUTES"
+        const minsLeft = Math.max(10, Math.round(lerp(60, 10, warpT)));
+        const topLabel = warpT < 0.25 ? "1 HOUR OF GAMING" : `${minsLeft} MINUTES LATER`;
+        const topColor = warpT < 0.25 ? PALETTE.pink : PALETTE.cyan;
+
+        drawSafeText(topLabel, LOGIC_W / 2, CONTENT_TOP + 42, {
+          fontSize: 38,
+          weight: "900",
+          color: topColor,
+          letterSpacing: 1.5,
+          glowColor: topColor,
+          glowBlur: 18,
+          alpha
+        });
+
+        // Bottom Kinetic Punchline
+        drawSafeText("FEELS LIKE 10 MINUTES", LOGIC_W / 2, LOGIC_H - 115, {
+          fontSize: 34,
+          weight: "900",
+          color: PALETTE.gold,
+          letterSpacing: 1.5,
+          glowColor: PALETTE.gold,
+          glowBlur: 16,
+          alpha: easeOutQuint(invLerp(45, 75, localF)) * alpha
+        });
+      }
+
+      /**
+       * ============================================================================
+       * CHAPTER 2: PROSPECTIVE VS. RETROSPECTIVE TIME (Frames 144 - 479 | 6 - 20 sec)
+       * Dual colorful tracks:
+       * - Top Track: PROSPECTIVE TIME (real-time ticking clock pulses)
+       * - Bottom Track: RETROSPECTIVE TIME (vivid memory node constellation after event)
+       * ============================================================================
+       */
+      function renderChapter2PerceptionTracks(frame) {
+        const localF = frame - 144; // 0..335
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const exitT = easeInCubic(invLerp(312, 336, localF));
+        const alpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Iris/Scale transition entrance
+        const scaleIn = lerp(0.92, 1.0, enterT) + exitT * 0.1;
+        ctx.translate(LOGIC_W / 2, LOGIC_H / 2);
+        ctx.scale(scaleIn, scaleIn);
+        ctx.translate(-LOGIC_W / 2, -LOGIC_H / 2);
+
+        drawSafeText("TWO WAYS WE MEASURE TIME", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 33,
+          weight: "900",
+          color: PALETTE.white,
+          letterSpacing: 1.2,
+          glowColor: PALETTE.blue,
+          glowBlur: 14
+        });
+
+        const trackL = SAFE_X + 16;
+        const trackR = LOGIC_W - SAFE_X - 16;
+        const trackW = trackR - trackL;
+        const sweepProg = easeOutCubic(invLerp(16, 285, localF));
+        const cursorX = trackL + trackW * sweepProg;
+
+        // ----------------------------------------------------------------------
+        // TRACK 1: PROSPECTIVE TIME (Estimating While It Passes -> Ticking Ticks)
+        // ----------------------------------------------------------------------
+        const pY = 415;
+        drawSafeText("PROSPECTIVE TIME (IN THE MOMENT)", LOGIC_W / 2, pY - 115, {
+          fontSize: 22,
+          weight: "800",
+          color: PALETTE.cyan,
+          letterSpacing: 1.2
+        });
+
+        // Mini Clock Icon on Left
+        drawClockDial(trackL + 42, pY, 36, localF * 0.18, PALETTE.cyan, localF);
+
+        const barStartX = trackL + 96;
+        const barW = trackR - barStartX;
+
+        // Track Base Line
+        ctx.strokeStyle = "rgba(0, 245, 212, 0.25)";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(barStartX, pY);
+        ctx.lineTo(trackR, pY);
+        ctx.stroke();
+
+        // Crisp Ticking Ticks along Prospective Track
+        const numTicks = 16;
+        for (let t = 0; t <= numTicks; t++) {
+          const tx = barStartX + (t / numTicks) * barW;
+          const reached = tx <= cursorX;
+          const tickPulse = reached ? 1 + 0.35 * Math.exp(-Math.abs(tx - cursorX) * 0.04) : 1;
+          const tickH = (t % 4 === 0 ? 28 : 16) * tickPulse;
+
+          ctx.save();
+          ctx.strokeStyle = reached ? PALETTE.cyan : "rgba(100, 116, 139, 0.4)";
+          ctx.lineWidth = t % 4 === 0 ? 4 : 2.5;
+          if (reached) {
+            ctx.shadowColor = PALETTE.cyan;
+            ctx.shadowBlur = 10;
+          }
+          ctx.beginPath();
+          ctx.moveTo(tx, pY - tickH);
+          ctx.lineTo(tx, pY + tickH);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // ----------------------------------------------------------------------
+        // TRACK 2: RETROSPECTIVE TIME (Remembering After -> Vivid Memory Nodes)
+        // ----------------------------------------------------------------------
+        const rY = 765;
+        drawSafeText("RETROSPECTIVE TIME (MEMORY AFTER)", LOGIC_W / 2, rY - 125, {
+          fontSize: 22,
+          weight: "800",
+          color: PALETTE.violet,
+          letterSpacing: 1.2
+        });
+
+        // Memory Spark Badge on Left
+        ctx.save();
+        ctx.translate(trackL + 42, rY);
+        ctx.fillStyle = "rgba(168, 85, 247, 0.2)";
+        ctx.strokeStyle = PALETTE.violet;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        drawSafeText("MEM", 0, 1, { fontSize: 16, weight: "900", color: PALETTE.white, maxWidth: 64 });
+        ctx.restore();
+
+        // Rich Memory Nodes connected by colorful arcs
+        const memColors = [PALETTE.pink, PALETTE.gold, PALETTE.cyan, PALETTE.violet, PALETTE.emerald];
+        const nodes = [];
+        const numNodes = 7;
+        for (let n = 0; n < numNodes; n++) {
+          const nx = barStartX + ((n + 0.5) / numNodes) * barW;
+          const ny = rY + Math.sin(n * 1.7 + localF * 0.06) * 42;
+          const active = nx <= cursorX;
+          nodes.push({ x: nx, y: ny, active, color: memColors[n % memColors.length] });
+        }
+
+        // Connect memory nodes with glowing arcs
+        for (let i = 0; i < nodes.length - 1; i++) {
+          const a = nodes[i];
+          const b = nodes[i + 1];
+          if (a.active && b.active) {
+            ctx.save();
+            ctx.strokeStyle = b.color;
+            ctx.lineWidth = 4;
+            ctx.shadowColor = b.color;
+            ctx.shadowBlur = 12;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.quadraticCurveTo((a.x + b.x) / 2, rY - 68, b.x, b.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Draw Memory Nodes
+        nodes.forEach((nd, idx) => {
+          const r = nd.active ? 14 + 3 * Math.sin(localF * 0.2 + idx) : 8;
+          ctx.save();
+          ctx.fillStyle = nd.active ? nd.color : "#1E293B";
+          ctx.strokeStyle = nd.active ? PALETTE.white : PALETTE.slate;
+          ctx.lineWidth = 2.5;
+          if (nd.active) {
+            ctx.shadowColor = nd.color;
+            ctx.shadowBlur = 16;
+          }
+          ctx.beginPath();
+          ctx.arc(nd.x, nd.y, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Bottom Key Takeaway
+        drawSafeText("MORE MEMORIES = FULLER PAST", LOGIC_W / 2, LOGIC_H - 115, {
+          fontSize: 30,
+          weight: "900",
+          color: PALETTE.pink,
+          letterSpacing: 1.2,
+          glowColor: PALETTE.pink,
+          glowBlur: 14
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * CHAPTER 3: ATTENTION ALLOCATION (Frames 480 - 815 | 20 - 34 sec)
+       * Deep Flow vs. Clock-Watching:
+       * - Left/Top: Attention beams stream into a high-focus experience core
+       * - Right/Bottom: Clock-watcher beam stares intensely at a clock dial
+       * ============================================================================
+       */
+      function renderChapter3Attention(frame) {
+        const localF = frame - 480; // 0..335
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const focusFillT = easeInOutCubic(invLerp(24, 210, localF));
+        const exitT = easeInCubic(invLerp(312, 336, localF));
+        const alpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawSafeText("WHERE YOUR ATTENTION GOES", LOGIC_W / 2, CONTENT_TOP + 38, {
+          fontSize: 33,
+          weight: "900",
+          color: PALETTE.gold,
+          letterSpacing: 1.2,
+          glowColor: PALETTE.gold,
+          glowBlur: 14
+        });
+
+        // ----------------------------------------------------------------------
+        // UPPER LANE: DEEP FLOW EXPERIENCE CORE (High Attention = Time Flies!)
+        // ----------------------------------------------------------------------
+        const flowY = 405;
+        const eyeX = SAFE_X + 56;
+        const coreX = LOGIC_W - SAFE_X - 115;
+
+        drawSafeText("DEEP FLOW (TIME FLIES)", LOGIC_W / 2, flowY - 122, {
+          fontSize: 22,
+          weight: "800",
+          color: PALETTE.emerald,
+          letterSpacing: 1.2
+        });
+
+        // Animated Attention Beams streaming from Eye to Flow Core
+        for (let b = 0; b < 5; b++) {
+          const beamPhase = ((localF * 0.06) + b / 5) % 1;
+          const bx = lerp(eyeX + 34, coreX - 66, beamPhase);
+          const by = flowY + Math.sin(beamPhase * Math.PI * 2 + b * 1.3) * 26;
+          const beamColors = [PALETTE.cyan, PALETTE.emerald, PALETTE.pink, PALETTE.gold, PALETTE.violet];
+
+          ctx.save();
+          ctx.fillStyle = beamColors[b % beamColors.length];
+          ctx.shadowColor = beamColors[b % beamColors.length];
+          ctx.shadowBlur = 14;
+          ctx.beginPath();
+          ctx.arc(bx, by, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Attention Eye Emblem
+        ctx.save();
+        ctx.translate(eyeX, flowY);
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-32, 0);
+        ctx.quadraticCurveTo(0, -24, 32, 0);
+        ctx.quadraticCurveTo(0, 24, -32, 0);
+        ctx.stroke();
+        ctx.fillStyle = PALETTE.pink;
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // High-Focus Experience Core (fills up with vibrant energy ring)
+        ctx.save();
+        ctx.translate(coreX, flowY);
+        const coreR = 66;
+        ctx.fillStyle = "#111B33";
+        ctx.strokeStyle = "rgba(16, 185, 129, 0.35)";
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(0, 0, coreR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Filling Focus Arc
+        const fillAng = lerp(0.35, Math.PI * 2, focusFillT);
+        ctx.save();
+        ctx.rotate(-Math.PI / 2 + localF * 0.05);
+        ctx.strokeStyle = PALETTE.emerald;
+        ctx.lineWidth = 9;
+        ctx.lineCap = "round";
+        ctx.shadowColor = PALETTE.emerald;
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.arc(0, 0, coreR - 8, 0, fillAng);
+        ctx.stroke();
+        ctx.restore();
+
+        drawSafeText("FLOW", 0, 0, {
+          fontSize: 22,
+          weight: "900",
+          color: PALETTE.white,
+          maxWidth: 100
+        });
+        ctx.restore();
+
+        // ----------------------------------------------------------------------
+        // LOWER LANE: CLOCK-WATCHING (Staring at Clock = Time Drags!)
+        // ----------------------------------------------------------------------
+        const watchY = 760;
+        drawSafeText("CLOCK-WATCHING (TIME DRAGS)", LOGIC_W / 2, watchY - 122, {
+          fontSize: 22,
+          weight: "800",
+          color: PALETTE.coral,
+          letterSpacing: 1.2
+        });
+
+        // Focused Laser-like Gaze Beam staring directly at Clock Dial
+        const beamGrad = ctx.createLinearGradient(eyeX + 34, watchY, coreX - 66, watchY);
+        beamGrad.addColorStop(0, "rgba(255, 89, 94, 0.85)");
+        beamGrad.addColorStop(1, "rgba(255, 209, 102, 0.25)");
+        ctx.save();
+        ctx.strokeStyle = beamGrad;
+        ctx.lineWidth = 5;
+        ctx.setLineDash([12, 8]);
+        ctx.lineDashOffset = -localF * 3;
+        ctx.beginPath();
+        ctx.moveTo(eyeX + 34, watchY);
+        ctx.lineTo(coreX - 66, watchY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Gaze Eye
+        ctx.save();
+        ctx.translate(eyeX, watchY);
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-32, 0);
+        ctx.quadraticCurveTo(0, -24, 32, 0);
+        ctx.quadraticCurveTo(0, 24, -32, 0);
+        ctx.stroke();
+        ctx.fillStyle = PALETTE.gold;
+        ctx.beginPath();
+        ctx.arc(0, 0, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Slow-moving Clock Dial being watched
+        drawClockDial(coreX, watchY, 66, localF * 0.035, PALETTE.coral, localF);
+
+        drawSafeText("EXPERIENCE OCCUPIES ATTENTION", LOGIC_W / 2, LOGIC_H - 115, {
+          fontSize: 30,
+          weight: "900",
+          color: PALETTE.cyan,
+          letterSpacing: 1.2,
+          glowColor: PALETTE.cyan,
+          glowBlur: 14
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * CHAPTER 4: PAYOFF (Frames 816 - 1103 | 34 - 46 sec)
+       * "Sometimes, time doesn't change. Your attention does!"
+       * Steady golden 1:1 clock rhythm contrasted against a warped elastic flow curve.
+       * ============================================================================
+       */
+      function renderChapter4Payoff(frame) {
+        const localF = frame - 816; // 0..287
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const exitT = easeInCubic(invLerp(264, 288, localF));
+        const alpha = enterT * (1 - exitT);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Steady Golden 1:1 Clock Rhythm (Left)
+        const clockX = 195;
+        const rhythmY = 475;
+        drawClockDial(clockX, rhythmY, 84, localF * 0.12, PALETTE.gold, localF);
+
+        drawSafeText("1:1 CLOCK TIME", clockX, rhythmY + 118, {
+          fontSize: 22,
+          weight: "900",
+          color: PALETTE.gold,
+          letterSpacing: 1,
+          maxWidth: 260
+        });
+
+        // Warped Elastic Flow Curve (Right)
+        const warpX = 505;
+        drawSafeText("ELASTIC FLOW", warpX, rhythmY + 118, {
+          fontSize: 22,
+          weight: "900",
+          color: PALETTE.pink,
+          letterSpacing: 1,
+          maxWidth: 260
+        });
+
+        ctx.save();
+        ctx.translate(warpX, rhythmY);
+        const elasticAmp = 54 + 18 * Math.sin(localF * 0.14);
+        const curveGrad = ctx.createLinearGradient(-115, -elasticAmp, 115, elasticAmp);
+        curveGrad.addColorStop(0, PALETTE.cyan);
+        curveGrad.addColorStop(0.5, PALETTE.pink);
+        curveGrad.addColorStop(1, PALETTE.violet);
+
+        ctx.strokeStyle = curveGrad;
+        ctx.lineWidth = 6;
+        ctx.shadowColor = PALETTE.pink;
+        ctx.shadowBlur = 18;
+        ctx.beginPath();
+        for (let dx = -115; dx <= 115; dx += 4) {
+          const stretch = 1 + 0.35 * Math.sin(localF * 0.12);
+          const dy = Math.sin((dx * 0.035 * stretch) - localF * 0.24) * elasticAmp;
+          if (dx === -115) ctx.moveTo(dx, dy);
+          else ctx.lineTo(dx, dy);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Bold Payoff Typography
+        const reveal1 = easeOutQuint(invLerp(14, 46, localF));
+        const reveal2 = easeOutQuint(invLerp(32, 66, localF));
+
+        drawSafeText("TIME DOESN'T CHANGE.", LOGIC_W / 2, 775 + (1 - reveal1) * 28, {
+          fontSize: 40,
+          weight: "900",
+          color: PALETTE.white,
+          letterSpacing: 1.2,
+          glowColor: PALETTE.gold,
+          glowBlur: 14,
+          alpha: reveal1
+        });
+
+        drawSafeText("YOUR ATTENTION DOES!", LOGIC_W / 2, 845 + (1 - reveal2) * 28, {
+          fontSize: 42,
+          weight: "900",
+          color: PALETTE.cyan,
+          letterSpacing: 1.4,
+          glowColor: PALETTE.cyan,
+          glowBlur: 20,
+          alpha: reveal2
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * CHAPTER 5: EXPANDED DEEP-DIVE & LOOP RECAP (Frames 1104 - 1439 | 46 - 60 sec)
+       * Dynamic colorful kinetic recap showing:
+       * - Flow Speed (fast) vs. Memory Density (rich)
+       * - Smooth transition back to Hook framing at frame 1440
+       * ============================================================================
+       */
+      function renderChapter5RecapLoop(frame) {
+        const localF = frame - 1104; // 0..335
+        const enterT = easeOutQuint(invLerp(0, 26, localF));
+        const loopBlendT = easeInOutCubic(invLerp(296, 336, localF));
+        const alpha = enterT * (1 - loopBlendT * 0.85);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Pull toward Chapter 1 scale (0.88) at loop boundary
+        const camScale = lerp(1.02, 0.88, loopBlendT);
+        ctx.translate(LOGIC_W / 2, LOGIC_H / 2);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-LOGIC_W / 2, -LOGIC_H / 2);
+
+        drawSafeText("FLOW SPEED VS. MEMORY DENSITY", LOGIC_W / 2, CONTENT_TOP + 40, {
+          fontSize: 30,
+          weight: "900",
+          color: PALETTE.violet,
+          letterSpacing: 1.2,
+          glowColor: PALETTE.violet,
+          glowBlur: 16
+        });
+
+        // Two Colorful Kinetic Meter Cards
+        const cardW = SAFE_MAX_W;
+        const cardH = 195;
+
+        // Card 1: Flow Speed (High Velocity)
+        const c1Y = 310;
+        ctx.save();
+        ctx.fillStyle = PALETTE.card;
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 3;
+        roundRectPath(SAFE_X, c1Y, cardW, cardH, 28);
+        ctx.fill();
+        ctx.stroke();
+
+        drawSafeText("FLOW SPEED: TURBO", SAFE_X + 32, c1Y + 46, {
+          fontSize: 24,
+          weight: "900",
+          color: PALETTE.cyan,
+          align: "left"
+        });
+
+        // Animated speed chevrons
+        for (let v = 0; v < 7; v++) {
+          const vx = SAFE_X + 44 + v * 78;
+          const vy = c1Y + 125;
+          const pulse = 0.5 + 0.5 * Math.sin(localF * 0.35 - v * 0.8);
+          ctx.save();
+          ctx.globalAlpha = 0.4 + 0.6 * pulse;
+          ctx.strokeStyle = v % 2 === 0 ? PALETTE.cyan : PALETTE.pink;
+          ctx.lineWidth = 6;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(vx - 14, vy - 24);
+          ctx.lineTo(vx + 14, vy);
+          ctx.lineTo(vx - 14, vy + 24);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Card 2: Memory Density (Rich Encoding)
+        const c2Y = 555;
+        ctx.save();
+        ctx.fillStyle = PALETTE.card;
+        ctx.strokeStyle = PALETTE.pink;
+        ctx.lineWidth = 3;
+        roundRectPath(SAFE_X, c2Y, cardW, cardH, 28);
+        ctx.fill();
+        ctx.stroke();
+
+        drawSafeText("MEMORY DENSITY: HIGH", SAFE_X + 32, c2Y + 46, {
+          fontSize: 24,
+          weight: "900",
+          color: PALETTE.pink,
+          align: "left"
+        });
+
+        // Glowing cluster of memory orbs
+        const orbColors = [PALETTE.gold, PALETTE.pink, PALETTE.cyan, PALETTE.violet, PALETTE.emerald];
+        for (let o = 0; o < 12; o++) {
+          const ox = SAFE_X + 54 + ((o * 49) % (cardW - 100));
+          const oy = c2Y + 125 + Math.sin(localF * 0.14 + o) * 18;
+          const col = orbColors[o % orbColors.length];
+          ctx.save();
+          ctx.fillStyle = col;
+          ctx.shadowColor = col;
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          ctx.arc(ox, oy, 11 + 2 * Math.cos(localF * 0.2 + o), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Closing Loop Recap Line
+        drawSafeText("YOUR ATTENTION DOES!", LOGIC_W / 2, LOGIC_H - 120, {
+          fontSize: 38,
+          weight: "900",
+          color: PALETTE.gold,
+          letterSpacing: 1.5,
+          glowColor: PALETTE.gold,
+          glowBlur: 18
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * ============================================================================
+       * MASTER RENDER PIPELINE & 24FPS DETERMINISTIC CLOCK
+       * ============================================================================
+       */
+      function renderFrame(frame) {
+        renderBackground(frame);
+
+        if (frame < 144) {
+          renderChapter1Hook(frame);
+        } else if (frame < 480) {
+          renderChapter2PerceptionTracks(frame);
+        } else if (frame < 816) {
+          renderChapter3Attention(frame);
+        } else if (frame < 1104) {
+          renderChapter4Payoff(frame);
+        } else {
+          renderChapter5RecapLoop(frame);
+        }
+
+        renderTopHUD(frame);
+      }
+
+      let currentFrame = 0;
+      let lastTimestamp = 0;
+      let accumulator = 0;
+
+      function loop(timestamp) {
+        if (!lastTimestamp) lastTimestamp = timestamp;
+        const delta = timestamp - lastTimestamp;
+        lastTimestamp = timestamp;
+        accumulator += delta;
+
+        if (accumulator >= FRAME_INTERVAL) {
+          const steps = Math.floor(accumulator / FRAME_INTERVAL);
+          accumulator %= FRAME_INTERVAL;
+          currentFrame = (currentFrame + steps) % TOTAL_FRAMES;
+          renderFrame(currentFrame);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Render Frame 0 immediately upon load and run continuous 24fps loop
+      renderFrame(0);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

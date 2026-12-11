@@ -1,0 +1,1379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PHANTOM VIBRATION SYNDROME</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Lock viewport to avoid scrollbars or cropping on dark canvas background */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #06080f;
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Full-bleed dark flex container for centered responsive 9:15 reel preview */
+    #stage-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 42%, #0f172a 0%, #06080f 75%);
+      overflow: hidden;
+    }
+
+    /* Thin 5px progress bar fixed at very top edge of stage */
+    #top-progress-track {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 5px;
+      background: rgba(255, 255, 255, 0.08);
+      z-index: 30;
+      pointer-events: none;
+    }
+
+    #top-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #38bdf8 0%, #a855f7 50%, #f43f5e 100%);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.8);
+      transform-origin: left center;
+    }
+
+    /* Fixed topic title header just below progress bar */
+    #topic-header {
+      position: fixed;
+      top: 12px;
+      left: 0;
+      width: 100vw;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 25;
+      pointer-events: none;
+    }
+
+    #topic-title {
+      font-size: clamp(11px, 1.5vw, 15px);
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: rgba(248, 250, 252, 0.92);
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85);
+      white-space: nowrap;
+    }
+
+    /* Canvas wrapper dynamically scaled in JS to fit 9:15 aspect ratio cleanly */
+    #canvas-frame {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(148, 163, 184, 0.14);
+      border-radius: 16px;
+      overflow: hidden;
+      background: #070b14;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <!-- Thin 5px top progress bar -->
+  <div id="top-progress-track">
+    <div id="top-progress-fill"></div>
+  </div>
+
+  <!-- Topic title fixed at top -->
+  <div id="topic-header">
+    <div id="topic-title">PHANTOM VIBRATION SYNDROME</div>
+  </div>
+
+  <!-- Responsive stage container -->
+  <div id="stage-container">
+    <div id="canvas-frame">
+      <canvas id="reel-canvas"></canvas>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * Phantom Vibration Syndrome - 60s (1440 frames @ 24fps) Motion Graphics Engine
+     * Logical canvas coordinate space: 720 x 1200 (9:15 aspect ratio)
+     * Enforces >= 48px horizontal/bottom safe margins and >= 110px top safe margin.
+     */
+    (function () {
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds * 24 fps
+      const FRAME_DURATION_MS = 1000 / FPS;
+
+      // Safe zone boundaries inside 720x1200 logical space
+      const SAFE = {
+        top: 110,
+        bottom: LOGICAL_HEIGHT - 48,
+        left: 48,
+        right: LOGICAL_WIDTH - 48,
+        centerX: LOGICAL_WIDTH / 2,
+        centerY: 620
+      };
+
+      const canvas = document.getElementById('reel-canvas');
+      const ctx = canvas.getContext('2d');
+      const frameEl = document.getElementById('canvas-frame');
+      const progressFillEl = document.getElementById('top-progress-fill');
+
+      let currentDpr = 1;
+
+      /**
+       * Resize canvas container to fit viewport cleanly without scrollbars or cropping,
+       * while preserving exact 720:1200 (9:15) aspect ratio and high-DPI crispness.
+       */
+      function resizeViewport() {
+        try {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const aspect = LOGICAL_WIDTH / LOGICAL_HEIGHT; // 0.6
+
+          // Leave subtle breathing room around frame on desktop/mobile
+          const padX = vw < 500 ? 12 : 32;
+          const padY = vh < 650 ? 52 : 68;
+          const availW = Math.max(200, vw - padX);
+          const availH = Math.max(320, vh - padY);
+
+          let targetW = availW;
+          let targetH = targetW / aspect;
+
+          if (targetH > availH) {
+            targetH = availH;
+            targetW = targetH * aspect;
+          }
+
+          frameEl.style.width = `${Math.floor(targetW)}px`;
+          frameEl.style.height = `${Math.floor(targetH)}px`;
+
+          currentDpr = Math.min(window.devicePixelRatio || 1, 3);
+          canvas.width = Math.round(LOGICAL_WIDTH * currentDpr);
+          canvas.height = Math.round(LOGICAL_HEIGHT * currentDpr);
+        } catch (err) {
+          console.error('Viewport resize error:', err);
+        }
+      }
+
+      // =========================================================================
+      // EASING & INTERPOLATION UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function easeOutExpo(t) {
+        t = clamp(t, 0, 1);
+        return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+      }
+
+      function easeInExpo(t) {
+        t = clamp(t, 0, 1);
+        return t === 0 ? 0 : Math.pow(2, 10 * t - 10);
+      }
+
+      // Deterministic pseudo-random helper for consistent neural & tactile particles
+      function seededRandom(seed) {
+        const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      // =========================================================================
+      // PRE-COMPUTED NETWORK TOPOLOGY & PARTICLE ARRAYS
+      // =========================================================================
+      const BRAIN_NODES = [];
+      const BRAIN_EDGES = [];
+      (function buildBrainGraph() {
+        const nodeCount = 26;
+        for (let i = 0; i < nodeCount; i++) {
+          // Distribute nodes inside an organic brain silhouette centered around (0, 0) in local brain space
+          const angle = (i / nodeCount) * Math.PI * 2 + seededRandom(i + 1) * 0.4;
+          const rNorm = 0.25 + 0.65 * Math.sqrt(seededRandom(i + 101));
+          let nx = Math.cos(angle) * 165 * rNorm;
+          let ny = Math.sin(angle) * 125 * rNorm - 12;
+          // Slight temporal lobe / cerebellum bulge at lower back
+          if (nx < -30 && ny > 25) {
+            ny += 22;
+          }
+          BRAIN_NODES.push({
+            id: i,
+            x: nx,
+            y: ny,
+            radius: 4.5 + seededRandom(i + 201) * 4.5,
+            phase: seededRandom(i + 301) * Math.PI * 2,
+            isSomatosensory: nx > -35 && nx < 55 && ny < 15
+          });
+        }
+
+        for (let i = 0; i < BRAIN_NODES.length; i++) {
+          for (let j = i + 1; j < BRAIN_NODES.length; j++) {
+            const dx = BRAIN_NODES[i].x - BRAIN_NODES[j].x;
+            const dy = BRAIN_NODES[i].y - BRAIN_NODES[j].y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 115) {
+              BRAIN_EDGES.push({
+                from: i,
+                to: j,
+                weight: 1 - dist / 115
+              });
+            }
+          }
+        }
+      })();
+
+      const AMBIENT_MOTES = Array.from({ length: 38 }, (_, idx) => ({
+        x: seededRandom(idx * 3 + 11) * LOGICAL_WIDTH,
+        y: SAFE.top + seededRandom(idx * 3 + 12) * (SAFE.bottom - SAFE.top),
+        size: 1.5 + seededRandom(idx * 3 + 13) * 3,
+        speedY: 0.2 + seededRandom(idx * 3 + 14) * 0.5,
+        phase: seededRandom(idx * 3 + 15) * Math.PI * 2
+      }));
+
+      // =========================================================================
+      // SHARED VECTOR GRAPHICS & TYPOGRAPHY PRIMITIVES
+      // =========================================================================
+
+      /**
+       * Draw subtle dynamic background grid & radial ambient glow
+       */
+      function drawBackground(accentColorA, accentColorB, energy, timeSec) {
+        const bgGrad = ctx.createRadialGradient(
+          LOGICAL_WIDTH * 0.5,
+          LOGICAL_HEIGHT * 0.44,
+          60,
+          LOGICAL_WIDTH * 0.5,
+          LOGICAL_HEIGHT * 0.5,
+          820
+        );
+        bgGrad.addColorStop(0, '#111a31');
+        bgGrad.addColorStop(0.55, '#090e1c');
+        bgGrad.addColorStop(1, '#05070e');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Ambient colored glow pools
+        ctx.save();
+        ctx.globalAlpha = 0.14 + energy * 0.1;
+        const glowA = ctx.createRadialGradient(210, 420, 10, 210, 420, 320);
+        glowA.addColorStop(0, accentColorA);
+        glowA.addColorStop(1, 'transparent');
+        ctx.fillStyle = glowA;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        const glowB = ctx.createRadialGradient(520, 760, 10, 520, 760, 340);
+        glowB.addColorStop(0, accentColorB);
+        glowB.addColorStop(1, 'transparent');
+        ctx.fillStyle = glowB;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        ctx.restore();
+
+        // Subtle perspective-shifted micro grid within safe area
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.05)';
+        ctx.lineWidth = 1;
+        const gridStep = 60;
+        const shiftX = Math.sin(timeSec * 0.7) * 10;
+        const shiftY = Math.cos(timeSec * 0.5) * 10;
+
+        for (let gx = (shiftX % gridStep); gx < LOGICAL_WIDTH; gx += gridStep) {
+          ctx.beginPath();
+          ctx.moveTo(gx, SAFE.top - 10);
+          ctx.lineTo(gx, LOGICAL_HEIGHT);
+          ctx.stroke();
+        }
+        for (let gy = SAFE.top + (shiftY % gridStep); gy < LOGICAL_HEIGHT; gy += gridStep) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(LOGICAL_WIDTH, gy);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Floating ambient motes
+        ctx.save();
+        for (let i = 0; i < AMBIENT_MOTES.length; i++) {
+          const m = AMBIENT_MOTES[i];
+          const py = SAFE.top + ((m.y - SAFE.top + timeSec * 24 * m.speedY) % (SAFE.bottom - SAFE.top));
+          const px = m.x + Math.sin(timeSec * 1.4 + m.phase) * 14;
+          const alpha = 0.15 + 0.2 * Math.sin(timeSec * 2.5 + m.phase);
+          ctx.fillStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, m.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Draw a concise on-canvas callout label (1-4 words max) with clean drop shadow,
+       * accent underline/pill indicator, and safe-zone clamping.
+       */
+      function drawCallout(text, x, y, options = {}) {
+        const {
+          size = 44,
+          weight = 800,
+          color = '#f8fafc',
+          accent = '#38bdf8',
+          align = 'center',
+          alpha = 1,
+          scale = 1,
+          offsetX = 0,
+          offsetY = 0,
+          tracking = 0.5
+        } = options;
+
+        if (alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        // Clamp target coordinates inside safe zone
+        const clampedX = clamp(x + offsetX, SAFE.left + 20, SAFE.right - 20);
+        const clampedY = clamp(y + offsetY, SAFE.top + size * 0.7, SAFE.bottom - 14);
+
+        ctx.translate(clampedX, clampedY);
+        ctx.scale(scale, scale);
+
+        ctx.font = `${weight} ${size}px 'Inter', system-ui, -apple-system, 'Helvetica Neue', sans-serif`;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        if (typeof ctx.letterSpacing !== 'undefined') {
+          ctx.letterSpacing = `${tracking}px`;
+        }
+
+        // Crisp dark shadow for high contrast over any graphic
+        ctx.shadowColor = 'rgba(2, 6, 23, 0.9)';
+        ctx.shadowBlur = 22;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 6;
+
+        ctx.fillStyle = color;
+        ctx.fillText(text, 0, 0);
+
+        // Accent indicator bar beneath text
+        const metrics = ctx.measureText(text);
+        const w = Math.min(metrics.width, SAFE.right - SAFE.left - 40);
+        let barX = -w / 2;
+        if (align === 'left') barX = 0;
+        if (align === 'right') barX = -w;
+
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = accent;
+        ctx.fillStyle = accent;
+        const barY = size * 0.62;
+        ctx.beginPath();
+        ctx.roundRect(barX, barY, Math.max(36, w * 0.42), 4, 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draw a sleek modern smartphone vector with optional vibration jitter and screen pulse
+       */
+      function drawPhone(cx, cy, w, h, options = {}) {
+        const {
+          tilt = 0,
+          jitterX = 0,
+          jitterY = 0,
+          pulseAlpha = 0,
+          pulseColor = '#38bdf8',
+          showBell = false,
+          bellEmpty = true,
+          bellSwing = 0,
+          wavePhase = 0
+        } = options;
+
+        ctx.save();
+        ctx.translate(cx + jitterX, cy + jitterY);
+        ctx.rotate(tilt);
+
+        const r = Math.min(w, h) * 0.15;
+
+        // Outer metallic frame
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+        ctx.shadowBlur = 34;
+        ctx.shadowOffsetY = 14;
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+        ctx.stroke();
+
+        // Screen area
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        const pad = Math.max(8, w * 0.065);
+        const sw = w - pad * 2;
+        const sh = h - pad * 2;
+        const screenGrad = ctx.createLinearGradient(0, -sh / 2, 0, sh / 2);
+        screenGrad.addColorStop(0, '#0f172a');
+        screenGrad.addColorStop(1, '#060a14');
+        ctx.fillStyle = screenGrad;
+        ctx.beginPath();
+        ctx.roundRect(-sw / 2, -sh / 2, sw, sh, Math.max(6, r - 5));
+        ctx.fill();
+
+        // Dynamic Island / Top Speaker pill
+        ctx.fillStyle = '#020617';
+        ctx.beginPath();
+        ctx.roundRect(-w * 0.16, -sh / 2 + 10, w * 0.32, 12, 6);
+        ctx.fill();
+
+        // Screen notification pulse glow
+        if (pulseAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = clamp(pulseAlpha, 0, 1);
+          const sGlow = ctx.createRadialGradient(0, -10, 6, 0, -10, sw * 0.65);
+          sGlow.addColorStop(0, pulseColor);
+          sGlow.addColorStop(1, 'transparent');
+          ctx.fillStyle = sGlow;
+          ctx.fillRect(-sw / 2, -sh / 2, sw, sh);
+          ctx.restore();
+        }
+
+        // Vibration waveform lines inside screen
+        if (wavePhase > 0) {
+          ctx.save();
+          ctx.strokeStyle = pulseColor;
+          ctx.lineWidth = 2.5;
+          ctx.globalAlpha = 0.7;
+          for (let row = -1; row <= 1; row++) {
+            const wy = 48 + row * 18;
+            ctx.beginPath();
+            for (let k = -sw * 0.32; k <= sw * 0.32; k += 6) {
+              const amp = Math.sin(wavePhase * 18 + k * 0.12 + row) * 6;
+              if (k === -sw * 0.32) ctx.moveTo(k, wy + amp);
+              else ctx.lineTo(k, wy + amp);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Optional Notification Bell on screen
+        if (showBell) {
+          ctx.save();
+          ctx.translate(0, -28);
+          ctx.rotate(bellSwing);
+
+          const bellSize = Math.min(w, h) * 0.16;
+          ctx.strokeStyle = bellEmpty ? '#94a3b8' : '#38bdf8';
+          ctx.fillStyle = bellEmpty ? 'rgba(148, 163, 184, 0.16)' : 'rgba(56, 189, 248, 0.25)';
+          ctx.lineWidth = 3;
+
+          ctx.beginPath();
+          ctx.arc(0, -bellSize * 0.15, bellSize * 0.55, Math.PI, 0);
+          ctx.lineTo(bellSize * 0.65, bellSize * 0.45);
+          ctx.lineTo(-bellSize * 0.65, bellSize * 0.45);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Bell clapper
+          ctx.beginPath();
+          ctx.arc(0, bellSize * 0.62, bellSize * 0.14, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Empty indicator slash or zero badge if "no notification"
+          if (bellEmpty) {
+            ctx.strokeStyle = '#f43f5e';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(-bellSize * 0.65, -bellSize * 0.65);
+            ctx.lineTo(bellSize * 0.65, bellSize * 0.65);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draw an stylized anatomical/networked brain silhouette with firing nodes & impulses
+       */
+      function drawBrainNetwork(cx, cy, scale, timeSec, options = {}) {
+        const {
+          highlightSensory = 0,
+          predictionGain = 0,
+          calmFactor = 0,
+          impulseProgress = 0,
+          impulseColor = '#38bdf8',
+          sensoryColor = '#f59e0b'
+        } = options;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(scale, scale);
+
+        // Outer brain contour path (side-view cerebral cortex + cerebellum)
+        function traceBrainOutline() {
+          ctx.beginPath();
+          ctx.moveTo(-145, 22);
+          ctx.bezierCurveTo(-185, 5, -190, -68, -135, -108);
+          ctx.bezierCurveTo(-95, -142, -20, -152, 48, -135);
+          ctx.bezierCurveTo(125, -118, 182, -68, 178, -6);
+          ctx.bezierCurveTo(175, 45, 132, 76, 82, 78);
+          ctx.bezierCurveTo(45, 80, 22, 65, 5, 72);
+          // Cerebellum bump lower-left
+          ctx.bezierCurveTo(-22, 112, -98, 118, -132, 82);
+          ctx.bezierCurveTo(-148, 64, -145, 42, -145, 22);
+          ctx.closePath();
+        }
+
+        // Translucent neural volume
+        traceBrainOutline();
+        const brainGrad = ctx.createLinearGradient(-170, -140, 170, 110);
+        brainGrad.addColorStop(0, 'rgba(30, 41, 59, 0.72)');
+        brainGrad.addColorStop(0.5, 'rgba(15, 23, 42, 0.85)');
+        brainGrad.addColorStop(1, 'rgba(23, 37, 84, 0.72)');
+        ctx.fillStyle = brainGrad;
+        ctx.fill();
+
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = calmFactor > 0.3
+          ? `rgba(52, 211, 153, ${0.45 + calmFactor * 0.45})`
+          : `rgba(125, 211, 252, ${0.4 + predictionGain * 0.45})`;
+        ctx.stroke();
+
+        // Gyri / cortical fold curves inside contour
+        ctx.save();
+        traceBrainOutline();
+        ctx.clip();
+
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.lineWidth = 2;
+        for (let f = -2; f <= 2; f++) {
+          ctx.beginPath();
+          ctx.arc(f * 45, -15, 95 + Math.abs(f) * 14, Math.PI * 1.12, Math.PI * 1.88);
+          ctx.stroke();
+        }
+
+        // Somatosensory cortex highlight region (parietal/postcentral strip)
+        if (highlightSensory > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = clamp(highlightSensory * 0.45, 0, 0.55);
+          const sGrad = ctx.createRadialGradient(10, -78, 8, 10, -78, 95);
+          sGrad.addColorStop(0, sensoryColor);
+          sGrad.addColorStop(1, 'transparent');
+          ctx.fillStyle = sGrad;
+          ctx.fillRect(-190, -160, 380, 280);
+          ctx.restore();
+        }
+
+        // Neural pathways (edges)
+        for (let e = 0; e < BRAIN_EDGES.length; e++) {
+          const edge = BRAIN_EDGES[e];
+          const a = BRAIN_NODES[edge.from];
+          const b = BRAIN_NODES[edge.to];
+
+          const pulseWave = 0.5 + 0.5 * Math.sin(timeSec * (4 + predictionGain * 8) - edge.weight * 5);
+          ctx.strokeStyle = calmFactor > 0.4
+            ? `rgba(110, 231, 183, ${(0.18 + pulseWave * 0.25).toFixed(3)})`
+            : `rgba(56, 189, 248, ${(0.18 + pulseWave * (0.3 + predictionGain * 0.4)).toFixed(3)})`;
+          ctx.lineWidth = 1.2 + edge.weight * 1.8;
+
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+
+          // Traveling action potential dot along edge
+          if (impulseProgress > 0) {
+            const tPos = ((impulseProgress * (1.2 + predictionGain * 1.5)) + e * 0.17) % 1;
+            const px = lerp(a.x, b.x, tPos);
+            const py = lerp(a.y, b.y, tPos);
+            ctx.fillStyle = impulseColor;
+            ctx.beginPath();
+            ctx.arc(px, py, 2.8 + predictionGain * 1.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Neural nodes
+        for (let i = 0; i < BRAIN_NODES.length; i++) {
+          const n = BRAIN_NODES[i];
+          const fire = 0.5 + 0.5 * Math.sin(timeSec * (5 + predictionGain * 9) + n.phase);
+          const isSens = n.isSomatosensory && highlightSensory > 0.1;
+
+          const r = n.radius * (0.85 + fire * (0.25 + predictionGain * 0.25));
+          ctx.fillStyle = isSens
+            ? sensoryColor
+            : calmFactor > 0.4
+              ? '#34d399'
+              : fire > 0.75
+                ? '#7dd3fc'
+                : '#38bdf8';
+
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (fire > 0.65 || isSens) {
+            ctx.strokeStyle = isSens ? 'rgba(251, 191, 36, 0.55)' : 'rgba(125, 211, 252, 0.35)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, r + 4 + fire * 3, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore(); // end outline clip
+        ctx.restore();
+      }
+
+      /**
+       * Smooth transition shape wipe / scale flash between segments
+       */
+      function drawTransitionWipe(progress, mode = 'iris', color = '#38bdf8') {
+        if (progress <= 0 || progress >= 1) return;
+
+        ctx.save();
+        if (mode === 'iris') {
+          // Expanding & contracting geometric diamond/circle veil
+          const alpha = Math.sin(progress * Math.PI) * 0.42;
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = color;
+          const r = lerp(20, 950, easeInOutCubic(progress));
+          ctx.beginPath();
+          ctx.arc(LOGICAL_WIDTH / 2, SAFE.centerY, r, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (mode === 'whip') {
+          // Horizontal directional streak wipe
+          const alpha = Math.sin(progress * Math.PI) * 0.35;
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = color;
+          const sweepX = lerp(-LOGICAL_WIDTH, LOGICAL_WIDTH * 1.4, easeOutExpo(progress));
+          ctx.fillRect(sweepX - 180, SAFE.top - 20, 360, SAFE.bottom - SAFE.top + 40);
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SEGMENT RENDERERS (TOTAL 1440 FRAMES @ 24FPS = 60.0 SECONDS)
+      // =========================================================================
+
+      /**
+       * Segment 1: Frames 1 - 144 (0 - 6s)
+       * Hook: "Felt a buzz?" / "No notification."
+       * Animated phone in pocket silhouette with shockwave rings, sudden buzz impulse,
+       * and empty notification bell/alert pulse.
+       */
+      function renderSegment1(localFrame, totalLocal, timeSec) {
+        const t = localFrame / totalLocal;
+
+        // Sudden buzz impulse burst around 0.25 - 0.55 of segment
+        const buzzEnvelope =
+          smoothstep(0.18, 0.26, t) * (1 - smoothstep(0.52, 0.64, t));
+        const buzzFreq = Math.sin(localFrame * 2.4) * Math.cos(localFrame * 1.1);
+        const jitterX = buzzEnvelope * buzzFreq * 11;
+        const jitterY = buzzEnvelope * Math.cos(localFrame * 2.9) * 5;
+
+        // Camera zoom & tilt dynamics
+        const camZoom = 1 + 0.06 * Math.sin(t * Math.PI) + buzzEnvelope * 0.04;
+        const camTilt = Math.sin(t * Math.PI * 2) * 0.025 + buzzEnvelope * buzzFreq * 0.015;
+
+        drawBackground('#38bdf8', '#f43f5e', buzzEnvelope, timeSec);
+
+        ctx.save();
+        ctx.translate(LOGICAL_WIDTH / 2, SAFE.centerY + 20);
+        ctx.rotate(camTilt);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-LOGICAL_WIDTH / 2, -(SAFE.centerY + 20));
+
+        const pocketX = LOGICAL_WIDTH / 2;
+        const pocketY = SAFE.centerY + 55;
+
+        // Shockwave rings radiating from phone buzz
+        for (let ring = 0; ring < 4; ring++) {
+          const ringPhase = ((t * 2.6 + ring * 0.25) % 1);
+          const ringAlpha = (1 - ringPhase) * (0.25 + buzzEnvelope * 0.55);
+          if (ringAlpha > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = ringAlpha;
+            ctx.strokeStyle = ring % 2 === 0 ? '#38bdf8' : '#f43f5e';
+            ctx.lineWidth = 3.5 * (1 - ringPhase * 0.5);
+            const radius = 65 + ringPhase * 230;
+            ctx.beginPath();
+            ctx.arc(pocketX + jitterX, pocketY - 30 + jitterY, radius, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Draw phone partially emerging from pocket silhouette
+        drawPhone(pocketX, pocketY - 45, 168, 290, {
+          tilt: -0.06,
+          jitterX,
+          jitterY,
+          pulseAlpha: buzzEnvelope * 0.65,
+          pulseColor: '#38bdf8',
+          showBell: t > 0.35,
+          bellEmpty: true,
+          bellSwing: Math.sin(localFrame * 1.4) * buzzEnvelope * 0.35,
+          wavePhase: buzzEnvelope * localFrame * 0.25
+        });
+
+        // Trouser / garment pocket silhouette overlay at lower half of phone
+        ctx.save();
+        ctx.translate(pocketX, pocketY + 55);
+        const pocketGrad = ctx.createLinearGradient(-150, -60, 150, 160);
+        pocketGrad.addColorStop(0, 'rgba(30, 41, 59, 0.94)');
+        pocketGrad.addColorStop(1, 'rgba(15, 23, 42, 0.98)');
+        ctx.fillStyle = pocketGrad;
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 3;
+
+        ctx.beginPath();
+        ctx.moveTo(-155, -50);
+        ctx.lineTo(155, -50);
+        ctx.lineTo(135, 155);
+        ctx.quadraticCurveTo(0, 185, -135, 155);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Angled pocket welt / opening seam
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-145, -22);
+        ctx.quadraticCurveTo(-20, -10, 145, -45);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore(); // end camera transform
+
+        // Concise callout 1: "Felt a buzz?"
+        const hook1Alpha = smoothstep(0.03, 0.14, t) * (1 - smoothstep(0.46, 0.56, t));
+        const hook1Scale = easeOutBack(clamp(t / 0.16, 0, 1));
+        drawCallout('Felt a buzz?', SAFE.centerX, SAFE.top + 56, {
+          size: 54,
+          weight: 900,
+          color: '#f8fafc',
+          accent: '#38bdf8',
+          alpha: hook1Alpha,
+          scale: lerp(0.82, 1.0, hook1Scale)
+        });
+
+        // Concise callout 2: "No notification."
+        const hook2Alpha = smoothstep(0.52, 0.64, t) * (1 - smoothstep(0.92, 1.0, t));
+        const hook2Scale = easeOutBack(clamp((t - 0.52) / 0.15, 0, 1));
+        drawCallout('No notification.', SAFE.centerX, SAFE.bottom - 52, {
+          size: 48,
+          weight: 800,
+          color: '#fda4af',
+          accent: '#f43f5e',
+          alpha: hook2Alpha,
+          scale: lerp(0.85, 1.0, hook2Scale)
+        });
+
+        // Scale-through / whip transition at end of segment
+        drawTransitionWipe(smoothstep(0.84, 1.0, t), 'whip', '#38bdf8');
+      }
+
+      /**
+       * Segment 2: Frames 145 - 384 (6 - 16s)
+       * Phantom Vibration Syndrome: Zoom/pan into brain network & somatosensory pathways;
+       * label "PHANTOM VIBRATION SYNDROME" / "False alarm".
+       */
+      function renderSegment2(localFrame, totalLocal, timeSec) {
+        const t = localFrame / totalLocal;
+
+        // Smooth pan & orbital camera motion into brain network
+        const panX = Math.sin(t * Math.PI * 1.5) * 36;
+        const panY = Math.cos(t * Math.PI) * 24 - 10;
+        const zoom = lerp(0.88, 1.16, easeInOutCubic(Math.sin(t * Math.PI)));
+
+        drawBackground('#818cf8', '#f43f5e', 0.65, timeSec);
+
+        ctx.save();
+        ctx.translate(LOGICAL_WIDTH / 2 + panX, SAFE.centerY + panY);
+        ctx.scale(zoom, zoom);
+
+        // Somatosensory ascending pathway curve from lower body/pocket region into cortex
+        const pathGlow = 0.55 + 0.35 * Math.sin(timeSec * 6);
+        ctx.save();
+        ctx.strokeStyle = `rgba(244, 63, 94, ${pathGlow.toFixed(3)})`;
+        ctx.lineWidth = 4;
+        ctx.setLineDash([12, 10]);
+        ctx.lineDashOffset = -localFrame * 3.5;
+        ctx.beginPath();
+        ctx.moveTo(20, 285);
+        ctx.bezierCurveTo(65, 180, 55, 85, 18, -68);
+        ctx.stroke();
+        ctx.restore();
+
+        // Draw brain network
+        drawBrainNetwork(0, -35, 1.48, timeSec, {
+          highlightSensory: smoothstep(0.15, 0.55, t),
+          predictionGain: 0.65,
+          calmFactor: 0,
+          impulseProgress: t * 2.4,
+          impulseColor: '#f43f5e',
+          sensoryColor: '#fb7185'
+        });
+
+        ctx.restore();
+
+        // Top callout: "PHANTOM VIBRATION SYNDROME"
+        const topAlpha = smoothstep(0.05, 0.18, t) * (1 - smoothstep(0.92, 1.0, t));
+        drawCallout('PHANTOM VIBRATION SYNDROME', SAFE.centerX, SAFE.top + 48, {
+          size: 32,
+          weight: 900,
+          color: '#f8fafc',
+          accent: '#818cf8',
+          alpha: topAlpha,
+          scale: easeOutExpo(clamp(t / 0.2, 0, 1)),
+          tracking: 1.2
+        });
+
+        // Bottom callout: "False alarm"
+        const botAlpha = smoothstep(0.32, 0.46, t) * (1 - smoothstep(0.92, 1.0, t));
+        drawCallout('False alarm', SAFE.centerX, SAFE.bottom - 50, {
+          size: 46,
+          weight: 800,
+          color: '#fda4af',
+          accent: '#f43f5e',
+          alpha: botAlpha,
+          scale: easeOutBack(clamp((t - 0.32) / 0.18, 0, 1))
+        });
+
+        drawTransitionWipe(smoothstep(0.86, 1.0, t), 'iris', '#818cf8');
+      }
+
+      /**
+       * Segment 3: Frames 385 - 672 (16 - 28s)
+       * Learned Expectancy: Repeated notification conditioning cycles—ring/buzz cues
+       * shaping predictive neural firing ("Learned pattern").
+       */
+      function renderSegment3(localFrame, totalLocal, timeSec) {
+        const t = localFrame / totalLocal;
+
+        // 4 conditioning cycles across this 12-second segment
+        const cycles = 4;
+        const cyclePos = (t * cycles) % 1;
+        const cycleIndex = Math.floor(t * cycles);
+
+        // Predictive firing ramps up earlier in later conditioning cycles
+        const expectancyStrength = clamp((cycleIndex + cyclePos * 0.7) / cycles, 0.15, 1);
+        const cueActive = smoothstep(0.08, 0.18, cyclePos) * (1 - smoothstep(0.35, 0.48, cyclePos));
+        const predActive = smoothstep(0.32, 0.55, cyclePos) * (1 - smoothstep(0.82, 0.96, cyclePos));
+
+        // Perspective tilt & orbital drift
+        const tilt = Math.sin(t * Math.PI * 2) * 0.03;
+        const shiftX = Math.cos(t * Math.PI) * 26;
+
+        drawBackground('#38bdf8', '#a855f7', expectancyStrength, timeSec);
+
+        ctx.save();
+        ctx.translate(shiftX, 0);
+        ctx.rotate(tilt);
+
+        // Conditioning loop arc connecting notification cue to neural firing
+        const loopCx = LOGICAL_WIDTH / 2;
+        const loopCy = SAFE.centerY + 10;
+        const loopR = 235;
+
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([10, 10]);
+        ctx.beginPath();
+        ctx.arc(loopCx, loopCy, loopR, -Math.PI * 0.75, Math.PI * 0.75);
+        ctx.stroke();
+
+        // Active conditioning progress arc
+        ctx.setLineDash([]);
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(
+          loopCx,
+          loopCy,
+          loopR,
+          -Math.PI * 0.75,
+          -Math.PI * 0.75 + Math.PI * 1.5 * cyclePos
+        );
+        ctx.stroke();
+        ctx.restore();
+
+        // Left: Notification cue mini phone
+        drawPhone(loopCx - 175, loopCy - 30, 108, 188, {
+          tilt: -0.05,
+          jitterX: cueActive * Math.sin(localFrame * 2.5) * 7,
+          pulseAlpha: cueActive * 0.75,
+          pulseColor: '#38bdf8',
+          showBell: true,
+          bellEmpty: false,
+          bellSwing: Math.sin(localFrame * 1.8) * cueActive * 0.4,
+          wavePhase: cueActive * localFrame * 0.3
+        });
+
+        // Right: Predictive neural network
+        drawBrainNetwork(loopCx + 150, loopCy + 15, 0.96 + expectancyStrength * 0.14, timeSec, {
+          highlightSensory: predActive,
+          predictionGain: expectancyStrength,
+          calmFactor: 0,
+          impulseProgress: (t * 4) % 1,
+          impulseColor: '#c084fc',
+          sensoryColor: '#38bdf8'
+        });
+
+        ctx.restore();
+
+        // Concise callout: "Learned pattern"
+        const labelAlpha = smoothstep(0.06, 0.18, t) * (1 - smoothstep(0.92, 1.0, t));
+        drawCallout('Learned pattern', SAFE.centerX, SAFE.top + 54, {
+          size: 48,
+          weight: 850,
+          color: '#f8fafc',
+          accent: '#c084fc',
+          alpha: labelAlpha,
+          scale: easeOutBack(clamp(t / 0.18, 0, 1))
+        });
+
+        // Bottom cycle counter indicator (purely visual dots, no captions)
+        ctx.save();
+        const dotY = SAFE.bottom - 52;
+        for (let d = 0; d < cycles; d++) {
+          const active = d <= cycleIndex;
+          ctx.fillStyle = active ? '#c084fc' : 'rgba(148, 163, 184, 0.25)';
+          ctx.beginPath();
+          ctx.arc(SAFE.centerX + (d - (cycles - 1) / 2) * 34, dotY, active ? 8 : 6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        drawTransitionWipe(smoothstep(0.86, 1.0, t), 'whip', '#a855f7');
+      }
+
+      /**
+       * Segment 4: Frames 673 - 960 (28 - 40s)
+       * Random Skin Signals: Fabric friction, muscle twitches, and posture shifts
+       * sending ambiguous tactile impulses ("Random skin signals").
+       */
+      function renderSegment4(localFrame, totalLocal, timeSec) {
+        const t = localFrame / totalLocal;
+
+        // Dynamic camera pan across tactile skin & fabric layer
+        const camX = Math.sin(t * Math.PI * 2) * 28;
+        const camY = Math.cos(t * Math.PI * 1.5) * 20;
+        const camScale = 1 + 0.05 * Math.sin(t * Math.PI);
+
+        drawBackground('#f59e0b', '#14b8a6', 0.55, timeSec);
+
+        ctx.save();
+        ctx.translate(LOGICAL_WIDTH / 2 + camX, SAFE.centerY + camY);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-LOGICAL_WIDTH / 2, -(SAFE.centerY + camY));
+
+        const zoneY = SAFE.centerY + 10;
+
+        // 1. Fabric weave & friction waves (left/upper layer)
+        ctx.save();
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+        ctx.lineWidth = 2;
+        for (let row = -5; row <= 5; row++) {
+          const ry = zoneY - 120 + row * 22;
+          ctx.beginPath();
+          for (let x = SAFE.left + 20; x <= SAFE.right - 20; x += 16) {
+            const frictionWave =
+              Math.sin(x * 0.035 + timeSec * 5 + row * 0.6) *
+              (6 + 6 * Math.sin(timeSec * 2.2 + row));
+            if (x === SAFE.left + 20) ctx.moveTo(x, ry + frictionWave);
+            else ctx.lineTo(x, ry + frictionWave);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 2. Muscle twitch / posture shift nodes & erratic tactile impulses
+        const sources = [
+          { x: 185, y: zoneY - 65, color: '#fbbf24' },
+          { x: 535, y: zoneY - 45, color: '#2dd4bf' },
+          { x: 240, y: zoneY + 115, color: '#fb923c' },
+          { x: 485, y: zoneY + 125, color: '#38bdf8' }
+        ];
+
+        for (let s = 0; s < sources.length; s++) {
+          const src = sources[s];
+          const twitch = Math.pow(0.5 + 0.5 * Math.sin(timeSec * (5 + s * 1.7) + s * 2.1), 4);
+          const r = 14 + twitch * 22;
+
+          // Expanding tactile ripple
+          const ripplePhase = ((t * 3 + s * 0.25) % 1);
+          ctx.save();
+          ctx.globalAlpha = (1 - ripplePhase) * 0.65;
+          ctx.strokeStyle = src.color;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(src.x, src.y, 12 + ripplePhase * 95, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+
+          // Source core
+          ctx.fillStyle = src.color;
+          ctx.beginPath();
+          ctx.arc(src.x, src.y, r * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Jagged tactile signal line toward upper sensory receptor
+          ctx.save();
+          ctx.strokeStyle = src.color;
+          ctx.lineWidth = 2.5;
+          ctx.globalAlpha = 0.75;
+          ctx.beginPath();
+          const steps = 12;
+          const targetX = LOGICAL_WIDTH / 2;
+          const targetY = zoneY - 10;
+          for (let k = 0; k <= steps; k++) {
+            const frac = k / steps;
+            const bx = lerp(src.x, targetX, frac);
+            const by = lerp(src.y, targetY, frac);
+            const jitter =
+              k > 0 && k < steps
+                ? Math.sin(frac * 18 + localFrame * 1.6 + s * 3) * (12 * Math.sin(frac * Math.PI))
+                : 0;
+            if (k === 0) ctx.moveTo(bx, by);
+            else ctx.lineTo(bx + jitter, by - jitter * 0.5);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Central tactile hub
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(LOGICAL_WIDTH / 2, zoneY - 10, 32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Concise callout: "Random skin signals"
+        const labelAlpha = smoothstep(0.06, 0.18, t) * (1 - smoothstep(0.92, 1.0, t));
+        drawCallout('Random skin signals', SAFE.centerX, SAFE.top + 54, {
+          size: 46,
+          weight: 850,
+          color: '#f8fafc',
+          accent: '#fbbf24',
+          alpha: labelAlpha,
+          scale: easeOutBack(clamp(t / 0.18, 0, 1))
+        });
+
+        drawTransitionWipe(smoothstep(0.86, 1.0, t), 'iris', '#f59e0b');
+      }
+
+      /**
+       * Segment 5: Frames 961 - 1200 (40 - 50s)
+       * Brain Misinterprets Signals: Ambiguous sensory waves amplified by top-down
+       * prediction into a false buzz ("Brain over-predicts").
+       */
+      function renderSegment5(localFrame, totalLocal, timeSec) {
+        const t = localFrame / totalLocal;
+
+        // Escalating top-down amplification & camera push-in
+        const amplification = easeInOutCubic(smoothstep(0.1, 0.85, t));
+        const zoom = lerp(0.95, 1.18, amplification);
+        const shake = amplification * Math.sin(localFrame * 2.2) * 5;
+
+        drawBackground('#f43f5e', '#a855f7', amplification, timeSec);
+
+        ctx.save();
+        ctx.translate(LOGICAL_WIDTH / 2 + shake, SAFE.centerY + shake * 0.6);
+        ctx.scale(zoom, zoom);
+
+        const brainY = -55;
+
+        // Bottom ambiguous sensory waves entering from below
+        ctx.save();
+        for (let w = 0; w < 3; w++) {
+          const wy = 195 + w * 28;
+          ctx.strokeStyle = w === 1 ? '#fbbf24' : 'rgba(251, 191, 36, 0.45)';
+          ctx.lineWidth = 2.5 + amplification * 2;
+          ctx.beginPath();
+          for (let x = -180; x <= 180; x += 10) {
+            const amp = (8 + amplification * 14) * Math.sin(x * 0.04 + timeSec * 8 + w);
+            if (x === -180) ctx.moveTo(x, wy + amp);
+            else ctx.lineTo(x, wy + amp);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Top-down amplification funnel / converging rays from brain to sensory stream
+        ctx.save();
+        ctx.globalAlpha = 0.25 + amplification * 0.55;
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 3 + amplification * 3;
+        for (let ray = -2; ray <= 2; ray++) {
+          ctx.beginPath();
+          ctx.moveTo(ray * 26, brainY + 85);
+          ctx.lineTo(ray * 64, 185);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Brain network over-predicting
+        drawBrainNetwork(0, brainY, 1.28, timeSec, {
+          highlightSensory: 1,
+          predictionGain: 0.4 + amplification * 0.9,
+          calmFactor: 0,
+          impulseProgress: t * 3.5,
+          impulseColor: '#f43f5e',
+          sensoryColor: '#fbbf24'
+        });
+
+        ctx.restore();
+
+        // Concise callout: "Brain over-predicts"
+        const labelAlpha = smoothstep(0.06, 0.18, t) * (1 - smoothstep(0.92, 1.0, t));
+        drawCallout('Brain over-predicts', SAFE.centerX, SAFE.top + 54, {
+          size: 46,
+          weight: 900,
+          color: '#f8fafc',
+          accent: '#f43f5e',
+          alpha: labelAlpha,
+          scale: easeOutBack(clamp(t / 0.18, 0, 1))
+        });
+
+        drawTransitionWipe(smoothstep(0.86, 1.0, t), 'whip', '#34d399');
+      }
+
+      /**
+       * Segment 6: Frames 1201 - 1440 (50 - 60s)
+       * Closing Payoff: Bold visual payoff showing prediction vs. real alert
+       * and calming neural focus ("Mind plays tricks").
+       */
+      function renderSegment6(localFrame, totalLocal, timeSec) {
+        const t = localFrame / totalLocal;
+
+        // Transition from high prediction noise to calm coherent neural state
+        const calmBlend = easeInOutCubic(smoothstep(0.15, 0.72, t));
+        const realAlertPulse = 0.5 + 0.5 * Math.sin(timeSec * 5);
+
+        drawBackground('#34d399', '#38bdf8', 0.45 * (1 - calmBlend * 0.5), timeSec);
+
+        const midX = LOGICAL_WIDTH / 2;
+        const topCardY = SAFE.centerY - 125;
+        const botCardY = SAFE.centerY + 125;
+
+        // Top lane: Prediction (fading / settling down into calm state)
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(SAFE.left + 20, topCardY - 75);
+        ctx.lineTo(SAFE.right - 20, topCardY - 75);
+        ctx.moveTo(SAFE.left + 20, topCardY + 75);
+        ctx.lineTo(SAFE.right - 20, topCardY + 75);
+        ctx.stroke();
+
+        // Calming brain network on left of top lane
+        drawBrainNetwork(SAFE.left + 145, topCardY, 0.62, timeSec, {
+          highlightSensory: 1 - calmBlend,
+          predictionGain: 1 - calmBlend * 0.85,
+          calmFactor: calmBlend,
+          impulseProgress: t * 1.5,
+          impulseColor: calmBlend > 0.5 ? '#34d399' : '#f43f5e',
+          sensoryColor: '#34d399'
+        });
+
+        // Coherent sine wave vs erratic buzz wave on right of top lane
+        ctx.strokeStyle = calmBlend > 0.5 ? '#34d399' : '#fda4af';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        for (let wx = 0; wx <= 270; wx += 6) {
+          const sx = SAFE.left + 280 + wx;
+          const noisy = Math.sin(wx * 0.14 + timeSec * 14) * 18;
+          const calm = Math.sin(wx * 0.035 - timeSec * 2.5) * 14;
+          const wy = topCardY + lerp(noisy, calm, calmBlend);
+          if (wx === 0) ctx.moveTo(sx, wy);
+          else ctx.lineTo(sx, wy);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Bottom lane: Real alert phone vs phantom empty state
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(SAFE.left + 20, botCardY + 75);
+        ctx.lineTo(SAFE.right - 20, botCardY + 75);
+        ctx.stroke();
+
+        const realBuzz = Math.sin(localFrame * 2.2) * realAlertPulse;
+        drawPhone(SAFE.left + 145, botCardY, 82, 142, {
+          tilt: 0.04,
+          jitterX: realBuzz * 4,
+          pulseAlpha: 0.35 + realAlertPulse * 0.45,
+          pulseColor: '#38bdf8',
+          showBell: true,
+          bellEmpty: false,
+          bellSwing: realBuzz * 0.25,
+          wavePhase: localFrame * 0.2
+        });
+
+        // Calm steady resonance bars on right of bottom lane
+        for (let b = 0; b < 7; b++) {
+          const bx = SAFE.left + 295 + b * 36;
+          const bh = 16 + 24 * (0.5 + 0.5 * Math.sin(timeSec * 3 - b * 0.55));
+          ctx.fillStyle = 'rgba(52, 211, 153, 0.75)';
+          ctx.beginPath();
+          ctx.roundRect(bx - 7, botCardY - bh / 2, 14, bh, 7);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Bold payoff callout: "Mind plays tricks"
+        const payoffAlpha = smoothstep(0.06, 0.18, t) * (1 - smoothstep(0.9, 1.0, t));
+        drawCallout('Mind plays tricks', midX, SAFE.top + 54, {
+          size: 50,
+          weight: 900,
+          color: '#f8fafc',
+          accent: '#34d399',
+          alpha: payoffAlpha,
+          scale: easeOutBack(clamp(t / 0.18, 0, 1))
+        });
+
+        // Subtle loop-ready fade at final frames (1428 - 1440)
+        const endFade = smoothstep(0.94, 1.0, t);
+        if (endFade > 0) {
+          ctx.save();
+          ctx.globalAlpha = endFade;
+          ctx.fillStyle = '#06080f';
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // MASTER TIMELINE DISPATCHER & REQUESTANIMATIONFRAME LOOP
+      // =========================================================================
+
+      /**
+       * Render exact frame index [0 .. 1439] (representing frames 1..1440)
+       */
+      function renderFrame(frameIndex) {
+        try {
+          const f = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+          const timeSec = f / FPS;
+
+          // Update top 5px progress bar smoothly
+          const progressPct = ((f + 1) / TOTAL_FRAMES) * 100;
+          progressFillEl.style.width = `${progressPct.toFixed(2)}%`;
+
+          // Reset canvas transform to logical 720x1200 scaled by devicePixelRatio
+          ctx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
+          ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+          // Dispatch across the 6 segments (each 240 frames = 10s, or exact frame boundaries)
+          // 1: 0..143 (frames 1-144)
+          // 2: 144..383 (frames 145-384)
+          // 3: 384..671 (frames 385-672)
+          // 4: 672..959 (frames 673-960)
+          // 5: 960..1199 (frames 961-1200)
+          // 6: 1200..1439 (frames 1201-1440)
+          if (f < 144) {
+            renderSegment1(f, 144, timeSec);
+          } else if (f < 384) {
+            renderSegment2(f - 144, 240, timeSec);
+          } else if (f < 672) {
+            renderSegment3(f - 384, 288, timeSec);
+          } else if (f < 960) {
+            renderSegment4(f - 672, 288, timeSec);
+          } else if (f < 1200) {
+            renderSegment5(f - 960, 240, timeSec);
+          } else {
+            renderSegment6(f - 1200, 240, timeSec);
+          }
+        } catch (err) {
+          console.error('Frame render error:', err);
+        }
+      }
+
+      // Lock playback at 24 FPS and auto-loop cleanly at frame 1440
+      let startTimeMs = null;
+      let lastRenderedFrame = -1;
+
+      function tick(nowMs) {
+        if (startTimeMs === null) {
+          startTimeMs = nowMs;
+        }
+        const elapsedMs = nowMs - startTimeMs;
+        const rawFrame = Math.floor(elapsedMs / FRAME_DURATION_MS);
+        const frameIndex = rawFrame % TOTAL_FRAMES;
+
+        if (frameIndex !== lastRenderedFrame) {
+          lastRenderedFrame = frameIndex;
+          renderFrame(frameIndex);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener('resize', () => {
+        resizeViewport();
+        if (lastRenderedFrame >= 0) {
+          renderFrame(lastRenderedFrame);
+        }
+      });
+
+      // Initialize immediately on load
+      resizeViewport();
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

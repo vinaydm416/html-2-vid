@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Why Do You Keep Procrastinating?</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Lock viewport cleanly so there are never scrollbars or unintended clipping */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #f7f8fc;
+      font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Full-bleed studio backdrop centering the 720x1200 logical frame */
+    #viewport-shell {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(124, 58, 237, 0.08) 0%, rgba(247, 248, 252, 0.98) 72%),
+        #f7f8fc;
+      overflow: hidden;
+    }
+
+    /* Fixed 720x1200 logical stage scaled cleanly to fit any screen */
+    #stage-frame {
+      position: relative;
+      width: 720px;
+      height: 1200px;
+      transform-origin: center center;
+      overflow: hidden;
+      background: #f7f8fc;
+      box-shadow: 0 24px 75px rgba(30, 41, 59, 0.14);
+    }
+
+    /* Thin progress bar pinned to the very top edge */
+    #top-progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: rgba(30, 41, 59, 0.08);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #top-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2563eb 0%, #7c3aed 45%, #e07846 78%, #10b981 100%);
+      transition: none;
+    }
+
+    /* Minimal fixed topic header directly below top progress bar */
+    #topic-header {
+      position: absolute;
+      top: 14px;
+      left: 48px;
+      right: 48px;
+      z-index: 20;
+      pointer-events: none;
+      text-align: center;
+    }
+
+    #topic-title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: #1e293b;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #reel-canvas {
+      display: block;
+      width: 720px;
+      height: 1200px;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport-shell">
+    <div id="stage-frame">
+      <div id="top-progress-track">
+        <div id="top-progress-fill"></div>
+      </div>
+      <header id="topic-header">
+        <h1 id="topic-title">WHY DO YOU KEEP PROCRASTINATING?</h1>
+      </header>
+      <canvas id="reel-canvas"></canvas>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // STAGE & TIMELINE CONSTANTS (60s @ 24fps = 1440 frames)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1200;
+      const FPS = 24;
+      const FRAME_DURATION_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 60 * FPS; // 1440 frames (0..1439)
+
+      // Strict safe-zone boundaries (>= 48px horizontal, >= 115px below top header)
+      const SAFE_EDGE = 48;
+      const SAFE_TOP = 115;
+      const SAFE_BOTTOM = LOGICAL_HEIGHT - 48;
+      const SAFE_LEFT = SAFE_EDGE;
+      const SAFE_RIGHT = LOGICAL_WIDTH - SAFE_EDGE;
+      const SAFE_CENTER_X = LOGICAL_WIDTH * 0.5;
+
+      const PALETTE = {
+        studioBg: '#f7f8fc',
+        inkCharcoal: '#1e293b',
+        inkMuted: '#475569',
+        electricBlue: '#2563eb',
+        violet: '#7c3aed',
+        coral: '#e07846',
+        mint: '#10b981',
+        amber: '#f59e0b',
+        gridSoft: 'rgba(30, 41, 59, 0.055)'
+      };
+
+      // DOM elements
+      const stageFrame = document.getElementById('stage-frame');
+      const progressFill = document.getElementById('top-progress-fill');
+      const canvas = document.getElementById('reel-canvas');
+      const ctx = canvas.getContext('2d');
+
+      // Playback state (auto-loops from frame 0 at 24fps immediately on load)
+      let currentFrame = 0;
+      let lastTimestamp = performance.now();
+      let accumulatorMs = 0;
+
+      // =========================================================================
+      // EASING & DETERMINISTIC TIMELINE HELPERS
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function progressInRange(frame, startFrame, endFrame) {
+        if (endFrame <= startFrame) return 1;
+        return clamp((frame - startFrame) / (endFrame - startFrame), 0, 1);
+      }
+
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      function easeOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+
+      function easeOutBack(t) {
+        const c = clamp(t, 0, 1);
+        const s = 1.70158;
+        return 1 + (s + 1) * Math.pow(c - 1, 3) + s * Math.pow(c - 1, 2);
+      }
+
+      function easeOutExpo(t) {
+        const c = clamp(t, 0, 1);
+        return c === 1 ? 1 : 1 - Math.pow(2, -10 * c);
+      }
+
+      function easeOutQuint(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 5);
+      }
+
+      function seededRand(seed) {
+        const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+      // =========================================================================
+      // RESPONSIVE SCALING & HIGH-DPI CANVAS SETUP
+      // =========================================================================
+      function updateViewportScale() {
+        try {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const scale = Math.min(vw / LOGICAL_WIDTH, vh / LOGICAL_HEIGHT);
+          stageFrame.style.transform = `scale(${scale.toFixed(5)})`;
+        } catch (err) {
+          console.error('Viewport scale error:', err);
+        }
+      }
+
+      function setupHighDPICanvas() {
+        try {
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          canvas.width = LOGICAL_WIDTH * dpr;
+          canvas.height = LOGICAL_HEIGHT * dpr;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        } catch (err) {
+          console.error('Canvas DPI setup error:', err);
+        }
+      }
+
+      function drawRoundedRectPath(x, y, w, h, r) {
+        const radius = Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      // =========================================================================
+      // SHARED SCENE ELEMENTS (STUDIO BACKDROP, LABELS, MINIMALIST CHARACTER)
+      // =========================================================================
+      function drawLightStudioBackdrop(frame, accentHex) {
+        const tSec = frame / FPS;
+        const pulse = 0.85 + 0.15 * Math.sin(tSec * Math.PI * 1.6);
+
+        ctx.fillStyle = PALETTE.studioBg;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle soft radial scene tint
+        const tint = ctx.createRadialGradient(
+          SAFE_CENTER_X,
+          LOGICAL_HEIGHT * 0.5,
+          36,
+          SAFE_CENTER_X,
+          LOGICAL_HEIGHT * 0.5,
+          460
+        );
+        tint.addColorStop(
+          0,
+          (accentHex || PALETTE.violet) + Math.round(24 * pulse).toString(16).padStart(2, '0')
+        );
+        tint.addColorStop(1, 'rgba(247, 248, 252, 0)');
+        ctx.fillStyle = tint;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle studio coordinate grid inside safe zone
+        ctx.save();
+        ctx.strokeStyle = PALETTE.gridSoft;
+        ctx.lineWidth = 1;
+        const step = 64;
+        for (let x = SAFE_LEFT; x <= SAFE_RIGHT; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, SAFE_TOP);
+          ctx.lineTo(x, SAFE_BOTTOM);
+          ctx.stroke();
+        }
+        for (let y = SAFE_TOP; y <= SAFE_BOTTOM; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(SAFE_LEFT, y);
+          ctx.lineTo(SAFE_RIGHT, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Concise 1-4 word label in safe margins with crisp light halo (no boxes/cards)
+      function drawConciseLabel(text, x, y, color, alpha, align, sizePx, mono, scaleVal) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        const cx = clamp(x, SAFE_LEFT + 6, SAFE_RIGHT - 6);
+        const cy = clamp(y, SAFE_TOP + 18, SAFE_BOTTOM - 18);
+        const sc = scaleVal || 1;
+
+        ctx.translate(cx, cy);
+        ctx.scale(sc, sc);
+        const fontFamily = mono
+          ? "'JetBrains Mono', ui-monospace, Menlo, monospace"
+          : "'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.font = `800 ${sizePx || 20}px ${fontFamily}`;
+        ctx.textAlign = align || 'center';
+        ctx.textBaseline = 'middle';
+
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(247, 248, 252, 0.92)';
+        ctx.strokeText(text, 0, 0);
+
+        ctx.fillStyle = color;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      // Draw a minimalist expressive character whose eyes/gaze track targets dynamically
+      function drawMinimalistCharacter(opts) {
+        const {
+          cx,
+          cy,
+          scale = 1,
+          gazeX = 0,
+          gazeY = 0,
+          wideEyed = true,
+          anxiousWobble = 0,
+          shirtColor = PALETTE.electricBlue,
+          alpha = 1
+        } = opts;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(cx + anxiousWobble, cy);
+        ctx.scale(scale, scale);
+
+        // Minimalist torso / shoulders
+        drawRoundedRectPath(-34, 24, 68, 54, 22);
+        ctx.fillStyle = shirtColor;
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = PALETTE.inkCharcoal;
+        ctx.stroke();
+
+        // Head circle
+        ctx.beginPath();
+        ctx.arc(0, -14, 38, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = PALETTE.inkCharcoal;
+        ctx.stroke();
+
+        // Eyes (wide-eyed when overwhelmed by tasks)
+        const eyeR = wideEyed ? 10.5 : 8.5;
+        const pupilR = wideEyed ? 4.4 : 4.0;
+        const eyeOffsets = [-13, 13];
+        const gx = clamp(gazeX, -1, 1) * 4.2;
+        const gy = clamp(gazeY, -1, 1) * 4.2;
+
+        for (let i = 0; i < eyeOffsets.length; i++) {
+          const ex = eyeOffsets[i];
+          const ey = -17;
+
+          ctx.beginPath();
+          ctx.arc(ex, ey, eyeR, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = PALETTE.inkCharcoal;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(ex + gx, ey + gy, pupilR, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.inkCharcoal;
+          ctx.fill();
+        }
+
+        // Small tense mouth
+        ctx.beginPath();
+        if (wideEyed) {
+          ctx.arc(0, 6, 5.5, 0, Math.PI * 2);
+          ctx.strokeStyle = PALETTE.inkCharcoal;
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        } else {
+          ctx.moveTo(-8, 6);
+          ctx.lineTo(8, 6);
+          ctx.strokeStyle = PALETTE.inkCharcoal;
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // BEAT 1 (00–10s / FRAMES 0–240): HOOK & HUGE TO-DO LIST
+      // =========================================================================
+      function renderBeat1_HugeTodoList(frame) {
+        const tSec = frame / FPS;
+        const enterProg = easeOutCubic(progressInRange(frame, 0, 26));
+        const wobble = Math.sin(tSec * Math.PI * 7.5) * 3.2 * enterProg;
+
+        drawLightStudioBackdrop(frame, PALETTE.violet);
+
+        // Cascading stack of to-do task bars on right/center-right
+        const listX = SAFE_LEFT + 215;
+        const barW = SAFE_RIGHT - listX;
+        const barH = 44;
+        const gap = 14;
+        const taskCount = 11;
+        const totalStackH = taskCount * (barH + gap);
+        const baseTopY = SAFE_TOP + 125;
+
+        // Scroll oscillation up and down the towering list
+        const scrollOffset = Math.sin(tSec * Math.PI * 0.65) * 48;
+        const barColors = [
+          PALETTE.electricBlue,
+          PALETTE.violet,
+          PALETTE.coral,
+          PALETTE.amber,
+          PALETTE.electricBlue,
+          PALETTE.coral,
+          PALETTE.violet,
+          PALETTE.amber,
+          PALETTE.electricBlue,
+          PALETTE.coral,
+          PALETTE.violet
+        ];
+
+        ctx.save();
+        ctx.globalAlpha = enterProg;
+
+        // Clip list inside safe vertical zone so bars never overflow top/bottom
+        ctx.beginPath();
+        ctx.rect(listX - 8, SAFE_TOP + 92, barW + 16, SAFE_BOTTOM - SAFE_TOP - 140);
+        ctx.clip();
+
+        for (let i = 0; i < taskCount; i++) {
+          const stagger = easeOutBack(progressInRange(frame, i * 4, i * 4 + 24));
+          const anxietyPulse = 1 + Math.sin(tSec * Math.PI * 4.5 + i * 0.8) * 0.015;
+          const by = baseTopY + i * (barH + gap) + scrollOffset;
+
+          ctx.save();
+          ctx.translate(listX + barW * 0.5, by + barH * 0.5);
+          ctx.scale(stagger * anxietyPulse, stagger * anxietyPulse);
+
+          drawRoundedRectPath(-barW * 0.5, -barH * 0.5, barW, barH, 12);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = barColors[i % barColors.length];
+          ctx.stroke();
+
+          // Left accent bar & mock task line bars inside each task row
+          drawRoundedRectPath(-barW * 0.5 + 12, -10, 14, 20, 5);
+          ctx.fillStyle = barColors[i % barColors.length];
+          ctx.fill();
+
+          drawRoundedRectPath(-barW * 0.5 + 38, -6, barW * 0.46, 5, 2.5);
+          ctx.fillStyle = PALETTE.inkCharcoal;
+          ctx.fill();
+
+          drawRoundedRectPath(-barW * 0.5 + 38, 4, barW * 0.28, 4, 2);
+          ctx.fillStyle = 'rgba(71, 85, 105, 0.45)';
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // Character on left staring wide-eyed as gaze tracks up and down the list
+        const gazeY = Math.sin(tSec * Math.PI * 0.65) * 0.9;
+        drawMinimalistCharacter({
+          cx: SAFE_LEFT + 76,
+          cy: LOGICAL_HEIGHT * 0.56,
+          scale: 1.25,
+          gazeX: 0.85,
+          gazeY: gazeY,
+          wideEyed: true,
+          anxiousWobble: wobble,
+          shirtColor: PALETTE.electricBlue,
+          alpha: enterProg
+        });
+
+        // Required labels ('00–10s', 'HUGE TO-DO LIST') inside safe margins
+        const lblAlpha =
+          progressInRange(frame, 14, 38) * (1 - progressInRange(frame, 218, 239));
+        drawConciseLabel(
+          '00–10s',
+          SAFE_LEFT + 8,
+          SAFE_TOP + 26,
+          PALETTE.violet,
+          lblAlpha,
+          'left',
+          22,
+          true,
+          1
+        );
+        drawConciseLabel(
+          'HUGE TO-DO LIST',
+          SAFE_RIGHT - 8,
+          SAFE_TOP + 26,
+          PALETTE.coral,
+          lblAlpha,
+          'right',
+          22,
+          false,
+          1
+        );
+        drawConciseLabel(
+          'WHY AREN’T YOU DOING IT?',
+          SAFE_CENTER_X,
+          SAFE_BOTTOM - 26,
+          PALETTE.inkCharcoal,
+          lblAlpha,
+          'center',
+          20,
+          false,
+          1
+        );
+      }
+
+      // =========================================================================
+      // BEAT 2 (10–25s / FRAMES 240–600): TASK EXPLOSION & GIANT MONOLITH
+      // =========================================================================
+      function renderBeat2_TaskExplosionAndMonolith(frame) {
+        const localFrame = frame - 240; // 0..359
+        const tSec = frame / FPS;
+
+        // Phase A (0..75): single task bar explodes into fragments
+        // Phase B (55..155): fragments coalesce into giant intimidating monolith
+        // Phase C (155..359): looming monolith with downward pressure & camera shake
+        const explodeProg = easeOutExpo(progressInRange(localFrame, 0, 68));
+        const morphProg = easeInOutCubic(progressInRange(localFrame, 55, 155));
+        const pressurePulse = 0.5 + 0.5 * Math.sin(tSec * Math.PI * 3.0);
+
+        // Camera shake during explosion & heavy monolith pressure
+        const shakeAmp =
+          localFrame < 80
+            ? (1 - localFrame / 80) * 11
+            : 2.2 + pressurePulse * 2.4;
+        const camShakeX = Math.sin(tSec * 47) * shakeAmp;
+        const camShakeY = Math.cos(tSec * 53) * shakeAmp;
+
+        drawLightStudioBackdrop(frame, PALETTE.coral);
+
+        ctx.save();
+        ctx.translate(camShakeX, camShakeY);
+
+        const monoCx = SAFE_CENTER_X + 68;
+        const monoCy = LOGICAL_HEIGHT * 0.48;
+
+        // Task-bar fragment explosion particles
+        const fragCount = 28;
+        for (let i = 0; i < fragCount; i++) {
+          const angle = (i / fragCount) * Math.PI * 2 + seededRand(i) * 0.35;
+          const dist = (110 + seededRand(i + 50) * 210) * explodeProg * (1 - morphProg * 0.82);
+          const fx = lerp(monoCx + Math.cos(angle) * dist, monoCx, morphProg);
+          const fy = lerp(monoCy + Math.sin(angle) * dist, monoCy, morphProg);
+          const fAlpha = clamp((1 - morphProg * 0.85) * (localFrame < 12 ? localFrame / 12 : 1), 0, 1);
+
+          if (fAlpha > 0.02) {
+            ctx.save();
+            ctx.globalAlpha = fAlpha;
+            ctx.translate(fx, fy);
+            ctx.rotate(angle + localFrame * 0.08);
+            drawRoundedRectPath(-16, -7, 32, 14, 4);
+            ctx.fillStyle = i % 2 === 0 ? PALETTE.coral : PALETTE.violet;
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // Giant intimidating monolithic block looming over small character
+        const monoScale = lerp(0.18, 1.0, easeOutBack(morphProg));
+        const monoW = 290 * monoScale;
+        const monoH = 420 * monoScale;
+
+        if (morphProg > 0.08) {
+          ctx.save();
+          ctx.globalAlpha = clamp((morphProg - 0.08) / 0.4, 0, 1);
+
+          // Ground shadow beneath monolith
+          ctx.beginPath();
+          ctx.ellipse(monoCx, monoCy + monoH * 0.5 + 26, monoW * 0.56, 18, 0, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(30, 41, 59, 0.16)';
+          ctx.fill();
+
+          // Heavy monolith body
+          drawRoundedRectPath(monoCx - monoW * 0.5, monoCy - monoH * 0.5, monoW, monoH, 22);
+          const monoGrad = ctx.createLinearGradient(0, monoCy - monoH * 0.5, 0, monoCy + monoH * 0.5);
+          monoGrad.addColorStop(0, '#334155');
+          monoGrad.addColorStop(1, PALETTE.inkCharcoal);
+          ctx.fillStyle = monoGrad;
+          ctx.fill();
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = PALETTE.coral;
+          ctx.stroke();
+
+          // Diagonal weight / stress striations on monolith
+          ctx.strokeStyle = 'rgba(247, 248, 252, 0.14)';
+          ctx.lineWidth = 3;
+          for (let s = -120; s <= 120; s += 60) {
+            ctx.beginPath();
+            ctx.moveTo(monoCx - monoW * 0.34, monoCy + s * monoScale);
+            ctx.lineTo(monoCx + monoW * 0.34, monoCy + (s - 36) * monoScale);
+            ctx.stroke();
+          }
+
+          // Downward pressure arrows above monolith
+          const arrowDrop = ((localFrame * 2.5) % 26);
+          const arrowColors = [PALETTE.coral, PALETTE.violet];
+          for (let a = -1; a <= 1; a++) {
+            const ax = monoCx + a * 76;
+            const ay = monoCy - monoH * 0.5 - 48 + arrowDrop;
+            ctx.beginPath();
+            ctx.moveTo(ax, ay - 18);
+            ctx.lineTo(ax, ay + 8);
+            ctx.strokeStyle = arrowColors[Math.abs(a) % 2];
+            ctx.lineWidth = 3.5;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(ax - 8, ay + 1);
+            ctx.lineTo(ax, ay + 12);
+            ctx.lineTo(ax + 8, ay + 1);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        // Small character dwarfed to the left of the giant monolith
+        drawMinimalistCharacter({
+          cx: SAFE_LEFT + 66,
+          cy: LOGICAL_HEIGHT * 0.63,
+          scale: 0.92,
+          gazeX: 0.95,
+          gazeY: -0.75,
+          wideEyed: true,
+          anxiousWobble: Math.sin(tSec * 36) * 2.2,
+          shirtColor: PALETTE.coral,
+          alpha: 1
+        });
+
+        ctx.restore();
+
+        // Required label ('GIANT TASK MONOLITH') in safe margin
+        const lblAlpha =
+          progressInRange(localFrame, 95, 125) * (1 - progressInRange(localFrame, 336, 358));
+        drawConciseLabel(
+          'GIANT TASK MONOLITH',
+          SAFE_CENTER_X,
+          SAFE_TOP + 28,
+          PALETTE.coral,
+          lblAlpha,
+          'center',
+          24,
+          false,
+          1
+        );
+      }
+
+      // =========================================================================
+      // BEAT 3 (25–40s / FRAMES 600–960): IMMEDIATE VS DELAYED BALANCE SCALE
+      // =========================================================================
+      function renderBeat3_RewardBalanceScale(frame) {
+        const localFrame = frame - 600; // 0..359
+        const enterProg = easeOutCubic(progressInRange(localFrame, 0, 28));
+
+        // Tilt sharply toward IMMEDIATE REWARD (left, negative angle) first,
+        // then shift counterweights smoothly toward balanced horizontal state (0 rad)
+        const tiltPhase1 = easeInOutCubic(progressInRange(localFrame, 15, 95));
+        const balanceShift = easeInOutCubic(progressInRange(localFrame, 185, 315));
+        const beamAngle = lerp(0, -0.34, tiltPhase1) * (1 - balanceShift);
+
+        drawLightStudioBackdrop(frame, PALETTE.amber);
+
+        const pivotX = SAFE_CENTER_X;
+        const pivotY = LOGICAL_HEIGHT * 0.50;
+        const beamHalfLen = 225;
+
+        ctx.save();
+        ctx.globalAlpha = enterProg;
+
+        // Fulcrum triangle stand & base
+        ctx.beginPath();
+        ctx.moveTo(pivotX, pivotY);
+        ctx.lineTo(pivotX - 46, pivotY + 185);
+        ctx.lineTo(pivotX + 46, pivotY + 185);
+        ctx.closePath();
+        ctx.fillStyle = PALETTE.inkCharcoal;
+        ctx.fill();
+
+        drawRoundedRectPath(pivotX - 115, pivotY + 182, 230, 16, 8);
+        ctx.fillStyle = PALETTE.inkCharcoal;
+        ctx.fill();
+
+        // Tilting balance beam
+        ctx.save();
+        ctx.translate(pivotX, pivotY);
+        ctx.rotate(beamAngle);
+
+        drawRoundedRectPath(-beamHalfLen, -7, beamHalfLen * 2, 14, 7);
+        ctx.fillStyle = PALETTE.inkCharcoal;
+        ctx.fill();
+
+        // Left pan: IMMEDIATE REWARD (bright glowing dopamine/scroll spark)
+        const leftPanX = -beamHalfLen;
+        const panDrop = 92;
+        ctx.strokeStyle = PALETTE.inkMuted;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(leftPanX, 0);
+        ctx.lineTo(leftPanX - 38, panDrop);
+        ctx.moveTo(leftPanX, 0);
+        ctx.lineTo(leftPanX + 38, panDrop);
+        ctx.stroke();
+
+        drawRoundedRectPath(leftPanX - 54, panDrop, 108, 12, 6);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+
+        // Glowing dopamine spark orb on left pan
+        const sparkRadius = 28 + Math.sin(frame * 0.35) * 4 * (1 - balanceShift * 0.5);
+        const sparkGlow = ctx.createRadialGradient(
+          leftPanX,
+          panDrop - 26,
+          4,
+          leftPanX,
+          panDrop - 26,
+          sparkRadius * 2.1
+        );
+        sparkGlow.addColorStop(0, 'rgba(245, 158, 11, 0.65)');
+        sparkGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        ctx.fillStyle = sparkGlow;
+        ctx.beginPath();
+        ctx.arc(leftPanX, panDrop - 26, sparkRadius * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(leftPanX, panDrop - 26, sparkRadius * 0.68, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+
+        // Right pan: DELAYED PAYOFF (counterweight blocks growing as balance shifts)
+        const rightPanX = beamHalfLen;
+        ctx.strokeStyle = PALETTE.inkMuted;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(rightPanX, 0);
+        ctx.lineTo(rightPanX - 38, panDrop);
+        ctx.moveTo(rightPanX, 0);
+        ctx.lineTo(rightPanX + 38, panDrop);
+        ctx.stroke();
+
+        drawRoundedRectPath(rightPanX - 54, panDrop, 108, 12, 6);
+        ctx.fillStyle = PALETTE.electricBlue;
+        ctx.fill();
+
+        // Counterweight blocks stacking on right pan
+        const cwCount = balanceShift > 0.35 ? 2 : 1;
+        for (let c = 0; c < cwCount; c++) {
+          drawRoundedRectPath(rightPanX - 30, panDrop - 26 - c * 28, 60, 22, 6);
+          ctx.fillStyle = c === 0 ? PALETTE.electricBlue : PALETTE.mint;
+          ctx.fill();
+        }
+
+        ctx.restore();
+        ctx.restore();
+
+        // Safe-zone callouts for Immediate Reward vs Delayed Payoff
+        const lblAlpha =
+          progressInRange(localFrame, 20, 46) * (1 - progressInRange(localFrame, 336, 358));
+        drawConciseLabel(
+          'IMMEDIATE REWARD',
+          SAFE_LEFT + 8,
+          SAFE_TOP + 28,
+          PALETTE.amber,
+          lblAlpha,
+          'left',
+          21,
+          false,
+          1
+        );
+        drawConciseLabel(
+          'DELAYED PAYOFF',
+          SAFE_RIGHT - 8,
+          SAFE_TOP + 28,
+          PALETTE.electricBlue,
+          lblAlpha,
+          'right',
+          21,
+          false,
+          1
+        );
+
+        const balAlpha =
+          progressInRange(localFrame, 220, 248) * (1 - progressInRange(localFrame, 336, 358));
+        drawConciseLabel(
+          balanceShift > 0.65 ? 'BALANCED COUNTERWEIGHT' : 'DOPAMINE PULL',
+          SAFE_CENTER_X,
+          SAFE_BOTTOM - 26,
+          balanceShift > 0.65 ? PALETTE.mint : PALETTE.amber,
+          balAlpha,
+          'center',
+          21,
+          false,
+          1
+        );
+      }
+
+      // =========================================================================
+      // BEAT 4 (40–55s / FRAMES 960–1320): CHUNKING INTO 3 PIECES & RINGS
+      // =========================================================================
+      function renderBeat4_ChunkIntoThreeSteps(frame) {
+        const localFrame = frame - 960; // 0..359
+        const splitProg = easeOutQuint(progressInRange(localFrame, 12, 85));
+
+        drawLightStudioBackdrop(frame, PALETTE.mint);
+
+        const steps = [
+          {
+            label: 'STEP 1',
+            color: PALETTE.electricBlue,
+            startF: 75,
+            endF: 165,
+            cx: SAFE_CENTER_X - 204
+          },
+          {
+            label: 'STEP 2',
+            color: PALETTE.violet,
+            startF: 145,
+            endF: 235,
+            cx: SAFE_CENTER_X
+          },
+          {
+            label: 'STEP 3',
+            color: PALETTE.mint,
+            startF: 215,
+            endF: 305,
+            cx: SAFE_CENTER_X + 204
+          }
+        ];
+
+        const pieceW = 166;
+        const pieceH = 230;
+        const pieceY = LOGICAL_HEIGHT * 0.50;
+        const ringRadius = 64;
+
+        // Crisp split motion lines across center as monolith divides
+        if (splitProg > 0.05 && splitProg < 0.85) {
+          const lineAlpha = (1 - splitProg) * 0.7;
+          ctx.save();
+          ctx.globalAlpha = lineAlpha;
+          ctx.strokeStyle = PALETTE.inkCharcoal;
+          ctx.lineWidth = 3;
+          for (let s = -1; s <= 1; s += 2) {
+            ctx.beginPath();
+            ctx.moveTo(SAFE_CENTER_X + s * 22, pieceY - pieceH * 0.5 - 24);
+            ctx.lineTo(SAFE_CENTER_X + s * 54, pieceY + pieceH * 0.5 + 24);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        for (let i = 0; i < steps.length; i++) {
+          const st = steps[i];
+          const curX = lerp(SAFE_CENTER_X, st.cx, splitProg);
+          const ringProg = easeInOutCubic(progressInRange(localFrame, st.startF, st.endF));
+
+          ctx.save();
+
+          // Manageable color-coded step block
+          drawRoundedRectPath(curX - pieceW * 0.5, pieceY - pieceH * 0.5, pieceW, pieceH, 24);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = st.color;
+          ctx.stroke();
+
+          // Circular progress ring inside each step piece
+          ctx.beginPath();
+          ctx.arc(curX, pieceY - 12, ringRadius, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(30, 41, 59, 0.10)';
+          ctx.lineWidth = 10;
+          ctx.stroke();
+
+          if (ringProg > 0.01) {
+            const startAng = -Math.PI * 0.5;
+            const endAng = startAng + ringProg * Math.PI * 2;
+            ctx.beginPath();
+            ctx.arc(curX, pieceY - 12, ringRadius, startAng, endAng);
+            ctx.strokeStyle = st.color;
+            ctx.lineWidth = 10;
+            ctx.lineCap = 'round';
+            ctx.stroke();
+          }
+
+          // Percentage readout inside circular ring
+          ctx.font = "800 22px 'JetBrains Mono', ui-monospace, Menlo, monospace";
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = PALETTE.inkCharcoal;
+          ctx.fillText(`${Math.round(ringProg * 100)}%`, curX, pieceY - 12);
+
+          ctx.restore();
+
+          // Required step label ('STEP 1', 'STEP 2', 'STEP 3')
+          const lblAlpha =
+            progressInRange(localFrame, 30, 58) * (1 - progressInRange(localFrame, 336, 358));
+          drawConciseLabel(
+            st.label,
+            curX,
+            pieceY + pieceH * 0.5 + 34,
+            st.color,
+            lblAlpha,
+            'center',
+            19,
+            true,
+            1
+          );
+        }
+
+        const topAlpha =
+          progressInRange(localFrame, 25, 52) * (1 - progressInRange(localFrame, 336, 358));
+        drawConciseLabel(
+          'CHUNK INTO SMALL STEPS',
+          SAFE_CENTER_X,
+          SAFE_TOP + 28,
+          PALETTE.mint,
+          topAlpha,
+          'center',
+          23,
+          false,
+          1
+        );
+      }
+
+      // =========================================================================
+      // BEAT 5 (55–60s / FRAMES 1320–1440): PAYOFF FINALE & LOCKED RINGS
+      // =========================================================================
+      function renderBeat5_PayoffFinale(frame) {
+        const localFrame = frame - 1320; // 0..119
+        const burstProg = easeOutExpo(progressInRange(localFrame, 0, 38));
+        const textPop = easeOutBack(progressInRange(localFrame, 4, 28));
+        const loopFadeOut = progressInRange(localFrame, 102, 119);
+
+        drawLightStudioBackdrop(frame, PALETTE.mint);
+
+        const cx = SAFE_CENTER_X;
+        const ringRowY = LOGICAL_HEIGHT * 0.34;
+        const textCenterY = LOGICAL_HEIGHT * 0.64;
+
+        // Expanding radial completion burst behind locked rings
+        if (burstProg > 0.01) {
+          const burstR = lerp(30, 340, burstProg);
+          const burstAlpha = (1 - burstProg) * 0.35;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, ringRowY, burstR, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(16, 185, 129, ${burstAlpha.toFixed(3)})`;
+          ctx.lineWidth = 6;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Three progress rings locked at 100% completion
+        const ringSpecs = [
+          { x: cx - 196, color: PALETTE.electricBlue },
+          { x: cx, color: PALETTE.violet },
+          { x: cx + 196, color: PALETTE.mint }
+        ];
+        const rRadius = 54;
+
+        for (let i = 0; i < ringSpecs.length; i++) {
+          const sp = ringSpecs[i];
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sp.x, ringRowY, rRadius, 0, Math.PI * 2);
+          ctx.strokeStyle = sp.color;
+          ctx.lineWidth = 10;
+          ctx.stroke();
+
+          ctx.font = "800 20px 'JetBrains Mono', ui-monospace, Menlo, monospace";
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = PALETTE.inkCharcoal;
+          ctx.fillText('100%', sp.x, ringRowY);
+          ctx.restore();
+        }
+
+        // Bold kinetic payoff typography:
+        // "MAKE STARTING EASIER THAN AVOIDING."
+        const lines = [
+          { text: 'MAKE STARTING', color: PALETTE.inkCharcoal, size: 48 },
+          { text: 'EASIER THAN', color: PALETTE.electricBlue, size: 46 },
+          { text: 'AVOIDING.', color: PALETTE.mint, size: 52 }
+        ];
+
+        const lineSpacing = 64;
+        const startY = textCenterY - ((lines.length - 1) * lineSpacing) * 0.5;
+        const scale = lerp(0.65, 1.03, textPop);
+
+        ctx.save();
+        ctx.translate(cx, textCenterY);
+        ctx.scale(scale, scale);
+        ctx.translate(-cx, -textCenterY);
+
+        for (let l = 0; l < lines.length; l++) {
+          const ln = lines[l];
+          const ly = startY + l * lineSpacing;
+          ctx.font = `900 ${ln.size}px 'Plus Jakarta Sans', 'Inter', sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          ctx.lineWidth = 5;
+          ctx.strokeStyle = 'rgba(247, 248, 252, 0.92)';
+          ctx.strokeText(ln.text, cx, ly);
+
+          ctx.fillStyle = ln.color;
+          ctx.fillText(ln.text, cx, ly);
+        }
+
+        ctx.restore();
+
+        // Smooth fade to studio backdrop at end of 60s loop so frame 0 starts cleanly
+        if (loopFadeOut > 0) {
+          ctx.fillStyle = `rgba(247, 248, 252, ${loopFadeOut.toFixed(3)})`;
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        }
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDERER & 24FPS FIXED TIMESTEP LOOP
+      // =========================================================================
+      function renderFrame(frame) {
+        try {
+          ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+          // Update thin top progress bar (0% -> 100% across 1440 frames)
+          const progressPct = ((frame + 1) / TOTAL_FRAMES) * 100;
+          progressFill.style.width = `${progressPct.toFixed(2)}%`;
+
+          if (frame < 240) {
+            renderBeat1_HugeTodoList(frame);
+          } else if (frame < 600) {
+            renderBeat2_TaskExplosionAndMonolith(frame);
+          } else if (frame < 960) {
+            renderBeat3_RewardBalanceScale(frame);
+          } else if (frame < 1320) {
+            renderBeat4_ChunkIntoThreeSteps(frame);
+          } else {
+            renderBeat5_PayoffFinale(frame);
+          }
+        } catch (err) {
+          console.error('Frame render error at ' + frame + ':', err);
+        }
+      }
+
+      function tick(now) {
+        try {
+          const dt = Math.min(now - lastTimestamp, 250);
+          lastTimestamp = now;
+          accumulatorMs += dt;
+
+          let stepped = false;
+          while (accumulatorMs >= FRAME_DURATION_MS) {
+            accumulatorMs -= FRAME_DURATION_MS;
+            currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+            stepped = true;
+          }
+
+          if (stepped) {
+            renderFrame(currentFrame);
+          }
+        } catch (err) {
+          console.error('Animation loop error:', err);
+        }
+
+        window.requestAnimationFrame(tick);
+      }
+
+      window.addEventListener('resize', function () {
+        updateViewportScale();
+        setupHighDPICanvas();
+        renderFrame(currentFrame);
+      });
+
+      updateViewportScale();
+      setupHighDPICanvas();
+      renderFrame(0);
+      window.requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Why Do Songs Get Stuck in Your Head?</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Lock viewport cleanly so there are never scrollbars or cropping */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html,
+    body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: #121526;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Full-bleed indigo-slate backdrop centering the 720x1200 logical stage */
+    #viewport-shell {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(157, 123, 255, 0.16) 0%, rgba(18, 21, 38, 0.98) 72%),
+        #121526;
+      overflow: hidden;
+    }
+
+    /* Fixed 720x1200 logical coordinate stage scaled to fit any screen */
+    #stage-frame {
+      position: relative;
+      width: 720px;
+      height: 1200px;
+      transform-origin: center center;
+      overflow: hidden;
+      background: #121526;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72);
+    }
+
+    /* Thin progress bar pinned to the very top edge */
+    #top-progress-track {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: rgba(248, 250, 252, 0.10);
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    #top-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #ff5a5f 0%, #ffb830 48%, #2ceaa3 100%);
+      transition: none;
+    }
+
+    /* Fixed topic header directly below the top progress bar */
+    #topic-header {
+      position: absolute;
+      top: 14px;
+      left: 48px;
+      right: 48px;
+      z-index: 20;
+      pointer-events: none;
+      text-align: center;
+    }
+
+    #topic-title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: #f8fafc;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #reel-canvas {
+      display: block;
+      width: 720px;
+      height: 1200px;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport-shell">
+    <div id="stage-frame">
+      <div id="top-progress-track">
+        <div id="top-progress-fill"></div>
+      </div>
+      <header id="topic-header">
+        <h1 id="topic-title">WHY DO SONGS GET STUCK IN YOUR HEAD?</h1>
+      </header>
+      <canvas id="reel-canvas"></canvas>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // STAGE & TIMELINE CONSTANTS (60s @ 24fps = 1440 frames)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1200;
+      const FPS = 24;
+      const FRAME_DURATION_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 60 * FPS; // 1440 frames (0..1439)
+
+      // Safe-zone margins (>= 48px horizontal, >= 110px below top bar)
+      const SAFE_EDGE = 48;
+      const SAFE_TOP = 114;
+      const SAFE_BOTTOM = LOGICAL_HEIGHT - 48;
+      const SAFE_LEFT = SAFE_EDGE;
+      const SAFE_RIGHT = LOGICAL_WIDTH - SAFE_EDGE;
+      const SAFE_CENTER_X = LOGICAL_WIDTH * 0.5;
+
+      const PALETTE = {
+        bgIndigo: '#121526',
+        bgDeep: '#0b0e1b',
+        coral: '#ff5a5f',
+        amber: '#ffb830',
+        cyan: '#2ceaa3',
+        violet: '#9d7bff',
+        offWhite: '#f8fafc',
+        mutedSlate: '#94a3b8',
+        brainPink: '#f48fb1',
+        brainFold: '#c25982'
+      };
+
+      // Catchy repeating melody note frequencies/pitches (normalized height index 0..1)
+      const MELODY_PATTERN = [
+        { pitch: 0.78, color: PALETTE.coral },
+        { pitch: 0.52, color: PALETTE.amber },
+        { pitch: 0.88, color: PALETTE.cyan },
+        { pitch: 0.64, color: PALETTE.violet },
+        { pitch: 0.88, color: PALETTE.cyan },
+        { pitch: 0.44, color: PALETTE.amber },
+        { pitch: 0.72, color: PALETTE.coral },
+        { pitch: 0.36, color: PALETTE.violet }
+      ];
+
+      // DOM elements
+      const stageFrame = document.getElementById('stage-frame');
+      const progressFill = document.getElementById('top-progress-fill');
+      const canvas = document.getElementById('reel-canvas');
+      const ctx = canvas.getContext('2d');
+
+      // Playback state (starts immediately on load at frame 0, locked to 24fps)
+      let currentFrame = 0;
+      let lastTimestamp = performance.now();
+      let accumulatorMs = 0;
+
+      // =========================================================================
+      // EASING & INTERPOLATION UTILITIES
+      // =========================================================================
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function progressInRange(frame, startFrame, endFrame) {
+        if (endFrame <= startFrame) return 1;
+        return clamp((frame - startFrame) / (endFrame - startFrame), 0, 1);
+      }
+
+      function easeOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - c, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+      }
+
+      function easeInOutQuint(t) {
+        const c = clamp(t, 0, 1);
+        return c < 0.5 ? 16 * c * c * c * c * c : 1 - Math.pow(-2 * c + 2, 5) / 2;
+      }
+
+      function easeOutBack(t) {
+        const c = clamp(t, 0, 1);
+        const s = 1.70158;
+        return 1 + (s + 1) * Math.pow(c - 1, 3) + s * Math.pow(c - 1, 2);
+      }
+
+      // =========================================================================
+      // RESPONSIVE SCALING & HIGH-DPI CANVAS SETUP
+      // =========================================================================
+      function updateViewportScale() {
+        try {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const scale = Math.min(vw / LOGICAL_WIDTH, vh / LOGICAL_HEIGHT);
+          stageFrame.style.transform = `scale(${scale.toFixed(5)})`;
+        } catch (err) {
+          console.error('Viewport scale error:', err);
+        }
+      }
+
+      function setupHighDPICanvas() {
+        try {
+          const dpr = Math.min(window.devicePixelRatio || 1, 3);
+          canvas.width = LOGICAL_WIDTH * dpr;
+          canvas.height = LOGICAL_HEIGHT * dpr;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        } catch (err) {
+          console.error('High-DPI canvas setup error:', err);
+        }
+      }
+
+      function drawRoundedRectPath(x, y, w, h, r) {
+        const radius = Math.min(r, Math.abs(w) * 0.5, Math.abs(h) * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      // =========================================================================
+      // SHARED MOTION GRAPHICS PRIMITIVES (BACKDROP, BRAIN, NOTES, LABELS)
+      // =========================================================================
+      function drawIndigoBackdrop(frame, accentHex) {
+        const pulse = 0.85 + 0.15 * Math.sin((frame / FPS) * Math.PI * 2.4);
+        const grad = ctx.createLinearGradient(0, SAFE_TOP, 0, SAFE_BOTTOM);
+        grad.addColorStop(0, PALETTE.bgIndigo);
+        grad.addColorStop(0.55, '#171b33');
+        grad.addColorStop(1, PALETTE.bgDeep);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        const glow = ctx.createRadialGradient(
+          SAFE_CENTER_X,
+          LOGICAL_HEIGHT * 0.5,
+          28,
+          SAFE_CENTER_X,
+          LOGICAL_HEIGHT * 0.5,
+          420
+        );
+        glow.addColorStop(
+          0,
+          (accentHex || PALETTE.violet) + Math.round(28 * pulse).toString(16).padStart(2, '0')
+        );
+        glow.addColorStop(1, 'rgba(18, 21, 38, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle coordinate dots inside safe zone
+        ctx.save();
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.06)';
+        const step = 64;
+        for (let x = SAFE_LEFT; x <= SAFE_RIGHT; x += step) {
+          for (let y = SAFE_TOP; y <= SAFE_BOTTOM; y += step) {
+            ctx.fillRect(x - 1, y - 1, 2, 2);
+          }
+        }
+        ctx.restore();
+      }
+
+      // Floating kinetic label inside safe margins (zero boxes/cards)
+      function drawFloatingLabel(text, x, y, color, alpha, align, sizePx, scaleBounce) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        const cx = clamp(x, SAFE_LEFT + 6, SAFE_RIGHT - 6);
+        const cy = clamp(y, SAFE_TOP + 16, SAFE_BOTTOM - 16);
+        const sc = scaleBounce || 1;
+
+        ctx.translate(cx, cy);
+        ctx.scale(sc, sc);
+        ctx.font = `900 ${sizePx || 22}px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif`;
+        ctx.textAlign = align || 'center';
+        ctx.textBaseline = 'middle';
+
+        ctx.fillStyle = 'rgba(11, 14, 27, 0.85)';
+        ctx.fillText(text, 0, 2.5);
+
+        ctx.fillStyle = color;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      // Draw an expressive cartoon brain wearing headphones
+      function drawCartoonBrainHeadphones(opts) {
+        const {
+          cx,
+          cy,
+          scale = 1,
+          tilt = 0,
+          beatPulse = 0,
+          alpha = 1
+        } = opts;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(cx, cy);
+        ctx.rotate(tilt);
+        ctx.scale(scale * (1 + beatPulse * 0.045), scale * (1 + beatPulse * 0.045));
+
+        // Pulsing rhythm rings behind brain & headphones
+        for (let r = 0; r < 3; r++) {
+          const ringPhase = ((beatPulse * 0.4 + r * 0.33) % 1);
+          const ringR = lerp(115, 215, ringPhase);
+          const ringAlpha = (1 - ringPhase) * 0.32;
+          ctx.beginPath();
+          ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+          ctx.strokeStyle =
+            r === 0
+              ? `rgba(255, 90, 95, ${ringAlpha.toFixed(3)})`
+              : r === 1
+              ? `rgba(44, 234, 163, ${ringAlpha.toFixed(3)})`
+              : `rgba(157, 123, 255, ${ringAlpha.toFixed(3)})`;
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+
+        // Headphone arc headband over top of brain
+        ctx.beginPath();
+        ctx.arc(0, -10, 114, Math.PI * 1.06, Math.PI * 1.94);
+        ctx.strokeStyle = PALETTE.offWhite;
+        ctx.lineWidth = 14;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        // Left & right earcups
+        const earPositions = [-116, 116];
+        for (let i = 0; i < earPositions.length; i++) {
+          const ex = earPositions[i];
+          drawRoundedRectPath(ex - 20, -28, 40, 74, 18);
+          ctx.fillStyle = PALETTE.coral;
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = PALETTE.offWhite;
+          ctx.stroke();
+        }
+
+        // Cartoon brain lobes (left & right hemispheres)
+        ctx.beginPath();
+        ctx.ellipse(-42, 4, 58, 74, -0.12, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.brainPink;
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = PALETTE.brainFold;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.ellipse(42, 4, 58, 74, 0.12, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.brainPink;
+        ctx.fill();
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = PALETTE.brainFold;
+        ctx.stroke();
+
+        // Brain squiggly gyri folds
+        ctx.strokeStyle = PALETTE.brainFold;
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+
+        // Left folds
+        ctx.beginPath();
+        ctx.moveTo(-74, -22);
+        ctx.quadraticCurveTo(-48, -36, -30, -14);
+        ctx.quadraticCurveTo(-54, 4, -26, 22);
+        ctx.stroke();
+
+        // Right folds
+        ctx.beginPath();
+        ctx.moveTo(74, -22);
+        ctx.quadraticCurveTo(48, -36, 30, -14);
+        ctx.quadraticCurveTo(54, 4, 26, 22);
+        ctx.stroke();
+
+        // Expressive cartoon eyes & rhythm-nodding mouth
+        const eyeY = 12;
+        const eyeOffsets = [-34, 34];
+        for (let e = 0; e < eyeOffsets.length; e++) {
+          const ex = eyeOffsets[e];
+          ctx.beginPath();
+          ctx.arc(ex, eyeY, 13, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.offWhite;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(ex + beatPulse * 2, eyeY, 6.5, 0, Math.PI * 2);
+          ctx.fillStyle = PALETTE.bgIndigo;
+          ctx.fill();
+        }
+
+        // Grooving smile
+        ctx.beginPath();
+        ctx.arc(0, 36, 18 + beatPulse * 4, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.strokeStyle = PALETTE.bgIndigo;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Draw a stylized eighth/quarter musical note icon
+      function drawMusicalNote(x, y, size, color, rotation, alpha) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        ctx.rotate(rotation || 0);
+        const s = size / 28;
+        ctx.scale(s, s);
+
+        // Note stem
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(6, 6);
+        ctx.lineTo(6, -18);
+        ctx.lineTo(18, -13);
+        ctx.stroke();
+
+        // Note head
+        ctx.beginPath();
+        ctx.ellipse(0, 7, 8.5, 6.2, -0.32, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // BEAT 1 (00-10s / FRAMES 0-240): HOOK, CARTOON BRAIN & RHYTHM RINGS
+      // =========================================================================
+      function renderBeat1_HookBrain(frame) {
+        const beatPhase = ((frame / FPS) * 2.0) % 1; // 120 BPM groove
+        const beatPulse = Math.pow(1 - beatPhase, 2.2);
+
+        drawIndigoBackdrop(frame, PALETTE.coral);
+
+        // Dynamic camera tilt & subtle zoom
+        const zoomProg = easeOutCubic(progressInRange(frame, 0, 60));
+        const camScale = lerp(0.92, 1.05, zoomProg);
+        const camTilt = Math.sin((frame / FPS) * Math.PI * 1.0) * 0.045;
+
+        ctx.save();
+        ctx.translate(SAFE_CENTER_X, LOGICAL_HEIGHT * 0.52);
+        ctx.rotate(camTilt);
+        ctx.scale(camScale, camScale);
+        ctx.translate(-SAFE_CENTER_X, -LOGICAL_HEIGHT * 0.52);
+
+        drawCartoonBrainHeadphones({
+          cx: SAFE_CENTER_X,
+          cy: LOGICAL_HEIGHT * 0.52,
+          scale: 1.18,
+          tilt: Math.sin((frame / FPS) * Math.PI * 2.0) * 0.05,
+          beatPulse: beatPulse,
+          alpha: easeOutCubic(progressInRange(frame, 0, 20))
+        });
+
+        ctx.restore();
+
+        // Hook callout in safe top margin
+        const hookAlpha =
+          progressInRange(frame, 12, 36) * (1 - progressInRange(frame, 218, 239));
+        drawFloatingLabel(
+          'SAME SONG ON REPEAT?',
+          SAFE_CENTER_X,
+          SAFE_TOP + 30,
+          PALETTE.coral,
+          hookAlpha,
+          'center',
+          28,
+          1 + beatPulse * 0.04
+        );
+
+        const subAlpha =
+          progressInRange(frame, 48, 74) * (1 - progressInRange(frame, 218, 239));
+        drawFloatingLabel(
+          'WHY YOUR BRAIN LOOPS IT',
+          SAFE_CENTER_X,
+          SAFE_BOTTOM - 28,
+          PALETTE.cyan,
+          subAlpha,
+          'center',
+          21,
+          1
+        );
+      }
+
+      // =========================================================================
+      // BEAT 2 (10-25s / FRAMES 240-600): NOTES ENTER & FORM LOOPING CIRCLE
+      // =========================================================================
+      function renderBeat2_LoopingNotesCircle(frame) {
+        const localFrame = frame - 240; // 0..359
+        const orbitProg = easeInOutCubic(progressInRange(localFrame, 0, 140));
+        const beatPhase = ((frame / FPS) * 2.0) % 1;
+        const beatPulse = Math.pow(1 - beatPhase, 2.2);
+
+        drawIndigoBackdrop(frame, PALETTE.violet);
+
+        const cx = SAFE_CENTER_X;
+        const cy = LOGICAL_HEIGHT * 0.53;
+        const orbitRadius = 228;
+
+        // Closed looping circle path emerging around the brain
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(progressInRange(localFrame, 45, 110));
+        ctx.beginPath();
+        ctx.arc(cx, cy, orbitRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(157, 123, 255, 0.36)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([12, 10]);
+        ctx.lineDashOffset = -frame * 1.4;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Center cartoon brain wearing headphones
+        drawCartoonBrainHeadphones({
+          cx: cx,
+          cy: cy,
+          scale: 0.92,
+          tilt: Math.sin((frame / FPS) * Math.PI * 2.0) * 0.04,
+          beatPulse: beatPulse,
+          alpha: 1
+        });
+
+        // 8 musical notes flying in from outside and locking into a closed orbit
+        const noteCount = 8;
+        const noteColors = [
+          PALETTE.coral,
+          PALETTE.amber,
+          PALETTE.cyan,
+          PALETTE.violet,
+          PALETTE.coral,
+          PALETTE.amber,
+          PALETTE.cyan,
+          PALETTE.violet
+        ];
+        const spinAngle = (localFrame / 140) * Math.PI * 0.85;
+
+        for (let i = 0; i < noteCount; i++) {
+          const baseAngle = (i / noteCount) * Math.PI * 2 - Math.PI * 0.5;
+          const entryStart = i * 10;
+          const entryT = easeOutBack(progressInRange(localFrame, entryStart, entryStart + 42));
+
+          // Start from outer edge and spiral smoothly into orbit circle
+          const startAngle = baseAngle - 1.1;
+          const curAngle = lerp(startAngle, baseAngle + spinAngle, orbitProg);
+          const curRadius = lerp(460, orbitRadius, entryT);
+
+          const nx = cx + Math.cos(curAngle) * curRadius;
+          const ny = cy + Math.sin(curAngle) * curRadius;
+          const noteRot = Math.sin(frame * 0.14 + i) * 0.25;
+
+          drawMusicalNote(nx, ny, 34, noteColors[i], noteRot, entryT);
+        }
+
+        // Required kinetic labels ('Looping Circle', 'Musical Notes') in safe margins
+        const lblAlpha =
+          progressInRange(localFrame, 24, 52) * (1 - progressInRange(localFrame, 336, 358));
+        drawFloatingLabel(
+          'Musical Notes',
+          SAFE_LEFT + 8,
+          SAFE_TOP + 28,
+          PALETTE.amber,
+          lblAlpha,
+          'left',
+          24,
+          1 + beatPulse * 0.04
+        );
+        drawFloatingLabel(
+          'Looping Circle',
+          SAFE_RIGHT - 8,
+          SAFE_BOTTOM - 28,
+          PALETTE.cyan,
+          lblAlpha,
+          'right',
+          24,
+          1 + beatPulse * 0.04
+        );
+      }
+
+      // =========================================================================
+      // BEAT 3 (25-40s / FRAMES 600-960): MELODY WAVEFORM RING & PROGRESS ARC
+      // =========================================================================
+      function renderBeat3_MelodyWaveformRing(frame) {
+        const localFrame = frame - 600; // 0..359
+        const enterProg = easeOutCubic(progressInRange(localFrame, 0, 28));
+
+        drawIndigoBackdrop(frame, PALETTE.cyan);
+
+        const cx = SAFE_CENTER_X;
+        const cy = LOGICAL_HEIGHT * 0.53;
+        const baseRadius = 212;
+
+        // Advancements of circular loop progress indicator (repeats cleanly across beat)
+        const loopCycles = 2;
+        const loopProgress = ((localFrame / 360) * loopCycles) % 1;
+
+        ctx.save();
+        ctx.globalAlpha = enterProg;
+
+        // Background track circle
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseRadius + 46, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.12)';
+        ctx.lineWidth = 8;
+        ctx.stroke();
+
+        // Circular progress indicator arc advancing clockwise around the loop
+        const startArc = -Math.PI * 0.5;
+        const endArc = startArc + loopProgress * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, baseRadius + 46, startArc, endArc);
+        ctx.strokeStyle = PALETTE.cyan;
+        ctx.lineWidth = 8;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        // Bright progress head node
+        const headX = cx + Math.cos(endArc) * (baseRadius + 46);
+        const headY = cy + Math.sin(endArc) * (baseRadius + 46);
+        ctx.beginPath();
+        ctx.arc(headX, headY, 10, 0, Math.PI * 2);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+
+        // Looping radial waveform ring modulated by repeating melody sequence
+        const segs = 128;
+        ctx.beginPath();
+        for (let i = 0; i <= segs; i++) {
+          const u = i / segs;
+          const theta = u * Math.PI * 2 - Math.PI * 0.5;
+          const noteIdx = Math.floor(u * MELODY_PATTERN.length) % MELODY_PATTERN.length;
+          const note = MELODY_PATTERN[noteIdx];
+
+          // Highlight segment currently passed by the circular progress sweep
+          const distToSweep = ((u - loopProgress) % 1 + 1) % 1;
+          const sweepBoost = distToSweep < 0.16 ? (1 - distToSweep / 0.16) * 24 : 0;
+
+          const waveAmp =
+            note.pitch * 36 +
+            Math.sin(u * Math.PI * 16 - frame * 0.25) * 10 +
+            sweepBoost;
+          const r = baseRadius + waveAmp;
+          const px = cx + Math.cos(theta) * r;
+          const py = cy + Math.sin(theta) * r;
+
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = PALETTE.coral;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        // Active melody note nodes around the ring
+        for (let n = 0; n < MELODY_PATTERN.length; n++) {
+          const u = n / MELODY_PATTERN.length;
+          const theta = u * Math.PI * 2 - Math.PI * 0.5;
+          const activeNow = Math.abs(u - loopProgress) < 0.11;
+          const r = baseRadius + MELODY_PATTERN[n].pitch * 36 + (activeNow ? 16 : 0);
+          const nx = cx + Math.cos(theta) * r;
+          const ny = cy + Math.sin(theta) * r;
+
+          ctx.beginPath();
+          ctx.arc(nx, ny, activeNow ? 11 : 7, 0, Math.PI * 2);
+          ctx.fillStyle = MELODY_PATTERN[n].color;
+          ctx.fill();
+        }
+
+        ctx.restore();
+
+        // Required labels ('Catchy Melody', 'Loop Progress') in safe margins
+        const lblAlpha =
+          progressInRange(localFrame, 18, 46) * (1 - progressInRange(localFrame, 336, 358));
+        drawFloatingLabel(
+          'Catchy Melody',
+          SAFE_LEFT + 8,
+          SAFE_TOP + 28,
+          PALETTE.coral,
+          lblAlpha,
+          'left',
+          24,
+          1
+        );
+        drawFloatingLabel(
+          'Loop Progress',
+          SAFE_RIGHT - 8,
+          SAFE_BOTTOM - 28,
+          PALETTE.cyan,
+          lblAlpha,
+          'right',
+          24,
+          1
+        );
+      }
+
+      // =========================================================================
+      // BEAT 4 (40-55s / FRAMES 960-1320): REPETITION & PREDICTABILITY LOOP
+      // =========================================================================
+      function renderBeat4_RepetitionPredictability(frame) {
+        const localFrame = frame - 960; // 0..359
+        const enterProg = easeOutCubic(progressInRange(localFrame, 0, 30));
+
+        drawIndigoBackdrop(frame, PALETTE.amber);
+
+        const cx = SAFE_CENTER_X;
+        const cy = LOGICAL_HEIGHT * 0.53;
+        const loopR = 205;
+
+        ctx.save();
+        ctx.globalAlpha = enterProg;
+
+        // Predictable rhythmic cadence ring (steady pulsing wave)
+        ctx.beginPath();
+        const pts = 120;
+        for (let i = 0; i <= pts; i++) {
+          const a = (i / pts) * Math.PI * 2;
+          const cadenceWave = Math.sin(a * 8 - frame * 0.2) * 14;
+          const px = cx + Math.cos(a) * (loopR + cadenceWave);
+          const py = cy + Math.sin(a) * (loopR + cadenceWave);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+
+        // Repeating trigger arrows cycling around the loop
+        for (let k = 0; k < 4; k++) {
+          const arrowAngle = (k / 4) * Math.PI * 2 + (localFrame / 180) * Math.PI * 2;
+          const ax = cx + Math.cos(arrowAngle) * (loopR + 36);
+          const ay = cy + Math.sin(arrowAngle) * (loopR + 36);
+          const tangent = arrowAngle + Math.PI * 0.5;
+
+          ctx.save();
+          ctx.translate(ax, ay);
+          ctx.rotate(tangent);
+          ctx.beginPath();
+          ctx.moveTo(0, -10);
+          ctx.lineTo(9, 7);
+          ctx.lineTo(-9, 7);
+          ctx.closePath();
+          ctx.fillStyle = k % 2 === 0 ? PALETTE.coral : PALETTE.cyan;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Visual comparison bars inside center (Predictable Cadence vs Repetition Count)
+        const pulseCycle = ((localFrame / 90) % 1);
+        const barW = 54;
+        const barMaxH = 126;
+
+        // Left bar: Predictability (steady high bar)
+        const predH = barMaxH * (0.82 + 0.1 * Math.sin(frame * 0.25));
+        drawRoundedRectPath(cx - 72, cy + 48 - predH, barW, predH, 10);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fill();
+
+        // Right bar: Repetition build-up (cycles & reinforces)
+        const repH = barMaxH * clamp(0.35 + pulseCycle * 0.65, 0.35, 1.0);
+        drawRoundedRectPath(cx + 18, cy + 48 - repH, barW, repH, 10);
+        ctx.fillStyle = PALETTE.coral;
+        ctx.fill();
+
+        ctx.restore();
+
+        // Required kinetic labels ('Repetition', 'Predictability') in safe margins
+        const lblAlpha =
+          progressInRange(localFrame, 20, 48) * (1 - progressInRange(localFrame, 336, 358));
+        drawFloatingLabel(
+          'Repetition',
+          SAFE_LEFT + 8,
+          SAFE_TOP + 28,
+          PALETTE.coral,
+          lblAlpha,
+          'left',
+          24,
+          1
+        );
+        drawFloatingLabel(
+          'Predictability',
+          SAFE_RIGHT - 8,
+          SAFE_BOTTOM - 28,
+          PALETTE.amber,
+          lblAlpha,
+          'right',
+          24,
+          1
+        );
+      }
+
+      // =========================================================================
+      // BEAT 5 (55-60s / FRAMES 1320-1440): BOUNCING PAYOFF & ORBITING NOTES
+      // =========================================================================
+      function renderBeat5_BouncingPayoff(frame) {
+        const localFrame = frame - 1320; // 0..119
+        const loopFadeOut = progressInRange(localFrame, 102, 119);
+
+        drawIndigoBackdrop(frame, PALETTE.violet);
+
+        const cx = SAFE_CENTER_X;
+        const cy = LOGICAL_HEIGHT * 0.52;
+
+        // Orbiting musical notes around the bouncing kinetic payoff
+        const noteCount = 10;
+        const orbitR = 250;
+        const noteColors = [PALETTE.coral, PALETTE.amber, PALETTE.cyan, PALETTE.violet];
+
+        for (let i = 0; i < noteCount; i++) {
+          const angle = (i / noteCount) * Math.PI * 2 + (localFrame / 120) * Math.PI * 2;
+          const radialPulse = Math.sin(localFrame * 0.25 + i) * 14;
+          const nx = cx + Math.cos(angle) * (orbitR + radialPulse);
+          const ny = cy + Math.sin(angle) * (orbitR + radialPulse);
+          const entryT = easeOutBack(progressInRange(localFrame, i * 2, i * 2 + 20));
+
+          drawMusicalNote(
+            nx,
+            ny,
+            32,
+            noteColors[i % noteColors.length],
+            Math.cos(localFrame * 0.2 + i) * 0.3,
+            entryT * (1 - loopFadeOut)
+          );
+        }
+
+        // Bold bouncing kinetic typography payoff:
+        // "Your brain loves unfinished musical loops."
+        const lines = [
+          { text: 'YOUR BRAIN LOVES', color: PALETTE.offWhite, size: 40, delay: 0 },
+          { text: 'UNFINISHED', color: PALETTE.coral, size: 48, delay: 4 },
+          { text: 'MUSICAL LOOPS.', color: PALETTE.cyan, size: 46, delay: 8 }
+        ];
+
+        const lineSpacing = 60;
+        const startY = cy - ((lines.length - 1) * lineSpacing) * 0.5;
+
+        for (let l = 0; l < lines.length; l++) {
+          const item = lines[l];
+          const appearT = easeOutBack(progressInRange(localFrame, item.delay, item.delay + 20));
+          const continuousBounce = Math.abs(Math.sin((localFrame + l * 5) * 0.22)) * 8;
+          const lineY = startY + l * lineSpacing - continuousBounce * appearT;
+          const lineScale = lerp(0.5, 1.0, appearT);
+
+          ctx.save();
+          ctx.globalAlpha = appearT * (1 - loopFadeOut);
+          ctx.translate(cx, lineY);
+          ctx.scale(lineScale, lineScale);
+          ctx.font = `900 ${item.size}px 'Inter', -apple-system, BlinkMacSystemFont, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          ctx.fillStyle = 'rgba(11, 14, 27, 0.85)';
+          ctx.fillText(item.text, 0, 3);
+
+          ctx.fillStyle = item.color;
+          ctx.fillText(item.text, 0, 0);
+          ctx.restore();
+        }
+
+        // Seamless loop fade into Frame 0 at end of 60s
+        if (loopFadeOut > 0) {
+          ctx.fillStyle = `rgba(18, 21, 38, ${loopFadeOut.toFixed(3)})`;
+          ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        }
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDERER & 24FPS FIXED TIMESTEP LOOP
+      // =========================================================================
+      function renderFrame(frame) {
+        try {
+          ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+          // Update thin top progress bar (0% -> 100% across 1440 frames)
+          const progressPct = ((frame + 1) / TOTAL_FRAMES) * 100;
+          progressFill.style.width = `${progressPct.toFixed(2)}%`;
+
+          if (frame < 240) {
+            renderBeat1_HookBrain(frame);
+          } else if (frame < 600) {
+            renderBeat2_LoopingNotesCircle(frame);
+          } else if (frame < 960) {
+            renderBeat3_MelodyWaveformRing(frame);
+          } else if (frame < 1320) {
+            renderBeat4_RepetitionPredictability(frame);
+          } else {
+            renderBeat5_BouncingPayoff(frame);
+          }
+        } catch (err) {
+          console.error('Frame render error at ' + frame + ':', err);
+        }
+      }
+
+      function tick(now) {
+        try {
+          const dt = Math.min(now - lastTimestamp, 250);
+          lastTimestamp = now;
+          accumulatorMs += dt;
+
+          let stepped = false;
+          while (accumulatorMs >= FRAME_DURATION_MS) {
+            accumulatorMs -= FRAME_DURATION_MS;
+            currentFrame = (currentFrame + 1) % TOTAL_FRAMES;
+            stepped = true;
+          }
+
+          if (stepped) {
+            renderFrame(currentFrame);
+          }
+        } catch (err) {
+          console.error('Animation loop error:', err);
+        }
+
+        window.requestAnimationFrame(tick);
+      }
+
+      window.addEventListener('resize', function () {
+        updateViewportScale();
+        setupHighDPICanvas();
+        renderFrame(currentFrame);
+      });
+
+      updateViewportScale();
+      setupHighDPICanvas();
+      renderFrame(0);
+      window.requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
