@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>5 Relative Speed Problems — Live Visual Solutions</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="relSpeedCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS (STRICT 24FPS DETERMINISTIC TIMELINE)
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1152; // 48.0 seconds @ 24fps
+      const TOTAL_DURATION = TOTAL_FRAMES / FPS; // 48.0s
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        ink: "#1F2421",
+        slate: "#5A625E",
+        hairline: "#E6E8E7",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        wash: "rgba(224, 120, 70, 0.12)",
+        track: "#F2F3F3"
+      };
+
+      const FONTS = {
+        sans: '"Inter", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        mono: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace'
+      };
+
+      const canvas = document.getElementById("relSpeedCanvas");
+      const ctx = canvas.getContext("2d");
+
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & SEGMENT ENVELOPE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES (TACTILE RELIEF & GUARANTEED NON-OVERLAP)
+       * =========================================================================
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        // Subtle rust relief offset
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2, -h / 2 + 3, w, h, r);
+        ctx.fill();
+
+        // Main pill body
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.42)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Top Problem Progress Tracker Dots (1..5)
+       */
+      function drawProblemTracker(activeNum, alpha) {
+        if (alpha <= 0.005) return;
+        const startX = 240;
+        const gap = 60;
+        const y = 104;
+
+        for (let i = 1; i <= 5; i++) {
+          const x = startX + (i - 1) * gap;
+          const isCur = i === activeNum;
+          const isDone = i < activeNum;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isCur ? COLORS.coral : isDone ? COLORS.ink : COLORS.hairline;
+          ctx.beginPath();
+          ctx.arc(x, y, isCur ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `800 ${isCur ? 18 : 14}px ${FONTS.mono}`;
+          ctx.fillStyle = isCur || isDone ? "#FFFFFF" : COLORS.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i), x, y + 1);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * =========================================================================
+       * DOMAIN VECTOR ART PRIMITIVES (VECTORS, VEHICLES, TRACKS, CYCLISTS)
+       * =========================================================================
+       */
+
+      /**
+       * Draws a crisp horizontal vector arrow from x1 to x2 at y with arrowhead.
+       */
+      function drawVectorArrow(x1, x2, y, color, lineWidth, alpha) {
+        if (alpha <= 0.005 || Math.abs(x2 - x1) < 4) return;
+        const dir = x2 >= x1 ? 1 : -1;
+        const headLen = Math.min(14, Math.abs(x2 - x1) * 0.45);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lineWidth || 4.5;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2 - dir * (headLen * 0.6), y);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x2, y);
+        ctx.lineTo(x2 - dir * headLen, y - headLen * 0.62);
+        ctx.lineTo(x2 - dir * headLen, y + headLen * 0.62);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a horizontal track / road line with optional station endpoint markers.
+       */
+      function drawTrackLine(x1, x2, y, alpha, withSleepers) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        if (withSleepers) {
+          ctx.strokeStyle = COLORS.hairline;
+          ctx.lineWidth = 3;
+          ctx.lineCap = "round";
+          for (let tx = x1 + 8; tx <= x2 - 8; tx += 18) {
+            ctx.beginPath();
+            ctx.moveTo(tx, y + 2);
+            ctx.lineTo(tx - 4, y + 8);
+            ctx.stroke();
+          }
+        }
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a sleek aerodynamic vehicle/train capsule centered at `cx` resting on `trackY`.
+       */
+      function drawVehicleCapsule(opts) {
+        const { cx, trackY, width, height, dir, bodyColor, topLabel, subLabel, alpha } = opts;
+        if (alpha <= 0.005) return;
+
+        const w = width || 94;
+        const h = height || 32;
+        const leftX = cx - w / 2;
+        const rightX = cx + w / 2;
+        const wheelR = 5.5;
+        const bodyBottom = trackY - wheelR * 1.4;
+        const bodyTop = bodyBottom - h;
+        const noseW = Math.min(18, w * 0.24);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        function tracePath(ox, oy) {
+          ctx.beginPath();
+          if (dir >= 0) {
+            ctx.moveTo(leftX + ox, bodyTop + 5 + oy);
+            ctx.quadraticCurveTo(leftX + ox, bodyTop + oy, leftX + 5 + ox, bodyTop + oy);
+            ctx.lineTo(rightX - noseW + ox, bodyTop + oy);
+            ctx.quadraticCurveTo(rightX - 3 + ox, bodyTop + oy, rightX + ox, bodyBottom - 6 + oy);
+            ctx.lineTo(rightX + ox, bodyBottom - 3 + oy);
+            ctx.quadraticCurveTo(rightX + ox, bodyBottom + oy, rightX - 4 + ox, bodyBottom + oy);
+            ctx.lineTo(leftX + 4 + ox, bodyBottom + oy);
+            ctx.quadraticCurveTo(leftX + ox, bodyBottom + oy, leftX + ox, bodyBottom - 4 + oy);
+          } else {
+            ctx.moveTo(rightX + ox, bodyTop + 5 + oy);
+            ctx.quadraticCurveTo(rightX + ox, bodyTop + oy, rightX - 5 + ox, bodyTop + oy);
+            ctx.lineTo(leftX + noseW + ox, bodyTop + oy);
+            ctx.quadraticCurveTo(leftX + 3 + ox, bodyTop + oy, leftX + ox, bodyBottom - 6 + oy);
+            ctx.lineTo(leftX + ox, bodyBottom - 3 + oy);
+            ctx.quadraticCurveTo(leftX + ox, bodyBottom + oy, leftX + 4 + ox, bodyBottom + oy);
+            ctx.lineTo(rightX - 4 + ox, bodyBottom + oy);
+            ctx.quadraticCurveTo(rightX + ox, bodyBottom + oy, rightX + ox, bodyBottom - 4 + oy);
+          }
+          ctx.closePath();
+        }
+
+        // Tactile rust relief extrusion
+        ctx.fillStyle = COLORS.rust;
+        tracePath(2, 3);
+        ctx.fill();
+
+        // Main capsule body
+        ctx.fillStyle = bodyColor || COLORS.coral;
+        tracePath(0, 0);
+        ctx.fill();
+
+        // Crisp windows
+        const winStart = dir >= 0 ? leftX + 10 : leftX + noseW + 5;
+        const winEnd = dir >= 0 ? rightX - noseW - 5 : rightX - 10;
+        ctx.fillStyle = "#FFFFFF";
+        for (let wx = winStart; wx + 11 <= winEnd; wx += 17) {
+          ctx.beginPath();
+          ctx.roundRect(wx, bodyTop + 6, 11, 9, 2.5);
+          ctx.fill();
+        }
+
+        // Wheels
+        const wheelXs = [leftX + 15, rightX - 15];
+        for (let i = 0; i < wheelXs.length; i++) {
+          ctx.fillStyle = COLORS.ink;
+          ctx.beginPath();
+          ctx.arc(wheelXs[i], trackY - wheelR, wheelR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#FFFFFF";
+          ctx.beginPath();
+          ctx.arc(wheelXs[i], trackY - wheelR, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+
+        if (topLabel) {
+          drawMono(topLabel, cx, bodyTop - 15, 18, "800", bodyColor || COLORS.coral, alpha, 180);
+        }
+        if (subLabel) {
+          drawMono(subLabel, cx, bodyTop - 36, 16, "700", COLORS.slate, alpha, 180);
+        }
+      }
+
+      /**
+       * Draws a technical dimension bracket spanning [x1, x2] at `y` with optional soft wash.
+       */
+      function drawDimensionBracket(x1, x2, y, label, color, tickDir, alpha, withWash) {
+        if (alpha <= 0.005 || Math.abs(x2 - x1) < 6) return;
+        const dir = tickDir === "down" ? 1 : -1;
+        const tickH = 8;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        if (withWash) {
+          ctx.fillStyle = COLORS.wash;
+          const left = Math.min(x1, x2);
+          const w = Math.abs(x2 - x1);
+          ctx.beginPath();
+          ctx.roundRect(left, y - (dir > 0 ? 4 : 18), w, 22, 6);
+          ctx.fill();
+        }
+
+        ctx.strokeStyle = color || COLORS.coral;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y - dir * tickH);
+        ctx.lineTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.lineTo(x2, y - dir * tickH);
+        ctx.stroke();
+
+        ctx.restore();
+
+        if (label) {
+          drawMono(
+            label,
+            (x1 + x2) / 2,
+            y + dir * 20,
+            19,
+            "800",
+            color || COLORS.coral,
+            alpha,
+            Math.max(180, Math.abs(x2 - x1) + 40)
+          );
+        }
+      }
+
+      /**
+       * Draws a minimalist runner / person silhouette icon at (cx, footY).
+       */
+      function drawRunnerFigure(cx, footY, dir, color, topLabel, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Head
+        ctx.beginPath();
+        ctx.arc(cx, footY - 42, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Torso leaned slightly forward
+        const lean = dir >= 0 ? 3 : -3;
+        ctx.beginPath();
+        ctx.moveTo(cx, footY - 33);
+        ctx.lineTo(cx - lean, footY - 17);
+        ctx.stroke();
+
+        // Stride legs
+        ctx.beginPath();
+        ctx.moveTo(cx - lean, footY - 17);
+        ctx.lineTo(cx + dir * 8, footY);
+        ctx.moveTo(cx - lean, footY - 17);
+        ctx.lineTo(cx - dir * 9, footY - 2);
+        ctx.stroke();
+
+        // Arms
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(cx - lean * 0.5, footY - 29);
+        ctx.lineTo(cx + dir * 9, footY - 22);
+        ctx.moveTo(cx - lean * 0.5, footY - 29);
+        ctx.lineTo(cx - dir * 8, footY - 21);
+        ctx.stroke();
+
+        ctx.restore();
+
+        if (topLabel) {
+          drawMono(topLabel, cx, footY - 60, 18, "800", color, alpha, 160);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 0 (0.0s - 3.0s): TITLE HOOK & FORMULA PILLS
+       * =========================================================================
+       */
+      function renderBeat0Hook(t) {
+        if (t > 3.1) return;
+        const env = envelope(t, 0.0, 0.35, 2.55, 3.0);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.45));
+        const p2 = easeOutCubic(seg(t, 0.2, 0.65));
+        const p3 = easeOutCubic(seg(t, 0.45, 0.9));
+
+        drawSans("MOTION & CHASE MASTERY", 360, 195 + (1 - p1) * 16, 21, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("5 RELATIVE SPEED", 360, 278 + (1 - p2) * 26, 62, "900", COLORS.ink, env * p2, 650);
+        drawSans("PROBLEMS", 360, 354 + (1 - p2) * 26, 64, "900", COLORS.coral, env * p2, 650);
+
+        drawMono("SOLVED STEP BY STEP", 360, 434 + (1 - p3) * 18, 24, "800", COLORS.rust, env * p3, 640);
+
+        // Animated Opposing & Parallel Vector Arrows Showcase
+        const vecP = easeInOutCubic(seg(t, 0.45, 1.35));
+        // Opposite vectors converging
+        drawVectorArrow(155, lerp(155, 330, vecP), 515, COLORS.coral, 5.5, env * p3);
+        drawVectorArrow(565, lerp(565, 390, vecP), 515, COLORS.ink, 5.5, env * p3);
+
+        // Same-direction parallel vectors
+        drawVectorArrow(180, lerp(180, 520, vecP), 562, COLORS.coral, 5.5, env * p3);
+        drawVectorArrow(240, lerp(240, 440, vecP), 584, COLORS.ink, 4.5, env * p3);
+
+        // Formula Pills: OPPOSITE: S1 + S2  |  SAME: S1 - S2
+        const pillP = easeOutBack(seg(t, 0.85, 1.4));
+        const sc = lerp(0.84, 1.0, clamp(pillP, 0, 1.15));
+        const pillA = env * clamp(pillP * 2, 0, 1);
+
+        drawPillBadge("OPPOSITE: S₁ + S₂", 205, 672, 275, 56, COLORS.coral, "#FFFFFF", pillA, sc);
+        drawPillBadge("SAME: S₁ − S₂", 515, 672, 275, 56, COLORS.ink, "#FFFFFF", pillA, sc);
+
+        drawHairline(110, 610, 742, env * p3 * 0.85);
+
+        // 5 Numbered Puzzle Badges (1-5)
+        const pillXs = [180, 270, 360, 450, 540];
+        for (let i = 0; i < 5; i++) {
+          const delay = 1.1 + i * 0.1;
+          const pop = easeOutBack(seg(t, delay, delay + 0.42));
+          const bAlpha = env * clamp(seg(t, delay, delay + 0.22), 0, 1);
+          drawPillBadge(
+            String(i + 1),
+            pillXs[i],
+            820,
+            60,
+            60,
+            i === 4 ? COLORS.rust : i % 2 === 0 ? COLORS.coral : COLORS.ink,
+            "#FFFFFF",
+            bAlpha,
+            clamp(pop, 0, 1.15)
+          );
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (3.0s - 11.5s): PROBLEM #1 — TWO TRAINS MEETING BETWEEN STATIONS
+       * =========================================================================
+       */
+      function renderBeat1TrainsMeeting(t) {
+        if (t < 2.95 || t > 11.6) return;
+        const env = envelope(t, 3.0, 3.4, 11.0, 11.5);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(1, env);
+        drawSans("PROBLEM 1  •  STAGGERED START MEETING", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Stations A & B are 450 km apart.", 360, 206, 27, "800", COLORS.ink, env, 650);
+        drawSans("A leaves 8:00 AM (60 km/h); B 9:00 AM (70 km/h)", 360, 246, 23, "700", COLORS.slate, env, 650);
+
+        // Track coordinates: Station A = 100, Station B = 620 (span = 520px for 450km)
+        const xA = 100;
+        const xB = 620;
+        const span = xB - xA; // 520px
+        const trackY = 415;
+
+        // Phase 1 (4.0s - 5.3s): Train A gets 1-hr head start (60 km = 60/450 * 520 = 69.3px -> x = 169.3)
+        // Phase 2 (5.6s - 8.2s): Both trains move toward each other until meeting at 240 km from A (x = 100 + 240/450 * 520 = 377.3)
+        const headP = easeInOutCubic(seg(t, 4.0, 5.2));
+        const meetP = easeInOutCubic(seg(t, 5.6, 8.1));
+
+        const x9AM = xA + (60 / 450) * span; // 169.33
+        const xMeet = xA + (240 / 450) * span; // 377.33
+
+        const curAX = meetP > 0 ? lerp(x9AM, xMeet, meetP) : lerp(xA, x9AM, headP);
+        const curBX = lerp(xB, xMeet, meetP);
+
+        drawTrackLine(xA, xB, trackY, env, true);
+
+        // Station pins A and B
+        ctx.save();
+        ctx.globalAlpha = env;
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(xA, trackY, 7, 0, Math.PI * 2);
+        ctx.arc(xB, trackY, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        drawMono("STN A", xA, trackY + 24, 17, "800", COLORS.ink, env, 90);
+        drawMono("STN B", xB, trackY + 24, 17, "800", COLORS.ink, env, 90);
+
+        // Glowing 390 km remaining gap bar between curAX and curBX
+        if (meetP < 0.98) {
+          const remKm = Math.round(lerp(450, 390, headP) * (1 - meetP));
+          drawDimensionBracket(
+            curAX,
+            curBX,
+            trackY + 46,
+            headP > 0.8 ? `Remaining Gap = ${remKm} km` : "Total Distance = 450 km",
+            COLORS.coral,
+            "down",
+            env,
+            true
+          );
+        } else {
+          // Highlight meeting pin at 240 km from A
+          ctx.save();
+          ctx.globalAlpha = env;
+          ctx.fillStyle = COLORS.coral;
+          ctx.beginPath();
+          ctx.arc(xMeet, trackY, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          drawMono("MEET: 240 km from A", xMeet, trackY + 48, 19, "800", COLORS.coral, env, 320);
+        }
+
+        // Train A (coral) and Train B (ink)
+        drawVehicleCapsule({
+          cx: curAX,
+          trackY: trackY,
+          width: 78,
+          height: 28,
+          dir: 1,
+          bodyColor: COLORS.coral,
+          topLabel: "60 km/h",
+          alpha: env
+        });
+
+        drawVehicleCapsule({
+          cx: curBX,
+          trackY: trackY,
+          width: 78,
+          height: 28,
+          dir: -1,
+          bodyColor: COLORS.ink,
+          topLabel: "70 km/h",
+          alpha: env
+        });
+
+        drawHairline(110, 610, 515, env * 0.85);
+
+        // Live Step-by-Step Calculation (y = 558..985)
+        const s1P = easeOutCubic(seg(t, 4.1, 4.65));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  1-HR HEAD START (8:00 → 9:00 AM)", 360, 558, 18, "800", COLORS.rust, env * s1P, 650);
+          drawMono("A covers 60 km  →  Gap = 450 − 60 = 390 km", 360, 602, 24, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 5.5, 6.05));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  OPPOSITE RELATIVE SPEED", 360, 662, 18, "800", COLORS.coral, env * s2P, 640);
+          drawMono("S_rel = 60 + 70 = 130 km/h", 360, 704, 26, "800", COLORS.coral, env * s2P, 650);
+        }
+
+        const s3P = easeOutCubic(seg(t, 6.8, 7.35));
+        if (s3P > 0.01) {
+          drawMono("Time = 390 ÷ 130 = 3 hrs after 9:00 AM", 360, 764, 24, "800", COLORS.slate, env * s3P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 8.0, 8.6));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("12:00 PM", 360, 875, 86, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          drawMono("(240 km from Station A)", 360, 956, 23, "800", COLORS.ink, env * clamp(ansPop, 0, 1), 640);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 2 (11.5s - 20.0s): PROBLEM #2 — THIEF & COP HEAD START CHASE
+       * =========================================================================
+       */
+      function renderBeat2ThiefCop(t) {
+        if (t < 11.45 || t > 20.1) return;
+        const env = envelope(t, 11.5, 11.9, 19.5, 20.0);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(2, env);
+        drawSans("PROBLEM 2  •  THIEF & COP CHASE", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Thief starts 150m ahead at 8 m/s.", 360, 206, 27, "800", COLORS.ink, env, 650);
+        drawSans("Cop chases at 10 m/s. Catch time & distance?", 360, 246, 24, "700", COLORS.slate, env, 650);
+
+        // Track at y = 415. Cop starts at x = 95, Thief starts 150m ahead at x = 200.
+        // Cop catches Thief after 750m -> x = 620 (750m = 525px -> 0.7px/m).
+        const trackY = 415;
+        const copStartX = 95;
+        const thiefStartX = 200; // 150m * 0.7 = 105px ahead
+        const catchX = 620; // 750m * 0.7 = 525px from copStartX
+
+        const chaseP = easeInOutCubic(seg(t, 12.6, 16.2));
+        const curCopX = lerp(copStartX, catchX, chaseP);
+        const curThiefX = lerp(thiefStartX, catchX, chaseP);
+
+        drawTrackLine(70, 650, trackY, env, false);
+
+        // Shrinking gap bracket between Cop and Thief
+        const remGapM = Math.max(0, Math.round(150 * (1 - chaseP)));
+        if (remGapM > 4) {
+          drawDimensionBracket(
+            curCopX,
+            curThiefX,
+            trackY + 24,
+            `Gap = ${remGapM}m`,
+            COLORS.coral,
+            "down",
+            env,
+            true
+          );
+        } else {
+          drawMono("CAUGHT AT 750m!", catchX - 65, trackY + 34, 19, "800", COLORS.coral, env, 220);
+        }
+
+        // Cop (coral) and Thief (ink) runner icons
+        drawRunnerFigure(curCopX, trackY, 1, COLORS.coral, "COP 10 m/s", env);
+        drawRunnerFigure(curThiefX, trackY, 1, COLORS.ink, "THIEF 8 m/s", env);
+
+        drawHairline(110, 610, 495, env * 0.85);
+
+        // Live Step-by-Step Calculation (y = 542..985)
+        const s1P = easeOutCubic(seg(t, 12.3, 12.85));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  SAME DIRECTION RELATIVE SPEED", 360, 542, 18, "800", COLORS.coral, env * s1P, 650);
+          drawMono("S_rel = 10 − 8 = 2 m/s", 360, 586, 28, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 13.7, 14.25));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  TIME TO CLOSE 150m GAP", 360, 646, 18, "800", COLORS.rust, env * s2P, 640);
+          drawMono("Time = 150 ÷ 2 = 75 sec", 360, 690, 28, "800", COLORS.rust, env * s2P, 650);
+        }
+
+        const s3P = easeOutCubic(seg(t, 15.1, 15.65));
+        if (s3P > 0.01) {
+          drawMono("Thief dist = 8 × 75 = 600 m (Cop = 750 m)", 360, 752, 23, "800", COLORS.slate, env * s3P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 16.2, 16.8));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("75 SEC  •  600 m", 360, 868, 62, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          drawSans("(Thief runs 600 m before capture)", 360, 948, 21, "700", COLORS.slate, env * clamp(ansPop, 0, 1), 640);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 3 (20.0s - 28.5s): PROBLEM #3 — MOVING WALKWAY (WITH VS AGAINST)
+       * =========================================================================
+       */
+      function renderBeat3Walkway(t) {
+        if (t < 19.95 || t > 28.6) return;
+        const env = envelope(t, 20.0, 20.4, 28.0, 28.5);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(3, env);
+        drawSans("PROBLEM 3  •  MOVING WALKWAY (120 m)", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Walkway = 1.5 m/s  •  Person = 2.5 m/s", 360, 208, 27, "800", COLORS.ink, env, 650);
+
+        // Two Parallel Moving Walkway Tracks:
+        // Track A (y = 345): WITH walkway (2.5 + 1.5 = 4.0 m/s -> crosses in 30s)
+        // Track B (y = 485): AGAINST walkway (2.5 - 1.5 = 1.0 m/s -> crosses in 120s)
+        const trackLeft = 110;
+        const trackRight = 610; // 500px = 120m
+        const trackAY = 345;
+        const trackBY = 485;
+
+        const moveP = easeInOutCubic(seg(t, 21.0, 25.0));
+        // Track A covers 100% of 120m; Track B covers 25% in the same elapsed window (1.0 vs 4.0 m/s)
+        const posAX = lerp(trackLeft, trackRight, moveP);
+        const posBX = lerp(trackLeft, lerp(trackLeft, trackRight, 0.25), moveP);
+
+        // Draw Walkway A belt & belt chevrons
+        drawTrackLine(trackLeft, trackRight, trackAY, env, false);
+        drawVectorArrow(270, 450, trackAY + 16, COLORS.coral, 3.5, env * 0.75);
+        drawMono("Belt: 1.5 m/s →", 360, trackAY + 34, 16, "800", COLORS.coral, env, 240);
+        drawRunnerFigure(posAX, trackAY, 1, COLORS.coral, "WITH: 4.0 m/s", env);
+
+        // Draw Walkway B belt & opposing belt chevrons
+        drawTrackLine(trackLeft, trackRight, trackBY, env, false);
+        drawVectorArrow(450, 270, trackBY + 16, COLORS.ink, 3.5, env * 0.75);
+        drawMono("← Belt: 1.5 m/s", 360, trackBY + 34, 16, "800", COLORS.ink, env, 240);
+        drawRunnerFigure(posBX, trackBY, 1, COLORS.ink, "AGAINST: 1.0 m/s", env);
+
+        drawHairline(110, 610, 560, env * 0.85);
+
+        // Side-by-Side Comparison Calculations (y = 605..985)
+        const leftP = easeOutCubic(seg(t, 21.4, 22.0));
+        const rightP = easeOutCubic(seg(t, 22.6, 23.2));
+        const popBoth = easeOutBack(seg(t, 24.4, 25.0));
+
+        // Vertical center divider between WITH and AGAINST columns
+        ctx.save();
+        ctx.globalAlpha = env * 0.75;
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(360, 595);
+        ctx.lineTo(360, 945);
+        ctx.stroke();
+        ctx.restore();
+
+        // Left Column: WITH WALKWAY
+        if (leftP > 0.01) {
+          drawSans("WITH WALKWAY", 190, 615, 20, "800", COLORS.coral, env * leftP, 260);
+          drawMono("2.5 + 1.5 = 4.0 m/s", 190, 668, 22, "800", COLORS.ink, env * leftP, 270);
+          drawMono("120 ÷ 4.0", 190, 722, 24, "800", COLORS.slate, env * leftP, 260);
+
+          if (popBoth > 0.01) {
+            const sc = lerp(0.84, 1.0, clamp(popBoth, 0, 1.15));
+            drawExtrudedMono("30 SEC", 190, 825, 58, COLORS.coral, COLORS.rust, 4, env * clamp(popBoth * 2, 0, 1), sc);
+          }
+        }
+
+        // Right Column: AGAINST WALKWAY
+        if (rightP > 0.01) {
+          drawSans("AGAINST WALKWAY", 530, 615, 20, "800", COLORS.ink, env * rightP, 260);
+          drawMono("2.5 − 1.5 = 1.0 m/s", 530, 668, 22, "800", COLORS.ink, env * rightP, 270);
+          drawMono("120 ÷ 1.0", 530, 722, 24, "800", COLORS.slate, env * rightP, 260);
+
+          if (popBoth > 0.01) {
+            const sc = lerp(0.84, 1.0, clamp(popBoth, 0, 1.15));
+            drawExtrudedMono("120 SEC", 530, 825, 56, COLORS.ink, COLORS.hairline, 4, env * clamp(popBoth * 2, 0, 1), sc);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 4 (28.5s - 37.0s): PROBLEM #4 — CIRCULAR TRACK MEETING (600 m)
+       * =========================================================================
+       */
+      function renderBeat4CircularTrack(t) {
+        if (t < 28.45 || t > 37.1) return;
+        const env = envelope(t, 28.5, 28.9, 36.5, 37.0);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(4, env);
+        drawSans("PROBLEM 4  •  CIRCULAR TRACK (600 m)", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Cyclists start together at 12 m/s & 8 m/s", 360, 208, 27, "800", COLORS.ink, env, 650);
+
+        // Dual Circular Tracks Side-by-Side (y = 395):
+        // Left Circle (cx = 195): Opposite Directions -> Meet in 30s
+        // Right Circle (cx = 525): Same Direction -> Lap in 150s
+        const r = 104;
+        const cy = 395;
+        const leftCx = 195;
+        const rightCx = 525;
+
+        const orbitP = easeInOutCubic(seg(t, 29.4, 33.4));
+
+        // --- LEFT CIRCLE: OPPOSITE DIRECTIONS ---
+        ctx.save();
+        ctx.globalAlpha = env;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(leftCx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Start marker at top (-90 deg)
+        ctx.fillStyle = COLORS.slate;
+        ctx.beginPath();
+        ctx.arc(leftCx, cy - r, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cyclist 1 (12 m/s clockwise -> covers 360m = 216 deg)
+        // Cyclist 2 (8 m/s counter-clockwise -> covers 240m = 144 deg)
+        // They meet at +126 deg from top (-90 + 216 = +126 deg)!
+        const angA1 = (-90 + orbitP * 216) * (Math.PI / 180);
+        const angA2 = (-90 - orbitP * 144) * (Math.PI / 180);
+
+        ctx.fillStyle = COLORS.coral;
+        ctx.beginPath();
+        ctx.arc(leftCx + Math.cos(angA1) * r, cy + Math.sin(angA1) * r, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(leftCx + Math.cos(angA2) * r, cy + Math.sin(angA2) * r, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        drawMono("OPPOSITE", leftCx, cy - 14, 18, "800", COLORS.coral, env, 150);
+        drawMono("600 m", leftCx, cy + 12, 17, "700", COLORS.slate, env, 150);
+
+        // --- RIGHT CIRCLE: SAME DIRECTION ---
+        ctx.save();
+        ctx.globalAlpha = env;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(rightCx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.slate;
+        ctx.beginPath();
+        ctx.arc(rightCx, cy - r, 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cyclist 1 (12 m/s -> 3 full laps = 1080 deg); Cyclist 2 (8 m/s -> 2 full laps = 720 deg)
+        const angB1 = (-90 + orbitP * 1080) * (Math.PI / 180);
+        const angB2 = (-90 + orbitP * 720) * (Math.PI / 180);
+
+        ctx.fillStyle = COLORS.coral;
+        ctx.beginPath();
+        ctx.arc(rightCx + Math.cos(angB1) * r, cy + Math.sin(angB1) * r, 10, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(rightCx + Math.cos(angB2) * r, cy + Math.sin(angB2) * r, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        drawMono("SAME WAY", rightCx, cy - 14, 18, "800", COLORS.ink, env, 150);
+        drawMono("+1 LAP = 600m", rightCx, cy + 12, 15, "700", COLORS.slate, env, 160);
+
+        drawHairline(110, 610, 545, env * 0.85);
+
+        // Side-by-Side Formulas & Answers (y = 595..955)
+        const leftCalcP = easeOutCubic(seg(t, 30.0, 30.6));
+        const rightCalcP = easeOutCubic(seg(t, 31.2, 31.8));
+        const popAns = easeOutBack(seg(t, 33.2, 33.8));
+
+        ctx.save();
+        ctx.globalAlpha = env * 0.75;
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(360, 585);
+        ctx.lineTo(360, 940);
+        ctx.stroke();
+        ctx.restore();
+
+        if (leftCalcP > 0.01) {
+          drawSans("(A) OPPOSITE DIRECTIONS", leftCx, 602, 18, "800", COLORS.coral, env * leftCalcP, 270);
+          drawMono("S_rel = 12 + 8 = 20 m/s", leftCx, 652, 21, "800", COLORS.ink, env * leftCalcP, 270);
+          drawMono("600 ÷ 20", leftCx, 704, 24, "800", COLORS.slate, env * leftCalcP, 260);
+
+          if (popAns > 0.01) {
+            const sc = lerp(0.84, 1.0, clamp(popAns, 0, 1.15));
+            drawExtrudedMono("30 SEC", leftCx, 815, 58, COLORS.coral, COLORS.rust, 4, env * clamp(popAns * 2, 0, 1), sc);
+          }
+        }
+
+        if (rightCalcP > 0.01) {
+          drawSans("(B) SAME DIRECTION", rightCx, 602, 18, "800", COLORS.ink, env * rightCalcP, 270);
+          drawMono("S_rel = 12 − 8 = 4 m/s", rightCx, 652, 21, "800", COLORS.ink, env * rightCalcP, 270);
+          drawMono("600 ÷ 4", rightCx, 704, 24, "800", COLORS.slate, env * rightCalcP, 260);
+
+          if (popAns > 0.01) {
+            const sc = lerp(0.84, 1.0, clamp(popAns, 0, 1.15));
+            drawExtrudedMono("150 SEC", rightCx, 815, 54, COLORS.ink, COLORS.hairline, 4, env * clamp(popAns * 2, 0, 1), sc);
+            drawMono("(2 min 30 sec)", rightCx, 882, 20, "800", COLORS.rust, env * clamp(popAns, 0, 1), 260);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 5 (37.0s - 44.0s): PROBLEM #5 — TWO BUSES DIVERGING AFTER PASSING
+       * =========================================================================
+       */
+      function renderBeat5DivergingBuses(t) {
+        if (t < 36.95 || t > 44.1) return;
+        const env = envelope(t, 37.0, 37.4, 43.5, 44.0);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(5, env);
+        drawSans("PROBLEM 5  •  DIVERGING SEPARATION", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Buses pass at 10:00 AM (55 & 65 km/h).", 360, 206, 27, "800", COLORS.ink, env, 650);
+        drawSans("How far apart at 12:30 PM?", 360, 246, 25, "700", COLORS.slate, env, 650);
+
+        // Track at y = 415. Crossing center pin at x = 360 (10:00 AM).
+        // Bus A (55 km/h <- left) reaches x = 140; Bus B (65 km/h -> right) reaches x = 600.
+        const trackY = 415;
+        const midX = 360;
+        const divP = easeInOutCubic(seg(t, 38.0, 40.8));
+
+        const curLeftX = lerp(midX - 36, 135, divP);
+        const curRightX = lerp(midX + 36, 605, divP);
+
+        drawTrackLine(70, 650, trackY, env, false);
+
+        // 10:00 AM Crossing Center Marker
+        ctx.save();
+        ctx.globalAlpha = env;
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.arc(midX, trackY, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        drawMono("10:00 AM", midX, trackY + 20, 15, "800", COLORS.slate, env, 120);
+
+        // Expanding separation bracket between the two diverging buses
+        const sepKm = Math.round(300 * divP);
+        drawDimensionBracket(
+          curLeftX,
+          curRightX,
+          trackY + 42,
+          divP > 0.1 ? `Separation = ${sepKm} km` : "0 km at 10:00 AM",
+          COLORS.coral,
+          "down",
+          env,
+          true
+        );
+
+        drawVehicleCapsule({
+          cx: curLeftX,
+          trackY: trackY,
+          width: 78,
+          height: 28,
+          dir: -1,
+          bodyColor: COLORS.ink,
+          topLabel: "← 55 km/h",
+          alpha: env
+        });
+
+        drawVehicleCapsule({
+          cx: curRightX,
+          trackY: trackY,
+          width: 78,
+          height: 28,
+          dir: 1,
+          bodyColor: COLORS.coral,
+          topLabel: "65 km/h →",
+          alpha: env
+        });
+
+        drawHairline(110, 610, 515, env * 0.85);
+
+        // Live Step-by-Step Calculation (y = 558..985)
+        const s1P = easeOutCubic(seg(t, 37.7, 38.25));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  OPPOSITE RELATIVE SPEED", 360, 558, 18, "800", COLORS.coral, env * s1P, 640);
+          drawMono("S_rel = 55 + 65 = 120 km/h", 360, 602, 28, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 38.9, 39.45));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  ELAPSED TIME", 360, 662, 18, "800", COLORS.rust, env * s2P, 640);
+          drawMono("10:00 AM → 12:30 PM = 2.5 hrs", 360, 704, 26, "800", COLORS.rust, env * s2P, 650);
+        }
+
+        const s3P = easeOutCubic(seg(t, 40.0, 40.55));
+        if (s3P > 0.01) {
+          drawMono("Separation = 120 km/h × 2.5 hrs", 360, 764, 25, "800", COLORS.slate, env * s3P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 40.9, 41.5));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 300 KM", 360, 875, 92, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 6 (44.0s - 48.0s): COMPLETE ANSWER KEY RECAP & SEAMLESS LOOP
+       * =========================================================================
+       */
+      function renderBeat6Recap(t) {
+        if (t < 43.95) return;
+        const env = envelope(t, 44.0, 44.4, 47.4, 48.0);
+        if (env <= 0.005) return;
+
+        const headP = easeOutCubic(seg(t, 44.05, 44.45));
+        drawSans("COMPLETE ANSWER KEY", 360, 145, 26, "900", COLORS.coral, env * headP, 640);
+        drawSans("ALL 5 RELATIVE SPEED PROBLEMS SOLVED", 360, 190, 19, "700", COLORS.slate, env * headP, 650);
+
+        drawHairline(72, 648, 236, env * headP * 0.85);
+
+        const rows = [
+          { num: "1.", prompt: "Two Trains (450 km)", rel: "130 km/h", ans: "12:00 PM" },
+          { num: "2.", prompt: "Thief & Cop (150 m)", rel: "2 m/s", ans: "75s / 600m" },
+          { num: "3.", prompt: "Walkway (120 m)", rel: "4 / 1 m/s", ans: "30s / 120s" },
+          { num: "4.", prompt: "Circular Track (600 m)", rel: "20 / 4 m/s", ans: "30s / 150s" },
+          { num: "5.", prompt: "Diverging Buses (2.5h)", rel: "120 km/h", ans: "300 km" }
+        ];
+
+        const startY = 320;
+        const rowGap = 136;
+
+        for (let i = 0; i < rows.length; i++) {
+          const delay = 44.25 + i * 0.15;
+          const rp = easeOutCubic(seg(t, delay, delay + 0.42));
+          const rAlpha = env * rp;
+          if (rAlpha <= 0.005) continue;
+
+          const y = startY + i * rowGap + (1 - rp) * 16;
+
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+
+          // Index number
+          ctx.font = `800 24px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.slate;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(rows[i].num, 60, y - 12);
+
+          // Problem title
+          ctx.font = `700 22px ${FONTS.sans}`;
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(rows[i].prompt, 102, y - 12);
+
+          // Relative speed subtitle
+          ctx.font = `700 17px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.rust;
+          ctx.fillText(`S_rel = ${rows[i].rel}`, 102, y + 18);
+
+          // Right-aligned terracotta coral answer
+          ctx.font = `800 26px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.coral;
+          ctx.textAlign = "right";
+          ctx.fillText(rows[i].ans, 660, y);
+
+          ctx.restore();
+
+          if (i < rows.length - 1) {
+            drawHairline(60, 660, y + rowGap * 0.5, rAlpha * 0.55);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (1152 FRAMES @ 24FPS = 48.0s LOOP)
+       * =========================================================================
+       */
+      function renderFrame(frameIdx) {
+        const wrappedFrame = ((frameIdx % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const t = wrappedFrame / FPS;
+
+        // Pure white #FFFFFF canvas background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Choreographed 7-Beat Sequence
+        renderBeat0Hook(t);
+        renderBeat1TrainsMeeting(t);
+        renderBeat2ThiefCop(t);
+        renderBeat3Walkway(t);
+        renderBeat4CircularTrack(t);
+        renderBeat5DivergingBuses(t);
+        renderBeat6Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI controls)
+        const progress = wrappedFrame / TOTAL_FRAMES;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

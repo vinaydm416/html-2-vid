@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Fast Mental Division Trick</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #111413;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: Inter, 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FFFFFF;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="reelCanvas"></canvas>
+
+  <script>
+    /**
+     * 60-Second (1440 Frames @ 24fps) Vertical Motion Graphics Reel (720 x 1200)
+     * Topic: Fast Mental Division Trick (Vedic Flag Method / Dhwajanka)
+     * Palette: Pure White (#FFFFFF), Terracotta Coral (#E07846), Deep Extrusion Rust (#9E4A24),
+     *          Charcoal Ink (#1F2421), Slate Gray (#64748B).
+     * Pure HTML5 Canvas, zero UI clutter, zero boxes/cards, deterministic frame timeline.
+     */
+    (function () {
+      const canvas = document.getElementById("reelCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Logical 9:15 vertical resolution
+      const W = 720;
+      const H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds exact
+
+      // Crisp Minimalist Studio Palette
+      const COLORS = {
+        bg: "#FFFFFF",
+        ink: "#1F2421",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        slate: "#64748B",
+        slateLight: "rgba(100, 116, 139, 0.16)",
+        coralTint: "rgba(224, 120, 70, 0.14)"
+      };
+
+      const SANS = "Inter, 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+      // High-DPI devicePixelRatio scaling with responsive viewport fit
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      // Math & Easing Helpers
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Safe-zone text renderer with ctx.measureText() clamping (>= 48px horizontal margins)
+      function drawClampedText(text, x, y, maxWidth, font, color, align = "center", baseline = "middle") {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+        const measured = ctx.measureText(text).width;
+        if (measured > maxWidth && measured > 0) {
+          const scale = maxWidth / measured;
+          ctx.translate(x, y);
+          ctx.scale(scale, scale);
+          ctx.fillText(text, 0, 0);
+        } else {
+          ctx.fillText(text, x, y);
+        }
+        ctx.restore();
+      }
+
+      // Draw a curved directional arc with arrowhead (used for remainder carry & flag subtraction)
+      function drawCurvedArrow(x1, y1, cx, cy, x2, y2, progress, color, width = 5, dashed = false, alpha = 1) {
+        const p = easeOutCubic(clamp(progress));
+        if (p <= 0.01 || alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+        if (dashed) {
+          ctx.setLineDash([10, 8]);
+        }
+
+        // Sample quadratic bezier up to parameter p
+        const steps = 28;
+        const maxStep = Math.max(1, Math.floor(steps * p));
+        ctx.beginPath();
+        for (let i = 0; i <= maxStep; i++) {
+          const t = (i / steps) * (p / (maxStep / steps));
+          const u = 1 - t;
+          const px = u * u * x1 + 2 * u * t * cx + t * t * x2;
+          const py = u * u * y1 + 2 * u * t * cy + t * t * y2;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Arrowhead at tip
+        if (p > 0.25) {
+          const t = p;
+          const u = 1 - t;
+          const tipX = u * u * x1 + 2 * u * t * cx + t * t * x2;
+          const tipY = u * u * y1 + 2 * u * t * cy + t * t * y2;
+          const dx = 2 * u * (cx - x1) + 2 * t * (x2 - cx);
+          const dy = 2 * u * (cy - y1) + 2 * t * (y2 - cy);
+          const angle = Math.atan2(dy, dx);
+          const headLen = 14;
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(tipX - headLen * Math.cos(angle - 0.42), tipY - headLen * Math.sin(angle - 0.42));
+          ctx.lineTo(tipX - headLen * Math.cos(angle + 0.42), tipY - headLen * Math.sin(angle + 0.42));
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Draw a miniature flagpole glyph next to the raised Flag Digit
+      function drawFlagIcon(x, y, scale, color, alpha = 1) {
+        if (scale <= 0.01 || alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Pole
+        ctx.strokeStyle = COLORS.rust;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(0, 14);
+        ctx.lineTo(0, -16);
+        ctx.stroke();
+
+        // Pennant triangle
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(1.5, -16);
+        ctx.lineTo(20, -9);
+        ctx.lineTo(1.5, -2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Crisp Minimalist Studio Backdrop with subtle architectural grid & warm editorial aura
+      function drawStudioBackdrop(frame) {
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        const t = frame / TOTAL_FRAMES;
+        const driftX = Math.sin(t * Math.PI * 4) * 32;
+        const driftY = Math.cos(t * Math.PI * 2) * 40;
+
+        // Subtle terracotta aura wash
+        const g1 = ctx.createRadialGradient(160 + driftX, 270 + driftY, 10, 160 + driftX, 270 + driftY, 380);
+        g1.addColorStop(0, "rgba(224, 120, 70, 0.055)");
+        g1.addColorStop(1, "rgba(224, 120, 70, 0)");
+        ctx.fillStyle = g1;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle slate aura wash
+        const g2 = ctx.createRadialGradient(560 - driftX, 890 - driftY, 10, 560 - driftX, 890 - driftY, 390);
+        g2.addColorStop(0, "rgba(100, 116, 139, 0.05)");
+        g2.addColorStop(1, "rgba(100, 116, 139, 0)");
+        ctx.fillStyle = g2;
+        ctx.fillRect(0, 0, W, H);
+
+        // Fine dot register grid strictly inside safe margins
+        ctx.fillStyle = "rgba(100, 116, 139, 0.14)";
+        const step = 48;
+        const scrollY = (frame * 0.35) % step;
+        for (let x = 48; x <= W - 48; x += step) {
+          for (let y = 114 + scrollY; y <= H - 48; y += step) {
+            ctx.beginPath();
+            ctx.arc(x, y, 1.25, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Fixed Top Progress Bar (y=0, h=6px) & Fixed Topic Title ('FAST MENTAL DIVISION' at y=54px)
+      function drawFixedHeader(frame) {
+        const progress = clamp(frame / (TOTAL_FRAMES - 1));
+
+        // Subtle track
+        ctx.fillStyle = "rgba(100, 116, 139, 0.14)";
+        ctx.fillRect(0, 0, W, 6);
+
+        // Terracotta Coral -> Rust progress fill
+        const grad = ctx.createLinearGradient(0, 0, W * Math.max(0.01, progress), 0);
+        grad.addColorStop(0, COLORS.coral);
+        grad.addColorStop(1, COLORS.rust);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W * progress, 6);
+
+        // Fixed topic title at y=54px
+        drawClampedText(
+          "FAST MENTAL DIVISION",
+          W / 2,
+          54,
+          W - 96,
+          `900 26px ${SANS}`,
+          COLORS.ink
+        );
+
+        // Crisp hairline divider separating header from safe canvas stage (y >= 110)
+        ctx.strokeStyle = "rgba(100, 116, 139, 0.22)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(48, 88);
+        ctx.lineTo(W - 48, 88);
+        ctx.stroke();
+      }
+
+      /**
+       * SCENE 1: HOOK & CORE IDEA (Frames 0–120, 0–5s)
+       * - Kinetic title reveal 'DIVIDE WITHOUT PAPER'
+       * - Bold visual split: 2-digit divisor (42) splits into 'BASE DIVISOR' (4) on left
+       *   and raised 'FLAG DIGIT' (2) on right.
+       * - Callout: 'SPLIT & FLAG'
+       */
+      function renderHook(f) {
+        const local = f; // 0..120
+        const outro = 1 - easeInOutCubic(invLerp(104, 120, local));
+        const breathe = 1 + 0.02 * Math.sin((local / 120) * Math.PI * 2);
+
+        ctx.save();
+        ctx.globalAlpha = outro;
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(breathe, breathe);
+        ctx.translate(-W / 2, -H / 2);
+
+        // Kinetic Title Reveal (0..36)
+        const titleScale = easeOutBack(invLerp(2, 22, local));
+        if (titleScale > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 235);
+          ctx.scale(titleScale, titleScale);
+          drawClampedText("DIVIDE WITHOUT", 0, -34, W - 96, `900 58px ${SANS}`, COLORS.ink);
+          drawClampedText("PAPER", 0, 34, W - 96, `900 66px ${SANS}`, COLORS.coral);
+
+          // Rust extrusion accent rule
+          const barW = 190 * easeOutCubic(invLerp(8, 28, local));
+          ctx.fillStyle = COLORS.rust;
+          ctx.fillRect(-barW, 82, barW * 2, 5);
+          ctx.restore();
+        }
+
+        // Divisor Split Stage (Frames 26..120): '42' splits into Base '4' (left) and raised Flag '2' (right)
+        const splitProg = easeInOutCubic(invLerp(42, 68, local));
+        const numIn = easeOutBack(invLerp(24, 42, local));
+
+        if (numIn > 0.01) {
+          const centerY = 585;
+          const baseX = lerp(W / 2 - 44, 240, splitProg);
+          const flagX = lerp(W / 2 + 44, 480, splitProg);
+          const flagY = lerp(centerY, centerY - 58, splitProg);
+
+          // Subtle split divider line growing between Base and Flag
+          if (splitProg > 0.05) {
+            ctx.save();
+            ctx.globalAlpha = outro * splitProg;
+            ctx.strokeStyle = COLORS.slate;
+            ctx.lineWidth = 3;
+            ctx.setLineDash([8, 8]);
+            ctx.beginPath();
+            ctx.moveTo(W / 2, centerY - 120);
+            ctx.lineTo(W / 2, centerY + 110);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Base Digit '4' with deep rust extrusion shadow
+          ctx.save();
+          ctx.translate(baseX, centerY);
+          ctx.scale(numIn, numIn);
+          drawClampedText("4", 5, 6, 150, `900 148px ${MONO}`, "rgba(158, 74, 36, 0.16)");
+          drawClampedText("4", 0, 0, 150, `900 148px ${MONO}`, COLORS.ink);
+          ctx.restore();
+
+          // Raised Flag Digit '2' in Terracotta Coral + Flag Icon
+          const flagScale = lerp(1.0, 0.78, splitProg);
+          ctx.save();
+          ctx.translate(flagX, flagY);
+          ctx.scale(numIn * flagScale, numIn * flagScale);
+          drawClampedText("2", 4, 5, 130, `900 148px ${MONO}`, "rgba(158, 74, 36, 0.22)");
+          drawClampedText("2", 0, 0, 130, `900 148px ${MONO}`, COLORS.coral);
+          ctx.restore();
+
+          // Miniature flag pennant popping beside raised digit
+          drawFlagIcon(flagX + 54, flagY - 46, easeOutBack(invLerp(54, 72, local)), COLORS.coral, outro);
+
+          // Labels beneath Base & Flag
+          const labelIn = easeOutCubic(invLerp(56, 74, local));
+          if (labelIn > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = outro * labelIn;
+            drawClampedText("BASE DIVISOR", baseX, centerY + 118, 240, `800 24px ${SANS}`, COLORS.ink);
+            drawClampedText("FLAG DIGIT", flagX, flagY + 112, 240, `800 24px ${SANS}`, COLORS.coral);
+            ctx.restore();
+          }
+        }
+
+        // Bottom Callout: 'SPLIT & FLAG' (Frames 74..120)
+        const callIn = easeOutBack(invLerp(74, 92, local));
+        if (callIn > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 925);
+          ctx.scale(callIn, callIn);
+          drawClampedText("SPLIT & FLAG", 0, 0, W - 96, `900 62px ${SANS}`, COLORS.rust);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 2: BLUEPRINT — THE 3-STEP LOOP (Frames 120–336, 5–14s, duration 216f)
+       * Visual rhythm loop:
+       *   Step 1: 'DIVIDE BY BASE' (arrow into first digit)
+       *   Step 2: 'ATTACH REMAINDER' (curved arc sliding remainder next to next digit)
+       *   Step 3: 'SUBTRACT FLAG × Q' (minus pulse from raised flag digit)
+       * Concise formula line: 'NEW = NEXT − (FLAG × Q)'
+       */
+      function renderBlueprint(f) {
+        const local = f - 120; // 0..216
+        const intro = easeOutCubic(invLerp(0, 16, local));
+        const outro = 1 - easeInOutCubic(invLerp(200, 216, local));
+
+        ctx.save();
+        ctx.globalAlpha = intro * outro;
+
+        // Subtle zoom breathing
+        const zoom = 1 + 0.02 * Math.sin((local / 216) * Math.PI);
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W / 2, -H / 2);
+
+        drawClampedText("THE 3-STEP LOOP", W / 2, 155, W - 96, `800 30px ${SANS}`, COLORS.slate);
+
+        // Active Step: 0 (frames 0..64), 1 (frames 64..128), 2 (frames 128..192), All (192..216)
+        const activeStep = local < 64 ? 0 : local < 128 ? 1 : 2;
+        const stepLocal = local < 64 ? local : local < 128 ? local - 64 : local - 128;
+
+        // Schematic Layout:
+        // Left: Base [B] & Raised Flag [F]
+        // Right: Dividend Nodes [D1] -> [D2] -> [D3]
+        // Bottom: Quotient [Q]
+        const baseX = 165;
+        const baseY = 390;
+        const flagX = 248;
+        const flagY = 315;
+
+        const d1X = 390;
+        const d2X = 535;
+        const divY = 390;
+        const qY = 555;
+
+        // Vertical Vedic division bar separating divisor & dividend
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(315, 275);
+        ctx.lineTo(315, 470);
+        ctx.stroke();
+
+        // Horizontal quotient bar
+        ctx.beginPath();
+        ctx.moveTo(315, 470);
+        ctx.lineTo(615, 470);
+        ctx.stroke();
+
+        // Base Digit Node 'B'
+        const bActive = activeStep === 0;
+        drawClampedText("B", baseX, baseY, 80, `900 72px ${MONO}`, bActive ? COLORS.coral : COLORS.ink);
+
+        // Raised Flag Digit Node 'F'
+        const fActive = activeStep === 2;
+        drawClampedText("F", flagX, flagY, 64, `900 52px ${MONO}`, fActive ? COLORS.coral : COLORS.rust);
+        drawFlagIcon(flagX + 34, flagY - 26, 0.82, fActive ? COLORS.coral : COLORS.rust, 1);
+
+        // Dividend Nodes 'D1' and 'D2'
+        drawClampedText("D1", d1X, divY, 100, `800 62px ${MONO}`, activeStep === 0 ? COLORS.ink : COLORS.slate);
+        drawClampedText("D2", d2X, divY, 100, `800 62px ${MONO}`, activeStep >= 1 ? COLORS.ink : COLORS.slate);
+
+        // Step 1 Animation: Arrow from Base B into D1 & down to Q
+        if (activeStep === 0) {
+          const p1 = invLerp(4, 28, stepLocal);
+          drawCurvedArrow(baseX + 34, baseY - 12, 275, baseY - 68, d1X - 42, divY - 14, p1, COLORS.coral, 5);
+          const p2 = invLerp(22, 46, stepLocal);
+          drawCurvedArrow(d1X, divY + 42, d1X, divY + 75, d1X, qY - 38, p2, COLORS.coral, 5);
+        }
+
+        // Quotient 'Q' appears after Step 1
+        if (local >= 34) {
+          const qPop = easeOutBack(invLerp(34, 50, local));
+          ctx.save();
+          ctx.translate(d1X, qY);
+          ctx.scale(qPop, qPop);
+          drawClampedText("Q", 0, 0, 80, `900 64px ${MONO}`, activeStep === 0 || activeStep === 2 ? COLORS.coral : COLORS.ink);
+          ctx.restore();
+        }
+
+        // Step 2 Animation: Remainder 'r' slides along curved arc beside D2
+        if (activeStep >= 1) {
+          const rProg = activeStep === 1 ? invLerp(6, 36, stepLocal) : 1;
+          drawCurvedArrow(d1X + 26, divY + 24, 445, divY + 86, d2X - 48, divY + 14, rProg, COLORS.coral, 5);
+          if (rProg > 0.35) {
+            const rAlpha = invLerp(0.35, 0.75, rProg);
+            ctx.save();
+            ctx.globalAlpha = intro * outro * rAlpha;
+            drawClampedText("r", d2X - 54, divY - 12, 50, `900 38px ${MONO}`, COLORS.coral);
+            ctx.restore();
+          }
+        }
+
+        // Step 3 Animation: Minus pulse from Flag F & Q into rD2
+        if (activeStep === 2) {
+          const fProg = invLerp(6, 36, stepLocal);
+          drawCurvedArrow(flagX + 26, flagY - 8, 395, 225, d2X - 10, divY - 46, fProg, COLORS.rust, 5, true);
+          drawCurvedArrow(d1X + 32, qY - 14, 485, 535, d2X, divY + 44, fProg, COLORS.rust, 5, true);
+
+          if (fProg > 0.45) {
+            const mPop = easeOutBack(invLerp(0.45, 0.85, fProg));
+            ctx.save();
+            ctx.translate(d2X, divY - 76);
+            ctx.scale(mPop, mPop);
+            drawClampedText("−(F×Q)", 0, 0, 160, `900 30px ${MONO}`, COLORS.rust);
+            ctx.restore();
+          }
+        }
+
+        // Active Step Title & Number Callout (y = 715)
+        const stepLabels = [
+          { num: "STEP 1", title: "DIVIDE BY BASE", color: COLORS.coral },
+          { num: "STEP 2", title: "ATTACH REMAINDER", color: COLORS.coral },
+          { num: "STEP 3", title: "SUBTRACT FLAG × Q", color: COLORS.rust }
+        ];
+        const currMeta = stepLabels[activeStep];
+        const labelPop = easeOutBack(invLerp(0, 14, stepLocal));
+
+        ctx.save();
+        ctx.translate(W / 2, 715);
+        ctx.scale(labelPop, labelPop);
+        drawClampedText(currMeta.num, 0, -34, W - 96, `800 26px ${SANS}`, COLORS.slate);
+        drawClampedText(currMeta.title, 0, 18, W - 96, `900 48px ${SANS}`, currMeta.color);
+        ctx.restore();
+
+        // Concise Formula Line at bottom (y = 925): 'NEW = NEXT − (FLAG × Q)'
+        const formIn = easeOutCubic(invLerp(12, 34, local));
+        ctx.save();
+        ctx.globalAlpha = intro * outro * formIn;
+
+        // Clean hairline top & bottom rules (zero boxes)
+        ctx.strokeStyle = "rgba(100, 116, 139, 0.28)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(84, 875);
+        ctx.lineTo(W - 84, 875);
+        ctx.moveTo(84, 975);
+        ctx.lineTo(W - 84, 975);
+        ctx.stroke();
+
+        drawClampedText(
+          "NEW = NEXT − (FLAG × Q)",
+          W / 2,
+          925,
+          W - 96,
+          `900 36px ${MONO}`,
+          COLORS.ink
+        );
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      /**
+       * REUSABLE VEDIC FLAG DIVISION WORKED EXAMPLE RENDERER
+       * Renders:
+       * - Base Divisor (left) & Raised Flag Digit with miniature pennant (top-left)
+       * - Dividend digits spaced cleanly on right of vertical bar
+       * - Flowing remainder arcs attaching beside the next digit
+       * - Flag × Q subtraction callout & clean adjusted dividend number
+       * - Quotient digits dropping smoothly into slots beneath horizontal bar
+       * - Final zero-remainder verification & celebratory bold result stamp
+       */
+      function renderDivisionExample(local, duration, cfg, transitionMode) {
+        const introT = invLerp(0, 18, local);
+        const outroT = invLerp(duration - 16, duration, local);
+        const alpha = easeOutCubic(introT) * (1 - easeInOutCubic(outroT));
+
+        let tx = 0;
+        let sc = 1;
+        if (transitionMode === "whipPan") {
+          tx = (1 - easeOutQuint(introT)) * 240 - easeInOutCubic(outroT) * 240;
+        } else if (transitionMode === "scaleThrough") {
+          sc = lerp(0.88, 1.0, easeOutCubic(introT)) * lerp(1.0, 1.1, easeInOutCubic(outroT));
+        }
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(W / 2 + tx, H / 2);
+        ctx.scale(sc, sc);
+        ctx.translate(-W / 2, -H / 2);
+
+        // Example Tag at top of safe stage
+        drawClampedText(cfg.tag, W / 2, 142, W - 96, `900 28px ${SANS}`, cfg.tagColor);
+
+        // Split timeline into phases:
+        // Phase 0 (0..14%): Divisor Split (Base & Flag)
+        // Phase 1 (14..42%): Step 1 (Divide by Base -> Q1 & Remainder Arc)
+        // Phase 2 (42..68%): Step 2 (Subtract Flag × Q1 -> Adjusted Number)
+        // Phase 3 (68..86%): Step 3 (Divide Adjusted -> Q2 & Final Zero Check)
+        // Phase 4 (86..100%): Celebratory Result Stamp
+        const pSplitEnd = Math.floor(duration * 0.14);
+        const p1End = Math.floor(duration * 0.42);
+        const p2End = Math.floor(duration * 0.68);
+        const p3End = Math.floor(duration * 0.86);
+
+        const phase =
+          local < pSplitEnd ? 0 :
+          local < p1End ? 1 :
+          local < p2End ? 2 :
+          local < p3End ? 3 : 4;
+
+        // Coordinate geometry for Vedic Flag Division layout
+        const barX = 275;
+        const divY = 335;
+        const barBottomY = 425;
+        const quotY = 490;
+
+        const baseX = 135;
+        const flagX = 212;
+        const flagY = 262;
+
+        // Dividend digit x-positions (3 or 4 digits)
+        const numDigits = cfg.dividendDigits.length;
+        const digitXs = numDigits === 3 ? [365, 480, 595] : [345, 435, 525, 615];
+
+        // Vertical & Horizontal Vedic Division Lines
+        const lineGrow = easeOutCubic(invLerp(0, 18, local));
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(barX, 225);
+        ctx.lineTo(barX, lerp(225, barBottomY, lineGrow));
+        ctx.moveTo(barX, barBottomY);
+        ctx.lineTo(lerp(barX, 650, lineGrow), barBottomY);
+        ctx.stroke();
+
+        // Base Divisor & Raised Flag Digit
+        const splitPop = easeOutBack(invLerp(2, pSplitEnd, local));
+        ctx.save();
+        ctx.translate(baseX, divY);
+        ctx.scale(splitPop, splitPop);
+        drawClampedText("BASE", 0, -56, 110, `800 18px ${SANS}`, COLORS.slate);
+        drawClampedText(cfg.base, 0, 4, 110, `900 84px ${MONO}`, phase === 1 || phase === 3 ? COLORS.coral : COLORS.ink);
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(flagX, flagY);
+        ctx.scale(splitPop, splitPop);
+        drawClampedText("FLAG", 0, -44, 100, `800 18px ${SANS}`, COLORS.coral);
+        drawClampedText(cfg.flag, 0, 2, 90, `900 62px ${MONO}`, phase === 2 || phase === 3 ? COLORS.rust : COLORS.coral);
+        ctx.restore();
+        drawFlagIcon(flagX + 34, flagY - 24, splitPop * 0.85, COLORS.coral, alpha);
+
+        // Draw Dividend Digits
+        for (let i = 0; i < numDigits; i++) {
+          const isGroup1 = i <= cfg.firstGroupEndIdx;
+          const isMidDigit = i === cfg.midDigitIdx;
+          const isLastDigit = i === numDigits - 1;
+
+          let col = COLORS.ink;
+          if (phase === 1 && isGroup1) col = COLORS.coral;
+          if (phase === 2 && isMidDigit) col = COLORS.rust;
+          if (phase === 3 && (isMidDigit || isLastDigit)) col = COLORS.coral;
+
+          drawClampedText(cfg.dividendDigits[i], digitXs[i], divY, 85, `800 76px ${MONO}`, col);
+        }
+
+        // Phase 1: Remainder 1 Arc & Quotient 1 Drop
+        const p1Local = local - pSplitEnd;
+        const p1Dur = p1End - pSplitEnd;
+
+        if (local >= pSplitEnd) {
+          const q1Prog = invLerp(p1Dur * 0.25, p1Dur * 0.55, p1Local);
+          if (q1Prog > 0.01) {
+            const q1Ease = easeOutBack(q1Prog);
+            const q1X = digitXs[cfg.firstGroupEndIdx];
+            ctx.save();
+            ctx.translate(q1X, quotY + (1 - easeOutCubic(q1Prog)) * -24);
+            ctx.scale(q1Ease, q1Ease);
+            drawClampedText(cfg.q1, 0, 0, 90, `900 76px ${MONO}`, phase === 1 ? COLORS.coral : COLORS.ink);
+            ctx.restore();
+          }
+
+          // Remainder 1 Arc sliding beside mid digit
+          const r1Prog = invLerp(p1Dur * 0.45, p1Dur * 0.85, p1Local);
+          if (r1Prog > 0.01) {
+            const startX = digitXs[cfg.firstGroupEndIdx] + 18;
+            const endX = digitXs[cfg.midDigitIdx] - 36;
+            drawCurvedArrow(startX, divY + 26, (startX + endX) / 2, divY + 72, endX, divY + 14, r1Prog, COLORS.coral, 4.5);
+
+            if (r1Prog > 0.4) {
+              const rAlpha = invLerp(0.4, 0.8, r1Prog);
+              ctx.save();
+              ctx.globalAlpha = alpha * rAlpha;
+              drawClampedText(cfg.r1, endX - 6, divY - 14, 54, `900 42px ${MONO}`, COLORS.coral);
+              ctx.restore();
+            }
+          }
+        }
+
+        // Phase 2: Subtract Flag × Q1 -> Adjusted Number
+        const p2Local = local - p1End;
+        const p2Dur = p2End - p1End;
+
+        if (local >= p1End) {
+          const subArcProg = invLerp(4, p2Dur * 0.45, p2Local);
+          if (phase === 2) {
+            drawCurvedArrow(flagX + 24, flagY - 8, 340, 195, digitXs[cfg.midDigitIdx] - 10, divY - 46, subArcProg, COLORS.rust, 4.5, true);
+          }
+
+          // Adjusted dividend pill-less badge beneath mid digit
+          const adjProg = invLerp(p2Dur * 0.42, p2Dur * 0.78, p2Local);
+          if (adjProg > 0.01) {
+            const adjPop = easeOutBack(adjProg);
+            const midX = digitXs[cfg.midDigitIdx];
+            ctx.save();
+            ctx.translate(midX - 14, divY + 62);
+            ctx.scale(adjPop, adjPop);
+            drawClampedText(`→ ${cfg.adjustedVal}`, 0, 0, 140, `900 32px ${MONO}`, COLORS.rust);
+            ctx.restore();
+          }
+        }
+
+        // Phase 3: Divide Adjusted -> Q2 & Final Zero Remainder Check
+        const p3Local = local - p2End;
+        const p3Dur = p3End - p2End;
+
+        if (local >= p2End) {
+          const q2Prog = invLerp(p3Dur * 0.15, p3Dur * 0.52, p3Local);
+          if (q2Prog > 0.01) {
+            const q2Ease = easeOutBack(q2Prog);
+            const q2X = digitXs[cfg.midDigitIdx];
+            ctx.save();
+            ctx.translate(q2X, quotY + (1 - easeOutCubic(q2Prog)) * -24);
+            ctx.scale(q2Ease, q2Ease);
+            drawClampedText(cfg.q2, 0, 0, 90, `900 76px ${MONO}`, phase === 3 ? COLORS.coral : COLORS.ink);
+            ctx.restore();
+          }
+
+          // Optional Remainder 2 Arc beside last digit
+          if (cfg.r2 !== "0") {
+            const r2Prog = invLerp(p3Dur * 0.35, p3Dur * 0.68, p3Local);
+            if (r2Prog > 0.01) {
+              const sX = digitXs[cfg.midDigitIdx] + 18;
+              const eX = digitXs[numDigits - 1] - 36;
+              drawCurvedArrow(sX, divY + 26, (sX + eX) / 2, divY + 72, eX, divY + 14, r2Prog, COLORS.coral, 4.5);
+              if (r2Prog > 0.4) {
+                ctx.save();
+                ctx.globalAlpha = alpha * invLerp(0.4, 0.8, r2Prog);
+                drawClampedText(cfg.r2, eX - 6, divY - 14, 54, `900 42px ${MONO}`, COLORS.coral);
+                ctx.restore();
+              }
+            }
+          }
+
+          // Final Zero Check badge on last digit
+          const zeroProg = invLerp(p3Dur * 0.62, p3Dur * 0.96, p3Local);
+          if (zeroProg > 0.01) {
+            const zPop = easeOutBack(zeroProg);
+            const lastX = digitXs[numDigits - 1];
+            ctx.save();
+            ctx.translate(lastX, quotY);
+            ctx.scale(zPop, zPop);
+            drawClampedText("R = 0", 0, 0, 120, `900 32px ${MONO}`, COLORS.rust);
+            ctx.restore();
+          }
+        }
+
+        // Dynamic Step Callout Zone (y = 665..825)
+        if (phase < 4) {
+          const stepInfo = cfg.callouts[phase];
+          const phaseStart = phase === 0 ? 0 : phase === 1 ? pSplitEnd : phase === 2 ? p1End : p2End;
+          const cLocal = local - phaseStart;
+          const cPop = easeOutBack(invLerp(0, 16, cLocal));
+
+          ctx.save();
+          ctx.translate(W / 2, 680);
+          ctx.scale(cPop, cPop);
+          drawClampedText(stepInfo.title, 0, 0, W - 96, `900 32px ${SANS}`, stepInfo.color);
+          ctx.restore();
+
+          const mIn = easeOutCubic(invLerp(8, 26, cLocal));
+          ctx.save();
+          ctx.globalAlpha = alpha * mIn;
+          drawClampedText(stepInfo.line1, W / 2, 755, W - 96, `800 44px ${MONO}`, COLORS.ink);
+          if (stepInfo.line2) {
+            drawClampedText(stepInfo.line2, W / 2, 822, W - 96, `800 36px ${MONO}`, COLORS.rust);
+          }
+          ctx.restore();
+        } else {
+          // Phase 4: Bold Result Stamp
+          const stampLocal = local - p3End;
+          const stampIn = easeOutBack(invLerp(0, 18, stampLocal));
+          const pulse = 1 + 0.03 * Math.sin((stampLocal / 14) * Math.PI * 2);
+
+          ctx.save();
+          ctx.translate(W / 2, 745);
+          ctx.scale(stampIn * pulse, stampIn * pulse);
+
+          // Top & bottom rust editorial rules
+          ctx.strokeStyle = COLORS.coral;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(-220, -76);
+          ctx.lineTo(220, -76);
+          ctx.moveTo(-220, 76);
+          ctx.lineTo(220, 76);
+          ctx.stroke();
+
+          drawClampedText(cfg.resultStamp, 0, 0, W - 96, `900 66px ${MONO}`, COLORS.ink);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 6: FINAL PAYOFF & LOOP (Frames 1320–1440, 55–60s, duration 120f)
+       * - All three solved equations pulse in clean vertical alignment
+       * - Core mantra 'DIVIDE · CARRY · SUBTRACT'
+       * - Smooth transition back to frame 0
+       */
+      function renderPayoff(f) {
+        const local = f - 1320; // 0..120
+        const intro = easeOutCubic(invLerp(0, 16, local));
+        const loopOut = 1 - easeInOutCubic(invLerp(104, 120, local));
+
+        ctx.save();
+        ctx.globalAlpha = intro * loopOut;
+
+        // Subtle geometric sunburst lines behind top title
+        ctx.save();
+        ctx.translate(W / 2, 240);
+        ctx.rotate(local * 0.01);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          ctx.strokeStyle = i % 2 === 0 ? "rgba(224, 120, 70, 0.14)" : "rgba(100, 116, 139, 0.12)";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 55, Math.sin(a) * 55);
+          ctx.lineTo(Math.cos(a) * 210, Math.sin(a) * 210);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Top Mantra Header: 'DIVIDE · CARRY · SUBTRACT'
+        const mIn = easeOutBack(invLerp(4, 22, local));
+        if (mIn > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 240);
+          ctx.scale(mIn, mIn);
+          drawClampedText("CORE MANTRA", 0, -44, W - 96, `800 26px ${SANS}`, COLORS.slate);
+          drawClampedText("DIVIDE · CARRY · SUBTRACT", 0, 14, W - 96, `900 42px ${SANS}`, COLORS.coral);
+          ctx.restore();
+        }
+
+        // All Three Solved Equations in Clean Vertical Alignment
+        const solvedList = [
+          { eq: "924 ÷ 42 = 22", sub: "BASE 4  |  FLAG 2", y: 455, delay: 16, color: COLORS.ink },
+          { eq: "736 ÷ 23 = 32", sub: "BASE 2  |  FLAG 3", y: 645, delay: 28, color: COLORS.rust },
+          { eq: "2,752 ÷ 64 = 43", sub: "BASE 6  |  FLAG 4", y: 835, delay: 40, color: COLORS.ink }
+        ];
+
+        solvedList.forEach((item, idx) => {
+          const itemIn = easeOutBack(invLerp(item.delay, item.delay + 18, local));
+          if (itemIn <= 0.01) return;
+          const pulse = 1 + 0.028 * Math.sin(((local - item.delay) / 15) * Math.PI * 2 + idx);
+
+          ctx.save();
+          ctx.translate(W / 2, item.y);
+          ctx.scale(itemIn * pulse, itemIn * pulse);
+
+          drawClampedText(item.sub, 0, -40, W - 96, `800 22px ${MONO}`, COLORS.coral);
+          drawClampedText(item.eq, 0, 10, W - 96, `900 60px ${MONO}`, item.color);
+
+          // Hairline separator between equations
+          if (idx < 2) {
+            ctx.strokeStyle = "rgba(100, 116, 139, 0.22)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-180, 68);
+            ctx.lineTo(180, 68);
+            ctx.stroke();
+          }
+          ctx.restore();
+        });
+
+        // Closing Stamp: 'NO PEN • ZERO REMAINDER'
+        const endIn = easeOutBack(invLerp(54, 72, local));
+        if (endIn > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 1020);
+          ctx.scale(endIn, endIn);
+          drawClampedText("NO PEN • ZERO PAPER", 0, 0, W - 96, `900 40px ${SANS}`, COLORS.rust);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // Worked Example 1: 924 ÷ 42 = 22 (Frames 336–672, 14–28s, duration 336f)
+      const EXAMPLE_1 = {
+        tag: "EXAMPLE 1 • CLEAN & EASY",
+        tagColor: COLORS.coral,
+        base: "4",
+        flag: "2",
+        dividendDigits: ["9", "2", "4"],
+        firstGroupEndIdx: 0,
+        midDigitIdx: 1,
+        q1: "2",
+        r1: "1",
+        adjustedVal: "8",
+        q2: "2",
+        r2: "0",
+        resultStamp: "924 ÷ 42 = 22",
+        callouts: [
+          { title: "SPLIT DIVISOR 42", line1: "BASE = 4   FLAG = 2", line2: null, color: COLORS.coral },
+          { title: "STEP 1: DIVIDE BY BASE", line1: "9 ÷ 4 = 2  (R 1)", line2: "CARRY 1 → 12", color: COLORS.coral },
+          { title: "STEP 2: SUBTRACT FLAG × Q", line1: "12 − (2 × 2) = 8", line2: "NEW DIVIDEND = 8", color: COLORS.rust },
+          { title: "STEP 3: FINISH & CHECK", line1: "8 ÷ 4 = 2  (R 0)", line2: "4 − (2 × 2) = 0", color: COLORS.coral }
+        ]
+      };
+
+      // Worked Example 2: 736 ÷ 23 = 32 (Frames 672–1032, 28–43s, duration 360f)
+      const EXAMPLE_2 = {
+        tag: "EXAMPLE 2 • CRISP CARRY",
+        tagColor: COLORS.rust,
+        base: "2",
+        flag: "3",
+        dividendDigits: ["7", "3", "6"],
+        firstGroupEndIdx: 0,
+        midDigitIdx: 1,
+        q1: "3",
+        r1: "1",
+        adjustedVal: "4",
+        q2: "2",
+        r2: "0",
+        resultStamp: "736 ÷ 23 = 32",
+        callouts: [
+          { title: "SPLIT DIVISOR 23", line1: "BASE = 2   FLAG = 3", line2: null, color: COLORS.rust },
+          { title: "STEP 1: DIVIDE BY BASE", line1: "7 ÷ 2 = 3  (R 1)", line2: "CARRY 1 → 13", color: COLORS.coral },
+          { title: "STEP 2: SUBTRACT FLAG × Q", line1: "13 − (3 × 3) = 4", line2: "NEW DIVIDEND = 4", color: COLORS.rust },
+          { title: "STEP 3: FINISH & CHECK", line1: "4 ÷ 2 = 2  (R 0)", line2: "6 − (3 × 2) = 0", color: COLORS.coral }
+        ]
+      };
+
+      // Worked Example 3: 2,752 ÷ 64 = 43 (Frames 1032–1320, 43–55s, duration 288f)
+      const EXAMPLE_3 = {
+        tag: "EXAMPLE 3 • LARGER DIVISOR",
+        tagColor: COLORS.coral,
+        base: "6",
+        flag: "4",
+        dividendDigits: ["2", "7", "5", "2"],
+        firstGroupEndIdx: 1,
+        midDigitIdx: 2,
+        q1: "4",
+        r1: "3",
+        adjustedVal: "19",
+        q2: "3",
+        r2: "1",
+        resultStamp: "2,752 ÷ 64 = 43",
+        callouts: [
+          { title: "SPLIT DIVISOR 64", line1: "BASE = 6   FLAG = 4", line2: null, color: COLORS.coral },
+          { title: "STEP 1: DIVIDE BY BASE", line1: "27 ÷ 6 = 4  (R 3)", line2: "CARRY 3 → 35", color: COLORS.coral },
+          { title: "STEP 2: SUBTRACT FLAG × Q", line1: "35 − (4 × 4) = 19", line2: "NEW DIVIDEND = 19", color: COLORS.rust },
+          { title: "STEP 3: FINISH & CHECK", line1: "19 ÷ 6 = 3  (R 1)", line2: "12 − (4 × 3) = 0", color: COLORS.coral }
+        ]
+      };
+
+      // Deterministic Master Frame Renderer (0..1439)
+      function renderFrame(frame) {
+        drawStudioBackdrop(frame);
+
+        if (frame < 120) {
+          // 1. Frames 0–120 (0–5s): Hook & Core Idea
+          renderHook(frame);
+        } else if (frame < 336) {
+          // 2. Frames 120–336 (5–14s): Blueprint (The 3-Step Loop)
+          renderBlueprint(frame);
+        } else if (frame < 672) {
+          // 3. Frames 336–672 (14–28s): Example 1 (924 ÷ 42 = 22)
+          renderDivisionExample(frame - 336, 336, EXAMPLE_1, "fade");
+        } else if (frame < 1032) {
+          // 4. Frames 672–1032 (28–43s): Example 2 (736 ÷ 23 = 32)
+          renderDivisionExample(frame - 672, 360, EXAMPLE_2, "whipPan");
+        } else if (frame < 1320) {
+          // 5. Frames 1032–1320 (43–55s): Example 3 (2,752 ÷ 64 = 43)
+          renderDivisionExample(frame - 1032, 288, EXAMPLE_3, "scaleThrough");
+        } else {
+          // 6. Frames 1320–1440 (55–60s): Final Payoff & Loop
+          renderPayoff(frame);
+        }
+
+        // Fixed Top Progress Bar (y=0, h=6px) & Topic Title ('FAST MENTAL DIVISION')
+        drawFixedHeader(frame);
+      }
+
+      // Locked 24fps auto-playing loop (60s = 1440 frames)
+      const FRAME_INTERVAL = 1000 / FPS;
+      let startTime = null;
+
+      function tick(now) {
+        if (startTime === null) startTime = now;
+        const elapsed = now - startTime;
+        const currentFrame = Math.floor(elapsed / FRAME_INTERVAL) % TOTAL_FRAMES;
+        renderFrame(currentFrame);
+        requestAnimationFrame(tick);
+      }
+
+      window.onload = function () {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      };
+    })();
+  </script>
+</body>
+</html>

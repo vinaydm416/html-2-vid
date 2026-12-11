@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blood Relations — Visual Family Tree Explainer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #161513;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FAF9F6;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    /**
+     * Blood Relations — Visual Family Tree Explainer
+     * Logical Resolution: 720 x 1280 (9:16 Vertical)
+     * Deterministic Loop: 24 FPS x 60s = 1440 frames
+     */
+    (function () {
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 60 * FPS; // 1440 frames
+
+      // Color System (Warm Architectural Drafting Paper)
+      const C = {
+        bg: '#FAF9F6',
+        gridMinor: '#EFECE6',
+        gridMajor: '#E4DFD5',
+        ink: '#1F2421',
+        slate: '#6E7370',
+        coral: '#D97757',
+        coralTint: 'rgba(217, 119, 87, 0.14)',
+        teal: '#2A7B88',
+        tealTint: 'rgba(42, 123, 136, 0.14)',
+        sage: '#3B7A57',
+        sageTint: 'rgba(59, 122, 87, 0.13)',
+        rule: '#DCD7CD'
+      };
+
+      const SANS = "'Inter', system-ui, -apple-system, sans-serif";
+      const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace";
+
+      // Responsive Auto-Fit HiDPI Scaling
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        let displayW, displayH;
+
+        if (vw / vh < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.floor(W * dpr);
+        canvas.height = Math.floor(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // Deterministic Math & Easing Helpers
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const x = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function prog(t, start, dur) {
+        return clamp((t - start) / dur, 0, 1);
+      }
+
+      function sceneAlpha(t, start, end, fade = 0.45) {
+        if (t < start || t > end) return 0;
+        const aIn = clamp((t - start) / fade, 0, 1);
+        const aOut = clamp((end - t) / fade, 0, 1);
+        return easeInOutCubic(Math.min(aIn, aOut));
+      }
+
+      // Drawing Primitives
+      function roundPath(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function drawLine(x1, y1, x2, y2, color = C.rule, lw = 2, dash = []) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawArrow(x1, y1, x2, y2, color, lw = 3, head = 10, dash = []) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 4) return;
+        const ang = Math.atan2(dy, dx);
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash(dash);
+
+        const tipX = x2 - Math.cos(ang) * (head * 0.55);
+        const tipY = y2 - Math.sin(ang) * (head * 0.55);
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(tipX, tipY);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      /**
+       * Draws a family tree person node:
+       * gender: '+' (Male, Terracotta Coral), '-' (Female, River Teal), '?' (Unknown, Slate)
+       */
+      function drawPersonNode(x, y, label, gender = '?', subLabel = '', p = 1, highlight = false, radius = 32) {
+        if (p <= 0) return;
+        const ep = easeOutCubic(p);
+
+        ctx.save();
+        ctx.globalAlpha *= ep;
+        ctx.translate(x, y);
+        const scale = lerp(0.72, 1.0, ep);
+        ctx.scale(scale, scale);
+
+        let stroke = C.slate;
+        let fill = '#FFFFFF';
+        let badgeBg = C.slate;
+
+        if (gender === '+') {
+          stroke = C.coral;
+          fill = C.coralTint;
+          badgeBg = C.coral;
+        } else if (gender === '-') {
+          stroke = C.teal;
+          fill = C.tealTint;
+          badgeBg = C.teal;
+        }
+
+        // Highlight halo ring
+        if (highlight) {
+          ctx.beginPath();
+          ctx.arc(0, 0, radius + 9, 0, Math.PI * 2);
+          ctx.strokeStyle = gender === '-' ? C.teal : C.coral;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([5, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Node circle base (solid off-white mask + tint)
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fillStyle = C.bg;
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = highlight ? 3.2 : 2.4;
+        ctx.stroke();
+
+        // Main Label (e.g., "A", "Priya")
+        ctx.fillStyle = C.ink;
+        const fontSize = label.length > 2 ? 17 : 23;
+        ctx.font = `700 ${fontSize}px ${SANS}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, 0, 1);
+
+        // Gender symbol badge (+ / − / ?) at top-right
+        const bx = radius * 0.74;
+        const by = -radius * 0.74;
+        ctx.beginPath();
+        ctx.arc(bx, by, 12, 0, Math.PI * 2);
+        ctx.fillStyle = badgeBg;
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `700 15px ${MONO}`;
+        ctx.fillText(gender === '-' ? '−' : gender, bx, by + 0.5);
+
+        // Optional role caption below node
+        if (subLabel) {
+          ctx.fillStyle = highlight ? stroke : C.slate;
+          ctx.font = `600 14px ${MONO}`;
+          ctx.fillText(subLabel, 0, radius + 19);
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws Horizontal Double Line (=) for Married Couple
+       */
+      function drawMarriageLink(x1, y1, x2, y2, p = 1, color = C.coral) {
+        if (p <= 0) return;
+        const ep = easeOutCubic(p);
+        const cx2 = lerp(x1, x2, ep);
+        drawLine(x1, y1 - 4.5, cx2, y2 - 4.5, color, 2.5);
+        drawLine(x1, y1 + 4.5, cx2, y2 + 4.5, color, 2.5);
+      }
+
+      /**
+       * Draws Horizontal Single Line (─) for Siblings
+       */
+      function drawSiblingLink(x1, y1, x2, y2, p = 1, color = C.ink) {
+        if (p <= 0) return;
+        const ep = easeOutCubic(p);
+        const cx2 = lerp(x1, x2, ep);
+        drawLine(x1, y1, cx2, y2, color, 2.4);
+      }
+
+      /**
+       * Draws Vertical Generation Drop (Parent -> Child)
+       */
+      function drawParentChildLink(x1, y1, x2, y2, p = 1, color = C.ink, highlight = false) {
+        if (p <= 0) return;
+        const ep = easeOutCubic(p);
+        const lw = highlight ? 3.5 : 2.2;
+
+        if (Math.abs(x1 - x2) < 2) {
+          const cy2 = lerp(y1, y2, ep);
+          drawLine(x1, y1, x2, cy2, color, lw);
+        } else {
+          const midY = (y1 + y2) / 2;
+          // 3-segment orthogonal drop
+          if (ep < 0.34) {
+            const sub = ep / 0.34;
+            drawLine(x1, y1, x1, lerp(y1, midY, sub), color, lw);
+          } else if (ep < 0.67) {
+            const sub = (ep - 0.34) / 0.33;
+            drawLine(x1, y1, x1, midY, color, lw);
+            drawLine(x1, midY, lerp(x1, x2, sub), midY, color, lw);
+          } else {
+            const sub = (ep - 0.67) / 0.33;
+            drawLine(x1, y1, x1, midY, color, lw);
+            drawLine(x1, midY, x2, midY, color, lw);
+            drawLine(x2, midY, x2, lerp(midY, y2, sub), color, lw);
+          }
+        }
+      }
+
+      /**
+       * Draws generation guide bands behind tree diagrams
+       */
+      function drawGenBands(levels) {
+        ctx.save();
+        for (const lvl of levels) {
+          drawLine(56, lvl.y, W - 56, lvl.y, C.gridMajor, 1, [4, 6]);
+          ctx.fillStyle = C.slate;
+          ctx.font = `600 13px ${MONO}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(lvl.label, 56, lvl.y - 6);
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Draws a clean borderless step row in lower explanation zone
+       */
+      function drawStepLine(x, y, w, tag, text, t, appearTime, accent = C.ink, isAnswer = false) {
+        const p = easeOutCubic(prog(t, appearTime, 0.65));
+        if (p <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha *= p;
+        const cy = y + (1 - p) * 14;
+
+        if (isAnswer) {
+          roundPath(x - 16, cy - 14, w + 32, 86, 12);
+          ctx.fillStyle = C.sageTint;
+          ctx.fill();
+          roundPath(x - 16, cy - 14, 5, 86, 2.5);
+          ctx.fillStyle = C.sage;
+          ctx.fill();
+        } else {
+          roundPath(x - 16, cy - 6, 3.5, 62, 2);
+          ctx.fillStyle = accent;
+          ctx.fill();
+        }
+
+        ctx.fillStyle = isAnswer ? C.sage : C.slate;
+        ctx.font = `700 14px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(tag, x, cy - 4);
+
+        ctx.fillStyle = isAnswer ? C.sage : C.ink;
+        ctx.font = `700 ${isAnswer ? 25 : 21}px ${isAnswer ? MONO : SANS}`;
+        ctx.fillText(text, x, cy + 20);
+
+        if (!isAnswer) {
+          drawLine(x, cy + 62, x + w, cy + 62, C.rule, 1);
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Shared Header for Acts 2–4
+       */
+      function drawActHeader(eyebrow, title, probLine1, probLine2, t, startTime) {
+        const p = easeOutCubic(prog(t, startTime, 0.55));
+        ctx.save();
+        ctx.globalAlpha *= p;
+
+        ctx.fillStyle = C.coral;
+        ctx.font = `700 15px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(eyebrow, 56, 66);
+
+        ctx.fillStyle = C.ink;
+        ctx.font = `700 32px ${SANS}`;
+        ctx.fillText(title, 56, 94);
+
+        ctx.fillStyle = C.slate;
+        ctx.font = `500 19px ${SANS}`;
+        ctx.fillText(probLine1, 56, 142);
+        if (probLine2) {
+          ctx.fillText(probLine2, 56, 168);
+        }
+
+        drawLine(56, 204, W - 56, 204, C.rule, 1.5);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // BACKGROUND ARCHITECTURAL GRID (40px minor, 160px major)
+      // =========================================================================
+      function drawDraftingGrid(t) {
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // 40px minor grid
+        ctx.strokeStyle = C.gridMinor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 40) {
+          ctx.moveTo(x + 0.5, 0);
+          ctx.lineTo(x + 0.5, H);
+        }
+        for (let y = 0; y <= H; y += 40) {
+          ctx.moveTo(0, y + 0.5);
+          ctx.lineTo(W, y + 0.5);
+        }
+        ctx.stroke();
+
+        // 160px major grid
+        ctx.strokeStyle = C.gridMajor;
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 160) {
+          ctx.moveTo(x + 0.5, 0);
+          ctx.lineTo(x + 0.5, H);
+        }
+        for (let y = 0; y <= H; y += 160) {
+          ctx.moveTo(0, y + 0.5);
+          ctx.lineTo(W, y + 0.5);
+        }
+        ctx.stroke();
+
+        // Subtle minimalist timeline hair-line at bottom (no buttons/controls)
+        const barX = 56;
+        const barW = W - 112;
+        const barY = H - 34;
+        drawLine(barX, barY, barX + barW, barY, C.rule, 3);
+        drawLine(barX, barY, barX + barW * clamp(t / 60, 0, 1), barY, C.coral, 3);
+
+        const acts = [11, 23, 36, 49];
+        ctx.fillStyle = C.bg;
+        for (const a of acts) {
+          const ax = barX + barW * (a / 60);
+          ctx.fillRect(ax - 1.5, barY - 3, 3, 6);
+        }
+      }
+
+      // =========================================================================
+      // ACT 1 [0.0s – 11.0s | Frames 0–264]: VISUAL NOTATION & GENERATION LADDER
+      // =========================================================================
+      function renderAct1(t) {
+        const alpha = sceneAlpha(t, 0.0, 11.0, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Title Header
+        const pTitle = easeOutCubic(prog(t, 0.1, 0.7));
+        ctx.save();
+        ctx.globalAlpha *= pTitle;
+        ctx.fillStyle = C.coral;
+        ctx.font = `700 16px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('ACT 01  //  VISUAL GRAMMAR', 56, 68);
+
+        ctx.fillStyle = C.ink;
+        ctx.font = `700 44px ${SANS}`;
+        ctx.fillText('BLOOD RELATIONS', 56, 98);
+
+        ctx.fillStyle = C.slate;
+        ctx.font = `500 22px ${SANS}`;
+        ctx.fillText('Visual Family Tree Method', 56, 152);
+        drawLine(56, 194, W - 56, 194, C.rule, 1.5);
+        ctx.restore();
+
+        // --- SECTION A: GENDER & CONNECTOR SYMBOLS (y: 225 to 520) ---
+        // 1. Male [+] and Female [−]
+        const pGender = prog(t, 1.0, 0.8);
+        drawPersonNode(190, 265, 'M', '+', 'Male [ + ]', pGender, false, 30);
+        drawPersonNode(530, 265, 'F', '-', 'Female [ − ]', pGender, false, 30);
+
+        // 2. Married Couple (A ══ B)
+        const pMarry = prog(t, 2.3, 0.9);
+        if (pMarry > 0) {
+          drawPersonNode(140, 395, 'A', '+', '', pMarry, false, 26);
+          drawMarriageLink(172, 395, 258, 395, pMarry, C.coral);
+          drawPersonNode(290, 395, 'B', '-', '', pMarry, false, 26);
+
+          ctx.save();
+          ctx.globalAlpha *= easeOutCubic(pMarry);
+          ctx.fillStyle = C.coral;
+          ctx.font = `700 15px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('A ══ B  (MARRIED COUPLE)', 215, 444);
+          ctx.restore();
+        }
+
+        // 3. Siblings (A ── B)
+        const pSib = prog(t, 3.4, 0.9);
+        if (pSib > 0) {
+          drawPersonNode(430, 395, 'A', '+', '', pSib, false, 26);
+          drawSiblingLink(462, 395, 548, 395, pSib, C.ink);
+          drawPersonNode(580, 395, 'B', '-', '', pSib, false, 26);
+
+          ctx.save();
+          ctx.globalAlpha *= easeOutCubic(pSib);
+          ctx.fillStyle = C.ink;
+          ctx.font = `700 15px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('A ── B  (SIBLINGS)', 505, 444);
+          ctx.restore();
+        }
+
+        drawLine(56, 482, W - 56, 482, C.rule, 1.5);
+
+        // --- SECTION B: VERTICAL GENERATION LADDER (y: 515 to 1180) ---
+        const pLadderTitle = easeOutCubic(prog(t, 4.5, 0.6));
+        ctx.save();
+        ctx.globalAlpha *= pLadderTitle;
+        ctx.fillStyle = C.slate;
+        ctx.font = `700 16px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('GENERATION LADDER (VERTICAL DROPS)', 56, 506);
+        ctx.restore();
+
+        const g1Y = 610;
+        const g0Y = 825;
+        const gm1Y = 1040;
+        const treeX = 165;
+
+        // Gen +1
+        const pG1 = prog(t, 5.0, 0.85);
+        if (pG1 > 0) {
+          drawGenBands([{ y: g1Y, label: 'GEN +1' }]);
+          drawPersonNode(treeX, g1Y, '+1', '+', '', pG1, false, 28);
+
+          ctx.save();
+          ctx.globalAlpha *= easeOutCubic(pG1);
+          ctx.fillStyle = C.coral;
+          ctx.font = `700 18px ${MONO}`;
+          ctx.textAlign = 'left';
+          ctx.fillText('GEN +1  //  ONE LEVEL UP', 245, g1Y - 22);
+          ctx.fillStyle = C.ink;
+          ctx.font = `600 20px ${SANS}`;
+          ctx.fillText('Parents • Uncle • Aunt', 245, g1Y + 8);
+          ctx.restore();
+        }
+
+        // Drop +1 -> 0 and Gen 0
+        const pG0 = prog(t, 6.4, 0.85);
+        if (pG0 > 0) {
+          drawParentChildLink(treeX, g1Y + 30, treeX, g0Y - 30, pG0, C.ink, false);
+          drawGenBands([{ y: g0Y, label: 'GEN 0' }]);
+          drawPersonNode(treeX, g0Y, '0', '-', '', pG0, true, 28);
+
+          ctx.save();
+          ctx.globalAlpha *= easeOutCubic(pG0);
+          ctx.fillStyle = C.teal;
+          ctx.font = `700 18px ${MONO}`;
+          ctx.textAlign = 'left';
+          ctx.fillText('GEN 0   //  SAME LEVEL', 245, g0Y - 22);
+          ctx.fillStyle = C.ink;
+          ctx.font = `600 20px ${SANS}`;
+          ctx.fillText('Self • Sibling • Cousin • Spouse', 245, g0Y + 8);
+          ctx.restore();
+        }
+
+        // Drop 0 -> -1 and Gen -1
+        const pGm1 = prog(t, 7.8, 0.85);
+        if (pGm1 > 0) {
+          drawParentChildLink(treeX, g0Y + 30, treeX, gm1Y - 30, pGm1, C.ink, false);
+          drawGenBands([{ y: gm1Y, label: 'GEN −1' }]);
+          drawPersonNode(treeX, gm1Y, '−1', '+', '', pGm1, false, 28);
+
+          ctx.save();
+          ctx.globalAlpha *= easeOutCubic(pGm1);
+          ctx.fillStyle = C.sage;
+          ctx.font = `700 18px ${MONO}`;
+          ctx.textAlign = 'left';
+          ctx.fillText('GEN −1  //  ONE LEVEL DOWN', 245, gm1Y - 22);
+          ctx.fillStyle = C.ink;
+          ctx.font = `600 20px ${SANS}`;
+          ctx.fillText('Son • Daughter • Nephew • Niece', 245, gm1Y + 8);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 2 [11.0s – 23.0s | Frames 264–552]: EXAMPLE 1 — DIRECT CHAIN PUZZLE
+      // "A is B's sister. C is B's mother. D is C's father. How is A related to D?"
+      // =========================================================================
+      function renderAct2(t) {
+        const alpha = sceneAlpha(t, 11.0, 23.0, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawActHeader(
+          'ACT 02  //  EXAMPLE 1: DIRECT CHAIN PUZZLE',
+          'Tracing Multi-Generation Links',
+          '"A is B\'s sister. C is B\'s mother. D is C\'s father.',
+          'How is A related to D?"',
+          t,
+          11.0
+        );
+
+        // Generation Horizontal Guides
+        const yG2 = 285;
+        const yG1 = 445;
+        const yG0 = 605;
+        drawGenBands([
+          { y: yG2, label: 'GEN +2' },
+          { y: yG1, label: 'GEN +1' },
+          { y: yG0, label: 'GEN 0' }
+        ]);
+
+        // Coordinates
+        const xA = 260;
+        const xB = 460;
+        const xC = 360;
+        const xD = 360;
+
+        // Step timings
+        const p1 = prog(t, 12.0, 0.9); // A(-) ── B(?)
+        const p2 = prog(t, 14.2, 0.9); // C(-) above A & B
+        const p3 = prog(t, 16.4, 0.9); // D(+) above C
+        const p4 = prog(t, 18.6, 1.0); // Highlight D -> C -> A
+
+        const hi = p4 > 0.2;
+
+        // Links (drawn under nodes)
+        if (p1 > 0) {
+          drawSiblingLink(xA + 34, yG0, xB - 34, yG0, p1, hi ? C.coral : C.ink);
+        }
+        if (p2 > 0) {
+          // C drops to midpoint between A and B, then branches to A and B
+          drawParentChildLink(xC, yG1 + 34, xB, yG0 - 34, p2, C.ink, false);
+          drawParentChildLink(xC, yG1 + 34, xA, yG0 - 34, p2, hi ? C.coral : C.ink, hi);
+        }
+        if (p3 > 0) {
+          drawParentChildLink(xD, yG2 + 34, xC, yG1 - 34, p3, hi ? C.coral : C.ink, hi);
+        }
+
+        // Nodes
+        drawPersonNode(xA, yG0, 'A', '-', 'Sister', p1, hi, 32);
+        drawPersonNode(xB, yG0, 'B', '?', 'Unknown', p1, false, 32);
+        drawPersonNode(xC, yG1, 'C', '-', 'Mother', p2, hi, 32);
+        drawPersonNode(xD, yG2, 'D', '+', 'Father', p3, hi, 32);
+
+        // Animated Path Trace Badge from D down to A
+        if (p4 > 0) {
+          const ep4 = easeOutCubic(p4);
+          ctx.save();
+          ctx.globalAlpha *= ep4;
+          drawArrow(165, yG2, 165, yG0, C.coral, 3.5, 11, [6, 5]);
+          ctx.fillStyle = C.coral;
+          ctx.font = `700 15px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('2 GENS', 112, (yG2 + yG0) / 2 - 8);
+          ctx.fillText('DOWN', 112, (yG2 + yG0) / 2 + 12);
+          ctx.restore();
+        }
+
+        // Step-by-Step Breakdown
+        const sx = 72;
+        const sw = W - 144;
+
+        drawStepLine(sx, 695, sw, 'STEP 1 // GEN 0', 'A is B\'s sister  →  A(−) ── B(?)', t, 12.0, C.teal);
+        drawStepLine(sx, 785, sw, 'STEP 2 // GEN +1', 'C is B\'s mother  →  C(−) above A & B', t, 14.2, C.teal);
+        drawStepLine(sx, 875, sw, 'STEP 3 // GEN +2', 'D is C\'s father  →  D(+) above C', t, 16.4, C.coral);
+        drawStepLine(sx, 975, sw, 'FINAL ANSWER // 2 GENS DOWN + FEMALE (−)', 'A is D\'s Granddaughter', t, 18.8, C.sage, true);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 3 [23.0s – 36.0s | Frames 552–864]: EXAMPLE 2 — POINTING / PHOTO PUZZLE
+      // "Pointing to a man, Priya said: 'His mother is the only daughter of my mother.'
+      //  How is Priya related to the man?"
+      // =========================================================================
+      function renderAct3(t) {
+        const alpha = sceneAlpha(t, 23.0, 36.0, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawActHeader(
+          'ACT 03  //  EXAMPLE 2: POINTING PUZZLE ("MY" TRICK)',
+          'Splitting at the "My" Anchor',
+          'Priya: "His mother is the only daughter of my mother."',
+          'How is Priya related to the man?',
+          t,
+          23.0
+        );
+
+        const yGp1 = 290;
+        const yG0 = 455;
+        const yGm1 = 620;
+
+        drawGenBands([
+          { y: yGp1, label: 'GEN +1' },
+          { y: yG0, label: 'GEN 0 (ANCHOR)' },
+          { y: yGm1, label: 'GEN −1' }
+        ]);
+
+        const cx = 360;
+
+        const p1 = prog(t, 24.0, 0.95); // Priya(-) and her Mother M(-)
+        const p2 = prog(t, 26.8, 1.1);  // Loop from M(-) back to Priya(-)
+        const p3 = prog(t, 29.6, 0.95); // Man(+) below Priya(-)
+        const p4 = prog(t, 32.0, 1.0);  // Highlight Priya -> Man
+
+        const hi = p4 > 0.2;
+
+        // Step 1 link: M(-) -> Priya(-)
+        if (p1 > 0) {
+          drawParentChildLink(cx, yGp1 + 34, cx, yG0 - 34, p1, C.teal, false);
+        }
+
+        // Step 3 link: Priya(-) -> Man(+)
+        if (p3 > 0) {
+          drawParentChildLink(cx, yG0 + 34, cx, yGm1 - 34, p3, hi ? C.coral : C.ink, hi);
+        }
+
+        // Nodes
+        drawPersonNode(cx, yGp1, 'M', '-', 'Priya\'s Mother', p1, false, 32);
+        drawPersonNode(cx, yG0, 'Priya', '-', '"MY" Anchor', p1, hi || p2 > 0.4, 34);
+        drawPersonNode(cx, yGm1, 'Man', '+', 'Subject', p3, hi, 32);
+
+        // Step 2: Curved Loop Arrow ("Only daughter of M = Priya herself!")
+        if (p2 > 0) {
+          const ep2 = easeOutCubic(p2);
+          ctx.save();
+          ctx.globalAlpha *= ep2;
+          ctx.strokeStyle = C.coral;
+          ctx.lineWidth = 3;
+          ctx.setLineDash([6, 4]);
+          ctx.beginPath();
+          ctx.moveTo(cx + 38, yGp1 + 8);
+          ctx.bezierCurveTo(cx + 145, yGp1 + 20, cx + 145, yG0 - 20, cx + 42, yG0 - 6);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Arrowhead pointing into Priya
+          drawArrow(cx + 55, yG0 - 9, cx + 40, yG0 - 6, C.coral, 3, 10);
+
+          ctx.fillStyle = C.coral;
+          ctx.font = `700 15px ${MONO}`;
+          ctx.textAlign = 'left';
+          ctx.fillText('ONLY DAUGHTER', cx + 125, (yGp1 + yG0) / 2 - 10);
+          ctx.fillText('= PRIYA HERSELF!', cx + 125, (yGp1 + yG0) / 2 + 12);
+          ctx.restore();
+        }
+
+        // Step-by-Step Breakdown
+        const sx = 72;
+        const sw = W - 144;
+
+        drawStepLine(sx, 700, sw, 'STEP 1 // START AT "MY"', '"My mother"  →  Draw Priya(−) & her mother M(−)', t, 24.0, C.teal);
+        drawStepLine(sx, 790, sw, 'STEP 2 // RESOLVE CLAUSE', '"Only daughter of M"  →  Loops back to Priya(−)', t, 26.8, C.coral);
+        drawStepLine(sx, 880, sw, 'STEP 3 // CONNECT SUBJECT', '"His mother is Priya"  →  Place Man(+) below Priya', t, 29.6, C.ink);
+        drawStepLine(sx, 980, sw, 'FINAL ANSWER // 1 GEN UP + FEMALE (−)', 'Priya is the Man\'s Mother', t, 32.2, C.sage, true);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 4 [36.0s – 49.0s | Frames 864–1176]: EXAMPLE 3 — CODED RELATIONS
+      // Key: P + Q = Father | P − Q = Wife | P × Q = Brother
+      // Expression: A + B − C × D  -> "How is A related to D?"
+      // =========================================================================
+      function renderAct4(t) {
+        const alpha = sceneAlpha(t, 36.0, 49.0, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawActHeader(
+          'ACT 04  //  EXAMPLE 3: CODED RELATIONS',
+          'Decoding Symbol Equations',
+          'Code:  P + Q = Father   |   P − Q = Wife   |   P × Q = Brother',
+          'Expression:  A + B − C × D   →   How is A related to D?',
+          t,
+          36.0
+        );
+
+        // Expression Progress Bar (Highlighting active pair)
+        const p1 = prog(t, 37.0, 0.9);  // A + B
+        const p2 = prog(t, 39.6, 0.95); // B − C
+        const p3 = prog(t, 42.2, 0.95); // C × D
+        const p4 = prog(t, 44.8, 1.0);  // Trace A -> B = C -- D
+
+        // Visual Equation Decoder Strip at y = 228
+        ctx.save();
+        ctx.font = `700 22px ${MONO}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const exprY = 236;
+        ctx.fillStyle = p1 > 0 && p2 === 0 ? C.coral : C.ink;
+        ctx.fillText('A + B', 220, exprY);
+        ctx.fillStyle = C.slate;
+        ctx.fillText('→', 292, exprY);
+        ctx.fillStyle = p2 > 0 && p3 === 0 ? C.teal : C.ink;
+        ctx.fillText('B − C', 364, exprY);
+        ctx.fillStyle = C.slate;
+        ctx.fillText('→', 436, exprY);
+        ctx.fillStyle = p3 > 0 && p4 === 0 ? C.coral : C.ink;
+        ctx.fillText('C × D', 508, exprY);
+        ctx.restore();
+
+        // Generation Guides
+        const yG1 = 335;
+        const yG0 = 515;
+        drawGenBands([
+          { y: yG1, label: 'GEN +1' },
+          { y: yG0, label: 'GEN 0' }
+        ]);
+
+        // Coordinates
+        const xA = 180;
+        const xB = 180;
+        const xC = 370;
+        const xD = 550;
+
+        const hi = p4 > 0.2;
+
+        // Links
+        if (p1 > 0) {
+          drawParentChildLink(xA, yG1 + 32, xB, yG0 - 32, p1, hi ? C.coral : C.ink, hi);
+        }
+        if (p2 > 0) {
+          drawMarriageLink(xB + 34, yG0, xC - 34, yG0, p2, hi ? C.coral : C.teal);
+        }
+        if (p3 > 0) {
+          drawSiblingLink(xC + 34, yG0, xD - 34, yG0, p3, hi ? C.coral : C.ink);
+        }
+
+        // Nodes (Notice B's gender becomes '-' in Step 2!)
+        const genderB = p2 > 0.25 ? '-' : '?';
+        const subB = p2 > 0.25 ? 'Wife / Daughter' : 'Child';
+
+        drawPersonNode(xA, yG1, 'A', '+', 'Father', p1, hi, 31);
+        drawPersonNode(xB, yG0, 'B', genderB, subB, p1, hi, 31);
+        drawPersonNode(xC, yG0, 'C', '+', 'Husband / Bro', p2, hi, 31);
+        drawPersonNode(xD, yG0, 'D', '?', 'Sibling', p3, hi, 31);
+
+        // Relationship Trace Caption under tree
+        if (p4 > 0) {
+          const ep4 = easeOutCubic(p4);
+          ctx.save();
+          ctx.globalAlpha *= ep4;
+          ctx.fillStyle = C.coral;
+          ctx.font = `700 15px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('A(+) is Father of B(−)  ══  Wife of C(+)  ──  Brother of D', W / 2, 595);
+          ctx.restore();
+        }
+
+        // Step-by-Step Breakdown
+        const sx = 72;
+        const sw = W - 144;
+
+        drawStepLine(sx, 635, sw, 'STEP 1 // DECODE "A + B"', 'A is Father of B  →  A(+) one level above B', t, 37.0, C.coral);
+        drawStepLine(sx, 725, sw, 'STEP 2 // DECODE "B − C"', 'B is Wife of C  →  B(−) ══ C(+) married couple', t, 39.6, C.teal);
+        drawStepLine(sx, 815, sw, 'STEP 3 // DECODE "C × D"', 'C is Brother of D  →  C(+) ── D(?) siblings', t, 42.2, C.ink);
+        drawStepLine(sx, 915, sw, 'FINAL ANSWER // FATHER OF D\'S BROTHER\'S WIFE', 'A is D\'s Brother\'s Father-in-law', t, 45.0, C.sage, true);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ACT 5 [49.0s – 60.0s | Frames 1176–1440]: GOLDEN RULES & RECAP
+      // =========================================================================
+      function renderAct5(t) {
+        const alpha = sceneAlpha(t, 49.0, 60.0, 0.5);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Header
+        const pHead = easeOutCubic(prog(t, 49.1, 0.6));
+        ctx.save();
+        ctx.globalAlpha *= pHead;
+        ctx.fillStyle = C.coral;
+        ctx.font = `700 16px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText('ACT 05  //  EXAM CHECKLIST', 56, 72);
+
+        ctx.fillStyle = C.ink;
+        ctx.font = `700 40px ${SANS}`;
+        ctx.fillText('3 Golden Rules', 56, 102);
+
+        ctx.fillStyle = C.slate;
+        ctx.font = `500 20px ${SANS}`;
+        ctx.fillText('Solve any Blood Relations puzzle without guesswork.', 56, 152);
+        drawLine(56, 196, W - 56, 196, C.rule, 1.5);
+        ctx.restore();
+
+        const rules = [
+          {
+            start: 50.0,
+            num: 'RULE 01',
+            color: C.coral,
+            title: 'Never Assume Gender from Names',
+            desc1: 'Assign [ + ] or [ − ] strictly from explicit',
+            desc2: 'clues (Mother, Brother, Wife) — never names.'
+          },
+          {
+            start: 52.2,
+            num: 'RULE 02',
+            color: C.teal,
+            title: 'Split Pointing Clues at "My"',
+            desc1: 'Anchor your tree at "My" first, then build',
+            desc2: 'backward step-by-step to the target person.'
+          },
+          {
+            start: 54.4,
+            num: 'RULE 03',
+            color: C.sage,
+            title: 'Count Generation Gaps First',
+            desc1: 'Verify level (+2, +1, 0, −1, −2) and gender',
+            desc2: 'before naming the final relationship.'
+          }
+        ];
+
+        let curY = 238;
+        for (const r of rules) {
+          const rp = easeOutCubic(prog(t, r.start, 0.75));
+          if (rp > 0) {
+            ctx.save();
+            ctx.globalAlpha *= rp;
+            const slideY = (1 - rp) * 18;
+            const y = curY + slideY;
+
+            // Left accent bar
+            roundPath(56, y, 5, 165, 2.5);
+            ctx.fillStyle = r.color;
+            ctx.fill();
+
+            // Rule number pill text
+            ctx.fillStyle = r.color;
+            ctx.font = `700 16px ${MONO}`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'top';
+            ctx.fillText(r.num, 82, y + 2);
+
+            // Rule title
+            ctx.fillStyle = C.ink;
+            ctx.font = `700 26px ${SANS}`;
+            ctx.fillText(r.title, 82, y + 32);
+
+            // Rule description
+            ctx.fillStyle = C.slate;
+            ctx.font = `500 20px ${SANS}`;
+            ctx.fillText(r.desc1, 82, y + 76);
+            ctx.fillText(r.desc2, 82, y + 106);
+
+            drawLine(82, y + 156, W - 56, y + 156, C.rule, 1.2);
+            ctx.restore();
+          }
+          curY += 205;
+        }
+
+        // Quick Symbol Footer Recap (t >= 56.4s)
+        const pFoot = easeOutCubic(prog(t, 56.4, 0.7));
+        if (pFoot > 0) {
+          ctx.save();
+          ctx.globalAlpha *= pFoot;
+          roundPath(56, 890, W - 112, 130, 14);
+          ctx.fillStyle = 'rgba(31, 36, 33, 0.04)';
+          ctx.fill();
+
+          ctx.fillStyle = C.ink;
+          ctx.font = `700 17px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('[ + ] Male     •     [ − ] Female', W / 2, 932);
+          ctx.fillStyle = C.slate;
+          ctx.font = `600 16px ${MONO}`;
+          ctx.fillText('══ Married    •    ── Sibling    •    │ Generation', W / 2, 976);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN DETERMINISTIC RENDER PIPELINE
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const f = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const t = f / FPS;
+
+        ctx.clearRect(0, 0, W, H);
+        drawDraftingGrid(t);
+
+        renderAct1(t);
+        renderAct2(t);
+        renderAct3(t);
+        renderAct4(t);
+        renderAct5(t);
+      }
+
+      // 24 FPS Deterministic Playback Loop
+      let startTime = null;
+
+      function loop(now) {
+        if (startTime === null) startTime = now;
+        const elapsedSec = (now - startTime) / 1000;
+        const currentFrame = Math.floor(elapsedSec * FPS) % TOTAL_FRAMES;
+
+        renderFrame(currentFrame);
+        requestAnimationFrame(loop);
+      }
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>

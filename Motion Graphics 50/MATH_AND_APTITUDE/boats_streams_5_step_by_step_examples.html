@@ -1,0 +1,1154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Boats & Streams — 5 Visual Step-by-Step Examples</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #181715;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #FAF9F6;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    /**
+     * Boats & Streams — 5 Visual Step-by-Step Examples
+     * Logical Resolution: 720 x 1280 (9:16 Vertical)
+     * Deterministic Loop: 24 FPS x 60s = 1440 frames
+     */
+    (function () {
+      const canvas = document.getElementById('stage');
+      const ctx = canvas.getContext('2d');
+
+      const W = 720;
+      const H = 1280;
+      const FPS = 24;
+      const TOTAL_FRAMES = 60 * FPS; // 1440 frames
+
+      // Color Palette (Claude Code Warm Architectural Paper)
+      const C = {
+        bg: '#FAF9F6',
+        gridMinor: '#EFECE6',
+        gridMajor: '#E4DFD5',
+        ink: '#1F2421',
+        muted: '#64615B',
+        coral: '#D97757',
+        coralTint: 'rgba(217, 119, 87, 0.12)',
+        teal: '#2A7B88',
+        tealTint: 'rgba(42, 123, 136, 0.12)',
+        riverFill: '#EBF4F6',
+        riverEdge: '#B8D8DE',
+        sage: '#3B7A57',
+        sageTint: 'rgba(59, 122, 87, 0.13)',
+        rule: '#DCD7CD',
+        surface: '#F3F0E8'
+      };
+
+      const SANS = "'Inter', system-ui, -apple-system, sans-serif";
+      const MONO = "'JetBrains Mono', ui-monospace, SFMono-Regular, monospace";
+
+      // Responsive HiDPI Canvas Sizing
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        let displayW, displayH;
+
+        if (vw / vh < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.floor(W * dpr);
+        canvas.height = Math.floor(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // Deterministic Math & Easing
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        const x = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - x, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const x = clamp(t, 0, 1);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      }
+
+      function prog(t, start, dur) {
+        return clamp((t - start) / dur, 0, 1);
+      }
+
+      function sceneAlpha(t, start, end, fade = 0.45) {
+        if (t < start || t > end) return 0;
+        const aIn = clamp((t - start) / fade, 0, 1);
+        const aOut = clamp((end - t) / fade, 0, 1);
+        return easeInOutCubic(Math.min(aIn, aOut));
+      }
+
+      // Drawing Helpers
+      function roundPath(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function drawHLine(x1, x2, y, color = C.rule, width = 1.5, dash = []) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawVectorArrow(x1, y1, x2, y2, color, lw = 3.5, head = 10, dashed = false) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 3) return;
+        const ang = Math.atan2(dy, dx);
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lw;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (dashed) ctx.setLineDash([6, 5]);
+
+        const tipX = x2 - Math.cos(ang) * (head * 0.6);
+        const tipY = y2 - Math.sin(ang) * (head * 0.6);
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(tipX, tipY);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      /**
+       * Minimalist architectural top-down boat
+       */
+      function drawBoat(cx, cy, dir = 1, scale = 1, t = 0) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(dir * scale, scale);
+
+        // Animated water wake behind stern
+        const wake = (t * 2.4) % 1;
+        ctx.strokeStyle = `rgba(42, 123, 136, ${0.45 * (1 - wake)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(-48 - wake * 16, 0, 12 + wake * 9, -Math.PI * 0.36, Math.PI * 0.36);
+        ctx.stroke();
+
+        // Hull
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-46, -18);
+        ctx.lineTo(12, -18);
+        ctx.quadraticCurveTo(38, -15, 52, 0);
+        ctx.quadraticCurveTo(38, 15, 12, 18);
+        ctx.lineTo(-46, 18);
+        ctx.quadraticCurveTo(-51, 0, -46, -18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner Coral Deck
+        ctx.fillStyle = C.coralTint;
+        ctx.strokeStyle = C.coral;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-38, -11);
+        ctx.lineTo(9, -11);
+        ctx.quadraticCurveTo(28, -9, 38, 0);
+        ctx.quadraticCurveTo(28, 9, 9, 11);
+        ctx.lineTo(-38, 11);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Cabin
+        ctx.fillStyle = C.coral;
+        roundPath(-20, -8, 22, 16, 4);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Borderless architectural river channel with subtle animated flow chevrons
+       */
+      function drawRiver(x, y, w, h, flowPxPerSec, t) {
+        ctx.save();
+        roundPath(x, y, w, h, 14);
+        ctx.fillStyle = C.riverFill;
+        ctx.fill();
+
+        // Top and bottom clean stream edge lines
+        drawHLine(x + 8, x + w - 8, y, C.riverEdge, 1.5);
+        drawHLine(x + 8, x + w - 8, y + h, C.riverEdge, 1.5);
+
+        ctx.beginPath();
+        roundPath(x, y, w, h, 14);
+        ctx.clip();
+
+        // Animated flow chevrons (always flowing right)
+        if (flowPxPerSec > 0) {
+          const step = 76;
+          const shift = (t * flowPxPerSec) % step;
+          ctx.strokeStyle = 'rgba(42, 123, 136, 0.28)';
+          ctx.lineWidth = 2;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          const rows = [y + 24, y + h - 24];
+          for (const ry of rows) {
+            for (let rx = x - step + shift; rx < x + w + step; rx += step) {
+              ctx.beginPath();
+              ctx.moveTo(rx - 6, ry - 6);
+              ctx.lineTo(rx + 2, ry);
+              ctx.lineTo(rx - 6, ry + 6);
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Renders a clean, borderless step-by-step arithmetic row
+       */
+      function drawStepRow(x, y, w, stepNum, title, mathLine, t, appearTime, accentColor = C.ink, isFinal = false) {
+        const p = easeOutCubic(prog(t, appearTime, 0.65));
+        if (p <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha *= p;
+        const slideY = (1 - p) * 14;
+        const cy = y + slideY;
+
+        if (isFinal) {
+          roundPath(x - 16, cy - 16, w + 32, 92, 12);
+          ctx.fillStyle = C.sageTint;
+          ctx.fill();
+          // Left accent bar
+          roundPath(x - 16, cy - 16, 5, 92, 2.5);
+          ctx.fillStyle = C.sage;
+          ctx.fill();
+        } else {
+          // Left vertical guide tick
+          roundPath(x - 16, cy - 8, 3.5, 72, 2);
+          ctx.fillStyle = accentColor;
+          ctx.fill();
+        }
+
+        // Step label
+        ctx.fillStyle = isFinal ? C.sage : C.muted;
+        ctx.font = `700 15px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(`${stepNum}  //  ${title}`, x, cy - 6);
+
+        // Main equation line
+        ctx.fillStyle = isFinal ? C.sage : C.ink;
+        ctx.font = `700 ${isFinal ? 27 : 24}px ${MONO}`;
+        ctx.fillText(mathLine, x, cy + 22);
+
+        if (!isFinal) {
+          drawHLine(x, x + w, cy + 72, C.rule, 1);
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws shared Problem Header for Examples 1 to 5
+       */
+      function drawExampleHeader(badge, title, problemLine1, problemLine2, t, startTime) {
+        const p = easeOutCubic(prog(t, startTime, 0.55));
+        ctx.save();
+        ctx.globalAlpha *= p;
+
+        // Top Eyebrow Badge
+        ctx.fillStyle = C.coral;
+        ctx.font = `700 16px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillText(badge, 56, 72);
+
+        // Title
+        ctx.fillStyle = C.ink;
+        ctx.font = `700 34px ${SANS}`;
+        ctx.fillText(title, 56, 102);
+
+        // Problem Statement (clean typographic callout)
+        ctx.fillStyle = C.muted;
+        ctx.font = `500 20px ${SANS}`;
+        ctx.fillText(problemLine1, 56, 152);
+        if (problemLine2) {
+          ctx.fillText(problemLine2, 56, 180);
+        }
+
+        drawHLine(56, W - 56, 218, C.rule, 1.5);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // BACKGROUND GRID & MINIMAL PROGRESS LINE
+      // =========================================================================
+      function drawPaperGrid(t) {
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Minor 24px grid
+        ctx.strokeStyle = C.gridMinor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 24) {
+          ctx.moveTo(x + 0.5, 0);
+          ctx.lineTo(x + 0.5, H);
+        }
+        for (let y = 0; y <= H; y += 24) {
+          ctx.moveTo(0, y + 0.5);
+          ctx.lineTo(W, y + 0.5);
+        }
+        ctx.stroke();
+
+        // Major 120px grid
+        ctx.strokeStyle = C.gridMajor;
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 120) {
+          ctx.moveTo(x + 0.5, 0);
+          ctx.lineTo(x + 0.5, H);
+        }
+        for (let y = 0; y <= H; y += 120) {
+          ctx.moveTo(0, y + 0.5);
+          ctx.lineTo(W, y + 0.5);
+        }
+        ctx.stroke();
+
+        // Minimalist bottom timeline bar (no controls)
+        const barX = 56;
+        const barW = W - 112;
+        const barY = H - 36;
+        drawHLine(barX, barX + barW, barY, C.rule, 3);
+
+        const pct = clamp(t / 60, 0, 1);
+        drawHLine(barX, barX + barW * pct, barY, C.coral, 3);
+
+        // Chapter ticks
+        const marks = [2.5, 14.0, 25.5, 37.0, 48.5];
+        ctx.fillStyle = C.bg;
+        for (const m of marks) {
+          const mx = barX + barW * (m / 60);
+          ctx.fillRect(mx - 1.5, barY - 3, 3, 6);
+        }
+      }
+
+      // =========================================================================
+      // INTRO TITLE CARD [0.0s – 2.5s]
+      // =========================================================================
+      function renderTitleCard(t) {
+        const alpha = sceneAlpha(t, 0.0, 2.5, 0.35);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        const p = easeOutCubic(prog(t, 0.05, 0.75));
+        const slide = (1 - p) * 20;
+
+        ctx.fillStyle = C.coral;
+        ctx.font = `700 18px ${MONO}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('APTITUDE & KINEMATICS', W / 2, 430 + slide);
+
+        ctx.fillStyle = C.ink;
+        ctx.font = `700 54px ${SANS}`;
+        ctx.fillText('BOATS & STREAMS', W / 2, 495 + slide);
+
+        ctx.fillStyle = C.muted;
+        ctx.font = `500 24px ${SANS}`;
+        ctx.fillText('5 Visual Step-by-Step Examples', W / 2, 548 + slide);
+
+        // Minimalist River Wave + Boat Vector Motion
+        const riverY = 630;
+        drawRiver(110, riverY, W - 220, 120, 120, t);
+        const boatX = lerp(210, W - 210, easeInOutCubic(prog(t, 0.2, 2.1)));
+        drawBoat(boatX, riverY + 60, 1, 1.05, t);
+
+        // Quick Legend Footer
+        ctx.fillStyle = C.coral;
+        ctx.font = `600 17px ${MONO}`;
+        ctx.fillText('B = Boat Speed    •    S = Stream Speed', W / 2, 815);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // EXAMPLE 1 [2.5s – 14.0s]: FINDING DOWNSTREAM TIME
+      // Boat = 12 km/h, Stream = 3 km/h. Time to go 45 km downstream? -> 3 Hours
+      // =========================================================================
+      function renderExample1(t) {
+        const alpha = sceneAlpha(t, 2.5, 14.0, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawExampleHeader(
+          'EXAMPLE 01 OF 05  //  DOWNSTREAM TIME',
+          'Finding Downstream Time',
+          'Given: Boat (B) = 12 km/h, Stream (S) = 3 km/h.',
+          'Question: How long to travel 45 km downstream?',
+          t,
+          2.5
+        );
+
+        // --- VISUAL DIAGRAM AREA (y: 245 to 645) ---
+        // 1. Vector Addition Strip
+        const vecAnim = easeOutCubic(prog(t, 3.1, 1.0));
+        const vx = 56;
+        const vy = 264;
+        const unit = 38; // 15 * 38 = 570px
+
+        ctx.fillStyle = C.muted;
+        ctx.font = `600 15px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('COMBINED SPEED VECTOR (B + S = 15 km/h)', vx, vy - 10);
+
+        const wB = 12 * unit * vecAnim;
+        const wS = 3 * unit * vecAnim;
+
+        roundPath(vx, vy + 10, wB, 34, 6);
+        ctx.fillStyle = C.coral;
+        ctx.fill();
+
+        if (wS > 2) {
+          roundPath(vx + wB + 4, vy + 10, wS, 34, 6);
+          ctx.fillStyle = C.teal;
+          ctx.fill();
+        }
+
+        if (vecAnim > 0.65) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `700 15px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('B = 12 km/h', vx + wB / 2, vy + 32);
+          ctx.fillText('+3', vx + wB + 4 + wS / 2, vy + 32);
+          ctx.textAlign = 'left';
+        }
+
+        // 2. 45 km Ruler & River Track
+        const trackX = 64;
+        const trackW = W - 128; // 592px
+        const riverY = 386;
+        const riverH = 136;
+
+        // Milepost ticks: 0, 15, 30, 45 km
+        const marks = [0, 15, 30, 45];
+        ctx.font = `600 15px ${MONO}`;
+        ctx.textAlign = 'center';
+        for (const km of marks) {
+          const mx = trackX + (km / 45) * trackW;
+          drawHLine(mx, mx, riverY - 14, C.rule, 1.5);
+          ctx.beginPath();
+          ctx.moveTo(mx, riverY - 14);
+          ctx.lineTo(mx, riverY);
+          ctx.strokeStyle = C.muted;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = C.muted;
+          ctx.fillText(`${km} km`, mx, riverY - 22);
+        }
+        ctx.textAlign = 'left';
+
+        drawRiver(trackX - 8, riverY, trackW + 16, riverH, 105, t);
+
+        // Boat journey across 45 km (t: 4.5s to 10.5s -> 6.0s smooth run)
+        const tripP = easeInOutCubic(prog(t, 4.5, 6.0));
+        const startX = trackX + 34;
+        const endX = trackX + trackW - 34;
+        const boatX = lerp(startX, endX, tripP);
+        const boatY = riverY + riverH / 2;
+
+        // Dashed path behind boat
+        drawHLine(startX, boatX, boatY, C.coral, 3.5, [7, 5]);
+        drawBoat(boatX, boatY, 1, 0.88, t);
+
+        // Combined velocity arrow below river
+        drawVectorArrow(boatX - 24, riverY + riverH + 22, boatX + 48, riverY + riverH + 22, C.sage, 3.5, 10);
+        ctx.fillStyle = C.sage;
+        ctx.font = `700 16px ${MONO}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('15 km/h', boatX + 12, riverY + riverH + 44);
+
+        // Live Hour Markers appearing at 15 km (1h), 30 km (2h), 45 km (3h)
+        const hrStops = [
+          { km: 15, label: '1 hr', at: 0.33 },
+          { km: 30, label: '2 hrs', at: 0.66 },
+          { km: 45, label: '3 hrs', at: 0.98 }
+        ];
+        for (const h of hrStops) {
+          if (tripP >= h.at) {
+            const hx = trackX + (h.km / 45) * trackW;
+            ctx.fillStyle = C.coral;
+            ctx.font = `700 15px ${MONO}`;
+            ctx.fillText(h.label, hx, riverY + riverH + 72);
+          }
+        }
+        ctx.textAlign = 'left';
+
+        // --- STEP-BY-STEP ARITHMETIC (y: 665 to 1160) ---
+        const sx = 72;
+        const sw = W - 144;
+
+        drawStepRow(
+          sx, 675, sw,
+          'STEP 1', 'ADD BOAT & STREAM SPEEDS',
+          'Downstream = 12 + 3 = 15 km/h',
+          t, 3.4, C.teal, false
+        );
+
+        drawStepRow(
+          sx, 785, sw,
+          'STEP 2', 'DIVIDE DISTANCE BY SPEED',
+          'Time = 45 km ÷ 15 km/h',
+          t, 6.2, C.coral, false
+        );
+
+        drawStepRow(
+          sx, 905, sw,
+          'FINAL ANSWER', 'TOTAL DOWNSTREAM TIME',
+          'Time = 3 Hours',
+          t, 9.8, C.sage, true
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // EXAMPLE 2 [14.0s – 25.5s]: FINDING UPSTREAM DISTANCE
+      // Boat = 15 km/h, Stream = 5 km/h. Distance in 4 hours upstream? -> 40 km
+      // =========================================================================
+      function renderExample2(t) {
+        const alpha = sceneAlpha(t, 14.0, 25.5, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawExampleHeader(
+          'EXAMPLE 02 OF 05  //  UPSTREAM DISTANCE',
+          'Finding Upstream Distance',
+          'Given: Boat (B) = 15 km/h, Stream (S) = 5 km/h.',
+          'Question: Distance covered in 4 hours upstream?',
+          t,
+          14.0
+        );
+
+        // --- VISUAL DIAGRAM AREA ---
+        // 1. Vector Subtraction Bar (15 - 5 = 10)
+        const vecAnim = easeOutCubic(prog(t, 14.6, 1.0));
+        const vx = 56;
+        const vy = 264;
+        const unit = 38; // 15 * 38 = 570px
+
+        ctx.fillStyle = C.muted;
+        ctx.font = `600 15px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('NET UPSTREAM VECTOR (B - S = 10 km/h)', vx, vy - 10);
+
+        const wNet = 10 * unit * vecAnim;
+        const wLoss = 5 * unit * vecAnim;
+
+        roundPath(vx, vy + 10, wNet, 34, 6);
+        ctx.fillStyle = C.coral;
+        ctx.fill();
+
+        if (wLoss > 2) {
+          roundPath(vx + wNet + 4, vy + 10, wLoss, 34, 6);
+          ctx.fillStyle = C.tealTint;
+          ctx.fill();
+          ctx.strokeStyle = C.teal;
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([5, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        if (vecAnim > 0.65) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `700 15px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('Net = 10 km/h', vx + wNet / 2, vy + 32);
+          ctx.fillStyle = C.teal;
+          ctx.fillText('- S = 5', vx + wNet + 4 + wLoss / 2, vy + 32);
+          ctx.textAlign = 'left';
+        }
+
+        // 2. River Channel (Stream flows RIGHT, Boat pushes LEFT across 40 km)
+        const trackX = 64;
+        const trackW = W - 128;
+        const riverY = 386;
+        const riverH = 136;
+
+        // Ruler markers from right (0 km) to left (40 km)
+        const marks = [
+          { km: 40, pos: 0 },
+          { km: 30, pos: 0.25 },
+          { km: 20, pos: 0.5 },
+          { km: 10, pos: 0.75 },
+          { km: 0, pos: 1.0 }
+        ];
+        ctx.font = `600 15px ${MONO}`;
+        ctx.textAlign = 'center';
+        for (const m of marks) {
+          const mx = trackX + m.pos * trackW;
+          ctx.beginPath();
+          ctx.moveTo(mx, riverY - 14);
+          ctx.lineTo(mx, riverY);
+          ctx.strokeStyle = C.muted;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = C.muted;
+          ctx.fillText(`${m.km} km`, mx, riverY - 22);
+        }
+        ctx.textAlign = 'left';
+
+        // River current flows RIGHT (+95 px/s)
+        drawRiver(trackX - 8, riverY, trackW + 16, riverH, 95, t);
+
+        // Boat moves RIGHT to LEFT (t: 16.0s to 22.0s)
+        const tripP = easeInOutCubic(prog(t, 16.0, 6.0));
+        const startX = trackX + trackW - 34;
+        const endX = trackX + 34;
+        const boatX = lerp(startX, endX, tripP);
+        const boatY = riverY + riverH / 2;
+
+        drawHLine(startX, boatX, boatY, C.coral, 3.5, [7, 5]);
+        drawBoat(boatX, boatY, -1, 0.88, t);
+
+        // Opposing arrows below river: Stream right vs Net left
+        drawVectorArrow(boatX + 26, riverY + riverH + 22, boatX - 44, riverY + riverH + 22, C.coral, 3.5, 10);
+        ctx.fillStyle = C.coral;
+        ctx.font = `700 16px ${MONO}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('← Net 10 km/h', boatX - 9, riverY + riverH + 44);
+
+        // Hourly distance ticks (1h=10, 2h=20, 3h=30, 4h=40)
+        const hrMarks = [
+          { pos: 0.75, label: '1h (10km)', at: 0.25 },
+          { pos: 0.50, label: '2h (20km)', at: 0.50 },
+          { pos: 0.25, label: '3h (30km)', at: 0.75 },
+          { pos: 0.00, label: '4h (40km)', at: 0.98 }
+        ];
+        for (const hm of hrMarks) {
+          if (tripP >= hm.at) {
+            const hx = trackX + hm.pos * trackW;
+            ctx.fillStyle = C.ink;
+            ctx.font = `600 14px ${MONO}`;
+            ctx.fillText(hm.label, hx, riverY + riverH + 72);
+          }
+        }
+        ctx.textAlign = 'left';
+
+        // --- STEP-BY-STEP ARITHMETIC ---
+        const sx = 72;
+        const sw = W - 144;
+
+        drawStepRow(
+          sx, 675, sw,
+          'STEP 1', 'SUBTRACT OPPOSING STREAM',
+          'Upstream = 15 - 5 = 10 km/h',
+          t, 14.9, C.teal, false
+        );
+
+        drawStepRow(
+          sx, 785, sw,
+          'STEP 2', 'MULTIPLY SPEED BY TIME',
+          'Distance = 10 km/h × 4 hrs',
+          t, 17.8, C.coral, false
+        );
+
+        drawStepRow(
+          sx, 905, sw,
+          'FINAL ANSWER', 'TOTAL UPSTREAM DISTANCE',
+          'Distance = 40 km',
+          t, 21.3, C.sage, true
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // EXAMPLE 3 [25.5s – 37.0s]: BOAT & STREAM SPEED FROM D AND U
+      // 36 km downstream in 3 hrs, 36 km upstream in 6 hrs -> B = 9, S = 3
+      // =========================================================================
+      function renderExample3(t) {
+        const alpha = sceneAlpha(t, 25.5, 37.0, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawExampleHeader(
+          'EXAMPLE 03 OF 05  //  REVERSE FORMULA',
+          'Boat & Stream from D and U',
+          'Given: 36 km downstream in 3 hrs; 36 km upstream in 6 hrs.',
+          'Question: Find Boat speed (B) and Stream speed (S).',
+          t,
+          25.5
+        );
+
+        // --- VISUAL SYMMETRY DIAGRAM (y: 250 to 565) ---
+        const barAnim = easeOutCubic(prog(t, 26.8, 1.1));
+        const bx = 64;
+        const unit = 44; // 12 * 44 = 528px
+
+        ctx.fillStyle = C.muted;
+        ctx.font = `600 15px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('SYMMETRY BAR MODEL (D = 12 km/h, U = 6 km/h)', bx, 262);
+
+        // Bar 1: D = 12 km/h (B=9 + S=3)
+        const y1 = 290;
+        const w9 = 9 * unit * barAnim;
+        const w3 = 3 * unit * barAnim;
+
+        roundPath(bx, y1, w9, 44, 8);
+        ctx.fillStyle = C.coral;
+        ctx.fill();
+
+        if (w3 > 2) {
+          roundPath(bx + w9 + 4, y1, w3, 44, 8);
+          ctx.fillStyle = C.teal;
+          ctx.fill();
+        }
+
+        if (barAnim > 0.6) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `700 16px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('B = 9', bx + w9 / 2, y1 + 27);
+          ctx.fillText('+S=3', bx + w9 + 4 + w3 / 2, y1 + 27);
+          ctx.textAlign = 'left';
+          ctx.fillStyle = C.ink;
+          ctx.fillText('D = 12', bx + w9 + w3 + 14, y1 + 27);
+        }
+
+        // Bar 2: U = 6 km/h (B=9 - S=3)
+        const y2 = 354;
+        const w6 = 6 * unit * barAnim;
+
+        roundPath(bx, y2, w6, 44, 8);
+        ctx.fillStyle = C.coral;
+        ctx.fill();
+
+        // Dashed gap of 3 units showing -S
+        if (w3 > 2) {
+          roundPath(bx + w6 + 4, y2, w3, 44, 8);
+          ctx.fillStyle = C.tealTint;
+          ctx.fill();
+          ctx.strokeStyle = C.teal;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        if (barAnim > 0.6) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `700 16px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('U = 6', bx + w6 / 2, y2 + 27);
+          ctx.fillStyle = C.teal;
+          ctx.fillText('-S=3', bx + w6 + 4 + w3 / 2, y2 + 27);
+          ctx.textAlign = 'left';
+        }
+
+        // Midpoint Marker Line at 9 units
+        if (barAnim > 0.85) {
+          const midX = bx + 9 * unit;
+          ctx.save();
+          ctx.strokeStyle = C.ink;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(midX, y1 - 12);
+          ctx.lineTo(midX, y2 + 64);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.fillStyle = C.ink;
+          ctx.font = `700 16px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('▲ Midpoint = B = 9 km/h', midX, y2 + 84);
+          ctx.fillStyle = C.muted;
+          ctx.font = `500 16px ${SANS}`;
+          ctx.fillText('Halfway between 6 and 12 is Boat speed (9); distance to either edge is Stream (3).', W / 2, y2 + 114);
+          ctx.textAlign = 'left';
+        }
+
+        // --- STEP-BY-STEP ARITHMETIC ---
+        const sx = 72;
+        const sw = W - 144;
+
+        drawStepRow(
+          sx, 575, sw,
+          'STEP 1', 'FIND D AND U SPEEDS FIRST',
+          'D = 36 ÷ 3 = 12  |  U = 36 ÷ 6 = 6',
+          t, 26.2, C.teal, false
+        );
+
+        drawStepRow(
+          sx, 695, sw,
+          'STEP 2', 'BOAT SPEED = AVERAGE OF D & U',
+          'B = (12 + 6) ÷ 2 = 9 km/h',
+          t, 29.4, C.coral, false
+        );
+
+        drawStepRow(
+          sx, 815, sw,
+          'STEP 3', 'STREAM SPEED = HALF DIFFERENCE',
+          'S = (12 - 6) ÷ 2 = 3 km/h',
+          t, 32.0, C.teal, false
+        );
+
+        drawStepRow(
+          sx, 935, sw,
+          'FINAL ANSWER', 'VERIFIED SPEEDS',
+          'Boat = 9 km/h  •  Stream = 3 km/h',
+          t, 34.2, C.sage, true
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // EXAMPLE 4 [37.0s – 48.5s]: ROUND-TRIP TOTAL TIME
+      // Boat = 8 km/h, Stream = 2 km/h. Go 30 km and return -> 3h + 5h = 8 Hours
+      // =========================================================================
+      function renderExample4(t) {
+        const alpha = sceneAlpha(t, 37.0, 48.5, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawExampleHeader(
+          'EXAMPLE 04 OF 05  //  ROUND-TRIP TIME',
+          'Out-and-Back Total Time',
+          'Given: Boat (B) = 8 km/h, Stream (S) = 2 km/h.',
+          'Question: Total time to go 30 km downstream & return?',
+          t,
+          37.0
+        );
+
+        // --- SPLIT OUT-AND-BACK VISUAL TRACK (y: 250 to 560) ---
+        const trackX = 64;
+        const trackW = W - 128;
+
+        // Top Track: Leg 1 Downstream (0 -> 30 km at 10 km/h = 3 hrs)
+        const r1Y = 278;
+        const rH = 82;
+        ctx.fillStyle = C.teal;
+        ctx.font = `700 15px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('LEG 1: DOWNSTREAM (0 → 30 km @ 10 km/h)', trackX, r1Y - 10);
+
+        drawRiver(trackX, r1Y, trackW, rH, 100, t);
+        const leg1P = easeInOutCubic(prog(t, 38.0, 3.0));
+        const b1X = lerp(trackX + 36, trackX + trackW - 36, leg1P);
+        drawHLine(trackX + 36, b1X, r1Y + rH / 2, C.teal, 3, [6, 4]);
+        drawBoat(b1X, r1Y + rH / 2, 1, 0.76, t);
+
+        // Bottom Track: Leg 2 Upstream (30 -> 0 km at 6 km/h = 5 hrs)
+        const r2Y = 408;
+        ctx.fillStyle = C.coral;
+        ctx.fillText('LEG 2: UPSTREAM RETURN (30 → 0 km @ 6 km/h)', trackX, r2Y - 10);
+
+        drawRiver(trackX, r2Y, trackW, rH, 75, t);
+        const leg2P = easeInOutCubic(prog(t, 41.0, 4.2));
+        const b2X = lerp(trackX + trackW - 36, trackX + 36, leg2P);
+        drawHLine(trackX + trackW - 36, b2X, r2Y + rH / 2, C.coral, 3, [6, 4]);
+        drawBoat(b2X, r2Y + rH / 2, -1, 0.76, t);
+
+        // Running Total Clock Bar (3 hrs + 5 hrs = 8 hrs)
+        const barY = 516;
+        const totalHrs = leg1P * 3 + leg2P * 5;
+        ctx.fillStyle = C.ink;
+        ctx.font = `700 16px ${MONO}`;
+        ctx.fillText(`RUNNING CLOCK: ${totalHrs.toFixed(1)} / 8.0 Hours`, trackX, barY);
+
+        const meterY = barY + 12;
+        const unitHr = trackW / 8;
+        // Leg 1 segment (up to 3 hrs)
+        roundPath(trackX, meterY, leg1P * 3 * unitHr, 18, 5);
+        ctx.fillStyle = C.teal;
+        ctx.fill();
+
+        // Leg 2 segment (up to 5 hrs)
+        if (leg2P > 0) {
+          roundPath(trackX + 3 * unitHr + 3, meterY, leg2P * 5 * unitHr - 3, 18, 5);
+          ctx.fillStyle = C.coral;
+          ctx.fill();
+        }
+
+        // --- STEP-BY-STEP ARITHMETIC ---
+        const sx = 72;
+        const sw = W - 144;
+
+        drawStepRow(
+          sx, 585, sw,
+          'STEP 1', 'DOWNSTREAM LEG (8 + 2 = 10 km/h)',
+          'Time 1 = 30 ÷ 10 = 3 Hours',
+          t, 38.2, C.teal, false
+        );
+
+        drawStepRow(
+          sx, 705, sw,
+          'STEP 2', 'UPSTREAM LEG (8 - 2 = 6 km/h)',
+          'Time 2 = 30 ÷ 6 = 5 Hours',
+          t, 41.2, C.coral, false
+        );
+
+        drawStepRow(
+          sx, 825, sw,
+          'STEP 3', 'COMBINE BOTH LEG TIMES',
+          'Total = 3 hrs + 5 hrs',
+          t, 44.0, C.ink, false
+        );
+
+        drawStepRow(
+          sx, 945, sw,
+          'FINAL ANSWER', 'ROUND-TRIP DURATION',
+          'Total Time = 8 Hours',
+          t, 45.6, C.sage, true
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // EXAMPLE 5 [48.5s – 60.0s]: FINDING STREAM SPEED FROM RETURN TRIP
+      // Boat = 9 km/h. 24 km downstream & back in 6 hrs total -> S = 3 km/h
+      // =========================================================================
+      function renderExample5(t) {
+        const alpha = sceneAlpha(t, 48.5, 60.0, 0.45);
+        if (alpha <= 0) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawExampleHeader(
+          'EXAMPLE 05 OF 05  //  SOLVING FOR STREAM (S)',
+          'Finding Stream Speed',
+          'Given: Boat (B) = 9 km/h. 24 km out & back takes 6 hrs.',
+          'Question: What is the Stream speed (S)?',
+          t,
+          48.5
+        );
+
+        // --- VISUAL BALANCE SCALE DIAGRAM (y: 250 to 565) ---
+        const bx = 64;
+        const bw = W - 128;
+
+        ctx.fillStyle = C.muted;
+        ctx.font = `600 15px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillText('VISUAL TIME BALANCE (TARGET = 6.0 HOURS)', bx, 262);
+
+        // Test S = 3 animation progress
+        const testP = easeOutCubic(prog(t, 52.0, 1.3));
+        const scaleUnit = bw / 6; // 6 hours full width
+
+        // Left Block: Downstream Time = 24 / (9+3) = 24 / 12 = 2 hrs
+        const wDown = 2 * scaleUnit * testP;
+        // Right Block: Upstream Time = 24 / (9-3) = 24 / 6 = 4 hrs
+        const wUp = 4 * scaleUnit * testP;
+
+        const barY = 292;
+        if (wDown > 2) {
+          roundPath(bx, barY, wDown, 56, 8);
+          ctx.fillStyle = C.teal;
+          ctx.fill();
+        }
+        if (wUp > 2) {
+          roundPath(bx + wDown + 4, barY, wUp - 4, 56, 8);
+          ctx.fillStyle = C.coral;
+          ctx.fill();
+        }
+
+        if (testP > 0.65) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = `700 16px ${MONO}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('24÷12 = 2h', bx + wDown / 2, barY + 34);
+          ctx.fillText('24÷6 = 4h', bx + wDown + 4 + (wUp - 4) / 2, barY + 34);
+        }
+
+        // Balance Beam & Fulcrum below bar
+        const beamY = 382;
+        drawHLine(bx + 20, bx + bw - 20, beamY, C.ink, 3);
+
+        // Fulcrum triangle at center
+        const cx = W / 2;
+        ctx.fillStyle = testP > 0.9 ? C.sage : C.muted;
+        ctx.beginPath();
+        ctx.moveTo(cx, beamY + 2);
+        ctx.lineTo(cx - 16, beamY + 26);
+        ctx.lineTo(cx + 16, beamY + 26);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.font = `700 16px ${MONO}`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = testP > 0.9 ? C.sage : C.muted;
+        ctx.fillText(
+          testP > 0.9 ? '2 hrs + 4 hrs = 6 hrs  (BALANCED!)' : 'Testing S = 3 km/h...',
+          cx,
+          beamY + 54
+        );
+        ctx.textAlign = 'left';
+
+        // Mini River Preview of S = 3
+        drawRiver(bx, 462, bw, 76, 85, t);
+        const demoBoatX = lerp(bx + 44, bx + bw - 44, (Math.sin((t - 48.5) * 1.4) + 1) / 2);
+        drawBoat(demoBoatX, 500, 1, 0.72, t);
+
+        // --- STEP-BY-STEP ARITHMETIC ---
+        const sx = 72;
+        const sw = W - 144;
+
+        drawStepRow(
+          sx, 585, sw,
+          'STEP 1', 'WRITE TOTAL TIME EQUATION',
+          '24 ÷ (9 + S) + 24 ÷ (9 - S) = 6',
+          t, 49.4, C.ink, false
+        );
+
+        drawStepRow(
+          sx, 705, sw,
+          'STEP 2', 'TEST S = 3 km/h (DIVIDES 24 CLEANLY)',
+          '24 ÷ (9 + 3) + 24 ÷ (9 - 3)',
+          t, 52.0, C.teal, false
+        );
+
+        drawStepRow(
+          sx, 825, sw,
+          'STEP 3', 'VERIFY SUM EQUALS 6 HOURS',
+          '(24 ÷ 12) + (24 ÷ 6) = 2 + 4 = 6',
+          t, 54.6, C.coral, false
+        );
+
+        drawStepRow(
+          sx, 945, sw,
+          'FINAL ANSWER', 'STREAM CURRENT SPEED',
+          'Stream Speed (S) = 3 km/h',
+          t, 56.6, C.sage, true
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MAIN FRAME RENDER PIPELINE
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const f = ((frameIndex % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const t = f / FPS;
+
+        ctx.clearRect(0, 0, W, H);
+        drawPaperGrid(t);
+
+        renderTitleCard(t);
+        renderExample1(t);
+        renderExample2(t);
+        renderExample3(t);
+        renderExample4(t);
+        renderExample5(t);
+      }
+
+      // Deterministic 24fps Playback Loop
+      let startTime = null;
+
+      function loop(now) {
+        if (startTime === null) startTime = now;
+        const elapsedSec = (now - startTime) / 1000;
+        const currentFrame = Math.floor(elapsedSec * FPS) % TOTAL_FRAMES;
+
+        renderFrame(currentFrame);
+        requestAnimationFrame(loop);
+      }
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>

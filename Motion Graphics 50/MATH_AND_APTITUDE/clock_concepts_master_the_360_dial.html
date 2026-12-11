@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clock Concepts — Master the 360° Dial</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="clockConceptCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_DURATION = 44.0; // 44.0s @ 24fps = 1,056 deterministic frames
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        ink: "#1F2421",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        slate: "#64748B",
+        faint: "#E2E8F0",
+        track: "#F1F5F9",
+        coralGlow: "rgba(224, 120, 70, 0.22)",
+        inkGlow: "rgba(31, 36, 33, 0.12)"
+      };
+
+      const FONTS = {
+        sans: '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        mono: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace'
+      };
+
+      const canvas = document.getElementById("clockConceptCanvas");
+      const ctx = canvas.getContext("2d");
+
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & TIMELINE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES (TACTILE RELIEF & BORDERLESS PRECISION)
+       * =========================================================================
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        // Subtle rust relief offset
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2, -h / 2 + 3, w, h, r);
+        ctx.fill();
+
+        // Main pill body
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.36)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.faint;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Top Concept Progress Tracker Dots (1..4)
+       */
+      function drawConceptTracker(activeNum, alpha) {
+        if (alpha <= 0.005) return;
+        const startX = 270;
+        const gap = 60;
+        const y = 104;
+
+        for (let i = 1; i <= 4; i++) {
+          const x = startX + (i - 1) * gap;
+          const isCur = i === activeNum;
+          const isDone = i < activeNum;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isCur ? COLORS.coral : isDone ? COLORS.ink : COLORS.faint;
+          ctx.beginPath();
+          ctx.arc(x, y, isCur ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `800 ${isCur ? 18 : 14}px ${FONTS.mono}`;
+          ctx.fillStyle = isCur || isDone ? "#FFFFFF" : COLORS.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i), x, y + 1);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * Draws a precision analog vector clock dial supporting multiple angle sectors,
+       * custom numeral highlights, and compact mini-dial mode.
+       * Angles in `hourDeg` and `minDeg` are measured clockwise from 12 o'clock (0° = 12, 90° = 3).
+       */
+      function drawAnalogClock(opts) {
+        const {
+          cx,
+          cy,
+          radius,
+          hourDeg,
+          minDeg,
+          alpha,
+          compact,
+          highlightNums,
+          sectors,
+          coincideGlow
+        } = opts;
+
+        if (alpha <= 0.005) return;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        // Outer dial ring with subtle relief shadow
+        const ringW = compact ? 3.5 : 4.5;
+        ctx.strokeStyle = COLORS.faint;
+        ctx.lineWidth = ringW;
+        ctx.beginPath();
+        ctx.arc(cx + 2, cy + 3, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = ringW;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Tick marks
+        const tickCount = compact ? 12 : 60;
+        for (let idx = 0; idx < tickCount; idx++) {
+          const isHour = compact ? true : idx % 5 === 0;
+          const hNum = compact ? (idx === 0 ? 12 : idx) : idx === 0 ? 12 : idx / 5;
+          const isHighlighted = highlightNums && highlightNums.indexOf(hNum) !== -1;
+          const deg = compact ? idx * 30 : idx * 6;
+          const rad = ((deg - 90) * Math.PI) / 180;
+
+          const rInner = radius - (compact ? 11 : isHour ? 17 : 8);
+          const rOuter = radius - 3;
+
+          ctx.strokeStyle = isHighlighted ? COLORS.coral : isHour ? COLORS.ink : COLORS.faint;
+          ctx.lineWidth = isHighlighted ? 4 : isHour ? (compact ? 2.5 : 3.5) : 1.8;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(rad) * rInner, cy + Math.sin(rad) * rInner);
+          ctx.lineTo(cx + Math.cos(rad) * rOuter, cy + Math.sin(rad) * rOuter);
+          ctx.stroke();
+        }
+
+        // Hour numerals inside dial (omitted in compact mode for clean legibility)
+        if (!compact) {
+          const numR = radius - 35;
+          for (let h = 1; h <= 12; h++) {
+            const rad = ((h * 30 - 90) * Math.PI) / 180;
+            const nx = cx + Math.cos(rad) * numR;
+            const ny = cy + Math.sin(rad) * numR;
+            const isHighlighted = highlightNums && highlightNums.indexOf(h) !== -1;
+
+            ctx.font = `800 ${isHighlighted ? 21 : 17}px ${FONTS.mono}`;
+            ctx.fillStyle = isHighlighted ? COLORS.coral : COLORS.slate;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(String(h), nx, ny);
+          }
+        }
+
+        // Optional glowing angle sectors (supports 1 or more sectors simultaneously)
+        if (sectors && sectors.length > 0) {
+          for (let s = 0; s < sectors.length; s++) {
+            const sec = sectors[s];
+            if (!sec.alpha || sec.alpha <= 0.01) continue;
+
+            const sRad = ((sec.startDeg - 90) * Math.PI) / 180;
+            const eRad = ((sec.endDeg - 90) * Math.PI) / 180;
+            const wedgeR = sec.radius || (radius - (compact ? 14 : 20));
+            const fill = sec.fill || COLORS.coralGlow;
+            const stroke = sec.stroke || COLORS.coral;
+
+            ctx.save();
+            ctx.globalAlpha = clamp(alpha * sec.alpha, 0, 1);
+
+            ctx.fillStyle = fill;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.arc(cx, cy, wedgeR, sRad, eRad, Boolean(sec.ccw));
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = compact ? 3.5 : 4.5;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.arc(cx, cy, wedgeR, sRad, eRad, Boolean(sec.ccw));
+            ctx.stroke();
+
+            if (sec.label) {
+              const diff = sec.ccw
+                ? (sec.startDeg - sec.endDeg + 360) % 360
+                : (sec.endDeg - sec.startDeg + 360) % 360;
+              const midDeg = sec.ccw ? sec.startDeg - diff / 2 : sec.startDeg + diff / 2;
+              const mRad = ((midDeg - 90) * Math.PI) / 180;
+              const labelDist = sec.labelDist || (radius + (compact ? 22 : 36));
+              const lx = cx + Math.cos(mRad) * labelDist;
+              const ly = cy + Math.sin(mRad) * labelDist;
+              drawMono(sec.label, lx, ly, compact ? 17 : 21, "800", stroke, alpha * sec.alpha, 140);
+            }
+
+            ctx.restore();
+          }
+        }
+
+        // Minute Hand (longer, charcoal ink)
+        const minRad = ((minDeg - 90) * Math.PI) / 180;
+        const minLen = radius * 0.78;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = compact ? 4 : 5.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(minRad) * (compact ? 8 : 14), cy - Math.sin(minRad) * (compact ? 8 : 14));
+        ctx.lineTo(cx + Math.cos(minRad) * minLen, cy + Math.sin(minRad) * minLen);
+        ctx.stroke();
+
+        // Hour Hand (shorter, thicker, terracotta coral)
+        const hourRad = ((hourDeg - 90) * Math.PI) / 180;
+        const hourLen = radius * 0.54;
+        ctx.strokeStyle = COLORS.coral;
+        ctx.lineWidth = compact ? 5.5 : 7.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(hourRad) * (compact ? 7 : 12), cy - Math.sin(hourRad) * (compact ? 7 : 12));
+        ctx.lineTo(cx + Math.cos(hourRad) * hourLen, cy + Math.sin(hourRad) * hourLen);
+        ctx.stroke();
+
+        // Optional coincidence pulse halo
+        if (coincideGlow && coincideGlow > 0.01) {
+          const tipX = cx + Math.cos(hourRad) * hourLen;
+          const tipY = cy + Math.sin(hourRad) * hourLen;
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha * coincideGlow, 0, 1);
+          ctx.fillStyle = "rgba(224, 120, 70, 0.30)";
+          ctx.beginPath();
+          ctx.arc(tipX, tipY, compact ? 15 : 20, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = COLORS.coral;
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(tipX, tipY, compact ? 9 : 12, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Center pivot pin
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.arc(cx, cy, compact ? 5.5 : 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(cx, cy, compact ? 2 : 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 0 (0.0s - 3.5s): TITLE HOOK — "CLOCK CONCEPTS / MASTER THE 360° DIAL"
+       * =========================================================================
+       */
+      function renderBeat0Hook(t) {
+        if (t > 3.6) return;
+        const env = envelope(t, 0.0, 0.35, 3.05, 3.5);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.45));
+        const p2 = easeOutCubic(seg(t, 0.2, 0.65));
+        const clockP = easeOutCubic(seg(t, 0.4, 0.95));
+
+        drawSans("VISUAL CONCEPT EXPLAINER", 360, 175 + (1 - p1) * 16, 21, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("CLOCK CONCEPTS", 360, 255 + (1 - p2) * 24, 62, "900", COLORS.ink, env * p2, 650);
+        drawSans("MASTER THE 360° DIAL", 360, 326 + (1 - p2) * 24, 42, "900", COLORS.coral, env * p2, 650);
+
+        // Animated minimalist clock dial in the center
+        const sweep = easeInOutCubic(seg(t, 0.45, 2.85));
+        const minDeg = lerp(0, 240, sweep);
+        const hourDeg = lerp(60, 80, sweep);
+
+        drawAnalogClock({
+          cx: 360,
+          cy: 560,
+          radius: 145,
+          hourDeg: hourDeg,
+          minDeg: minDeg,
+          alpha: env * clockP,
+          highlightNums: [12, 3, 6, 9],
+          sectors: [
+            {
+              startDeg: hourDeg,
+              endDeg: minDeg,
+              alpha: 0.85,
+              label: "360°"
+            }
+          ]
+        });
+
+        // 4 Core Concept Badges: SPEEDS, ANGLE, POSITIONS, FAULTY
+        const badges = [
+          { label: "SPEEDS", x: 138 },
+          { label: "ANGLE", x: 286 },
+          { label: "POSITIONS", x: 434 },
+          { label: "FAULTY", x: 582 }
+        ];
+
+        for (let i = 0; i < badges.length; i++) {
+          const delay = 0.85 + i * 0.14;
+          const pop = easeOutBack(seg(t, delay, delay + 0.45));
+          const bAlpha = env * clamp(seg(t, delay, delay + 0.25), 0, 1);
+
+          drawPillBadge(
+            badges[i].label,
+            badges[i].x,
+            815,
+            132,
+            52,
+            i % 2 === 0 ? COLORS.coral : COLORS.ink,
+            "#FFFFFF",
+            bAlpha,
+            clamp(pop, 0, 1.15)
+          );
+        }
+
+        const subP = easeOutCubic(seg(t, 1.5, 2.0));
+        drawSans("4 CORE RULES TO SOLVE ANY PROBLEM", 360, 905, 21, "800", COLORS.slate, env * subP, 640);
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (3.5s - 13.5s): HAND SPEEDS & RELATIVE GAIN (5.5°/MIN)
+       * =========================================================================
+       */
+      function renderBeat1HandSpeeds(t) {
+        if (t < 3.45 || t > 13.6) return;
+        const env = envelope(t, 3.5, 3.9, 13.0, 13.5);
+        if (env <= 0.005) return;
+
+        drawConceptTracker(1, env);
+        drawSans("CONCEPT 1  •  HAND SPEEDS & RELATIVE GAIN", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("10-Minute Sweep Comparison", 360, 208, 28, "800", COLORS.ink, env, 650);
+
+        // Animate a 10-minute sweep from 12:00 (0°, 0°) to 12:10 (Hour=5°, Minute=60°)
+        const sweepP = easeInOutCubic(seg(t, 4.6, 7.6));
+        const curMinDeg = lerp(0, 60, sweepP);
+        const curHourDeg = lerp(0, 5, sweepP);
+
+        drawAnalogClock({
+          cx: 360,
+          cy: 412,
+          radius: 148,
+          hourDeg: curHourDeg,
+          minDeg: curMinDeg,
+          alpha: env,
+          highlightNums: [12, 2],
+          sectors: [
+            // Minute hand 60° sweep wedge (charcoal ink tint)
+            {
+              startDeg: 0,
+              endDeg: curMinDeg,
+              alpha: sweepP > 0.05 ? 0.9 : 0,
+              fill: COLORS.inkGlow,
+              stroke: COLORS.ink,
+              radius: 128,
+              label: sweepP > 0.55 ? "60°" : "",
+              labelDist: 178
+            },
+            // Hour hand 5° sweep wedge (terracotta coral)
+            {
+              startDeg: 0,
+              endDeg: curHourDeg,
+              alpha: sweepP > 0.25 ? 0.95 : 0,
+              fill: COLORS.coralGlow,
+              stroke: COLORS.coral,
+              radius: 86,
+              label: sweepP > 0.7 ? "5°" : "",
+              labelDist: 176
+            }
+          ]
+        });
+
+        drawHairline(110, 610, 598, env * 0.85);
+
+        // Speed Formulas Breakdown (y = 645..985)
+        const s1P = easeOutCubic(seg(t, 4.3, 4.9));
+        if (s1P > 0.01) {
+          drawMono("Minute Hand: 360° ÷ 60m = 6°/min", 360, 646, 26, "800", COLORS.ink, env * s1P, 650);
+          drawMono("10 min sweep → 60°", 360, 684, 21, "700", COLORS.slate, env * s1P, 620);
+        }
+
+        const s2P = easeOutCubic(seg(t, 5.8, 6.4));
+        if (s2P > 0.01) {
+          drawMono("Hour Hand:   30° ÷ 60m  = 0.5°/min", 360, 742, 26, "800", COLORS.rust, env * s2P, 650);
+          drawMono("10 min sweep → 5°", 360, 780, 21, "700", COLORS.slate, env * s2P, 620);
+        }
+
+        drawHairline(150, 570, 822, env * s2P * 0.85);
+
+        // Net Gain Formula Pop
+        const netPop = easeOutBack(seg(t, 8.2, 8.8));
+        if (netPop > 0.01) {
+          drawSans("NET RELATIVE GAIN PER MINUTE", 360, 865, 19, "800", COLORS.coral, env * clamp(netPop * 2, 0, 1), 640);
+          const sc = lerp(0.84, 1.0, clamp(netPop, 0, 1.15));
+          drawExtrudedMono(
+            "6° − 0.5° = 5.5°/min",
+            360,
+            935,
+            48,
+            COLORS.coral,
+            COLORS.rust,
+            4,
+            env * clamp(netPop * 2, 0, 1),
+            sc
+          );
+          drawMono("(or 11/2° gain every minute)", 360, 996, 22, "800", COLORS.ink, env * clamp(netPop, 0, 1), 640);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 2 (13.5s - 23.5s): THE UNIVERSAL ANGLE FORMULA (|30H − 5.5M|)
+       * =========================================================================
+       */
+      function renderBeat2AngleFormula(t) {
+        if (t < 13.45 || t > 23.6) return;
+        const env = envelope(t, 13.5, 13.9, 23.0, 23.5);
+        if (env <= 0.005) return;
+
+        drawConceptTracker(2, env);
+        drawSans("CONCEPT 2  •  THE UNIVERSAL ANGLE FORMULA", 360, 158, 21, "800", COLORS.coral, env, 650);
+
+        // Master Formula Display
+        const fP = easeOutCubic(seg(t, 13.7, 14.25));
+        drawExtrudedMono("Angle = |30H − 5.5M|", 360, 220, 44, COLORS.ink, COLORS.faint, 3, env * fP, 1.0);
+
+        // Live Worked Example at 4:20 -> sweep from 4:00 (H=120°, M=0°) to 4:20 (H=130°, M=120°)
+        const sweepP = easeInOutCubic(seg(t, 14.8, 16.8));
+        const curMinDeg = lerp(0, 120, sweepP);
+        const curHourDeg = lerp(120, 130, sweepP);
+        const wedgeFade = easeOutCubic(seg(t, 16.5, 17.1));
+
+        drawAnalogClock({
+          cx: 360,
+          cy: 432,
+          radius: 146,
+          hourDeg: curHourDeg,
+          minDeg: curMinDeg,
+          alpha: env,
+          highlightNums: [4],
+          sectors: [
+            {
+              startDeg: 120,
+              endDeg: 130,
+              alpha: wedgeFade,
+              fill: COLORS.coralGlow,
+              stroke: COLORS.coral,
+              label: "10°",
+              labelDist: 182
+            }
+          ]
+        });
+
+        drawHairline(110, 610, 615, env * 0.85);
+
+        // Step-by-step live substitution for H = 4, M = 20
+        const s1P = easeOutCubic(seg(t, 15.2, 15.8));
+        if (s1P > 0.01) {
+          drawSans("WORKED EXAMPLE  •  TIME = 4:20  (H=4, M=20)", 360, 658, 20, "800", COLORS.slate, env * s1P, 650);
+          drawMono("Hour:   30(4) + 0.5(20) = 130°", 360, 708, 26, "800", COLORS.rust, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 16.4, 17.0));
+        if (s2P > 0.01) {
+          drawMono("Minute: 6(20)           = 120°", 360, 756, 26, "800", COLORS.ink, env * s2P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 17.6, 18.2));
+        if (ansPop > 0.01) {
+          drawMono("|30(4) − 5.5(20)| = |120 − 110|", 360, 816, 25, "800", COLORS.slate, env * clamp(ansPop * 2, 0, 1), 650);
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 10°", 360, 912, 88, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+
+        // Reflex Angle Note
+        const refP = easeOutCubic(seg(t, 19.2, 19.8));
+        if (refP > 0.01) {
+          drawSans("REFLEX CHECK: IF ANGLE > 180°, USE 360° − θ", 360, 1002, 20, "800", COLORS.rust, env * refP, 650);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 3 (23.5s - 34.5s): SPECIAL HAND POSITIONS & 12-HOUR FREQUENCIES
+       * =========================================================================
+       */
+      function renderBeat3SpecialPositions(t) {
+        if (t < 23.45 || t > 34.6) return;
+        const env = envelope(t, 23.5, 23.9, 34.0, 34.5);
+        if (env <= 0.005) return;
+
+        drawConceptTracker(3, env);
+        drawSans("CONCEPT 3  •  SPECIAL HAND ALIGNMENTS", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawMono("M = (2/11) × (Target Degrees)", 360, 212, 28, "800", COLORS.ink, env, 650);
+
+        // Sequential & Side-by-Side Triple-Dial Showcase (y = 385)
+        const cards = [
+          {
+            cx: 135,
+            title: "0° COINCIDE",
+            sub: "Together",
+            freq12: "11× / 12h",
+            freq24: "22× / 24h",
+            hourDeg: 150,
+            minDeg: 150,
+            delay: 24.3,
+            sectors: [],
+            coincide: true
+          },
+          {
+            cx: 360,
+            title: "90° RIGHT",
+            sub: "Perpendicular",
+            freq12: "22× / 12h",
+            freq24: "44× / 24h",
+            hourDeg: 90,
+            minDeg: 0,
+            delay: 26.2,
+            sectors: [
+              {
+                startDeg: 0,
+                endDeg: 90,
+                alpha: 0.9,
+                fill: COLORS.coralGlow,
+                stroke: COLORS.coral
+              }
+            ],
+            coincide: false
+          },
+          {
+            cx: 585,
+            title: "180° OPPOSITE",
+            sub: "Straight Line",
+            freq12: "11× / 12h",
+            freq24: "22× / 24h",
+            hourDeg: 60,
+            minDeg: 240,
+            delay: 28.1,
+            sectors: [
+              {
+                startDeg: 60,
+                endDeg: 240,
+                alpha: 0.85,
+                fill: COLORS.coralGlow,
+                stroke: COLORS.coral
+              }
+            ],
+            coincide: false
+          }
+        ];
+
+        for (let i = 0; i < cards.length; i++) {
+          const c = cards[i];
+          const p = easeOutBack(seg(t, c.delay, c.delay + 0.6));
+          const a = env * clamp(seg(t, c.delay, c.delay + 0.35), 0, 1);
+          if (a <= 0.005) continue;
+
+          // Highlight currently spotlighted dial
+          const isSpotlight =
+            (i === 0 && t >= 24.3 && t < 26.2) ||
+            (i === 1 && t >= 26.2 && t < 28.1) ||
+            (i === 2 && t >= 28.1 && t < 30.2);
+
+          drawAnalogClock({
+            cx: c.cx,
+            cy: 382,
+            radius: 78,
+            hourDeg: c.hourDeg,
+            minDeg: c.minDeg,
+            alpha: a,
+            compact: true,
+            sectors: c.sectors,
+            coincideGlow: c.coincide ? 0.95 : 0
+          });
+
+          drawMono(c.title, c.cx, 502, 20, "800", isSpotlight ? COLORS.coral : COLORS.ink, a, 195);
+          drawSans(c.sub, c.cx, 534, 17, "700", COLORS.slate, a, 195);
+
+          // 12-hour & 24-hour frequencies
+          drawPillBadge(
+            c.freq12,
+            c.cx,
+            584,
+            154,
+            40,
+            isSpotlight ? COLORS.coral : COLORS.ink,
+            "#FFFFFF",
+            a,
+            1.0
+          );
+          drawMono(c.freq24, c.cx, 628, 17, "800", COLORS.rust, a, 185);
+        }
+
+        drawHairline(100, 620, 682, env * 0.85);
+
+        // Why 11 instead of 12? Clean insight callout (30.2s+)
+        const whyP = easeOutCubic(seg(t, 30.2, 30.8));
+        if (whyP > 0.01) {
+          drawSans("WHY 11 TIMES IN 12 HOURS (NOT 12)?", 360, 738, 22, "800", COLORS.coral, env * whyP, 650);
+          drawSans("• 0° overlaps only once between 11 & 1 (at 12:00)", 360, 795, 22, "700", COLORS.ink, env * whyP, 650);
+          drawSans("• 180° aligns only once between 5 & 7 (at 6:00)", 360, 845, 22, "700", COLORS.ink, env * whyP, 650);
+          drawSans("• 90° loses 2 turns around 3:00 & 9:00 → 22×", 360, 895, 22, "700", COLORS.rust, env * whyP, 650);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 4 (34.5s - 40.5s): FAULTY CLOCK CONCEPT — GAIN & LOSS RATIO
+       * =========================================================================
+       */
+      function renderBeat4FaultyClock(t) {
+        if (t < 34.45 || t > 40.6) return;
+        const env = envelope(t, 34.5, 34.9, 40.0, 40.5);
+        if (env <= 0.005) return;
+
+        drawConceptTracker(4, env);
+        drawSans("CONCEPT 4  •  FAULTY CLOCK (GAIN & LOSS)", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Compare True Elapsed Time vs Faulty Dial", 360, 208, 26, "800", COLORS.ink, env, 650);
+
+        // Parallel Proportional Timeline Bars (y = 330 and y = 470)
+        const barLeft = 105;
+        const trueBarW = 440;
+        const fastBarW = 505; // Proportional extra length for +10 min gain
+
+        const bar1P = easeInOutCubic(seg(t, 35.1, 36.0));
+        const bar2P = easeInOutCubic(seg(t, 35.6, 36.6));
+
+        // Bar 1: True Time = 24 Hours (Charcoal Ink)
+        ctx.save();
+        ctx.globalAlpha = env;
+        drawMono("TRUE CLOCK  =  24h 00m", 360, 295, 22, "800", COLORS.ink, bar1P, 640);
+
+        ctx.fillStyle = COLORS.track;
+        ctx.beginPath();
+        ctx.roundRect(barLeft, 322, fastBarW, 38, 19);
+        ctx.fill();
+
+        if (bar1P > 0.01) {
+          ctx.fillStyle = COLORS.ink;
+          ctx.beginPath();
+          ctx.roundRect(barLeft, 322, trueBarW * bar1P, 38, 19);
+          ctx.fill();
+        }
+
+        // Bar 2: Fast Clock (+10 min/24h) = 24 Hours 10 Minutes (Terracotta Coral)
+        drawMono("FAST CLOCK (+10m)  =  24h 10m", 360, 425, 22, "800", COLORS.coral, bar2P, 640);
+
+        ctx.fillStyle = COLORS.track;
+        ctx.beginPath();
+        ctx.roundRect(barLeft, 452, fastBarW, 38, 19);
+        ctx.fill();
+
+        if (bar2P > 0.01) {
+          ctx.fillStyle = COLORS.coral;
+          ctx.beginPath();
+          ctx.roundRect(barLeft, 452, fastBarW * bar2P, 38, 19);
+          ctx.fill();
+
+          // Highlight the +10m gain segment at the right tip
+          if (bar2P > 0.85) {
+            ctx.fillStyle = COLORS.rust;
+            ctx.beginPath();
+            ctx.roundRect(barLeft + trueBarW, 452, (fastBarW - trueBarW) * bar2P, 38, [0, 19, 19, 0]);
+            ctx.fill();
+            drawMono("+10m", barLeft + trueBarW + 32, 514, 18, "800", COLORS.rust, 1.0, 90);
+          }
+        }
+        ctx.restore();
+
+        drawHairline(110, 610, 565, env * 0.85);
+
+        // Master Ratio Formula & Worked Example (36.8s+)
+        const fP = easeOutCubic(seg(t, 36.8, 37.4));
+        if (fP > 0.01) {
+          drawSans("UNIVERSAL CONVERSION RATIO", 360, 622, 20, "800", COLORS.rust, env * fP, 640);
+          drawExtrudedMono(
+            "True = Faulty × (True / Faulty)",
+            360,
+            685,
+            32,
+            COLORS.ink,
+            COLORS.faint,
+            2,
+            env * fP,
+            1.0
+          );
+        }
+
+        const exPop = easeOutBack(seg(t, 37.8, 38.4));
+        if (exPop > 0.01) {
+          drawMono("29h faulty × (24 ÷ 24⅙) = 28h 48m true", 360, 775, 25, "800", COLORS.coral, env * clamp(exPop * 2, 0, 1), 650);
+          drawSans("Always multiply by the ratio before adding to start time!", 360, 845, 21, "700", COLORS.slate, env * clamp(exPop, 0, 1), 650);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 5 (40.5s - 44.0s): 4-RULE CHEAT SHEET RECAP & SEAMLESS LOOP
+       * =========================================================================
+       */
+      function renderBeat5Recap(t) {
+        if (t < 40.45) return;
+        const env = envelope(t, 40.5, 40.9, 43.4, 44.0);
+        if (env <= 0.005) return;
+
+        const headP = easeOutCubic(seg(t, 40.55, 40.95));
+        drawSans("CLOCK CONCEPTS CHEAT SHEET", 360, 148, 25, "900", COLORS.coral, env * headP, 640);
+        drawSans("4 RULES TO SOLVE ANY CLOCK PROBLEM", 360, 194, 19, "700", COLORS.slate, env * headP, 640);
+
+        drawHairline(80, 640, 240, env * headP * 0.85);
+
+        const rows = [
+          { num: "1.", title: "Relative Gain", desc: "6°/m − 0.5°/m", metric: "5.5°/min" },
+          { num: "2.", title: "Angle Formula", desc: "Reflex >180°: 360°−θ", metric: "|30H − 5.5M|" },
+          { num: "3.", title: "Catch-Up Time", desc: "0°:11×  90°:22×  180°:11×", metric: "M = 2/11 × Δ°" },
+          { num: "4.", title: "Faulty Clock", desc: "Scale elapsed hours", metric: "True / Faulty" }
+        ];
+
+        const startY = 335;
+        const rowGap = 158;
+
+        for (let i = 0; i < rows.length; i++) {
+          const delay = 40.75 + i * 0.15;
+          const rp = easeOutCubic(seg(t, delay, delay + 0.42));
+          const rAlpha = env * rp;
+          if (rAlpha <= 0.005) continue;
+
+          const y = startY + i * rowGap + (1 - rp) * 16;
+
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+
+          // Index number
+          ctx.font = `800 28px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.coral;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(rows[i].num, 64, y - 16);
+
+          // Rule title
+          ctx.font = `800 25px ${FONTS.sans}`;
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(rows[i].title, 118, y - 16);
+
+          // Subtitle detail
+          ctx.font = `700 18px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.slate;
+          ctx.fillText(rows[i].desc, 118, y + 18);
+
+          // Right-aligned terracotta coral formula anchor
+          ctx.font = `800 26px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.rust;
+          ctx.textAlign = "right";
+          ctx.fillText(rows[i].metric, 656, y);
+
+          ctx.restore();
+
+          if (i < rows.length - 1) {
+            drawHairline(64, 656, y + rowGap * 0.5, rAlpha * 0.55);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (44.0s SEAMLESS LOOP)
+       * =========================================================================
+       */
+      function renderFrame(timeSec) {
+        const t = ((timeSec % TOTAL_DURATION) + TOTAL_DURATION) % TOTAL_DURATION;
+
+        // Pure white #FFFFFF canvas background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Choreographed 6-Beat Concept Explainer Sequence
+        renderBeat0Hook(t);
+        renderBeat1HandSpeeds(t);
+        renderBeat2AngleFormula(t);
+        renderBeat3SpecialPositions(t);
+        renderBeat4FaultyClock(t);
+        renderBeat5Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI controls)
+        const progress = t / TOTAL_DURATION;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx / FPS);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame / FPS);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

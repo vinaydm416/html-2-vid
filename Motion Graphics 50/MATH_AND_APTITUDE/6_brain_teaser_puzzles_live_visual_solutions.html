@@ -1,0 +1,907 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>6 Brain Teaser Puzzles — Live Visual Solutions</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="brainTeaserCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_DURATION = 44.0; // 44.0s @ 24fps = 1,056 deterministic frames
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        ink: "#1F2421",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        slate: "#64748B",
+        faint: "#E2E8F0",
+        track: "#F1F5F9",
+        coralGlow: "rgba(224, 120, 70, 0.16)"
+      };
+
+      const FONTS = {
+        sans: '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        mono: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace'
+      };
+
+      const canvas = document.getElementById("brainTeaserCanvas");
+      const ctx = canvas.getContext("2d");
+
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & TIMELINE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES (TACTILE RELIEF & BORDERLESS PRECISION)
+       * =========================================================================
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        // Subtle rust relief offset
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2, -h / 2 + 3, w, h, r);
+        ctx.fill();
+
+        // Main pill body
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.45)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.faint;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Draws a diagonal terracotta slash across a rejected trap equation.
+       */
+      function drawTrapStrike(cx, cy, width, progress, alpha) {
+        if (progress <= 0.005 || alpha <= 0.005) return;
+        const p = easeOutCubic(progress);
+        const halfW = width * 0.5;
+        const halfH = 26;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.rust;
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW, cy + halfH);
+        ctx.lineTo(lerp(cx - halfW, cx + halfW, p), lerp(cy + halfH, cy - halfH, p));
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Top Puzzle Progress Indicator Dots (1..6).
+       */
+      function drawPuzzleTracker(activeNum, alpha) {
+        if (alpha <= 0.005) return;
+        const startX = 210;
+        const gap = 60;
+        const y = 108;
+
+        for (let i = 1; i <= 6; i++) {
+          const x = startX + (i - 1) * gap;
+          const isCur = i === activeNum;
+          const isDone = i < activeNum;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isCur ? COLORS.coral : isDone ? COLORS.ink : COLORS.faint;
+          ctx.beginPath();
+          ctx.arc(x, y, isCur ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `800 ${isCur ? 18 : 14}px ${FONTS.mono}`;
+          ctx.fillStyle = isCur || isDone ? "#FFFFFF" : COLORS.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i), x, y + 1);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 0 (0.0s - 3.0s): KINETIC TITLE HOOK
+       * =========================================================================
+       */
+      function renderBeat0Hook(t) {
+        if (t > 3.1) return;
+        const env = envelope(t, 0.0, 0.35, 2.55, 3.0);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.45));
+        const p2 = easeOutCubic(seg(t, 0.2, 0.65));
+        const p3 = easeOutCubic(seg(t, 0.45, 0.9));
+
+        drawSans("LOGIC & SPEED CHALLENGE", 360, 290 + (1 - p1) * 18, 22, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("6 BRAIN TEASER", 360, 385 + (1 - p2) * 28, 64, "900", COLORS.ink, env * p2, 650);
+        drawSans("PUZZLES", 360, 464 + (1 - p2) * 28, 68, "900", COLORS.coral, env * p2, 650);
+
+        drawMono("CAN YOU AVOID EVERY TRAP?", 360, 558 + (1 - p3) * 20, 24, "800", COLORS.rust, env * p3, 640);
+
+        // Animated numbered pill badges 1-6
+        const pillXs = [135, 225, 315, 405, 495, 585];
+        for (let i = 0; i < 6; i++) {
+          const delay = 0.75 + i * 0.12;
+          const pop = easeOutBack(seg(t, delay, delay + 0.45));
+          const pAlpha = env * clamp(seg(t, delay, delay + 0.25), 0, 1);
+          drawPillBadge(
+            String(i + 1),
+            pillXs[i],
+            690,
+            66,
+            66,
+            i === 5 ? COLORS.rust : i % 2 === 0 ? COLORS.coral : COLORS.ink,
+            "#FFFFFF",
+            pAlpha,
+            clamp(pop, 0, 1.15)
+          );
+        }
+
+        const subP = easeOutCubic(seg(t, 1.55, 2.0));
+        drawSans("LIVE STEP-BY-STEP VISUAL PROOFS", 360, 790, 20, "800", COLORS.slate, env * subP, 620);
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (3.0s - 9.0s): PUZZLE #1 — 17 SHEEP, ALL BUT 9 RUN AWAY
+       * =========================================================================
+       */
+      function renderBeat1Sheep(t) {
+        if (t < 2.95 || t > 9.1) return;
+        const env = envelope(t, 3.0, 3.4, 8.5, 9.0);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(1, env);
+        drawSans("PUZZLE 1  •  VERBAL LOGIC TRAP", 360, 168, 21, "800", COLORS.coral, env, 640);
+
+        // Prompt lines
+        const qP = easeOutCubic(seg(t, 3.1, 3.6));
+        drawSans("A farmer has 17 sheep.", 360, 250, 34, "800", COLORS.ink, env * qP, 640);
+
+        // Highlight "ALL BUT 9" in terracotta coral
+        const hlP = easeOutCubic(seg(t, 3.7, 4.25));
+        ctx.save();
+        ctx.globalAlpha = env * hlP;
+        ctx.font = `800 34px ${FONTS.sans}`;
+        ctx.textBaseline = "middle";
+        const w1 = ctx.measureText("All but 9").width;
+        const w2 = ctx.measureText(" run away.").width;
+        const startX = 360 - (w1 + w2) / 2;
+
+        // Soft coral highlight band behind "All but 9"
+        ctx.fillStyle = COLORS.coralGlow;
+        ctx.beginPath();
+        ctx.roundRect(startX - 10, 282, w1 + 20, 44, 12);
+        ctx.fill();
+
+        ctx.textAlign = "left";
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillText("All but 9", startX, 304);
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText(" run away.", startX + w1, 304);
+        ctx.restore();
+
+        drawSans("How many are left?", 360, 358, 32, "700", COLORS.slate, env * qP, 640);
+
+        // Visual 17-dot flock (2 rows: 9 top, 8 bottom)
+        const dotStartX = 160;
+        const dotGap = 50;
+        const runAwayP = easeInOutCubic(seg(t, 5.2, 6.2));
+        for (let i = 0; i < 17; i++) {
+          const isKept = i < 9; // First 9 stay!
+          const col = i < 9 ? i : i - 9;
+          const row = i < 9 ? 0 : 1;
+          const baseX = (row === 0 ? 160 : 185) + col * dotGap;
+          const baseY = 445 + row * 46;
+
+          const x = isKept ? baseX : baseX + runAwayP * 260;
+          const a = isKept ? 1.0 : 1.0 - runAwayP * 0.85;
+
+          ctx.save();
+          ctx.globalAlpha = env * a;
+          ctx.fillStyle = isKept && runAwayP > 0.2 ? COLORS.coral : COLORS.ink;
+          ctx.beginPath();
+          ctx.arc(x, baseY, isKept && runAwayP > 0.2 ? 12 : 9.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        drawHairline(120, 600, 545, env * 0.85);
+
+        // Step 1: Reject the "17 - 9 = 8" trap
+        const trapIn = easeOutCubic(seg(t, 4.4, 4.9));
+        const strikeP = seg(t, 5.1, 5.65);
+        if (trapIn > 0.01) {
+          drawSans("INSTINCTIVE TRAP", 360, 600, 19, "800", COLORS.slate, env * trapIn, 600);
+          drawMono("17 − 9 = 8", 360, 652, 42, "800", COLORS.slate, env * trapIn, 600);
+          drawTrapStrike(360, 652, 270, strikeP, env);
+        }
+
+        // Step 2: Reveal "ALL BUT 9" = "EXCEPT 9" -> "9 SHEEP LEFT"
+        const ansPop = easeOutBack(seg(t, 6.1, 6.7));
+        if (ansPop > 0.01) {
+          drawSans('"ALL BUT 9"  =  "ALL EXCEPT 9"', 360, 745, 22, "800", COLORS.rust, env * clamp(ansPop * 2, 0, 1), 640);
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("9 SHEEP LEFT", 360, 860, 68, COLORS.coral, COLORS.rust, 4, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 2 (9.0s - 15.5s): PUZZLE #2 — 5 MACHINES, 5 PRODUCTS, 5 MINUTES
+       * =========================================================================
+       */
+      function renderBeat2Machines(t) {
+        if (t < 8.95 || t > 15.6) return;
+        const env = envelope(t, 9.0, 9.4, 15.0, 15.5);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(2, env);
+        drawSans("PUZZLE 2  •  PARALLEL RATE LOGIC", 360, 168, 21, "800", COLORS.coral, env, 650);
+
+        const qP = easeOutCubic(seg(t, 9.1, 9.6));
+        drawSans("5 machines make 5 products in 5 min.", 360, 245, 29, "800", COLORS.ink, env * qP, 650);
+        drawSans("How long for 100 machines to make 100?", 360, 295, 27, "700", COLORS.slate, env * qP, 650);
+
+        drawHairline(120, 600, 355, env * qP * 0.85);
+
+        // Stage 1 (9.8s): 5 machines -> 5 products in 5 min
+        const s1P = easeOutCubic(seg(t, 9.8, 10.35));
+        if (s1P > 0.01) {
+          drawSans("GIVEN PARALLEL RATE", 360, 405, 19, "800", COLORS.slate, env * s1P, 620);
+          drawMono("5 machines → 5 products in 5 min", 360, 455, 28, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        // Stage 2 (11.1s): Unit Rate -> 1 machine -> 1 product in 5 min
+        const s2P = easeOutCubic(seg(t, 11.1, 11.65));
+        if (s2P > 0.01) {
+          drawMono("↓  UNIT RATE PER MACHINE", 360, 520, 20, "800", COLORS.rust, env * s2P, 620);
+          drawMono("1 machine → 1 product in 5 min", 360, 575, 30, "800", COLORS.rust, env * s2P, 650);
+        }
+
+        // Stage 3 (12.4s): Scale to 100 parallel machines -> 100 products in 5 MINUTES
+        const s3P = easeOutCubic(seg(t, 12.4, 12.95));
+        const ansPop = easeOutBack(seg(t, 13.1, 13.7));
+        if (s3P > 0.01) {
+          drawMono("↓  100 MACHINES WORK AT ONCE", 360, 642, 20, "800", COLORS.coral, env * s3P, 620);
+          drawMono("100 machines → 100 products in...", 360, 698, 28, "800", COLORS.ink, env * s3P, 650);
+
+          if (ansPop > 0.01) {
+            const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+            drawExtrudedMono("5 MINUTES", 360, 825, 78, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+            drawSans("(Time stays 5 min — not 100 min!)", 360, 912, 21, "700", COLORS.slate, env * clamp(ansPop, 0, 1), 640);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 3 (15.5s - 23.0s): PUZZLE #3 — CLOCK ANGLE AT 3:15 = 7.5°
+       * =========================================================================
+       */
+      function renderBeat3Clock(t) {
+        if (t < 15.45 || t > 23.1) return;
+        const env = envelope(t, 15.5, 15.9, 22.5, 23.0);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(3, env);
+        drawSans("PUZZLE 3  •  CLOCK HAND GEOMETRY", 360, 168, 21, "800", COLORS.coral, env, 650);
+        drawSans("A clock shows 3:15. Angle between hands?", 360, 225, 28, "800", COLORS.ink, env, 650);
+
+        // Live Geometric Clock Face centered at (360, 445), radius = 155
+        const cx = 360;
+        const cy = 445;
+        const radius = 155;
+        const clockIn = easeOutCubic(seg(t, 15.7, 16.25));
+
+        // Animated hour hand advance from 3:00 (0 rad) to 3:15 (+7.5 deg)
+        const advanceP = easeInOutCubic(seg(t, 17.2, 18.8));
+        const minAngleDeg = 0; // 3 o'clock = 0 deg from +X axis (90 deg clockwise from 12)
+        const hourAngleDeg = lerp(0, 7.5, advanceP);
+        const hourAngleRad = (hourAngleDeg * Math.PI) / 180;
+
+        ctx.save();
+        ctx.globalAlpha = env * clockIn;
+
+        // Outer minimalist clock ring
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // 12 hour tick marks
+        for (let h = 0; h < 12; h++) {
+          const ang = (h * 30 - 90) * (Math.PI / 180);
+          const isMajor = h % 3 === 0;
+          const r1 = radius - (isMajor ? 18 : 10);
+          const r2 = radius - 3;
+          ctx.strokeStyle = h === 3 ? COLORS.coral : COLORS.slate;
+          ctx.lineWidth = isMajor ? 4 : 2.5;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+          ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
+          ctx.stroke();
+        }
+
+        // Key hour numerals (12, 3, 6, 9)
+        ctx.font = `800 22px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = COLORS.slate;
+        ctx.fillText("12", cx, cy - radius + 34);
+        ctx.fillText("6", cx, cy + radius - 34);
+        ctx.fillText("9", cx - radius + 34, cy);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillText("3", cx + radius - 34, cy);
+
+        // Glowing 7.5° wedge sector between minute hand (0 rad) and hour hand (hourAngleRad)
+        if (advanceP > 0.05) {
+          ctx.fillStyle = "rgba(224, 120, 70, 0.28)";
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.arc(cx, cy, radius - 22, 0, hourAngleRad, false);
+          ctx.closePath();
+          ctx.fill();
+
+          // Outer arc highlight of the 7.5° gap
+          ctx.strokeStyle = COLORS.coral;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius - 22, 0, hourAngleRad, false);
+          ctx.stroke();
+        }
+
+        // Minute Hand pointing right at 3 (length = 124)
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + 124, cy);
+        ctx.stroke();
+
+        // Hour Hand advancing past 3 by 7.5° (length = 88)
+        ctx.strokeStyle = COLORS.coral;
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(hourAngleRad) * 88, cy + Math.sin(hourAngleRad) * 88);
+        ctx.stroke();
+
+        // Center pivot pin
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Live degree callout beside the 3 o'clock wedge
+        if (advanceP > 0.35) {
+          const degA = clamp((advanceP - 0.35) / 0.45, 0, 1);
+          drawMono("7.5°", cx + radius + 54, cy + 16, 28, "800", COLORS.coral, env * degA, 120);
+        }
+
+        ctx.restore();
+
+        drawHairline(120, 600, 640, env * 0.85);
+
+        // Live Step-by-Step Geometry Proof (685..985)
+        const s1P = easeOutCubic(seg(t, 16.5, 17.1));
+        if (s1P > 0.01) {
+          drawMono("Minute hand at 15 min  →  90°", 360, 685, 28, "800", COLORS.ink, env * s1P, 640);
+        }
+
+        const s2P = easeOutCubic(seg(t, 17.9, 18.5));
+        if (s2P > 0.01) {
+          drawMono("Hour hand moves 0.5°/min × 15 = +7.5°", 360, 742, 26, "800", COLORS.rust, env * s2P, 650);
+          drawMono("97.5° − 90°", 360, 795, 30, "800", COLORS.slate, env * s2P, 620);
+        }
+
+        const ansPop = easeOutBack(seg(t, 19.3, 19.9));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 7.5°", 360, 910, 96, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          drawSans("(Not 0° — the hour hand moved!)", 360, 995, 21, "700", COLORS.slate, env * clamp(ansPop, 0, 1), 640);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 4 (23.0s - 29.5s): PUZZLE #4 — 2 CATS, 2 MICE, 2 MINUTES
+       * =========================================================================
+       */
+      function renderBeat4Cats(t) {
+        if (t < 22.95 || t > 29.6) return;
+        const env = envelope(t, 23.0, 23.4, 29.0, 29.5);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(4, env);
+        drawSans("PUZZLE 4  •  WORK-RATE SCALING", 360, 168, 21, "800", COLORS.coral, env, 650);
+
+        const qP = easeOutCubic(seg(t, 23.1, 23.6));
+        drawSans("2 cats catch 2 mice in 2 minutes.", 360, 242, 30, "800", COLORS.ink, env * qP, 650);
+        drawSans("Cats needed for 100 mice in 100 min?", 360, 292, 28, "700", COLORS.slate, env * qP, 650);
+
+        drawHairline(120, 600, 350, env * qP * 0.85);
+
+        // Step 1 (23.8s): Unit rate per cat -> 1 cat -> 1 mouse in 2 min
+        const s1P = easeOutCubic(seg(t, 23.8, 24.35));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  1 CAT'S CATCH RATE", 360, 400, 19, "800", COLORS.slate, env * s1P, 620);
+          drawMono("1 cat → 1 mouse in 2 min", 360, 450, 30, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        // Step 2 (25.1s): Multiply time by 50 -> 1 cat -> 50 mice in 100 min
+        const s2P = easeOutCubic(seg(t, 25.1, 25.65));
+        if (s2P > 0.01) {
+          drawMono("↓  MULTIPLY TIME BY 50 (100 MIN)", 360, 515, 20, "800", COLORS.rust, env * s2P, 640);
+          drawMono("1 cat → 50 mice in 100 min", 360, 568, 30, "800", COLORS.rust, env * s2P, 650);
+        }
+
+        // Step 3 (26.5s): Double the cats -> 2 CATS -> 100 mice in 100 min
+        const s3P = easeOutCubic(seg(t, 26.5, 27.0));
+        const ansPop = easeOutBack(seg(t, 27.15, 27.75));
+        if (s3P > 0.01) {
+          drawMono("↓  DOUBLE TO REACH 100 MICE", 360, 635, 20, "800", COLORS.coral, env * s3P, 640);
+          drawMono("2 cats → 100 mice in 100 min", 360, 688, 30, "800", COLORS.ink, env * s3P, 650);
+
+          if (ansPop > 0.01) {
+            const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+            drawExtrudedMono("2 CATS", 360, 825, 92, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+            drawSans("(Same 2 cats — not 100 cats!)", 360, 912, 21, "700", COLORS.slate, env * clamp(ansPop, 0, 1), 640);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 5 (29.5s - 34.5s): PUZZLE #5 — 10 CHOCOLATES, GIVE AWAY ALL BUT 3
+       * =========================================================================
+       */
+      function renderBeat5Chocolates(t) {
+        if (t < 29.45 || t > 34.6) return;
+        const env = envelope(t, 29.5, 29.9, 34.0, 34.5);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(5, env);
+        drawSans("PUZZLE 5  •  WORDING PRECISION", 360, 168, 21, "800", COLORS.coral, env, 640);
+
+        const qP = easeOutCubic(seg(t, 29.6, 30.1));
+        drawSans("You have 10 chocolates and", 360, 245, 32, "800", COLORS.ink, env * qP, 640);
+
+        // Highlight "ALL BUT 3" in terracotta coral
+        const hlP = easeOutCubic(seg(t, 30.15, 30.65));
+        ctx.save();
+        ctx.globalAlpha = env * hlP;
+        ctx.font = `800 32px ${FONTS.sans}`;
+        ctx.textBaseline = "middle";
+        const w1 = ctx.measureText("give away ").width;
+        const w2 = ctx.measureText("all but 3.").width;
+        const startX = 360 - (w1 + w2) / 2;
+
+        ctx.fillStyle = COLORS.coralGlow;
+        ctx.beginPath();
+        ctx.roundRect(startX + w1 - 8, 276, w2 + 16, 44, 12);
+        ctx.fill();
+
+        ctx.textAlign = "left";
+        ctx.fillStyle = COLORS.ink;
+        ctx.fillText("give away ", startX, 298);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillText("all but 3.", startX + w1, 298);
+        ctx.restore();
+
+        drawSans("How many do you have?", 360, 352, 30, "700", COLORS.slate, env * qP, 640);
+
+        // Visual 10 chocolate squares (3 kept on left, 7 given away on right)
+        const giveP = easeInOutCubic(seg(t, 31.3, 32.1));
+        for (let i = 0; i < 10; i++) {
+          const isKept = i < 3;
+          const baseX = 153 + i * 46;
+          const x = isKept ? baseX + giveP * 115 : baseX + giveP * 180;
+          const a = isKept ? 1.0 : 1.0 - giveP * 0.85;
+
+          ctx.save();
+          ctx.globalAlpha = env * a;
+          ctx.fillStyle = isKept && giveP > 0.2 ? COLORS.coral : COLORS.rust;
+          ctx.beginPath();
+          ctx.roundRect(x - 14, 422, 28, 28, 6);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        drawHairline(120, 600, 495, env * 0.85);
+
+        // Trap rejection: 10 - 3 = 7
+        const trapIn = easeOutCubic(seg(t, 30.8, 31.3));
+        const strikeP = seg(t, 31.35, 31.85);
+        if (trapIn > 0.01) {
+          drawSans("INSTINCTIVE TRAP", 360, 548, 19, "800", COLORS.slate, env * trapIn, 600);
+          drawMono("10 − 3 = 7", 360, 598, 42, "800", COLORS.slate, env * trapIn, 600);
+          drawTrapStrike(360, 598, 270, strikeP, env);
+        }
+
+        // Answer reveal: 3 CHOCOLATES
+        const ansPop = easeOutBack(seg(t, 32.1, 32.65));
+        if (ansPop > 0.01) {
+          drawSans("YOU KEPT THE 3!", 360, 695, 22, "800", COLORS.rust, env * clamp(ansPop * 2, 0, 1), 640);
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("3 CHOCOLATES", 360, 815, 68, COLORS.coral, COLORS.rust, 4, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 6 (34.5s - 40.0s): PUZZLE #6 — REVERSE ALGEBRA (2x + 10 = 30 -> 10)
+       * =========================================================================
+       */
+      function renderBeat6Algebra(t) {
+        if (t < 34.45 || t > 40.1) return;
+        const env = envelope(t, 34.5, 34.9, 39.5, 40.0);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(6, env);
+        drawSans("PUZZLE 6  •  REVERSE OPERATIONS", 360, 168, 21, "800", COLORS.coral, env, 650);
+
+        const qP = easeOutCubic(seg(t, 34.6, 35.1));
+        drawSans("A number doubled and increased by 10", 360, 238, 28, "800", COLORS.ink, env * qP, 650);
+        drawSans("gives 30. What is the number?", 360, 284, 28, "700", COLORS.slate, env * qP, 650);
+
+        // Forward Equation: 2x + 10 = 30
+        const eqP = easeOutCubic(seg(t, 35.2, 35.75));
+        if (eqP > 0.01) {
+          drawExtrudedMono("2x + 10 = 30", 360, 378, 54, COLORS.ink, COLORS.faint, 3, env * eqP, 1.0);
+        }
+
+        drawHairline(120, 600, 445, env * eqP * 0.85);
+
+        // Reverse Step 1 (36.1s): Undo +10 -> 30 - 10 = 20
+        const s1P = easeOutCubic(seg(t, 36.1, 36.6));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  UNDO +10 (SUBTRACT 10)", 360, 502, 20, "800", COLORS.rust, env * s1P, 640);
+          drawMono("30 − 10  =  20", 360, 558, 40, "800", COLORS.ink, env * s1P, 620);
+        }
+
+        // Reverse Step 2 (37.2s): Undo ×2 -> 20 ÷ 2 = 10
+        const s2P = easeOutCubic(seg(t, 37.2, 37.7));
+        const ansPop = easeOutBack(seg(t, 37.9, 38.45));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  UNDO DOUBLING (DIVIDE BY 2)", 360, 635, 20, "800", COLORS.coral, env * s2P, 640);
+          drawMono("20 ÷ 2  =  10", 360, 692, 40, "800", COLORS.ink, env * s2P, 620);
+
+          if (ansPop > 0.01) {
+            const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+            drawExtrudedMono("x = 10", 360, 835, 102, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+            drawMono("Check: 2(10) + 10 = 30 ✓", 360, 925, 24, "800", COLORS.slate, env * clamp(ansPop, 0, 1), 620);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 7 (40.0s - 44.0s): COMPLETE ANSWER KEY RECAP
+       * =========================================================================
+       */
+      function renderBeat7Recap(t) {
+        if (t < 39.95) return;
+        const env = envelope(t, 40.0, 40.4, 43.4, 44.0);
+        if (env <= 0.005) return;
+
+        const headP = easeOutCubic(seg(t, 40.05, 40.45));
+        drawSans("COMPLETE ANSWER KEY", 360, 140, 26, "900", COLORS.coral, env * headP, 640);
+        drawSans("ALL 6 BRAIN TEASERS SOLVED", 360, 184, 19, "700", COLORS.slate, env * headP, 640);
+
+        drawHairline(90, 630, 228, env * headP * 0.85);
+
+        const rows = [
+          { num: "1.", prompt: "17 sheep, all but 9 run", trap: "not 8", ans: "9" },
+          { num: "2.", prompt: "100 machines, 100 items", trap: "parallel", ans: "5 min" },
+          { num: "3.", prompt: "Clock angle at 3:15", trap: "not 0°", ans: "7.5°" },
+          { num: "4.", prompt: "100 mice in 100 minutes", trap: "not 100", ans: "2 cats" },
+          { num: "5.", prompt: "10 chocolates, keep 3", trap: "not 7", ans: "3" },
+          { num: "6.", prompt: "2x + 10 = 30", trap: "reverse", ans: "10" }
+        ];
+
+        const startY = 298;
+        const rowGap = 114;
+
+        for (let i = 0; i < rows.length; i++) {
+          const delay = 40.25 + i * 0.14;
+          const rp = easeOutCubic(seg(t, delay, delay + 0.4));
+          const rAlpha = env * rp;
+          if (rAlpha <= 0.005) continue;
+
+          const y = startY + i * rowGap + (1 - rp) * 16;
+
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+
+          // Index number
+          ctx.font = `800 24px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.slate;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(rows[i].num, 68, y);
+
+          // Puzzle summary
+          ctx.font = `700 23px ${FONTS.sans}`;
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(rows[i].prompt, 114, y);
+
+          // Subtle trap/rule tag
+          ctx.font = `700 17px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.rust;
+          ctx.textAlign = "right";
+          ctx.fillText(`(${rows[i].trap})`, 520, y);
+
+          // Right-aligned terracotta coral answer
+          ctx.font = `800 32px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.coral;
+          ctx.textAlign = "right";
+          ctx.fillText(rows[i].ans, 652, y);
+
+          ctx.restore();
+
+          if (i < rows.length - 1) {
+            drawHairline(68, 652, y + rowGap * 0.5, rAlpha * 0.55);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (44.0s SEAMLESS LOOP)
+       * =========================================================================
+       */
+      function renderFrame(timeSec) {
+        const t = ((timeSec % TOTAL_DURATION) + TOTAL_DURATION) % TOTAL_DURATION;
+
+        // Pure white #FFFFFF canvas background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Choreographed 8-Beat Sequence
+        renderBeat0Hook(t);
+        renderBeat1Sheep(t);
+        renderBeat2Machines(t);
+        renderBeat3Clock(t);
+        renderBeat4Cats(t);
+        renderBeat5Chocolates(t);
+        renderBeat6Algebra(t);
+        renderBeat7Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI controls)
+        const progress = t / TOTAL_DURATION;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx / FPS);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame / FPS);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

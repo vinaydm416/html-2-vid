@@ -1,0 +1,1221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>5 Train Problems — Live Visual Solutions</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="trainCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_DURATION = 46.0; // 46.0s @ 24fps = 1,104 deterministic frames
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        ink: "#1F2421",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        slate: "#64748B",
+        faint: "#E2E8F0",
+        track: "#F1F5F9",
+        coralGlow: "rgba(224, 120, 70, 0.16)",
+        inkGlow: "rgba(31, 36, 33, 0.10)"
+      };
+
+      const FONTS = {
+        sans: '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        mono: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace'
+      };
+
+      const canvas = document.getElementById("trainCanvas");
+      const ctx = canvas.getContext("2d");
+
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & TIMELINE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES (TACTILE RELIEF & BORDERLESS PRECISION)
+       * =========================================================================
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        // Subtle rust relief offset
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2, -h / 2 + 3, w, h, r);
+        ctx.fill();
+
+        // Main pill body
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.44)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.faint;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Top Problem Progress Tracker Dots (1..5)
+       */
+      function drawProblemTracker(activeNum, alpha) {
+        if (alpha <= 0.005) return;
+        const startX = 240;
+        const gap = 60;
+        const y = 104;
+
+        for (let i = 1; i <= 5; i++) {
+          const x = startX + (i - 1) * gap;
+          const isCur = i === activeNum;
+          const isDone = i < activeNum;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isCur ? COLORS.coral : isDone ? COLORS.ink : COLORS.faint;
+          ctx.beginPath();
+          ctx.arc(x, y, isCur ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `800 ${isCur ? 18 : 14}px ${FONTS.mono}`;
+          ctx.fillStyle = isCur || isDone ? "#FFFFFF" : COLORS.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i), x, y + 1);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * =========================================================================
+       * DOMAIN VECTOR ART PRIMITIVES (RAILWAY TRACK, POLE, BRIDGE, TRAIN, BRACKETS)
+       * =========================================================================
+       */
+
+      /**
+       * Draws a crisp horizontal railway track with sleeper ties.
+       */
+      function drawRailwayTrack(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        // Sleeper ties beneath rail
+        ctx.strokeStyle = COLORS.faint;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        for (let tx = x1 + 8; tx <= x2 - 8; tx += 18) {
+          ctx.beginPath();
+          ctx.moveTo(tx, y + 2);
+          ctx.lineTo(tx - 4, y + 9);
+          ctx.stroke();
+        }
+
+        // Main steel rail
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a vertical telegraph/signal pole planted at (x, trackY).
+       */
+      function drawSignalPole(x, trackY, height, isLit, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        const topY = trackY - height;
+
+        // Pole mast
+        ctx.strokeStyle = isLit ? COLORS.coral : COLORS.ink;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x, trackY);
+        ctx.lineTo(x, topY);
+        ctx.stroke();
+
+        // Crossbar
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(x - 10, topY + 12);
+        ctx.lineTo(x + 10, topY + 12);
+        ctx.stroke();
+
+        // Beacon lamp at top
+        if (isLit) {
+          ctx.fillStyle = "rgba(224, 120, 70, 0.28)";
+          ctx.beginPath();
+          ctx.arc(x, topY, 13, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = isLit ? COLORS.coral : COLORS.rust;
+        ctx.beginPath();
+        ctx.arc(x, topY, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws an architectural truss bridge or station platform spanning [x1, x2] at trackY.
+       */
+      function drawBridgeStructure(x1, x2, trackY, label, isPlatform, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        const w = x2 - x1;
+
+        if (isPlatform) {
+          // Sleek raised station platform slab beneath the track
+          ctx.fillStyle = COLORS.track;
+          ctx.beginPath();
+          ctx.roundRect(x1, trackY + 3, w, 18, 4);
+          ctx.fill();
+
+          ctx.strokeStyle = COLORS.rust;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(x1, trackY + 3);
+          ctx.lineTo(x2, trackY + 3);
+          ctx.stroke();
+        } else {
+          // Open geometric truss bridge frame
+          const trussH = 26;
+          const topY = trackY - trussH;
+
+          ctx.strokeStyle = COLORS.slate;
+          ctx.lineWidth = 2.5;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          // Top chord
+          ctx.beginPath();
+          ctx.moveTo(x1 + 10, topY);
+          ctx.lineTo(x2 - 10, topY);
+          ctx.stroke();
+
+          // Diagonal truss web
+          const bays = Math.max(4, Math.round(w / 28));
+          const bayW = w / bays;
+          ctx.beginPath();
+          ctx.moveTo(x1, trackY);
+          for (let b = 0; b < bays; b++) {
+            const bx1 = x1 + b * bayW;
+            const bx2 = bx1 + bayW;
+            const bMid = (bx1 + bx2) / 2;
+            ctx.lineTo(bMid, topY);
+            ctx.lineTo(bx2, trackY);
+          }
+          ctx.stroke();
+
+          // Bridge piers below track
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillRect(x1 - 4, trackY + 2, 10, 18);
+          ctx.fillRect(x2 - 6, trackY + 2, 10, 18);
+        }
+
+        if (label) {
+          drawMono(label, (x1 + x2) / 2, trackY + 34, 18, "800", COLORS.rust, alpha, w + 40);
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a sleek aerodynamic vector train from `leftX` to `rightX` resting on `trackY`.
+       * Supports both rightward (`dir = 1`) and leftward (`dir = -1`) travel,
+       * extruded rust relief depth, glowing windows, rotating wheel spokes, and speed lines.
+       */
+      function drawVectorTrain(opts) {
+        const {
+          leftX,
+          rightX,
+          trackY,
+          height,
+          dir,
+          bodyColor,
+          label,
+          wheelPhase,
+          alpha
+        } = opts;
+
+        if (alpha <= 0.005) return;
+        const w = rightX - leftX;
+        if (w <= 10) return;
+
+        const h = height || 38;
+        const wheelR = 6.5;
+        const bodyBottom = trackY - wheelR * 1.45;
+        const bodyTop = bodyBottom - h;
+        const noseW = Math.min(24, w * 0.22);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        // Helper path for aerodynamic train silhouette
+        function traceTrainSilhouette(ox, oy) {
+          ctx.beginPath();
+          if (dir >= 0) {
+            // Nose on right
+            ctx.moveTo(leftX + ox, bodyTop + 6 + oy);
+            ctx.quadraticCurveTo(leftX + ox, bodyTop + oy, leftX + 6 + ox, bodyTop + oy);
+            ctx.lineTo(rightX - noseW + ox, bodyTop + oy);
+            ctx.quadraticCurveTo(rightX - 4 + ox, bodyTop + oy, rightX + ox, bodyBottom - 8 + oy);
+            ctx.lineTo(rightX + ox, bodyBottom - 4 + oy);
+            ctx.quadraticCurveTo(rightX + ox, bodyBottom + oy, rightX - 5 + ox, bodyBottom + oy);
+            ctx.lineTo(leftX + 5 + ox, bodyBottom + oy);
+            ctx.quadraticCurveTo(leftX + ox, bodyBottom + oy, leftX + ox, bodyBottom - 5 + oy);
+          } else {
+            // Nose on left
+            ctx.moveTo(rightX + ox, bodyTop + 6 + oy);
+            ctx.quadraticCurveTo(rightX + ox, bodyTop + oy, rightX - 6 + ox, bodyTop + oy);
+            ctx.lineTo(leftX + noseW + ox, bodyTop + oy);
+            ctx.quadraticCurveTo(leftX + 4 + ox, bodyTop + oy, leftX + ox, bodyBottom - 8 + oy);
+            ctx.lineTo(leftX + ox, bodyBottom - 4 + oy);
+            ctx.quadraticCurveTo(leftX + ox, bodyBottom + oy, leftX + 5 + ox, bodyBottom + oy);
+            ctx.lineTo(rightX - 5 + ox, bodyBottom + oy);
+            ctx.quadraticCurveTo(rightX + ox, bodyBottom + oy, rightX + ox, bodyBottom - 5 + oy);
+          }
+          ctx.closePath();
+        }
+
+        // Tactile rust relief extrusion shadow
+        ctx.fillStyle = COLORS.rust;
+        traceTrainSilhouette(2.5, 3.5);
+        ctx.fill();
+
+        // Main body fill
+        ctx.fillStyle = bodyColor || COLORS.coral;
+        traceTrainSilhouette(0, 0);
+        ctx.fill();
+
+        // Crisp white stripe accent along lower chassis
+        ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+        const stripeLeft = dir >= 0 ? leftX + 6 : leftX + noseW * 0.65;
+        const stripeRight = dir >= 0 ? rightX - noseW * 0.65 : rightX - 6;
+        if (stripeRight > stripeLeft) {
+          ctx.fillRect(stripeLeft, bodyBottom - 10, stripeRight - stripeLeft, 3.5);
+        }
+
+        // Passenger windows along upper body
+        const winStart = dir >= 0 ? leftX + 12 : leftX + noseW + 6;
+        const winEnd = dir >= 0 ? rightX - noseW - 6 : rightX - 12;
+        const winY = bodyTop + 7;
+        const winH = 11;
+        const winW = 14;
+        ctx.fillStyle = "#FFFFFF";
+        for (let wx = winStart; wx + winW <= winEnd; wx += 21) {
+          ctx.beginPath();
+          ctx.roundRect(wx, winY, winW, winH, 3);
+          ctx.fill();
+        }
+
+        // Cab windshield
+        ctx.fillStyle = "#FFFFFF";
+        if (dir >= 0) {
+          ctx.beginPath();
+          ctx.roundRect(rightX - noseW - 1, bodyTop + 6, 11, 12, 3);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.roundRect(leftX + noseW - 10, bodyTop + 6, 11, 12, 3);
+          ctx.fill();
+        }
+
+        // Wheels along undercarriage
+        const wheelPositions = [
+          leftX + 16,
+          leftX + 34,
+          rightX - 34,
+          rightX - 16
+        ];
+        const phase = wheelPhase || 0;
+        for (let i = 0; i < wheelPositions.length; i++) {
+          const wx = wheelPositions[i];
+          if (wx < leftX + 8 || wx > rightX - 8) continue;
+          const wy = trackY - wheelR;
+
+          ctx.fillStyle = COLORS.ink;
+          ctx.beginPath();
+          ctx.arc(wx, wy, wheelR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#FFFFFF";
+          ctx.beginPath();
+          ctx.arc(wx, wy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Rotating spoke tick
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(wx, wy);
+          ctx.lineTo(wx + Math.cos(phase) * (wheelR - 1.5), wy + Math.sin(phase) * (wheelR - 1.5));
+          ctx.stroke();
+        }
+
+        // Motion slipstream streaks behind tail
+        ctx.strokeStyle = bodyColor || COLORS.coral;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.globalAlpha = clamp(alpha * 0.55, 0, 1);
+        if (dir >= 0) {
+          ctx.beginPath();
+          ctx.moveTo(leftX - 8, bodyTop + 10);
+          ctx.lineTo(leftX - 26, bodyTop + 10);
+          ctx.moveTo(leftX - 12, bodyTop + 22);
+          ctx.lineTo(leftX - 34, bodyTop + 22);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(rightX + 8, bodyTop + 10);
+          ctx.lineTo(rightX + 26, bodyTop + 10);
+          ctx.moveTo(rightX + 12, bodyTop + 22);
+          ctx.lineTo(rightX + 34, bodyTop + 22);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        // Crisp dimension / speed label floating above train
+        if (label) {
+          drawMono(label, (leftX + rightX) / 2, bodyTop - 16, 19, "800", bodyColor || COLORS.coral, alpha, 240);
+        }
+      }
+
+      /**
+       * Draws a technical dimension bracket spanning [x1, x2] at `y` with end ticks and label.
+       */
+      function drawDimensionBracket(x1, x2, y, label, color, tickDir, alpha) {
+        if (alpha <= 0.005 || Math.abs(x2 - x1) < 6) return;
+        const dir = tickDir === "down" ? 1 : -1;
+        const tickH = 8;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = color || COLORS.coral;
+        ctx.lineWidth = 3;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y - dir * tickH);
+        ctx.lineTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.lineTo(x2, y - dir * tickH);
+        ctx.stroke();
+
+        ctx.restore();
+
+        if (label) {
+          drawMono(
+            label,
+            (x1 + x2) / 2,
+            y + dir * 18,
+            19,
+            "800",
+            color || COLORS.coral,
+            alpha,
+            Math.max(160, Math.abs(x2 - x1) + 40)
+          );
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 0 (0.0s - 3.0s): TITLE HOOK & GOLDEN CONVERSION ANCHOR
+       * =========================================================================
+       */
+      function renderBeat0Hook(t) {
+        if (t > 3.1) return;
+        const env = envelope(t, 0.0, 0.35, 2.55, 3.0);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.45));
+        const p2 = easeOutCubic(seg(t, 0.2, 0.65));
+        const p3 = easeOutCubic(seg(t, 0.45, 0.9));
+
+        drawSans("SPEED, TIME & DISTANCE MASTERY", 360, 210 + (1 - p1) * 16, 21, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("5 TRAIN", 360, 295 + (1 - p2) * 26, 68, "900", COLORS.ink, env * p2, 650);
+        drawSans("PROBLEMS", 360, 372 + (1 - p2) * 26, 66, "900", COLORS.coral, env * p2, 650);
+
+        // Live miniature train cruising across track at y = 485
+        const trainSweep = easeInOutCubic(seg(t, 0.25, 2.85));
+        const tLeft = lerp(80, 440, trainSweep);
+        drawRailwayTrack(70, 650, 495, env * p2);
+        drawVectorTrain({
+          leftX: tLeft,
+          rightX: tLeft + 185,
+          trackY: 495,
+          height: 36,
+          dir: 1,
+          bodyColor: COLORS.coral,
+          wheelPhase: trainSweep * 28,
+          alpha: env * p2
+        });
+
+        // Numbered pill badges 1-5
+        const pillXs = [180, 270, 360, 450, 540];
+        for (let i = 0; i < 5; i++) {
+          const delay = 0.55 + i * 0.1;
+          const pop = easeOutBack(seg(t, delay, delay + 0.42));
+          const pAlpha = env * clamp(seg(t, delay, delay + 0.22), 0, 1);
+          drawPillBadge(
+            String(i + 1),
+            pillXs[i],
+            585,
+            60,
+            60,
+            i === 4 ? COLORS.rust : i % 2 === 0 ? COLORS.coral : COLORS.ink,
+            "#FFFFFF",
+            pAlpha,
+            clamp(pop, 0, 1.15)
+          );
+        }
+
+        drawHairline(110, 610, 655, env * p3 * 0.85);
+
+        // Golden Formula & × 5/18 Conversion Anchor Pill
+        const ruleP = easeOutCubic(seg(t, 0.95, 1.45));
+        if (ruleP > 0.01) {
+          drawMono("DISTANCE = SPEED × TIME", 360, 712, 32, "800", COLORS.ink, env * ruleP, 650);
+
+          const convPop = easeOutBack(seg(t, 1.35, 1.85));
+          const sc = lerp(0.84, 1.0, clamp(convPop, 0, 1.15));
+          drawPillBadge(
+            "× 5/18  (km/h → m/s)",
+            360,
+            795,
+            390,
+            56,
+            COLORS.coral,
+            "#FFFFFF",
+            env * clamp(convPop * 2, 0, 1),
+            sc
+          );
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (3.0s - 11.0s): PROBLEM #1 — TRAIN PASSING A POLE = 10 SEC
+       * =========================================================================
+       */
+      function renderBeat1Pole(t) {
+        if (t < 2.95 || t > 11.1) return;
+        const env = envelope(t, 3.0, 3.4, 10.5, 11.0);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(1, env);
+        drawSans("PROBLEM 1  •  TRAIN PASSING A POLE", 360, 160, 21, "800", COLORS.coral, env, 650);
+        drawSans("150m train at 54 km/h. Time to pass a pole?", 360, 210, 28, "800", COLORS.ink, env, 650);
+
+        // Visual Scene: Track at y = 445, Pole at x = 360
+        const trackY = 445;
+        const poleX = 360;
+        const trainLenPx = 175;
+
+        // Train travels from nose at pole (leftX = 360 - 175 = 185) to tail past pole (leftX = 360)
+        const moveP = easeInOutCubic(seg(t, 4.2, 7.2));
+        const trainLeft = lerp(poleX - trainLenPx, poleX, moveP);
+        const trainRight = trainLeft + trainLenPx;
+        const isPassing = trainRight >= poleX && trainLeft <= poleX;
+
+        drawRailwayTrack(70, 650, trackY, env);
+        drawSignalPole(poleX, trackY, 88, isPassing, env);
+
+        drawVectorTrain({
+          leftX: trainLeft,
+          rightX: trainRight,
+          trackY: trackY,
+          height: 38,
+          dir: 1,
+          bodyColor: COLORS.coral,
+          label: "54 km/h",
+          wheelPhase: moveP * 26,
+          alpha: env
+        });
+
+        // Glowing 150m dimension bracket under the train's swept distance
+        drawDimensionBracket(
+          trainLeft,
+          trainRight,
+          trackY + 26,
+          "Distance = Train Length = 150m",
+          COLORS.coral,
+          "down",
+          env
+        );
+
+        drawHairline(110, 610, 540, env * 0.85);
+
+        // Live Step-by-Step Calculation (y = 590..985)
+        const s1P = easeOutCubic(seg(t, 3.8, 4.35));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  CONVERT SPEED TO m/s", 360, 588, 19, "800", COLORS.rust, env * s1P, 640);
+          drawMono("Speed = 54 × (5/18) = 15 m/s", 360, 636, 28, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 5.1, 5.65));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  DISTANCE = TRAIN LENGTH", 360, 700, 19, "800", COLORS.slate, env * s2P, 640);
+          drawMono("Distance = 150 m", 360, 746, 28, "800", COLORS.ink, env * s2P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 6.6, 7.2));
+        if (ansPop > 0.01) {
+          drawMono("Time = 150 ÷ 15", 360, 815, 28, "800", COLORS.slate, env * clamp(ansPop * 2, 0, 1), 620);
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 10 SEC", 360, 912, 92, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 2 (11.0s - 19.5s): PROBLEM #2 — TRAIN CROSSING A BRIDGE = 15 SEC
+       * =========================================================================
+       */
+      function renderBeat2Bridge(t) {
+        if (t < 10.95 || t > 19.6) return;
+        const env = envelope(t, 11.0, 11.4, 19.0, 19.5);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(2, env);
+        drawSans("PROBLEM 2  •  TRAIN CROSSING A BRIDGE", 360, 160, 21, "800", COLORS.coral, env, 650);
+        drawSans("120m train at 72 km/h crosses 180m bridge?", 360, 210, 27, "800", COLORS.ink, env, 650);
+
+        // Visual Scene: Track at y = 435, Bridge spanning [265, 455] (190px = 180m), Train len = 126px (120m)
+        const trackY = 435;
+        const bridgeLeft = 265;
+        const bridgeRight = 455;
+        const trainLenPx = 126;
+
+        // Train moves from nose at bridgeLeft (leftX = 265 - 126 = 139) to tail past bridgeRight (leftX = 455)
+        const moveP = easeInOutCubic(seg(t, 12.2, 15.5));
+        const trainLeft = lerp(bridgeLeft - trainLenPx, bridgeRight, moveP);
+        const trainRight = trainLeft + trainLenPx;
+
+        drawRailwayTrack(65, 655, trackY, env);
+        drawBridgeStructure(bridgeLeft, bridgeRight, trackY, "Bridge = 180m", false, env);
+
+        drawVectorTrain({
+          leftX: trainLeft,
+          rightX: trainRight,
+          trackY: trackY,
+          height: 36,
+          dir: 1,
+          bodyColor: COLORS.coral,
+          label: "120m (72 km/h)",
+          wheelPhase: moveP * 32,
+          alpha: env
+        });
+
+        // Combined Total Distance Bracket from 139 to 581 (120m + 180m = 300m)
+        drawDimensionBracket(
+          bridgeLeft - trainLenPx,
+          bridgeRight + trainLenPx,
+          trackY + 62,
+          "Total Distance = 120m + 180m = 300m",
+          COLORS.coral,
+          "down",
+          env
+        );
+
+        drawHairline(110, 610, 558, env * 0.85);
+
+        // Live Step-by-Step Calculation
+        const s1P = easeOutCubic(seg(t, 11.8, 12.35));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  CONVERT SPEED TO m/s", 360, 604, 19, "800", COLORS.rust, env * s1P, 640);
+          drawMono("Speed = 72 × (5/18) = 20 m/s", 360, 650, 28, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 13.3, 13.85));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  ADD TRAIN + BRIDGE LENGTH", 360, 712, 19, "800", COLORS.slate, env * s2P, 640);
+          drawMono("Total Distance = 120 + 180 = 300 m", 360, 758, 26, "800", COLORS.ink, env * s2P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 15.0, 15.6));
+        if (ansPop > 0.01) {
+          drawMono("Time = 300 ÷ 20", 360, 822, 28, "800", COLORS.slate, env * clamp(ansPop * 2, 0, 1), 620);
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 15 SEC", 360, 915, 92, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 3 (19.5s - 28.0s): PROBLEM #3 — TWO TRAINS OPPOSITE DIRECTIONS = 10 SEC
+       * =========================================================================
+       */
+      function renderBeat3Opposite(t) {
+        if (t < 19.45 || t > 28.1) return;
+        const env = envelope(t, 19.5, 19.9, 27.5, 28.0);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(3, env);
+        drawSans("PROBLEM 3  •  OPPOSITE DIRECTIONS", 360, 160, 21, "800", COLORS.coral, env, 650);
+        drawSans("140m (60 km/h) & 160m (48 km/h) opposite?", 360, 210, 26, "800", COLORS.ink, env, 650);
+
+        // Two parallel tracks: Upper Track y = 370 (Train A -> right), Lower Track y = 458 (Train B <- left)
+        const trackAY = 370;
+        const trackBY = 458;
+        const lenA = 140;
+        const lenB = 160;
+
+        // Meet at x = 360 at 25% progress, fully clear each other by 100% progress
+        const moveP = easeInOutCubic(seg(t, 20.6, 24.0));
+        const aLeft = lerp(110, 410, moveP);
+        const bLeft = lerp(450, 150, moveP);
+
+        drawRailwayTrack(65, 655, trackAY, env);
+        drawRailwayTrack(65, 655, trackBY, env);
+
+        drawVectorTrain({
+          leftX: aLeft,
+          rightX: aLeft + lenA,
+          trackY: trackAY,
+          height: 34,
+          dir: 1,
+          bodyColor: COLORS.coral,
+          label: "140m • 60 km/h →",
+          wheelPhase: moveP * 30,
+          alpha: env
+        });
+
+        drawVectorTrain({
+          leftX: bLeft,
+          rightX: bLeft + lenB,
+          trackY: trackBY,
+          height: 34,
+          dir: -1,
+          bodyColor: COLORS.ink,
+          label: "← 160m • 48 km/h",
+          wheelPhase: -moveP * 24,
+          alpha: env
+        });
+
+        // Combined crossing distance callout under tracks
+        drawMono("Combined Length = 140m + 160m = 300m", 360, 502, 21, "800", COLORS.rust, env, 640);
+
+        drawHairline(110, 610, 542, env * 0.85);
+
+        // Live Step-by-Step Calculation
+        const s1P = easeOutCubic(seg(t, 20.3, 20.85));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  ADD SPEEDS (OPPOSITE WAYS)", 360, 588, 19, "800", COLORS.coral, env * s1P, 640);
+          drawMono("Rel. Speed = 60 + 48 = 108 km/h", 360, 634, 26, "800", COLORS.ink, env * s1P, 650);
+          drawMono("108 × (5/18) = 30 m/s", 360, 676, 27, "800", COLORS.coral, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 22.0, 22.55));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  TOTAL CROSSING DISTANCE", 360, 734, 19, "800", COLORS.slate, env * s2P, 640);
+          drawMono("Distance = 140 + 160 = 300 m", 360, 778, 26, "800", COLORS.ink, env * s2P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 23.5, 24.1));
+        if (ansPop > 0.01) {
+          drawMono("Time = 300 ÷ 30", 360, 836, 26, "800", COLORS.slate, env * clamp(ansPop * 2, 0, 1), 620);
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 10 SEC", 360, 924, 92, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 4 (28.0s - 36.5s): PROBLEM #4 — TWO TRAINS SAME DIRECTION = 35 SEC
+       * =========================================================================
+       */
+      function renderBeat4SameDirection(t) {
+        if (t < 27.95 || t > 36.6) return;
+        const env = envelope(t, 28.0, 28.4, 36.0, 36.5);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(4, env);
+        drawSans("PROBLEM 4  •  SAME DIRECTION OVERTAKE", 360, 160, 21, "800", COLORS.coral, env, 650);
+        drawSans("200m (90 km/h) overtakes 150m (54 km/h)?", 360, 210, 26, "800", COLORS.ink, env, 650);
+
+        // Two parallel tracks moving rightward:
+        // Upper Track y = 370 (Faster Train 200m @ 90 km/h)
+        // Lower Track y = 458 (Slower Train 150m @ 54 km/h)
+        const trackFastY = 370;
+        const trackSlowY = 458;
+        const lenFast = 175;
+        const lenSlow = 132;
+
+        const moveP = easeInOutCubic(seg(t, 29.1, 32.5));
+        // Slow train advances modestly (255 -> 365); Fast train overtakes completely (80 -> 497)
+        const slowLeft = lerp(255, 365, moveP);
+        const fastLeft = lerp(80, 497, moveP);
+
+        drawRailwayTrack(65, 655, trackFastY, env);
+        drawRailwayTrack(65, 655, trackSlowY, env);
+
+        drawVectorTrain({
+          leftX: fastLeft,
+          rightX: fastLeft + lenFast,
+          trackY: trackFastY,
+          height: 34,
+          dir: 1,
+          bodyColor: COLORS.coral,
+          label: "200m • 90 km/h →",
+          wheelPhase: moveP * 38,
+          alpha: env
+        });
+
+        drawVectorTrain({
+          leftX: slowLeft,
+          rightX: slowLeft + lenSlow,
+          trackY: trackSlowY,
+          height: 34,
+          dir: 1,
+          bodyColor: COLORS.ink,
+          label: "150m • 54 km/h →",
+          wheelPhase: moveP * 22,
+          alpha: env
+        });
+
+        drawMono("Overtake Distance = 200m + 150m = 350m", 360, 502, 21, "800", COLORS.rust, env, 640);
+
+        drawHairline(110, 610, 542, env * 0.85);
+
+        // Live Step-by-Step Calculation
+        const s1P = easeOutCubic(seg(t, 28.8, 29.35));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  SUBTRACT SPEEDS (SAME WAY)", 360, 588, 19, "800", COLORS.coral, env * s1P, 640);
+          drawMono("Rel. Speed = 90 − 54 = 36 km/h", 360, 634, 26, "800", COLORS.ink, env * s1P, 650);
+          drawMono("36 × (5/18) = 10 m/s", 360, 676, 27, "800", COLORS.coral, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 30.5, 31.05));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  ADD BOTH TRAIN LENGTHS", 360, 734, 19, "800", COLORS.slate, env * s2P, 640);
+          drawMono("Distance = 200 + 150 = 350 m", 360, 778, 26, "800", COLORS.ink, env * s2P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 32.0, 32.6));
+        if (ansPop > 0.01) {
+          drawMono("Time = 350 ÷ 10", 360, 836, 26, "800", COLORS.slate, env * clamp(ansPop * 2, 0, 1), 620);
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 35 SEC", 360, 924, 92, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 5 (36.5s - 42.5s): PROBLEM #5 — POLE IN 8s & 264m PLATFORM IN 20s = 176m
+       * =========================================================================
+       */
+      function renderBeat5SpeedAndLength(t) {
+        if (t < 36.45 || t > 42.6) return;
+        const env = envelope(t, 36.5, 36.9, 42.0, 42.5);
+        if (env <= 0.005) return;
+
+        drawProblemTracker(5, env);
+        drawSans("PROBLEM 5  •  FIND TRAIN SPEED & LENGTH", 360, 160, 21, "800", COLORS.coral, env, 650);
+        drawSans("Passes pole in 8s & 264m platform in 20s?", 360, 210, 26, "800", COLORS.ink, env, 650);
+
+        // Two Visual Comparison Rows:
+        // Row A (y = 335): Pole Pass = 8s -> covers Train Length L
+        // Row B (y = 445): Platform Pass = 20s -> covers L + 264m Platform
+        const rowAY = 335;
+        const rowBY = 445;
+        const trainW = 148;
+        const platW = 222;
+
+        const animP = easeInOutCubic(seg(t, 37.1, 39.2));
+
+        // Row A: Pole at x = 260, Train passes pole (8s)
+        drawRailwayTrack(85, 635, rowAY, env);
+        drawSignalPole(260, rowAY, 62, true, env);
+        const aLeft = lerp(260 - trainW, 260, animP);
+        drawVectorTrain({
+          leftX: aLeft,
+          rightX: aLeft + trainW,
+          trackY: rowAY,
+          height: 30,
+          dir: 1,
+          bodyColor: COLORS.ink,
+          label: "Pole = 8s (L)",
+          wheelPhase: animP * 20,
+          alpha: env
+        });
+
+        // Row B: Platform spanning [260, 482] (264m), Train crosses platform (20s)
+        drawRailwayTrack(85, 635, rowBY, env);
+        drawBridgeStructure(260, 260 + platW, rowBY, "", true, env);
+        const bLeft = lerp(260 - trainW, 260 + platW, animP);
+        drawVectorTrain({
+          leftX: bLeft,
+          rightX: bLeft + trainW,
+          trackY: rowBY,
+          height: 30,
+          dir: 1,
+          bodyColor: COLORS.coral,
+          label: "Platform = 20s (L + 264m)",
+          wheelPhase: animP * 32,
+          alpha: env
+        });
+
+        // Highlight the extra 264m platform segment = 20s - 8s = 12s
+        drawDimensionBracket(
+          260,
+          260 + platW,
+          rowBY + 28,
+          "Extra 264m takes 20s − 8s = 12s",
+          COLORS.coral,
+          "down",
+          env
+        );
+
+        drawHairline(110, 610, 535, env * 0.85);
+
+        // Live Step-by-Step Calculation
+        const s1P = easeOutCubic(seg(t, 37.6, 38.15));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  SPEED FROM EXTRA PLATFORM TIME", 360, 582, 19, "800", COLORS.rust, env * s1P, 650);
+          drawMono("Speed = 264 ÷ (20 − 8) = 264 ÷ 12", 360, 626, 25, "800", COLORS.ink, env * s1P, 650);
+          drawMono("Speed = 22 m/s", 360, 668, 28, "800", COLORS.coral, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 39.0, 39.55));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  LENGTH = SPEED × POLE TIME", 360, 728, 19, "800", COLORS.slate, env * s2P, 640);
+          drawMono("Length = 22 m/s × 8 s", 360, 772, 28, "800", COLORS.ink, env * s2P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 39.8, 40.35));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 176 METERS", 360, 882, 74, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 6 (42.5s - 46.0s): COMPLETE ANSWER KEY RECAP & SEAMLESS LOOP
+       * =========================================================================
+       */
+      function renderBeat6Recap(t) {
+        if (t < 42.45) return;
+        const env = envelope(t, 42.5, 42.9, 45.4, 46.0);
+        if (env <= 0.005) return;
+
+        const headP = easeOutCubic(seg(t, 42.55, 42.95));
+        drawSans("COMPLETE ANSWER KEY", 360, 145, 26, "900", COLORS.coral, env * headP, 640);
+        drawSans("ALL 5 TRAIN PROBLEMS SOLVED", 360, 190, 19, "700", COLORS.slate, env * headP, 640);
+
+        drawHairline(80, 640, 236, env * headP * 0.85);
+
+        const rows = [
+          { num: "1.", prompt: "150m pass pole", rule: "150 ÷ 15", ans: "10 sec" },
+          { num: "2.", prompt: "120m + 180m bridge", rule: "300 ÷ 20", ans: "15 sec" },
+          { num: "3.", prompt: "Opposite (60+48)", rule: "300 ÷ 30", ans: "10 sec" },
+          { num: "4.", prompt: "Same way (90−54)", rule: "350 ÷ 10", ans: "35 sec" },
+          { num: "5.", prompt: "8s pole / 20s plat.", rule: "22 × 8s", ans: "176 m" }
+        ];
+
+        const startY = 320;
+        const rowGap = 136;
+
+        for (let i = 0; i < rows.length; i++) {
+          const delay = 42.75 + i * 0.15;
+          const rp = easeOutCubic(seg(t, delay, delay + 0.42));
+          const rAlpha = env * rp;
+          if (rAlpha <= 0.005) continue;
+
+          const y = startY + i * rowGap + (1 - rp) * 16;
+
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+
+          // Index number
+          ctx.font = `800 25px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.slate;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(rows[i].num, 64, y);
+
+          // Problem summary
+          ctx.font = `700 23px ${FONTS.sans}`;
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(rows[i].prompt, 110, y);
+
+          // Formula tag
+          ctx.font = `700 17px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.rust;
+          ctx.textAlign = "right";
+          ctx.fillText(`(${rows[i].rule})`, 504, y);
+
+          // Right-aligned terracotta coral answer
+          ctx.font = `800 30px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.coral;
+          ctx.textAlign = "right";
+          ctx.fillText(rows[i].ans, 656, y);
+
+          ctx.restore();
+
+          if (i < rows.length - 1) {
+            drawHairline(64, 656, y + rowGap * 0.5, rAlpha * 0.55);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (46.0s SEAMLESS LOOP)
+       * =========================================================================
+       */
+      function renderFrame(timeSec) {
+        const t = ((timeSec % TOTAL_DURATION) + TOTAL_DURATION) % TOTAL_DURATION;
+
+        // Pure white #FFFFFF canvas background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Choreographed 7-Beat Visual Train Sequence
+        renderBeat0Hook(t);
+        renderBeat1Pole(t);
+        renderBeat2Bridge(t);
+        renderBeat3Opposite(t);
+        renderBeat4SameDirection(t);
+        renderBeat5SpeedAndLength(t);
+        renderBeat6Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI controls)
+        const progress = t / TOTAL_DURATION;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx / FPS);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame / FPS);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

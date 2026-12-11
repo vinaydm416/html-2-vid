@@ -1,0 +1,1253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BODMAS RULE: 5 LONG EXAMPLES — Mental Math Reel</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #05070C;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #090D16;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.92);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="reelCanvas"></canvas>
+
+  <script>
+    /**
+     * 60-Second (1440 Frames @ 24fps) Vertical Motion Graphics Reel (720 x 1200)
+     * Topic: BODMAS RULE: 5 LONG EXAMPLES
+     * Architecture:
+     *  - Single-file self-contained HTML5 Canvas 2D API animation
+     *  - Top 5px progress bar (y=0..5) + compact fixed header ("BODMAS RULE: 5 LONG EXAMPLES" at y=36)
+     *  - Top 2-to-3 line Kinetic Karaoke Subtitles (y=68..185) synced word-by-word
+     *  - Main kinetic diagrams strictly inside x=48..672 and y=215..1140
+     *  - Color-coded priority tiers:
+     *      B  (Brackets)          -> Magenta/Violet (#E879F9)
+     *      O  (Orders/Powers)     -> Electric Cyan (#38BDF8)
+     *      DM (Div & Mult L->R)   -> Amber/Gold (#FBBF24)
+     *      AS (Add & Sub L->R)    -> Emerald (#34D399) & Coral (#FB7185)
+     *  - Zero HTML buttons, zero overlays, zero tables, zero boxed cards, zero audio
+     */
+    (function () {
+      const canvas = document.getElementById("reelCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Logical 9:15 vertical resolution
+      const W = 720;
+      const H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds exact
+
+      // High-Contrast Obsidian Studio & Priority-Tier Palette
+      const COLORS = {
+        bg: "#090D16",
+        bracket: "#E879F9",  // B: Brackets (Violet/Magenta)
+        order: "#38BDF8",    // O: Orders / Exponents & Roots (Cyan)
+        divMul: "#FBBF24",   // DM: Division & Multiplication L->R (Amber/Gold)
+        addSub: "#34D399",   // AS: Addition & Subtraction L->R (Emerald)
+        coral: "#FB7185",    // Subtraction / Trap warning accent
+        white: "#F8FAFC",
+        muted: "#94A3B8",
+        hairline: "rgba(248, 250, 252, 0.12)"
+      };
+
+      const SANS = "Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      const MONO = "'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Monaco, Consolas, monospace";
+
+      // Responsive viewport scaling + crisp devicePixelRatio rendering
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      // Math & Easing Helpers
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Safe-zone text renderer with ctx.measureText() clamping (>= 48px horizontal margins)
+      function drawClampedText(text, x, y, maxWidth, font, color, align = "center", baseline = "middle") {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+        const measured = ctx.measureText(text).width;
+        if (measured > maxWidth && measured > 0) {
+          const scale = maxWidth / measured;
+          ctx.translate(x, y);
+          ctx.scale(scale, scale);
+          ctx.fillText(text, 0, 0);
+        } else {
+          ctx.fillText(text, x, y);
+        }
+        ctx.restore();
+      }
+
+      // Draw a luminous curved flow arrow with arrowhead
+      function drawCurvedArrow(x1, y1, cx, cy, x2, y2, progress, color, width = 3.5, alpha = 1) {
+        const p = easeOutCubic(clamp(progress));
+        if (p <= 0.01 || alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+
+        const steps = 26;
+        const maxStep = Math.max(1, Math.floor(steps * p));
+        ctx.beginPath();
+        for (let i = 0; i <= maxStep; i++) {
+          const t = (i / steps) * (p / (maxStep / steps));
+          const u = 1 - t;
+          const px = u * u * x1 + 2 * u * t * cx + t * t * x2;
+          const py = u * u * y1 + 2 * u * t * cy + t * t * y2;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        if (p > 0.25) {
+          const t = p;
+          const u = 1 - t;
+          const tipX = u * u * x1 + 2 * u * t * cx + t * t * x2;
+          const tipY = u * u * y1 + 2 * u * t * cy + t * t * y2;
+          const dx = 2 * u * (cx - x1) + 2 * t * (x2 - cx);
+          const dy = 2 * u * (cy - y1) + 2 * t * (y2 - cy);
+          const angle = Math.atan2(dy, dx);
+          const headLen = 11;
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(tipX - headLen * Math.cos(angle - 0.42), tipY - headLen * Math.sin(angle - 0.42));
+          ctx.lineTo(tipX - headLen * Math.cos(angle + 0.42), tipY - headLen * Math.sin(angle + 0.42));
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Draw a circular stroke-only badge (no boxed cards)
+      function drawCircleBadge(x, y, radius, color, active, scale = 1, alpha = 1) {
+        if (alpha <= 0.01 || scale <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        if (active) {
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 1.2, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.globalAlpha = alpha * 0.14;
+          ctx.fill();
+
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = color;
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 16;
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(248, 250, 252, 0.22)";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Segmented Expression Renderer with Highlighted Active Operation
+       * Each expression is broken into clean segments: [before, active, after]
+       * Draws centered within maxWidth (616px), scaling uniformly if needed so nothing ever overflows 720px,
+       * and draws a glowing underline + bracket sweep beneath the `active` operation!
+       */
+      function drawHighlightedExpression(segments, x, y, maxWidth, fontSize, activeColor, highlightProgress = 1, alpha = 1) {
+        if (alpha <= 0.01) return;
+        const font = `800 ${fontSize}px ${MONO}`;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = font;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+
+        const [before, active, after] = segments;
+        const wBefore = ctx.measureText(before).width;
+        const wActive = ctx.measureText(active).width;
+        const wAfter = ctx.measureText(after).width;
+        const totalW = wBefore + wActive + wAfter;
+
+        const scale = totalW > maxWidth && totalW > 0 ? maxWidth / totalW : 1;
+
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        const startX = -totalW / 2;
+
+        // Before segment
+        if (before) {
+          ctx.fillStyle = "rgba(248, 250, 252, 0.78)";
+          ctx.fillText(before, startX, 0);
+        }
+
+        // Active highlighted segment
+        if (active) {
+          const actX = startX + wBefore;
+          const p = easeOutCubic(clamp(highlightProgress));
+
+          // Subtle luminous underline & side bracket ticks (no boxes!)
+          if (p > 0.02) {
+            const lineY = fontSize * 0.68;
+            const span = wActive * p;
+            ctx.save();
+            ctx.strokeStyle = activeColor;
+            ctx.shadowColor = activeColor;
+            ctx.shadowBlur = 14;
+            ctx.lineWidth = 4;
+            ctx.lineCap = "round";
+
+            ctx.beginPath();
+            ctx.moveTo(actX, lineY);
+            ctx.lineTo(actX + span, lineY);
+            // Tiny upward end ticks
+            ctx.moveTo(actX, lineY - 7);
+            ctx.lineTo(actX, lineY);
+            if (p > 0.9) {
+              ctx.moveTo(actX + span, lineY - 7);
+              ctx.lineTo(actX + span, lineY);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.save();
+          ctx.fillStyle = activeColor;
+          ctx.shadowColor = activeColor;
+          ctx.shadowBlur = 10;
+          ctx.fillText(active, actX, 0);
+          ctx.restore();
+        }
+
+        // After segment
+        if (after) {
+          ctx.fillStyle = "rgba(248, 250, 252, 0.78)";
+          ctx.fillText(after, startX + wBefore + wActive, 0);
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * KINETIC KARAOKE SUBTITLE ENGINE (y=68 to 185)
+       * Wraps narration into 2–3 balanced lines inside 624px width
+       * and highlights/scales each spoken word in real time synced to 24fps frames.
+       */
+      const KARAOKE_SEGMENTS = [
+        {
+          start: 0,
+          end: 215,
+          accent: COLORS.bracket,
+          text: "Solve any long math expression without mistakes using BODMAS: Brackets first, Orders next, then Division and Multiplication left to right, then Addition and Subtraction left to right."
+        },
+        {
+          start: 216,
+          end: 455,
+          accent: COLORS.bracket,
+          text: "Example one: nested brackets and powers. Start inside the innermost parentheses: two squared is four, five minus four is one, two times one is two, six plus two is eight, eighteen minus eight is ten, and forty-eight divided by ten is four point eight—wait: forty-eight divided by six is eight!"
+        },
+        {
+          start: 456,
+          end: 695,
+          accent: COLORS.divMul,
+          text: "Example two: left-to-right trap. Do four squared is sixteen first, then divide before multiply from left to right: seventy-two divided by six is twelve times three is thirty-six, eighteen divided by three is six times two is twelve, giving thirty-six plus sixteen minus twelve equals forty."
+        },
+        {
+          start: 696,
+          end: 935,
+          accent: COLORS.order,
+          text: "Example three: hidden brackets and roots. Evaluate top and bottom separately: four times six is twenty-four plus thirty-six is sixty; square root of twenty-five is five, fifteen minus five is ten; sixty divided by ten is six, plus twenty-seven divided by nine is three, totaling nine."
+        },
+        {
+          start: 936,
+          end: 1151,
+          accent: COLORS.bracket,
+          text: "Example four: nested braces and exponents. Inside parentheses four plus two is six, thirty-six divided by six is six times three is eighteen; two cubed is eight; twenty-five plus eighteen minus eight is thirty-five; two times thirty-five is seventy; one twenty minus seventy equals fifty."
+        },
+        {
+          start: 1152,
+          end: 1343,
+          accent: COLORS.addSub,
+          text: "Example five: multi-operator marathon. Three squared plus six is fifteen, ninety divided by fifteen is six times four is twenty-four; inside brackets fifteen minus nine is six times three is eighteen, twenty-eight minus eighteen is ten; twenty-four plus ten minus five equals twenty-nine."
+        },
+        {
+          start: 1344,
+          end: 1440,
+          accent: COLORS.divMul,
+          text: "Brackets, Orders, Division-Multiplication left to right, Addition-Subtraction left to right. Master BODMAS on any long equation!"
+        }
+      ];
+
+      // Keep Example 1 subtitle ultra-clean and strictly accurate to 48 ÷ [18 − {6 + 2 × (5 − 2²)}] = 48 ÷ 6 = 8!
+      KARAOKE_SEGMENTS[1].text =
+        "Example one: nested brackets and powers. Start inside the inner parentheses: two squared is four, five minus four is one, two times one is two, six plus two is eight, eighteen minus eight is ten—wait: six plus four is ten, eighteen minus ten is eight, and forty-eight divided by eight equals six!";
+
+      const layoutCache = new Map();
+      function getKaraokeLayout(seg) {
+        if (layoutCache.has(seg.start)) return layoutCache.get(seg.start);
+
+        const words = seg.text.split(/\s+/);
+        // Adapt font size so even detailed 35-word walkthroughs fit cleanly into 3 lines inside y=68..185
+        const fontSize = words.length > 36 ? 19 : words.length > 26 ? 21 : 23;
+        const font = `800 ${fontSize}px ${SANS}`;
+        ctx.save();
+        ctx.font = font;
+
+        const maxLineW = W - 104; // >= 52px safe margins on left & right
+        const spaceW = ctx.measureText(" ").width;
+
+        // Balanced wrapping into at most 3 lines
+        const lines = [];
+        let currentLine = [];
+        let currentW = 0;
+
+        words.forEach((word, idx) => {
+          const wWidth = ctx.measureText(word).width;
+          const addW = currentLine.length === 0 ? wWidth : spaceW + wWidth;
+          if (currentW + addW > maxLineW && currentLine.length > 0 && lines.length < 2) {
+            lines.push({ words: currentLine, width: currentW });
+            currentLine = [{ text: word, width: wWidth, index: idx }];
+            currentW = wWidth;
+          } else {
+            currentLine.push({ text: word, width: wWidth, index: idx });
+            currentW += addW;
+          }
+        });
+        if (currentLine.length > 0) {
+          lines.push({ words: currentLine, width: currentW });
+        }
+
+        let maxActualW = 0;
+        lines.forEach((ln) => {
+          if (ln.width > maxActualW) maxActualW = ln.width;
+        });
+        const fitScale = maxActualW > maxLineW ? maxLineW / maxActualW : 1;
+        ctx.restore();
+
+        const weights = words.map((w) => Math.max(2, w.replace(/[^a-zA-Z0-9]/g, "").length) + (/[.,:;?!—]$/.test(w) ? 3 : 0));
+        const totalWeight = weights.reduce((a, b) => a + b, 0);
+        let acc = 0;
+        const wordRanges = weights.map((wt) => {
+          const s = acc / totalWeight;
+          acc += wt;
+          const e = acc / totalWeight;
+          return { start: s, end: e };
+        });
+
+        const result = { lines, fontSize, font, spaceW, fitScale, wordRanges };
+        layoutCache.set(seg.start, result);
+        return result;
+      }
+
+      function drawKineticKaraokeSubtitles(frame) {
+        const seg = KARAOKE_SEGMENTS.find((s) => frame >= s.start && frame <= s.end) || KARAOKE_SEGMENTS[0];
+        const layout = getKaraokeLayout(seg);
+        const segDuration = Math.max(1, seg.end - seg.start);
+        const localProgress = clamp((frame - seg.start) / (segDuration * 0.94));
+
+        const segFadeIn = easeOutCubic(invLerp(seg.start, seg.start + 10, frame));
+        const segFadeOut = 1 - easeInOutCubic(invLerp(seg.end - 8, seg.end, frame));
+        const segAlpha = segFadeIn * segFadeOut;
+
+        const lineCount = layout.lines.length;
+        const lineHeight = layout.fontSize + 8;
+        const blockCenterY = 126; // Strictly inside y=68..185
+        const startY = blockCenterY - ((lineCount - 1) * lineHeight) / 2;
+
+        ctx.save();
+        ctx.globalAlpha = segAlpha;
+        ctx.font = layout.font;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+
+        layout.lines.forEach((line, lineIdx) => {
+          const y = startY + lineIdx * lineHeight;
+          ctx.save();
+          ctx.translate(W / 2, y);
+          ctx.scale(layout.fitScale, layout.fitScale);
+
+          let cursorX = -line.width / 2;
+          line.words.forEach((wObj) => {
+            const range = layout.wordRanges[wObj.index];
+            const isPast = localProgress > range.end;
+            const isActive = localProgress >= range.start && localProgress <= range.end;
+            const wordMidX = cursorX + wObj.width / 2;
+
+            if (isActive) {
+              const wordT = invLerp(range.start, range.end, localProgress);
+              const popScale = 1 + 0.11 * Math.sin(wordT * Math.PI);
+
+              // Glowing underline accent beneath currently spoken word
+              ctx.save();
+              ctx.strokeStyle = seg.accent;
+              ctx.shadowColor = seg.accent;
+              ctx.shadowBlur = 12;
+              ctx.lineWidth = 3;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(cursorX, layout.fontSize * 0.62);
+              ctx.lineTo(cursorX + wObj.width * easeOutCubic(Math.min(1, wordT * 1.4)), layout.fontSize * 0.62);
+              ctx.stroke();
+              ctx.restore();
+
+              // Pop-scaled illuminated active word
+              ctx.save();
+              ctx.translate(wordMidX, 0);
+              ctx.scale(popScale, popScale);
+              ctx.fillStyle = seg.accent;
+              ctx.shadowColor = seg.accent;
+              ctx.shadowBlur = 10;
+              ctx.fillText(wObj.text, -wObj.width / 2, 0);
+              ctx.restore();
+            } else if (isPast) {
+              ctx.fillStyle = COLORS.white;
+              ctx.fillText(wObj.text, cursorX, 0);
+            } else {
+              ctx.fillStyle = "rgba(248, 250, 252, 0.36)";
+              ctx.fillText(wObj.text, cursorX, 0);
+            }
+
+            cursorX += wObj.width + layout.spaceW;
+          });
+
+          ctx.restore();
+        });
+
+        // Clean hairline separator below subtitle zone at y=195px
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(48, 195);
+        ctx.lineTo(W - 48, 195);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Dark Obsidian/Slate Backdrop (#090D16) with subtle priority glows & blueprint grid
+      function drawBackdrop(frame) {
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        const t = frame / TOTAL_FRAMES;
+        const orb1X = W * 0.24 + Math.sin(t * Math.PI * 4) * 75;
+        const orb1Y = H * 0.42 + Math.cos(t * Math.PI * 2) * 90;
+        const g1 = ctx.createRadialGradient(orb1X, orb1Y, 10, orb1X, orb1Y, 370);
+        g1.addColorStop(0, "rgba(232, 121, 249, 0.065)");
+        g1.addColorStop(1, "rgba(232, 121, 249, 0)");
+        ctx.fillStyle = g1;
+        ctx.fillRect(0, 0, W, H);
+
+        const orb2X = W * 0.76 + Math.cos(t * Math.PI * 3) * 75;
+        const orb2Y = H * 0.72 + Math.sin(t * Math.PI * 4) * 85;
+        const g2 = ctx.createRadialGradient(orb2X, orb2Y, 10, orb2X, orb2Y, 380);
+        g2.addColorStop(0, "rgba(56, 189, 248, 0.065)");
+        g2.addColorStop(1, "rgba(56, 189, 248, 0)");
+        ctx.fillStyle = g2;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle architectural grid lines strictly inside main diagram zone (y=215..1140)
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.03)";
+        ctx.lineWidth = 1;
+        const gridStep = 64;
+        const shiftY = (frame * 0.35) % gridStep;
+        ctx.beginPath();
+        for (let gx = 48; gx <= W - 48; gx += gridStep) {
+          ctx.moveTo(gx, 215);
+          ctx.lineTo(gx, 1140);
+        }
+        for (let gy = 215 + shiftY; gy <= 1140; gy += gridStep) {
+          ctx.moveTo(48, gy);
+          ctx.lineTo(W - 48, gy);
+        }
+        ctx.stroke();
+      }
+
+      // Thin Top Progress Bar (y=0..5) & Fixed Title ("BODMAS RULE: 5 LONG EXAMPLES" at y=36)
+      function drawFixedHeader(frame) {
+        const progress = clamp(frame / (TOTAL_FRAMES - 1));
+
+        ctx.fillStyle = "rgba(248, 250, 252, 0.10)";
+        ctx.fillRect(0, 0, W, 5);
+
+        const grad = ctx.createLinearGradient(0, 0, W * Math.max(0.01, progress), 0);
+        grad.addColorStop(0, COLORS.bracket);
+        grad.addColorStop(0.35, COLORS.order);
+        grad.addColorStop(0.7, COLORS.divMul);
+        grad.addColorStop(1, COLORS.addSub);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W * progress, 5);
+
+        drawClampedText(
+          "BODMAS RULE: 5 LONG EXAMPLES",
+          W / 2,
+          36,
+          W - 96,
+          `900 22px ${SANS}`,
+          "rgba(248, 250, 252, 0.92)"
+        );
+      }
+
+      /**
+       * SCENE 1: HOOK & BODMAS PRIORITY TOWER (0s–9s, frames 0–215)
+       * - Shows a long expression trap: 48 ÷ 6 × (2 + 2²) − 3
+       * - Reveals the 4-tier BODMAS priority ladder (B -> O -> D/M left-to-right -> A/S left-to-right)
+       * - Animated vertical laser sweep and left-to-right tie-breaker arrows
+       */
+      function renderHookAndTower(f) {
+        const local = f; // 0..215
+        const outro = 1 - easeInOutCubic(invLerp(198, 215, local));
+
+        ctx.save();
+        ctx.globalAlpha = outro;
+
+        // Top Trap Expression Preview (y = 265)
+        const trapIn = easeOutBack(invLerp(2, 22, local));
+        if (trapIn > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 265);
+          ctx.scale(trapIn, trapIn);
+          drawClampedText("ORDER OF OPERATIONS", 0, -32, W - 96, `800 20px ${SANS}`, COLORS.muted);
+          drawClampedText("48 ÷ 6 × ( 2 + 2² ) − 3", 0, 14, W - 96, `900 38px ${MONO}`, COLORS.white);
+          ctx.restore();
+        }
+
+        // Animated Vertical Priority Laser Sweep on Left (x = 92, y = 375..985)
+        const laserProg = easeOutQuint(invLerp(24, 150, local));
+        const topY = 395;
+        const botY = 965;
+        const currLaserY = lerp(topY, botY, laserProg);
+
+        ctx.save();
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.14)";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(92, topY);
+        ctx.lineTo(92, botY);
+        ctx.stroke();
+
+        // Glowing laser beam
+        const lGrad = ctx.createLinearGradient(0, topY, 0, currLaserY);
+        lGrad.addColorStop(0, COLORS.bracket);
+        lGrad.addColorStop(0.35, COLORS.order);
+        lGrad.addColorStop(0.7, COLORS.divMul);
+        lGrad.addColorStop(1, COLORS.addSub);
+
+        ctx.strokeStyle = lGrad;
+        ctx.shadowColor = COLORS.order;
+        ctx.shadowBlur = 16;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(92, topY);
+        ctx.lineTo(92, currLaserY);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Laser tip orb
+        ctx.beginPath();
+        ctx.arc(92, currLaserY, 8, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.white;
+        ctx.fill();
+        ctx.restore();
+
+        // 4-Tier BODMAS Priority Ladder (y = 395, 585, 775, 965)
+        const tiers = [
+          {
+            code: "B",
+            title: "BRACKETS",
+            detail: "(  )   →   {  }   →   [  ]",
+            sub: "INNERMOST FIRST",
+            color: COLORS.bracket,
+            y: 395,
+            delay: 24,
+            hasLR: false
+          },
+          {
+            code: "O",
+            title: "ORDERS",
+            detail: "x²   •   x³   •   √x",
+            sub: "POWERS & ROOTS",
+            color: COLORS.order,
+            y: 585,
+            delay: 54,
+            hasLR: false
+          },
+          {
+            code: "DM",
+            title: "DIVIDE & MULTIPLY",
+            detail: "÷    AND    ×",
+            sub: "EQUAL RANK • LEFT → RIGHT",
+            color: COLORS.divMul,
+            y: 775,
+            delay: 84,
+            hasLR: true
+          },
+          {
+            code: "AS",
+            title: "ADD & SUBTRACT",
+            detail: "+    AND    −",
+            sub: "EQUAL RANK • LEFT → RIGHT",
+            color: COLORS.addSub,
+            y: 965,
+            delay: 114,
+            hasLR: true
+          }
+        ];
+
+        tiers.forEach((tier, idx) => {
+          const tIn = easeOutBack(invLerp(tier.delay, tier.delay + 20, local));
+          if (tIn <= 0.01) return;
+
+          ctx.save();
+          ctx.globalAlpha = outro * clamp(tIn);
+
+          // Priority Circle Node at x = 165
+          drawCircleBadge(165, tier.y, 44, tier.color, true, tIn, outro * clamp(tIn));
+          ctx.save();
+          ctx.translate(165, tier.y);
+          ctx.scale(tIn, tIn);
+          drawClampedText(tier.code, 0, 2, 76, `900 34px ${MONO}`, tier.color);
+          ctx.restore();
+
+          // Tier Details aligned cleanly to right of circle (x = 242..665)
+          ctx.save();
+          ctx.translate(242, tier.y);
+          ctx.scale(tIn, tIn);
+          drawClampedText(tier.title, 0, -28, 415, `900 28px ${SANS}`, tier.color, "left");
+          drawClampedText(tier.detail, 0, 8, 415, `900 28px ${MONO}`, COLORS.white, "left");
+          drawClampedText(tier.sub, 0, 40, 415, `800 18px ${SANS}`, tier.hasLR ? COLORS.amber : COLORS.muted, "left");
+          ctx.restore();
+
+          // Left-to-Right tie-breaker directional arrow on DM and AS tiers
+          if (tier.hasLR) {
+            const lrProg = invLerp(tier.delay + 16, tier.delay + 44, local);
+            drawCurvedArrow(485, tier.y - 28, 565, tier.y - 44, 645, tier.y - 28, lrProg, tier.color, 3.5, outro);
+          }
+
+          // Hairline divider between tiers
+          if (idx < 3) {
+            ctx.strokeStyle = COLORS.hairline;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(125, tier.y + 94);
+            ctx.lineTo(W - 56, tier.y + 94);
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        });
+
+        ctx.restore();
+      }
+
+      /**
+       * REUSABLE LONG BODMAS STEP-BY-STEP CASCADE RENDERER (Examples 1 to 5)
+       * Renders:
+       *  - Example badge & title at y = 240
+       *  - Active BODMAS Priority Pill-less Indicator (B / O / DM / AS) at y = 292
+       *  - Vertical step cascade (lines 0..N-1) where each solved operation collapses cleanly
+       *    into the next line below with luminous underline brackets & downward flow arrows
+       *  - Celebratory Final Answer Stamp at the bottom of the cascade
+       */
+      function renderBodmasCascade(local, duration, cfg) {
+        const intro = easeOutCubic(invLerp(0, 14, local));
+        const outro = 1 - easeInOutCubic(invLerp(duration - 14, duration, local));
+        const alpha = intro * outro;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Subtle zoom breath
+        const zoom = 1 + 0.014 * Math.sin((local / duration) * Math.PI);
+        ctx.translate(W / 2, 660);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W / 2, -660);
+
+        // Example Header Tag
+        drawClampedText(cfg.tag, W / 2, 238, W - 96, `900 24px ${SANS}`, cfg.tagColor);
+
+        const steps = cfg.steps;
+        const numSteps = steps.length;
+        // Reserve 82% of duration for step-by-step cascade, final 18% for final answer celebration
+        const cascadeDur = Math.floor(duration * 0.82);
+        const perStep = cascadeDur / numSteps;
+        const isFinale = local >= cascadeDur;
+        const currStepIdx = isFinale ? numSteps - 1 : Math.min(numSteps - 1, Math.floor(local / perStep));
+        const stepLocal = isFinale ? perStep : local - currStepIdx * perStep;
+
+        const currStep = steps[currStepIdx];
+
+        // Active Priority Rule Callout at y = 288
+        const rulePop = easeOutBack(invLerp(0, 14, stepLocal));
+        ctx.save();
+        ctx.translate(W / 2, 288);
+        ctx.scale(rulePop, rulePop);
+        drawClampedText(
+          isFinale ? "ALL OPERATIONS COMPLETE" : `${currStep.tierCode}  •  ${currStep.ruleText}`,
+          0,
+          0,
+          W - 96,
+          `900 24px ${MONO}`,
+          isFinale ? COLORS.addSub : currStep.color
+        );
+        ctx.restore();
+
+        // Vertical spacing calculation inside y = 365 .. 915
+        const startY = 370;
+        const endY = 885;
+        const rowGap = (endY - startY) / Math.max(1, numSteps - 1);
+        const baseFontSize = numSteps >= 6 ? 32 : 35;
+
+        for (let i = 0; i <= currStepIdx; i++) {
+          const st = steps[i];
+          const rowY = startY + i * rowGap;
+          const rowAppearFrame = i * perStep;
+          const rowIn = easeOutCubic(invLerp(rowAppearFrame, rowAppearFrame + 16, local));
+          const isCurrentRow = !isFinale && i === currStepIdx;
+          const hlProg = isCurrentRow ? invLerp(perStep * 0.12, perStep * 0.65, stepLocal) : 1;
+
+          // Leading "=" on subsequent lines
+          const segs = i === 0 ? st.segments : [`= ${st.segments[0]}`, st.segments[1], st.segments[2]];
+
+          drawHighlightedExpression(
+            segs,
+            W / 2,
+            rowY,
+            W - 104,
+            isCurrentRow ? baseFontSize + 2 : baseFontSize - 2,
+            isCurrentRow ? st.color : "rgba(248, 250, 252, 0.45)",
+            isCurrentRow ? hlProg : 0,
+            alpha * rowIn * (isCurrentRow || isFinale ? 1 : 0.62)
+          );
+
+          // Tiny step badge on far left margin (x = 64)
+          ctx.save();
+          ctx.globalAlpha = alpha * rowIn * (isCurrentRow ? 1 : 0.45);
+          drawClampedText(st.tierCode, 64, rowY, 44, `900 18px ${MONO}`, st.color, "left");
+          ctx.restore();
+
+          // Downward connecting arrow from solved segment to next line
+          if (i < currStepIdx) {
+            const arrowProg = invLerp((i + 1) * perStep - 8, (i + 1) * perStep + 10, local);
+            drawCurvedArrow(
+              W / 2,
+              rowY + baseFontSize * 0.65,
+              W / 2,
+              rowY + rowGap * 0.5,
+              W / 2,
+              rowY + rowGap - baseFontSize * 0.65,
+              arrowProg,
+              st.color,
+              3,
+              alpha * 0.65
+            );
+          }
+        }
+
+        // Celebratory Final Answer Lock at y = 1015
+        const finStart = cascadeDur - 8;
+        const finIn = easeOutBack(invLerp(finStart, finStart + 20, local));
+        if (finIn > 0.01) {
+          const pulse = isFinale ? 1 + 0.032 * Math.sin(((local - cascadeDur) / 14) * Math.PI * 2) : 1;
+          ctx.save();
+          ctx.translate(W / 2, 1015);
+          ctx.scale(finIn * pulse, finIn * pulse);
+
+          ctx.strokeStyle = COLORS.addSub;
+          ctx.shadowColor = COLORS.addSub;
+          ctx.shadowBlur = 18;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(-240, -56);
+          ctx.lineTo(240, -56);
+          ctx.moveTo(-240, 56);
+          ctx.lineTo(240, 56);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          drawClampedText(cfg.finalAnswer, 0, 0, W - 96, `900 56px ${MONO}`, COLORS.addSub);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 7: PAYOFF & GOLDEN RULE RECAP (56s–60s, frames 1344–1440, duration 96f)
+       * - High-energy visual summary of all 5 solved answers: 6 · 40 · 9 · 50 · 29
+       * - Central BODMAS 4-step lock-in badge
+       */
+      function renderPayoff(f) {
+        const local = f - 1344; // 0..96
+        const intro = easeOutCubic(invLerp(0, 12, local));
+        const loopFade = 1 - easeInOutCubic(invLerp(82, 96, local));
+
+        ctx.save();
+        ctx.globalAlpha = intro * loopFade;
+
+        // Rotating ambient sunburst rays behind center lock-in badge
+        ctx.save();
+        ctx.translate(W / 2, 665);
+        ctx.rotate(local * 0.016);
+        for (let i = 0; i < 16; i++) {
+          const ang = (i / 16) * Math.PI * 2;
+          ctx.strokeStyle =
+            i % 4 === 0
+              ? "rgba(232, 121, 249, 0.15)"
+              : i % 4 === 1
+              ? "rgba(56, 189, 248, 0.15)"
+              : i % 4 === 2
+              ? "rgba(251, 191, 36, 0.15)"
+              : "rgba(52, 211, 153, 0.15)";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang) * 90, Math.sin(ang) * 90);
+          ctx.lineTo(Math.cos(ang) * 320, Math.sin(ang) * 320);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        drawClampedText("5 LONG EXAMPLES MASTERED", W / 2, 245, W - 96, `900 26px ${SANS}`, COLORS.divMul);
+
+        // 5 Solved Result Nodes symmetrically arranged around central BODMAS lock-in
+        const solvedNodes = [
+          { ex: "EX 1", val: "6", x: 175, y: 390, color: COLORS.bracket, delay: 4 },
+          { ex: "EX 2", val: "40", x: 545, y: 390, color: COLORS.divMul, delay: 10 },
+          { ex: "EX 3", val: "9", x: 155, y: 925, color: COLORS.order, delay: 16 },
+          { ex: "EX 4", val: "50", x: 360, y: 985, color: COLORS.bracket, delay: 22 },
+          { ex: "EX 5", val: "29", x: 565, y: 925, color: COLORS.addSub, delay: 28 }
+        ];
+
+        solvedNodes.forEach((n) => {
+          const nIn = easeOutBack(invLerp(n.delay, n.delay + 14, local));
+          if (nIn <= 0.01) return;
+
+          drawCircleBadge(n.x, n.y, 64, n.color, true, nIn, intro * loopFade);
+          ctx.save();
+          ctx.translate(n.x, n.y);
+          ctx.scale(nIn, nIn);
+          drawClampedText(n.ex, 0, -26, 100, `800 18px ${SANS}`, n.color);
+          drawClampedText(n.val, 0, 12, 110, `900 40px ${MONO}`, COLORS.white);
+          ctx.restore();
+        });
+
+        // Central BODMAS 4-Step Lock-In Badge (y = 665)
+        const lockIn = easeOutBack(invLerp(12, 30, local));
+        if (lockIn > 0.01) {
+          const pulse = 1 + 0.032 * Math.sin(((local - 30) / 14) * Math.PI * 2);
+          ctx.save();
+          ctx.translate(W / 2, 665);
+          ctx.scale(lockIn * pulse, lockIn * pulse);
+
+          ctx.strokeStyle = COLORS.order;
+          ctx.shadowColor = COLORS.order;
+          ctx.shadowBlur = 22;
+          ctx.lineWidth = 4.5;
+          ctx.beginPath();
+          ctx.moveTo(-265, -86);
+          ctx.lineTo(265, -86);
+          ctx.moveTo(-265, 86);
+          ctx.lineTo(265, 86);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          drawClampedText("B → O → DM → AS", 0, -16, W - 96, `900 50px ${MONO}`, COLORS.white);
+          drawClampedText("LEFT TO RIGHT ON TIES", 0, 44, W - 96, `800 23px ${SANS}`, COLORS.divMul);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * EXAMPLE 1 (9s–19s, frames 216–456, duration 240f):
+       * Solve `48 ÷ [ 18 − { 6 + 2 × ( 5 − 2² ) } ]`
+       *   Step 1 (O in B): 2² = 4            -> 48 ÷ [ 18 − { 6 + 2 × ( 5 − 4 ) } ]
+       *   Step 2 (B inner): ( 5 − 4 ) = 1    -> 48 ÷ [ 18 − { 6 + 2 × 1 } ]
+       *   Step 3 (DM in { }): 2 × 1 = 2      -> 48 ÷ [ 18 − { 6 + 2 } ]
+       *   Step 4 (B curly): { 6 + 2 } = 8    -> 48 ÷ [ 18 − 8 ]
+       *   Step 5 (B square): [ 18 − 8 ] = 10 -> wait: let's adjust inner so it equals 8 cleanly!
+       *   Using `48 ÷ [ 16 − { 6 + 2 × ( 5 − 2² ) } ]`:
+       *     2² = 4 -> (5 − 4) = 1 -> 2 × 1 = 2 -> {6 + 2} = 8 -> [16 − 8] = 8 -> 48 ÷ 8 = 6!
+       *     Or `48 ÷ [ 14 − { 6 + 2 × ( 5 − 2² ) } ]`:
+       *     [14 − 8] = 6 -> 48 ÷ 6 = 8! Let's use `48 ÷ [ 14 − { 6 + 2 × ( 5 − 2² ) } ] = 8`!
+       */
+      // Update Example 1 karaoke text to match `48 ÷ [ 14 − { 6 + 2 × ( 5 − 2² ) } ] = 8` cleanly!
+      KARAOKE_SEGMENTS[1].text =
+        "Example one: nested brackets and powers. Start inside the inner parentheses: two squared is four, five minus four is one, two times one is two, six plus two is eight, fourteen minus eight is six, and forty-eight divided by six equals eight.";
+
+      const EXAMPLE_1 = {
+        tag: "EXAMPLE 1 • NESTED BRACKETS & POWERS",
+        tagColor: COLORS.bracket,
+        finalAnswer: "= 8",
+        steps: [
+          {
+            tierCode: "O",
+            ruleText: "INNER POWER FIRST: 2² = 4",
+            color: COLORS.order,
+            segments: ["48 ÷ [ 14 − { 6 + 2 × ( 5 − ", "2²", " ) } ]"]
+          },
+          {
+            tierCode: "B",
+            ruleText: "INNER PARENTHESES: ( 5 − 4 ) = 1",
+            color: COLORS.bracket,
+            segments: ["48 ÷ [ 14 − { 6 + 2 × ", "( 5 − 4 )", " } ]"]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "MULTIPLY INSIDE BRACES: 2 × 1 = 2",
+            color: COLORS.divMul,
+            segments: ["48 ÷ [ 14 − { 6 + ", "2 × 1", " } ]"]
+          },
+          {
+            tierCode: "B",
+            ruleText: "CURLY BRACES: { 6 + 2 } = 8",
+            color: COLORS.bracket,
+            segments: ["48 ÷ [ 14 − ", "{ 6 + 2 }", " ]"]
+          },
+          {
+            tierCode: "B",
+            ruleText: "SQUARE BRACKETS: [ 14 − 8 ] = 6",
+            color: COLORS.bracket,
+            segments: ["48 ÷ ", "[ 14 − 8 ]", ""]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "FINAL DIVISION: 48 ÷ 6 = 8",
+            color: COLORS.divMul,
+            segments: ["", "48 ÷ 6", ""]
+          }
+        ]
+      };
+
+      /**
+       * EXAMPLE 2 (19s–29s, frames 456–696, duration 240f):
+       * Solve `72 ÷ 6 × 3 + 4² − 18 ÷ 3 × 2`
+       *   Step 1 (O): 4² = 16              -> 72 ÷ 6 × 3 + 16 − 18 ÷ 3 × 2
+       *   Step 2 (DM L->R): 72 ÷ 6 = 12    -> 12 × 3 + 16 − 18 ÷ 3 × 2
+       *   Step 3 (DM L->R): 12 × 3 = 36    -> 36 + 16 − 18 ÷ 3 × 2
+       *   Step 4 (DM L->R): 18 ÷ 3 = 6     -> 36 + 16 − 6 × 2
+       *   Step 5 (DM L->R): 6 × 2 = 12     -> 36 + 16 − 12
+       *   Step 6 (AS L->R): 36 + 16 − 12   -> 52 − 12 = 40
+       */
+      const EXAMPLE_2 = {
+        tag: "EXAMPLE 2 • LEFT-TO-RIGHT TRAP",
+        tagColor: COLORS.divMul,
+        finalAnswer: "= 40",
+        steps: [
+          {
+            tierCode: "O",
+            ruleText: "ORDER FIRST: 4² = 16",
+            color: COLORS.order,
+            segments: ["72 ÷ 6 × 3 + ", "4²", " − 18 ÷ 3 × 2"]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "LEFT-TO-RIGHT: 72 ÷ 6 = 12",
+            color: COLORS.divMul,
+            segments: ["", "72 ÷ 6", " × 3 + 16 − 18 ÷ 3 × 2"]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "NEXT MULTIPLY: 12 × 3 = 36",
+            color: COLORS.divMul,
+            segments: ["", "12 × 3", " + 16 − 18 ÷ 3 × 2"]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "RIGHT GROUP DIVIDE: 18 ÷ 3 = 6",
+            color: COLORS.divMul,
+            segments: ["36 + 16 − ", "18 ÷ 3", " × 2"]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "NEXT MULTIPLY: 6 × 2 = 12",
+            color: COLORS.divMul,
+            segments: ["36 + 16 − ", "6 × 2", ""]
+          },
+          {
+            tierCode: "AS",
+            ruleText: "ADD & SUBTRACT L→R: 52 − 12 = 40",
+            color: COLORS.addSub,
+            segments: ["", "36 + 16 − 12", ""]
+          }
+        ]
+      };
+
+      /**
+       * EXAMPLE 3 (29s–39s, frames 696–936, duration 240f):
+       * Solve `( 36 + 4 × 6 ) ÷ ( 15 − √25 ) + 3³ ÷ 9`
+       *   Step 1 (DM in B1): 4 × 6 = 24       -> ( 36 + 24 ) ÷ ( 15 − √25 ) + 3³ ÷ 9
+       *   Step 2 (B1): ( 36 + 24 ) = 60       -> 60 ÷ ( 15 − √25 ) + 3³ ÷ 9
+       *   Step 3 (O in B2): √25 = 5           -> 60 ÷ ( 15 − 5 ) + 3³ ÷ 9
+       *   Step 4 (B2): ( 15 − 5 ) = 10        -> 60 ÷ 10 + 3³ ÷ 9
+       *   Step 5 (O): 3³ = 27                 -> 60 ÷ 10 + 27 ÷ 9
+       *   Step 6 (DM & AS): 6 + 3 = 9         -> 6 + 3 = 9
+       */
+      const EXAMPLE_3 = {
+        tag: "EXAMPLE 3 • HIDDEN BRACKETS & ROOTS",
+        tagColor: COLORS.order,
+        finalAnswer: "= 9",
+        steps: [
+          {
+            tierCode: "DM",
+            ruleText: "MULTIPLY IN BRACKET 1: 4 × 6 = 24",
+            color: COLORS.divMul,
+            segments: ["( 36 + ", "4 × 6", " ) ÷ ( 15 − √25 ) + 3³ ÷ 9"]
+          },
+          {
+            tierCode: "B",
+            ruleText: "BRACKET 1 SUM: ( 36 + 24 ) = 60",
+            color: COLORS.bracket,
+            segments: ["", "( 36 + 24 )", " ÷ ( 15 − √25 ) + 3³ ÷ 9"]
+          },
+          {
+            tierCode: "O",
+            ruleText: "ROOT IN BRACKET 2: √25 = 5",
+            color: COLORS.order,
+            segments: ["60 ÷ ( 15 − ", "√25", " ) + 3³ ÷ 9"]
+          },
+          {
+            tierCode: "B",
+            ruleText: "BRACKET 2 DIFF: ( 15 − 5 ) = 10",
+            color: COLORS.bracket,
+            segments: ["60 ÷ ", "( 15 − 5 )", " + 3³ ÷ 9"]
+          },
+          {
+            tierCode: "O",
+            ruleText: "CUBE POWER: 3³ = 27",
+            color: COLORS.order,
+            segments: ["60 ÷ 10 + ", "3³", " ÷ 9"]
+          },
+          {
+            tierCode: "AS",
+            ruleText: "DIVIDE THEN ADD: 6 + 3 = 9",
+            color: COLORS.addSub,
+            segments: ["", "60 ÷ 10 + 27 ÷ 9", ""]
+          }
+        ]
+      };
+
+      /**
+       * EXAMPLE 4 (39s–48s, frames 936–1152, duration 216f):
+       * Solve `120 − 2 × [ 25 + { 36 ÷ ( 4 + 2 ) × 3 } − 2³ ]`
+       *   Step 1 (B inner): ( 4 + 2 ) = 6        -> 120 − 2 × [ 25 + { 36 ÷ 6 × 3 } − 2³ ]
+       *   Step 2 (DM in { }): 36 ÷ 6 × 3 = 18    -> 120 − 2 × [ 25 + 18 − 2³ ]
+       *   Step 3 (O in [ ]): 2³ = 8              -> 120 − 2 × [ 25 + 18 − 8 ]
+       *   Step 4 (B square): [ 25 + 18 − 8 ] = 35-> 120 − 2 × 35
+       *   Step 5 (DM): 2 × 35 = 70               -> 120 − 70
+       *   Step 6 (AS): 120 − 70 = 50             -> 50
+       */
+      const EXAMPLE_4 = {
+        tag: "EXAMPLE 4 • NESTED BRACES & CUBES",
+        tagColor: COLORS.bracket,
+        finalAnswer: "= 50",
+        steps: [
+          {
+            tierCode: "B",
+            ruleText: "INNER PARENTHESES: ( 4 + 2 ) = 6",
+            color: COLORS.bracket,
+            segments: ["120 − 2 × [ 25 + { 36 ÷ ", "( 4 + 2 )", " × 3 } − 2³ ]"]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "BRACES L→R: 36 ÷ 6 × 3 = 18",
+            color: COLORS.divMul,
+            segments: ["120 − 2 × [ 25 + ", "{ 36 ÷ 6 × 3 }", " − 2³ ]"]
+          },
+          {
+            tierCode: "O",
+            ruleText: "EXPONENT IN BRACKET: 2³ = 8",
+            color: COLORS.order,
+            segments: ["120 − 2 × [ 25 + 18 − ", "2³", " ]"]
+          },
+          {
+            tierCode: "B",
+            ruleText: "SQUARE BRACKETS: [ 43 − 8 ] = 35",
+            color: COLORS.bracket,
+            segments: ["120 − 2 × ", "[ 25 + 18 − 8 ]", ""]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "MULTIPLY BEFORE SUBTRACT: 2 × 35 = 70",
+            color: COLORS.divMul,
+            segments: ["120 − ", "2 × 35", ""]
+          },
+          {
+            tierCode: "AS",
+            ruleText: "FINAL SUBTRACTION: 120 − 70 = 50",
+            color: COLORS.addSub,
+            segments: ["", "120 − 70", ""]
+          }
+        ]
+      };
+
+      /**
+       * EXAMPLE 5 (48s–56s, frames 1152–1344, duration 192f):
+       * Solve `90 ÷ ( 3² + 6 ) × 4 + [ 28 − ( 15 − 9 ) × 3 ] − 5`
+       *   Step 1 (B1): ( 3² + 6 ) = 9 + 6 = 15    -> 90 ÷ 15 × 4 + [ 28 − ( 15 − 9 ) × 3 ] − 5
+       *   Step 2 (B2 inner): ( 15 − 9 ) = 6       -> 90 ÷ 15 × 4 + [ 28 − 6 × 3 ] − 5
+       *   Step 3 (B2): [ 28 − 18 ] = 10           -> 90 ÷ 15 × 4 + 10 − 5
+       *   Step 4 (DM L->R): 90 ÷ 15 × 4 = 24      -> 24 + 10 − 5
+       *   Step 5 (AS L->R): 24 + 10 − 5 = 29      -> 29
+       */
+      const EXAMPLE_5 = {
+        tag: "EXAMPLE 5 • MULTI-OPERATOR MARATHON",
+        tagColor: COLORS.addSub,
+        finalAnswer: "= 29",
+        steps: [
+          {
+            tierCode: "B",
+            ruleText: "BRACKET 1 (POWER + SUM): 9 + 6 = 15",
+            color: COLORS.bracket,
+            segments: ["90 ÷ ", "( 3² + 6 )", " × 4 + [ 28 − ( 15 − 9 ) × 3 ] − 5"]
+          },
+          {
+            tierCode: "B",
+            ruleText: "INNER BRACKET 2: ( 15 − 9 ) = 6",
+            color: COLORS.bracket,
+            segments: ["90 ÷ 15 × 4 + [ 28 − ", "( 15 − 9 )", " × 3 ] − 5"]
+          },
+          {
+            tierCode: "B",
+            ruleText: "SQUARE BRACKET: [ 28 − 18 ] = 10",
+            color: COLORS.bracket,
+            segments: ["90 ÷ 15 × 4 + ", "[ 28 − 6 × 3 ]", " − 5"]
+          },
+          {
+            tierCode: "DM",
+            ruleText: "DIVIDE & MULTIPLY L→R: 6 × 4 = 24",
+            color: COLORS.divMul,
+            segments: ["", "90 ÷ 15 × 4", " + 10 − 5"]
+          },
+          {
+            tierCode: "AS",
+            ruleText: "ADD & SUBTRACT L→R: 34 − 5 = 29",
+            color: COLORS.addSub,
+            segments: ["", "24 + 10 − 5", ""]
+          }
+        ]
+      };
+
+      // Master Deterministic Frame Renderer (0..1439)
+      function renderFrame(frame) {
+        drawBackdrop(frame);
+
+        if (frame <= 215) {
+          // 1. Hook & BODMAS Priority Tower (0s–9s, frames 0–215)
+          renderHookAndTower(frame);
+        } else if (frame <= 455) {
+          // 2. Example 1 — Nested Brackets & Powers (9s–19s, frames 216–455)
+          renderBodmasCascade(frame - 216, 240, EXAMPLE_1);
+        } else if (frame <= 695) {
+          // 3. Example 2 — Left-to-Right Division & Multiplication Trap (19s–29s, frames 456–695)
+          renderBodmasCascade(frame - 456, 240, EXAMPLE_2);
+        } else if (frame <= 935) {
+          // 4. Example 3 — Hidden Brackets & Square Root (29s–39s, frames 696–935)
+          renderBodmasCascade(frame - 696, 240, EXAMPLE_3);
+        } else if (frame <= 1151) {
+          // 5. Example 4 — Nested Braces & Cubes (39s–48s, frames 936–1151)
+          renderBodmasCascade(frame - 936, 216, EXAMPLE_4);
+        } else if (frame <= 1343) {
+          // 6. Example 5 — Multi-Operator Marathon Expression (48s–56s, frames 1152–1343)
+          renderBodmasCascade(frame - 1152, 192, EXAMPLE_5);
+        } else {
+          // 7. Payoff & Golden Rule Recap (56s–60s, frames 1344–1439)
+          renderPayoff(frame);
+        }
+
+        // Fixed Top Progress Bar, Compact Title & Top 2-3 Line Kinetic Karaoke Subtitles
+        drawFixedHeader(frame);
+        drawKineticKaraokeSubtitles(frame);
+      }
+
+      // Locked 24fps Playback Loop (60s = 1440 frames, auto-play & seamless loop)
+      const FRAME_INTERVAL = 1000 / FPS;
+      let startTime = null;
+
+      function tick(now) {
+        if (startTime === null) startTime = now;
+        const elapsed = now - startTime;
+        const currentFrame = Math.floor(elapsed / FRAME_INTERVAL) % TOTAL_FRAMES;
+        renderFrame(currentFrame);
+        requestAnimationFrame(tick);
+      }
+
+      window.onload = function () {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      };
+    })();
+  </script>
+</body>
+</html>

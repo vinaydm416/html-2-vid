@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Boats & Streams — Visual Motion Explainer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #030914;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    canvas {
+      display: block;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(0, 229, 255, 0.14);
+      background-color: #061325;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <script>
+    /**
+     * BOATS & STREAMS — 60-Second (1440 Frames @ 24fps) Motion Graphics Engine
+     * Logical Resolution: 720 x 1200 (9:15 Vertical Reel/Short Format)
+     * Safe Margins: Horizontal >= 48px (x: 48..672), Top Clearance >= 110px (y >= 110)
+     */
+
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+
+    const LOGICAL_W = 720;
+    const LOGICAL_H = 1200;
+    const FPS = 24;
+    const TOTAL_FRAMES = 1440; // 60 seconds exact
+
+    // Color Palette Tokens
+    const C = {
+      bg: '#061325',
+      bgDeep: '#040D1A',
+      waterMid: '#0A2240',
+      waterLight: '#10345E',
+      cyan: '#00E5FF',
+      cyanDim: 'rgba(0, 229, 255, 0.22)',
+      coral: '#FF6B4A',
+      coralDim: 'rgba(255, 107, 74, 0.22)',
+      mint: '#2EE59D',
+      mintDim: 'rgba(46, 229, 157, 0.22)',
+      amber: '#FFB800',
+      white: '#F8FAFC',
+      muted: '#8BA3C7',
+      grid: 'rgba(139, 163, 199, 0.12)'
+    };
+
+    // High-DPI Viewport Scaling
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const targetAspect = LOGICAL_W / LOGICAL_H;
+      const viewAspect = vw / vh;
+
+      let cssW, cssH;
+      if (viewAspect < targetAspect) {
+        cssW = vw;
+        cssH = vw / targetAspect;
+      } else {
+        cssH = vh;
+        cssW = vh * targetAspect;
+      }
+
+      canvas.style.width = `${Math.floor(cssW)}px`;
+      canvas.style.height = `${Math.floor(cssH)}px`;
+      canvas.width = Math.round(LOGICAL_W * dpr);
+      canvas.height = Math.round(LOGICAL_H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // Math & Easing Helpers
+    const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+    const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+    const easeInOutCubic = (t) => {
+      t = clamp(t);
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    };
+    const easeOutExpo = (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(t)));
+    const easeOutBack = (t) => {
+      t = clamp(t);
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    };
+
+    // Safe-Zone Fitted Text Renderer (Guarantees zero clipping beyond x: [48, 672])
+    function drawSafeText(text, x, y, options = {}) {
+      const {
+        size = 36,
+        weight = '700',
+        color = C.white,
+        align = 'center',
+        baseline = 'middle',
+        maxWidth = LOGICAL_W - 96, // 48px left + 48px right margin
+        glow = null,
+        alpha = 1
+      } = options;
+
+      if (alpha <= 0.005) return;
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha);
+      ctx.textAlign = align;
+      ctx.textBaseline = baseline;
+
+      let fontSize = size;
+      ctx.font = `${weight} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif`;
+      let measured = ctx.measureText(text).width;
+
+      while (measured > maxWidth && fontSize > 14) {
+        fontSize -= 1;
+        ctx.font = `${weight} ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif`;
+        measured = ctx.measureText(text).width;
+      }
+
+      // Clamp X inside safe margins [48, 672]
+      let drawX = x;
+      if (align === 'center') {
+        drawX = clamp(x, 48 + measured / 2, LOGICAL_W - 48 - measured / 2);
+      } else if (align === 'left') {
+        drawX = Math.max(48, x);
+      } else if (align === 'right') {
+        drawX = Math.min(LOGICAL_W - 48, x);
+      }
+
+      if (glow) {
+        ctx.shadowColor = glow;
+        ctx.shadowBlur = 18;
+      }
+
+      ctx.fillStyle = color;
+      ctx.fillText(text, drawX, y);
+      ctx.restore();
+    }
+
+    // Crisp Vector Arrow Primitive
+    function drawVectorArrow(x1, y1, x2, y2, color, options = {}) {
+      const {
+        thickness = 6,
+        headSize = 18,
+        alpha = 1,
+        dashed = false,
+        glow = true
+      } = options;
+
+      if (alpha <= 0.01) return;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 2) return;
+
+      const angle = Math.atan2(dy, dx);
+      const actualHead = Math.min(headSize, len * 0.45);
+
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha);
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = thickness;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (glow) {
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 14;
+      }
+
+      if (dashed) {
+        ctx.setLineDash([10, 8]);
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2 - Math.cos(angle) * (actualHead * 0.65), y2 - Math.sin(angle) * (actualHead * 0.65));
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(
+        x2 - actualHead * Math.cos(angle - Math.PI / 6),
+        y2 - actualHead * Math.sin(angle - Math.PI / 6)
+      );
+      ctx.lineTo(
+        x2 - actualHead * Math.cos(angle + Math.PI / 6),
+        y2 - actualHead * Math.sin(angle + Math.PI / 6)
+      );
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Sleek Top-Down Speedboat + Dynamic Water Wake
+    function drawBoat(x, y, angleRad, scale, wakeIntensity, timeSec, accentColor = C.cyan) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angleRad);
+      ctx.scale(scale, scale);
+
+      // Animated V-Wake & Foam Trail behind boat (pointing -X in local space)
+      if (wakeIntensity > 0.02) {
+        const wakeLen = 55 + wakeIntensity * 95;
+        const spread = 16 + wakeIntensity * 22;
+        const pulse = Math.sin(timeSec * 14) * 3;
+
+        ctx.save();
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 2.5;
+        ctx.globalAlpha = clamp(0.18 + wakeIntensity * 0.35);
+
+        ctx.beginPath();
+        ctx.moveTo(-26, -7);
+        ctx.quadraticCurveTo(-26 - wakeLen * 0.5, -spread * 0.7 + pulse, -26 - wakeLen, -spread);
+        ctx.moveTo(-26, 7);
+        ctx.quadraticCurveTo(-26 - wakeLen * 0.5, spread * 0.7 - pulse, -26 - wakeLen, spread);
+        ctx.stroke();
+
+        // Inner white foam ripples
+        ctx.strokeStyle = C.white;
+        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = clamp(0.15 + wakeIntensity * 0.3);
+        for (let i = 0; i < 4; i++) {
+          const phase = ((timeSec * 3.2 + i * 0.25) % 1);
+          const rx = -28 - phase * wakeLen * 0.72;
+          const ry = (6 + phase * spread * 0.55);
+          ctx.beginPath();
+          ctx.arc(rx, 0, ry, Math.PI * 0.72, Math.PI * 1.28);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Soft under-hull glow
+      ctx.shadowColor = accentColor;
+      ctx.shadowBlur = 20;
+
+      // Hull outer silhouette (pointing +X)
+      ctx.beginPath();
+      ctx.moveTo(46, 0);
+      ctx.quadraticCurveTo(22, -19, -28, -15);
+      ctx.lineTo(-34, -9);
+      ctx.lineTo(-34, 9);
+      ctx.lineTo(-28, 15);
+      ctx.quadraticCurveTo(22, 19, 46, 0);
+      ctx.closePath();
+
+      const hullGrad = ctx.createLinearGradient(-34, 0, 46, 0);
+      hullGrad.addColorStop(0, '#CBD5E1');
+      hullGrad.addColorStop(0.65, '#F8FAFC');
+      hullGrad.addColorStop(1, '#FFFFFF');
+      ctx.fillStyle = hullGrad;
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+
+      // Deck inlay & racing stripe
+      ctx.beginPath();
+      ctx.moveTo(34, 0);
+      ctx.quadraticCurveTo(14, -12, -24, -10);
+      ctx.lineTo(-24, 10);
+      ctx.quadraticCurveTo(14, 12, 34, 0);
+      ctx.closePath();
+      ctx.fillStyle = '#0F294A';
+      ctx.fill();
+
+      // Windshield visor
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.quadraticCurveTo(4, -9, -4, -8);
+      ctx.lineTo(-4, 8);
+      ctx.quadraticCurveTo(4, 9, 14, 0);
+      ctx.closePath();
+      ctx.fillStyle = accentColor;
+      ctx.fill();
+
+      // Stern propulsion jet glow
+      ctx.beginPath();
+      ctx.arc(-35, 0, 4 + wakeIntensity * 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = accentColor;
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    // Flowing River Water Ribbons & Current Chevrons
+    function drawRiverChannel(yTop, yBottom, flowOffset, flowSpeedVisual, alpha = 1, accent = C.cyan) {
+      if (alpha <= 0.01) return;
+      const h = yBottom - yTop;
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha);
+
+      // Subtle river channel band
+      const bandGrad = ctx.createLinearGradient(0, yTop, 0, yBottom);
+      bandGrad.addColorStop(0, 'rgba(10, 34, 64, 0.0)');
+      bandGrad.addColorStop(0.15, 'rgba(12, 42, 78, 0.55)');
+      bandGrad.addColorStop(0.5, 'rgba(16, 54, 98, 0.72)');
+      bandGrad.addColorStop(0.85, 'rgba(12, 42, 78, 0.55)');
+      bandGrad.addColorStop(1, 'rgba(10, 34, 64, 0.0)');
+      ctx.fillStyle = bandGrad;
+      ctx.fillRect(0, yTop, LOGICAL_W, h);
+
+      // Bank boundary lines
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.18)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([12, 12]);
+      ctx.beginPath();
+      ctx.moveTo(48, yTop + 6);
+      ctx.lineTo(LOGICAL_W - 48, yTop + 6);
+      ctx.moveTo(48, yBottom - 6);
+      ctx.lineTo(LOGICAL_W - 48, yBottom - 6);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Flowing sinusoidal stream ribbons
+      const lanes = 7;
+      for (let i = 0; i < lanes; i++) {
+        const laneY = yTop + ((i + 0.8) / (lanes + 0.6)) * h;
+        const waveAmp = 4 + (i % 3) * 1.5;
+        const freq = 0.018 + (i % 2) * 0.005;
+        const phase = flowOffset * (0.85 + (i % 3) * 0.15) + i * 1.7;
+
+        ctx.beginPath();
+        for (let x = 48; x <= LOGICAL_W - 48; x += 16) {
+          const wy = laneY + Math.sin(x * freq - phase) * waveAmp;
+          if (x === 48) ctx.moveTo(x, wy);
+          else ctx.lineTo(x, wy);
+        }
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(0, 229, 255, 0.14)' : 'rgba(248, 250, 252, 0.07)';
+        ctx.lineWidth = i % 2 === 0 ? 2 : 1.2;
+        ctx.stroke();
+
+        // Moving stream flow chevrons when current is active
+        if (Math.abs(flowSpeedVisual) > 0.05) {
+          const span = LOGICAL_W - 96;
+          const step = 155;
+          const shift = ((flowOffset * 48) % step + step) % step;
+          for (let cx = 48 + shift; cx < LOGICAL_W - 56; cx += step) {
+            const cy = laneY + Math.sin(cx * freq - phase) * waveAmp;
+            ctx.save();
+            ctx.translate(cx, cy);
+            if (flowSpeedVisual < 0) ctx.scale(-1, 1);
+            ctx.strokeStyle = accent;
+            ctx.globalAlpha = clamp(alpha * Math.min(0.45, Math.abs(flowSpeedVisual) * 0.35));
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-6, -5);
+            ctx.lineTo(2, 0);
+            ctx.lineTo(-6, 5);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+
+      ctx.restore();
+    }
+
+    // Minimalist Circular Arc Speedometer (No boxes/cards)
+    function drawSpeedArc(cx, cy, radius, value, maxVal, color, label, unitText, alpha = 1) {
+      if (alpha <= 0.01) return;
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha);
+
+      const startAngle = Math.PI * 0.78;
+      const endAngle = Math.PI * 2.22;
+      const sweep = endAngle - startAngle;
+      const ratio = clamp(value / maxVal);
+
+      // Track arc
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, startAngle, endAngle);
+      ctx.strokeStyle = 'rgba(248, 250, 252, 0.12)';
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Active value arc
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, startAngle, startAngle + sweep * ratio);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Center readout
+      drawSafeText(unitText, cx, cy - 4, {
+        size: 32,
+        weight: '800',
+        color: C.white,
+        maxWidth: radius * 1.7,
+        alpha
+      });
+      drawSafeText(label, cx, cy + radius + 24, {
+        size: 20,
+        weight: '700',
+        color: color,
+        maxWidth: 260,
+        alpha
+      });
+
+      ctx.restore();
+    }
+
+    // Distance Track Ruler with Pier Markers
+    function drawPierTrack(y, distKm, progressRatio, boatColor, labelLeft, labelRight, alpha = 1) {
+      if (alpha <= 0.01) return;
+      const xStart = 88;
+      const xEnd = LOGICAL_W - 88;
+      const span = xEnd - xStart;
+
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha);
+
+      // Base line
+      ctx.strokeStyle = 'rgba(139, 163, 199, 0.28)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(xStart, y);
+      ctx.lineTo(xEnd, y);
+      ctx.stroke();
+
+      // Progress trail
+      const currX = xStart + span * clamp(progressRatio);
+      ctx.strokeStyle = boatColor;
+      ctx.lineWidth = 5;
+      ctx.shadowColor = boatColor;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.moveTo(xStart, y);
+      ctx.lineTo(currX, y);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Tick marks every 4 km
+      const ticks = 6;
+      for (let i = 0; i <= ticks; i++) {
+        const tx = xStart + (span * i) / ticks;
+        ctx.strokeStyle = i === 0 || i === ticks ? C.white : 'rgba(248, 250, 252, 0.35)';
+        ctx.lineWidth = i === 0 || i === ticks ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(tx, y - 10);
+        ctx.lineTo(tx, y + 10);
+        ctx.stroke();
+      }
+
+      // Pier endpoints
+      ctx.fillStyle = C.white;
+      ctx.beginPath();
+      ctx.arc(xStart, y, 7, 0, Math.PI * 2);
+      ctx.arc(xEnd, y, 7, 0, Math.PI * 2);
+      ctx.fill();
+
+      drawSafeText(labelLeft, xStart, y + 32, { size: 20, weight: '700', color: C.muted, align: 'center', alpha });
+      drawSafeText(labelRight, xEnd, y + 32, { size: 20, weight: '700', color: C.muted, align: 'center', alpha });
+      drawSafeText(`${distKm} km`, LOGICAL_W / 2, y - 28, { size: 22, weight: '700', color: C.white, alpha });
+
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // SCENE RENDERERS (Total 1440 Frames @ 24fps = 60.0s)
+    // =========================================================================
+
+    // SCENE 1: Frames 0–144 (0–6s) — Visual Hook & Core Variables (u and v)
+    function renderScene1(frame, timeSec) {
+      const local = frame / 144; // 0..1
+      const fadeIn = easeOutCubic(invLerp(0, 18, frame));
+      const fadeOut = 1 - easeInOutCubic(invLerp(126, 144, frame));
+      const alpha = fadeIn * fadeOut;
+
+      // Stream activates smoothly at frame 54 (2.25s)
+      const streamActivate = easeInOutCubic(invLerp(52, 84, frame));
+      const flowSpeed = lerp(0.15, 1.35, streamActivate);
+      const flowOffset = timeSec * (1.2 + streamActivate * 3.8);
+
+      // Subtle camera push-in
+      const camZoom = lerp(0.96, 1.02, easeOutCubic(local));
+      ctx.save();
+      ctx.translate(LOGICAL_W / 2, 430);
+      ctx.scale(camZoom, camZoom);
+      ctx.translate(-LOGICAL_W / 2, -430);
+
+      drawRiverChannel(280, 560, flowOffset, flowSpeed, alpha, C.mint);
+
+      // Boat cruises left-to-right smoothly
+      const boatX = lerp(150, 540, easeInOutCubic(invLerp(0, 144, frame)));
+      const boatY = 420 + Math.sin(timeSec * 3.5) * 6;
+      drawBoat(boatX, boatY, Math.cos(timeSec * 3.5) * 0.03, 1.32, 0.65 + streamActivate * 0.35, timeSec, C.cyan);
+
+      // Vector u (Still Water Speed) above boat
+      const uVecLen = 135 * easeOutExpo(invLerp(14, 42, frame));
+      if (uVecLen > 4) {
+        drawVectorArrow(boatX - 20, boatY - 68, boatX - 20 + uVecLen, boatY - 68, C.cyan, {
+          thickness: 6,
+          alpha
+        });
+        drawSafeText('u', boatX - 20 + uVecLen / 2, boatY - 96, {
+          size: 30,
+          weight: '800',
+          color: C.cyan,
+          glow: C.cyan,
+          alpha
+        });
+      }
+
+      // Vector v (Stream Speed) below boat
+      const vVecLen = 85 * easeOutExpo(invLerp(62, 92, frame));
+      if (vVecLen > 4) {
+        drawVectorArrow(boatX - 20, boatY + 68, boatX - 20 + vVecLen, boatY + 68, C.mint, {
+          thickness: 6,
+          alpha
+        });
+        drawSafeText('v', boatX - 20 + vVecLen / 2, boatY + 98, {
+          size: 30,
+          weight: '800',
+          color: C.mint,
+          glow: C.mint,
+          alpha
+        });
+      }
+      ctx.restore();
+
+      // Section Header & Core Definitions (Ultra-brief)
+      drawSafeText('CORE SPEEDS', LOGICAL_W / 2, 175, {
+        size: 38,
+        weight: '800',
+        color: C.white,
+        alpha
+      });
+
+      // Dual Live Speedometers
+      const arc1Alpha = alpha * easeOutCubic(invLerp(18, 42, frame));
+      const arc2Alpha = alpha * easeOutCubic(invLerp(64, 88, frame));
+
+      drawSpeedArc(205, 760, 74, 10 * easeOutCubic(invLerp(18, 50, frame)), 16, C.cyan, 'BOAT (u)', 'u km/h', arc1Alpha);
+      drawSpeedArc(515, 760, 74, 4 * easeOutCubic(invLerp(64, 96, frame)), 16, C.mint, 'STREAM (v)', 'v km/h', arc2Alpha);
+
+      drawSafeText('STILL WATER', 205, 905, { size: 22, weight: '700', color: C.muted, alpha: arc1Alpha });
+      drawSafeText('CURRENT FLOW', 515, 905, { size: 22, weight: '700', color: C.muted, alpha: arc2Alpha });
+    }
+
+    // SCENE 2: Frames 144–384 (6–16s) — Downstream Motion (u + v)
+    function renderScene2(frame, timeSec) {
+      const f = frame - 144; // 0..240
+      const fadeIn = easeOutCubic(invLerp(0, 18, f));
+      const fadeOut = 1 - easeInOutCubic(invLerp(220, 240, f));
+      const alpha = fadeIn * fadeOut;
+
+      drawSafeText('DOWNSTREAM', LOGICAL_W / 2, 172, {
+        size: 42,
+        weight: '800',
+        color: C.cyan,
+        glow: C.cyan,
+        alpha
+      });
+      drawSafeText('WITH THE CURRENT', LOGICAL_W / 2, 222, {
+        size: 24,
+        weight: '700',
+        color: C.muted,
+        alpha
+      });
+
+      // High-speed river current flowing right
+      const flowOffset = timeSec * 7.2;
+      drawRiverChannel(275, 515, flowOffset, 1.8, alpha, C.cyan);
+
+      // Boat riding fast with current
+      const boatProgress = easeInOutCubic(invLerp(10, 215, f));
+      const boatX = lerp(120, 595, boatProgress);
+      const boatY = 395 + Math.sin(timeSec * 5) * 4;
+      drawBoat(boatX, boatY, 0, 1.35, 1.0, timeSec, C.cyan);
+
+      // Vector Addition Animation: u + v = Downstream
+      const vecMerge = easeInOutCubic(invLerp(45, 105, f));
+      const uLen = 175;
+      const vLen = 85;
+      const baseLeft = 170;
+
+      // Vector u (Cyan)
+      const uY = lerp(585, 625, vecMerge);
+      drawVectorArrow(baseLeft, uY, baseLeft + uLen, uY, C.cyan, { thickness: 8, alpha });
+      drawSafeText('u', baseLeft + uLen / 2, uY - 28, { size: 28, weight: '800', color: C.cyan, alpha });
+
+      // Vector v (Mint) slides end-to-end onto u
+      const vStartX = lerp(baseLeft, baseLeft + uLen + 6, vecMerge);
+      const vY = lerp(655, 625, vecMerge);
+      drawVectorArrow(vStartX, vY, vStartX + vLen, vY, C.mint, { thickness: 8, alpha });
+      drawSafeText('v', vStartX + vLen / 2, vY - 28, { size: 28, weight: '800', color: C.mint, alpha });
+
+      // Combined Downstream Vector Highlight
+      const sumReveal = easeOutExpo(invLerp(98, 130, f));
+      if (sumReveal > 0.01) {
+        const totalEnd = baseLeft + (uLen + vLen + 6) * sumReveal;
+        drawVectorArrow(baseLeft, 695, totalEnd, 695, C.white, { thickness: 9, headSize: 22, alpha: alpha * sumReveal });
+        drawSafeText('DOWNSTREAM = u + v', LOGICAL_W / 2, 765, {
+          size: 38,
+          weight: '800',
+          color: C.cyan,
+          glow: C.cyan,
+          alpha: alpha * sumReveal
+        });
+      }
+
+      // Live Distance-Time Marker (28 km at 14 km/h = 2 hrs)
+      const raceProg = easeInOutCubic(invLerp(110, 220, f));
+      drawPierTrack(910, 28, raceProg, C.cyan, '0 km', '28 km', alpha * easeOutCubic(invLerp(90, 115, f)));
+
+      const liveKm = Math.round(raceProg * 28);
+      const liveHr = (raceProg * 2).toFixed(1);
+      drawSafeText(`${liveKm} km  •  ${liveHr} hrs`, LOGICAL_W / 2, 1005, {
+        size: 30,
+        weight: '800',
+        color: C.white,
+        alpha: alpha * easeOutCubic(invLerp(100, 125, f))
+      });
+    }
+
+    // SCENE 3: Frames 384–624 (16–26s) — Upstream Motion (u - v)
+    function renderScene3(frame, timeSec) {
+      const f = frame - 384; // 0..240
+      const fadeIn = easeOutCubic(invLerp(0, 18, f));
+      const fadeOut = 1 - easeInOutCubic(invLerp(220, 240, f));
+      const alpha = fadeIn * fadeOut;
+
+      drawSafeText('UPSTREAM', LOGICAL_W / 2, 172, {
+        size: 42,
+        weight: '800',
+        color: C.coral,
+        glow: C.coral,
+        alpha
+      });
+      drawSafeText('AGAINST THE CURRENT', LOGICAL_W / 2, 222, {
+        size: 24,
+        weight: '700',
+        color: C.muted,
+        alpha
+      });
+
+      // River flowing RIGHT (+1.6), Boat pushing LEFT (-1)
+      const flowOffset = timeSec * 6.0;
+      drawRiverChannel(275, 515, flowOffset, 1.6, alpha, C.coral);
+
+      // Boat facing LEFT (angle = Math.PI), advancing slowly from right to left
+      const boatProgress = easeInOutCubic(invLerp(10, 220, f));
+      const boatX = lerp(575, 225, boatProgress);
+      const boatY = 395 + Math.sin(timeSec * 7) * 5;
+      drawBoat(boatX, boatY, Math.PI, 1.35, 0.95, timeSec, C.coral);
+
+      // Vector Subtraction Animation: u (left) opposed by v (right)
+      const subAnim = easeInOutCubic(invLerp(45, 110, f));
+      const rightAnchor = 540;
+      const uLen = 230;
+      const vLen = 95;
+
+      // Boat effort u pointing LEFT
+      const uY = lerp(585, 625, subAnim);
+      drawVectorArrow(rightAnchor, uY, rightAnchor - uLen, uY, C.cyan, { thickness: 8, alpha });
+      drawSafeText('u', rightAnchor - uLen / 2, uY - 28, { size: 28, weight: '800', color: C.cyan, alpha });
+
+      // Opposing Stream v pointing RIGHT, biting into u's tip
+      const vStartX = lerp(rightAnchor - uLen, rightAnchor - uLen, subAnim);
+      const vY = lerp(660, 625, subAnim);
+      drawVectorArrow(vStartX, vY, vStartX + vLen, vY, C.coral, { thickness: 8, alpha });
+      drawSafeText('v', vStartX + vLen / 2, vY + 30, { size: 28, weight: '800', color: C.coral, alpha });
+
+      // Net Remaining Upstream Vector (u - v)
+      const diffReveal = easeOutExpo(invLerp(100, 132, f));
+      if (diffReveal > 0.01) {
+        const netLen = (uLen - vLen) * diffReveal;
+        drawVectorArrow(rightAnchor, 700, rightAnchor - netLen, 700, C.white, {
+          thickness: 9,
+          headSize: 22,
+          alpha: alpha * diffReveal
+        });
+        drawSafeText('UPSTREAM = u - v', LOGICAL_W / 2, 770, {
+          size: 38,
+          weight: '800',
+          color: C.coral,
+          glow: C.coral,
+          alpha: alpha * diffReveal
+        });
+      }
+
+      // Slower progress comparison on the same 28 km track
+      const slowProg = easeInOutCubic(invLerp(110, 225, f)) * 0.43; // Covers 12 km in 2 hrs vs 28 km
+      drawPierTrack(910, 28, slowProg, C.coral, '0 km', '28 km', alpha * easeOutCubic(invLerp(90, 115, f)));
+
+      const liveKm = Math.round(slowProg * 28);
+      drawSafeText(`${liveKm} km  •  2.0 hrs`, LOGICAL_W / 2, 1005, {
+        size: 30,
+        weight: '800',
+        color: C.white,
+        alpha: alpha * easeOutCubic(invLerp(100, 125, f))
+      });
+    }
+
+    // SCENE 4: Frames 624–912 (26–38s) — Live Solved Example (Round Trip: 24 km)
+    function renderScene4(frame, timeSec) {
+      const f = frame - 624; // 0..288 (12 seconds)
+      const fadeIn = easeOutCubic(invLerp(0, 18, f));
+      const fadeOut = 1 - easeInOutCubic(invLerp(268, 288, f));
+      const alpha = fadeIn * fadeOut;
+
+      drawSafeText('ROUND TRIP EXAMPLE', LOGICAL_W / 2, 168, {
+        size: 36,
+        weight: '800',
+        color: C.white,
+        alpha
+      });
+      drawSafeText('u = 10 km/h   •   v = 4 km/h', LOGICAL_W / 2, 218, {
+        size: 26,
+        weight: '700',
+        color: C.amber,
+        alpha
+      });
+
+      // Leg 1: Downstream A -> B (Frames 20..125)
+      // Turnaround at Pier B (Frames 125..148)
+      // Leg 2: Upstream B -> A (Frames 148..265)
+      const leg1T = easeInOutCubic(invLerp(20, 120, f));
+      const turnT = easeInOutCubic(invLerp(122, 146, f));
+      const leg2T = easeInOutCubic(invLerp(148, 260, f));
+
+      const isReturn = f >= 134;
+      const flowOffset = timeSec * 5.2;
+      drawRiverChannel(270, 500, flowOffset, 1.5, alpha, isReturn ? C.coral : C.cyan);
+
+      const pierAX = 125;
+      const pierBX = 595;
+
+      // Pier A & Pier B markers
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = C.white;
+      ctx.fillRect(pierAX - 4, 295, 8, 180);
+      ctx.fillRect(pierBX - 4, 295, 8, 180);
+      drawSafeText('PIER A', pierAX, 525, { size: 20, weight: '800', color: C.white, alpha });
+      drawSafeText('PIER B', pierBX, 525, { size: 20, weight: '800', color: C.white, alpha });
+      drawSafeText('24 km', LOGICAL_W / 2, 525, { size: 22, weight: '700', color: C.muted, alpha });
+      ctx.restore();
+
+      // Boat position & smooth 180-degree rotation at Pier B
+      let boatX = pierAX;
+      if (f < 122) {
+        boatX = lerp(pierAX + 28, pierBX - 28, leg1T);
+      } else if (f < 148) {
+        boatX = pierBX - 28;
+      } else {
+        boatX = lerp(pierBX - 28, pierAX + 28, leg2T);
+      }
+      const boatAngle = turnT * Math.PI;
+      drawBoat(boatX, 385, boatAngle, 1.25, 0.9, timeSec, isReturn ? C.coral : C.cyan);
+
+      // Leg 1 Live Calculation Readout (Top-mid block)
+      const leg1Alpha = alpha * easeOutCubic(invLerp(12, 30, f));
+      const dDist = Math.round(leg1T * 24);
+      const dTime = (leg1T * (24 / 14)).toFixed(2);
+
+      drawSafeText('A → B  DOWNSTREAM', LOGICAL_W / 2, 610, {
+        size: 24,
+        weight: '800',
+        color: C.cyan,
+        alpha: leg1Alpha
+      });
+      drawSafeText('10 + 4 = 14 km/h', LOGICAL_W / 2, 654, {
+        size: 34,
+        weight: '800',
+        color: C.white,
+        alpha: leg1Alpha
+      });
+      drawSafeText(`${dDist} km  |  ${dTime} hrs`, LOGICAL_W / 2, 698, {
+        size: 26,
+        weight: '700',
+        color: C.cyan,
+        alpha: leg1Alpha
+      });
+
+      // Divider line
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.25;
+      ctx.strokeStyle = C.muted;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(120, 745);
+      ctx.lineTo(LOGICAL_W - 120, 745);
+      ctx.stroke();
+      ctx.restore();
+
+      // Leg 2 Live Calculation Readout (Bottom block)
+      const leg2Alpha = alpha * easeOutCubic(invLerp(135, 155, f));
+      const uDist = Math.round(leg2T * 24);
+      const uTime = (leg2T * 4).toFixed(1);
+
+      drawSafeText('B → A  UPSTREAM', LOGICAL_W / 2, 795, {
+        size: 24,
+        weight: '800',
+        color: C.coral,
+        alpha: leg2Alpha
+      });
+      drawSafeText('10 - 4 = 6 km/h', LOGICAL_W / 2, 839, {
+        size: 34,
+        weight: '800',
+        color: C.white,
+        alpha: leg2Alpha
+      });
+      drawSafeText(`24 ÷ 6 = ${uTime} hrs`, LOGICAL_W / 2, 886, {
+        size: 30,
+        weight: '800',
+        color: C.coral,
+        glow: C.coral,
+        alpha: leg2Alpha
+      });
+      drawSafeText(`${uDist} / 24 km`, LOGICAL_W / 2, 932, {
+        size: 22,
+        weight: '700',
+        color: C.muted,
+        alpha: leg2Alpha
+      });
+    }
+
+    // SCENE 5: Frames 912–1248 (38–52s) — Reverse Formula Discovery (Finding u & v)
+    function renderScene5(frame, timeSec) {
+      const f = frame - 912; // 0..336 (14 seconds)
+      const fadeIn = easeOutCubic(invLerp(0, 18, f));
+      const fadeOut = 1 - easeInOutCubic(invLerp(316, 336, f));
+      const alpha = fadeIn * fadeOut;
+
+      drawSafeText('FINDING u & v', LOGICAL_W / 2, 168, {
+        size: 40,
+        weight: '800',
+        color: C.white,
+        alpha
+      });
+      drawSafeText('GIVEN:  D = 16   •   U = 8', LOGICAL_W / 2, 220, {
+        size: 26,
+        weight: '700',
+        color: C.amber,
+        alpha
+      });
+
+      const leftX = 110;
+      const scalePx = 22; // 1 km/h = 22px
+      const dLen = 16 * scalePx; // 352px
+      const uLen = 8 * scalePx;  // 176px
+
+      // Top Given Bars: D (Downstream) & U (Upstream)
+      const barReveal = easeOutExpo(invLerp(10, 45, f));
+      drawVectorArrow(leftX, 300, leftX + dLen * barReveal, 300, C.cyan, { thickness: 10, headSize: 20, alpha });
+      drawSafeText('D = 16', leftX + dLen + 55, 300, { size: 24, weight: '800', color: C.cyan, align: 'left', alpha });
+
+      drawVectorArrow(leftX, 355, leftX + uLen * barReveal, 355, C.coral, { thickness: 10, headSize: 20, alpha });
+      drawSafeText('U = 8', leftX + uLen + 55, 355, { size: 24, weight: '800', color: C.coral, align: 'left', alpha });
+
+      // STEP A: Average of D and U -> u = (D + U) / 2
+      const stepA = easeInOutCubic(invLerp(55, 115, f));
+      const stepAAlpha = alpha * easeOutCubic(invLerp(45, 70, f));
+
+      // Visual merge & halving into u = 12
+      const avgLen = lerp(dLen, 12 * scalePx, stepA);
+      drawVectorArrow(leftX, 465, leftX + avgLen, 465, C.mint, { thickness: 11, headSize: 22, alpha: stepAAlpha });
+      drawSafeText('u = (D + U) / 2', LOGICAL_W / 2, 525, {
+        size: 34,
+        weight: '800',
+        color: C.mint,
+        glow: C.mint,
+        alpha: stepAAlpha
+      });
+
+      const numA = easeOutCubic(invLerp(115, 145, f));
+      drawSafeText('(16 + 8) / 2 = 12 km/h', LOGICAL_W / 2, 575, {
+        size: 28,
+        weight: '800',
+        color: C.white,
+        alpha: stepAAlpha * numA
+      });
+
+      // STEP B: Half difference of D and U -> v = (D - U) / 2
+      const stepB = easeInOutCubic(invLerp(165, 225, f));
+      const stepBAlpha = alpha * easeOutCubic(invLerp(155, 180, f));
+
+      // Highlight the excess (D - U = 8) and halve it to v = 4
+      const diffStart = lerp(leftX, leftX + uLen, 0.35);
+      const diffLen = lerp(dLen - uLen, 4 * scalePx, stepB);
+
+      // Ghost reference of U
+      ctx.save();
+      ctx.globalAlpha = stepBAlpha * 0.25;
+      ctx.strokeStyle = C.coral;
+      ctx.lineWidth = 6;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.moveTo(leftX, 690);
+      ctx.lineTo(leftX + uLen, 690);
+      ctx.stroke();
+      ctx.restore();
+
+      drawVectorArrow(diffStart, 690, diffStart + diffLen, 690, C.amber, {
+        thickness: 11,
+        headSize: 22,
+        alpha: stepBAlpha
+      });
+      drawSafeText('v = (D - U) / 2', LOGICAL_W / 2, 752, {
+        size: 34,
+        weight: '800',
+        color: C.amber,
+        glow: C.amber,
+        alpha: stepBAlpha
+      });
+
+      const numB = easeOutCubic(invLerp(225, 255, f));
+      drawSafeText('(16 - 8) / 2 = 4 km/h', LOGICAL_W / 2, 802, {
+        size: 28,
+        weight: '800',
+        color: C.white,
+        alpha: stepBAlpha * numB
+      });
+
+      // Subtle animated stream at bottom
+      drawRiverChannel(880, 1020, timeSec * 4.5, 1.2, alpha * 0.85, C.mint);
+      const miniX = lerp(130, 590, (f / 336));
+      drawBoat(miniX, 950, 0, 0.95, 0.85, timeSec, C.mint);
+    }
+
+    // SCENE 6: Frames 1248–1440 (52–60s) — High-Energy Recap & Visual Payoff
+    function renderScene6(frame, timeSec) {
+      const f = frame - 1248; // 0..192 (8 seconds)
+      const fadeIn = easeOutCubic(invLerp(0, 18, f));
+      const fadeOut = 1 - easeInOutCubic(invLerp(172, 192, f));
+      const alpha = fadeIn * fadeOut;
+
+      drawSafeText('GOLDEN FORMULAS', LOGICAL_W / 2, 172, {
+        size: 40,
+        weight: '800',
+        color: C.white,
+        glow: C.cyan,
+        alpha
+      });
+
+      // Four Golden Formulas arranged in clean, zero-clutter 2x2 open typographic grid
+      const items = [
+        { title: 'DOWNSTREAM', formula: 'u + v', color: C.cyan, x: 205, y: 315, delay: 8 },
+        { title: 'UPSTREAM', formula: 'u - v', color: C.coral, x: 515, y: 315, delay: 22 },
+        { title: 'BOAT SPEED', formula: '(D + U) / 2', color: C.mint, x: 205, y: 495, delay: 36 },
+        { title: 'STREAM SPEED', formula: '(D - U) / 2', color: C.amber, x: 515, y: 495, delay: 50 }
+      ];
+
+      items.forEach((item) => {
+        const pop = easeOutBack(invLerp(item.delay, item.delay + 24, f));
+        const itemAlpha = alpha * clamp(invLerp(item.delay, item.delay + 16, f));
+        if (itemAlpha <= 0.01) return;
+
+        ctx.save();
+        ctx.translate(item.x, item.y);
+        const s = lerp(0.82, 1.0, pop);
+        ctx.scale(s, s);
+        ctx.translate(-item.x, -item.y);
+
+        // Glowing accent bar above each formula
+        ctx.globalAlpha = itemAlpha;
+        ctx.fillStyle = item.color;
+        ctx.shadowColor = item.color;
+        ctx.shadowBlur = 12;
+        ctx.fillRect(item.x - 42, item.y - 46, 84, 4);
+        ctx.shadowBlur = 0;
+
+        drawSafeText(item.title, item.x, item.y - 20, {
+          size: 20,
+          weight: '800',
+          color: C.muted,
+          maxWidth: 270,
+          alpha: itemAlpha
+        });
+        drawSafeText(item.formula, item.x, item.y + 24, {
+          size: 36,
+          weight: '800',
+          color: item.color,
+          glow: item.color,
+          maxWidth: 270,
+          alpha: itemAlpha
+        });
+        ctx.restore();
+      });
+
+      // Finale River Payoff: High-speed boat streaking across vibrant river
+      const riverAlpha = alpha * easeOutCubic(invLerp(30, 60, f));
+      drawRiverChannel(675, 965, timeSec * 8.5, 2.0, riverAlpha, C.cyan);
+
+      const streakT = easeInOutCubic(invLerp(20, 185, f));
+      const boatX = lerp(-60, LOGICAL_W + 80, streakT);
+      const boatY = 820 + Math.sin(timeSec * 6) * 6;
+      drawBoat(boatX, boatY, Math.cos(timeSec * 6) * 0.03, 1.55, 1.0, timeSec, C.cyan);
+
+      // Parallel glowing stream vectors racing alongside boat
+      if (riverAlpha > 0.05) {
+        drawVectorArrow(110, 725, 310, 725, C.cyan, { thickness: 5, alpha: riverAlpha * 0.7 });
+        drawVectorArrow(410, 915, 610, 915, C.mint, { thickness: 5, alpha: riverAlpha * 0.7 });
+      }
+    }
+
+    // =========================================================================
+    // GLOBAL BACKGROUND, HEADER & PROGRESS BAR
+    // =========================================================================
+    function renderGlobalChrome(frame, timeSec) {
+      // Deep Ocean Navy Radial Backdrop
+      const bgGrad = ctx.createRadialGradient(
+        LOGICAL_W * 0.5,
+        LOGICAL_H * 0.42,
+        60,
+        LOGICAL_W * 0.5,
+        LOGICAL_H * 0.5,
+        LOGICAL_H * 0.75
+      );
+      bgGrad.addColorStop(0, '#0A1E3A');
+      bgGrad.addColorStop(0.55, C.bg);
+      bgGrad.addColorStop(1, C.bgDeep);
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+      // Subtle drifting ambient depth particles
+      ctx.save();
+      for (let i = 0; i < 24; i++) {
+        const px = ((i * 197 + timeSec * (18 + (i % 4) * 7)) % (LOGICAL_W - 96)) + 48;
+        const py = ((i * 313 + Math.sin(timeSec + i) * 18) % (LOGICAL_H - 220)) + 140;
+        const r = 1.5 + (i % 3);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(0, 229, 255, 0.14)' : 'rgba(248, 250, 252, 0.08)';
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Top Safe Zone Header (y = 58, strictly above y = 110 clearance)
+      drawSafeText('BOATS & STREAMS', LOGICAL_W / 2, 58, {
+        size: 26,
+        weight: '800',
+        color: C.cyan,
+        glow: 'rgba(0, 229, 255, 0.45)',
+        alpha: 0.95
+      });
+
+      // Subtle hairline divider at y = 94
+      ctx.save();
+      const lineGrad = ctx.createLinearGradient(48, 0, LOGICAL_W - 48, 0);
+      lineGrad.addColorStop(0, 'rgba(0, 229, 255, 0)');
+      lineGrad.addColorStop(0.5, 'rgba(0, 229, 255, 0.32)');
+      lineGrad.addColorStop(1, 'rgba(0, 229, 255, 0)');
+      ctx.strokeStyle = lineGrad;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(48, 94);
+      ctx.lineTo(LOGICAL_W - 48, 94);
+      ctx.stroke();
+      ctx.restore();
+
+      // Thin Top Progress Bar (y = 0..6)
+      const progress = clamp(frame / TOTAL_FRAMES);
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.08)';
+      ctx.fillRect(0, 0, LOGICAL_W, 6);
+
+      const progGrad = ctx.createLinearGradient(0, 0, LOGICAL_W * progress, 0);
+      progGrad.addColorStop(0, C.cyan);
+      progGrad.addColorStop(0.5, C.mint);
+      progGrad.addColorStop(1, C.coral);
+      ctx.fillStyle = progGrad;
+      ctx.fillRect(0, 0, LOGICAL_W * progress, 6);
+    }
+
+    // =========================================================================
+    // MASTER 24FPS LOCKED ANIMATION LOOP (1440 FRAMES = 60.0s AUTO-LOOP)
+    // =========================================================================
+    let startTimestamp = null;
+
+    function tick(now) {
+      if (!startTimestamp) startTimestamp = now;
+      const elapsedMs = now - startTimestamp;
+      const exactFrame = (elapsedMs / 1000) * FPS;
+      const frame = exactFrame % TOTAL_FRAMES;
+      const timeSec = exactFrame / FPS;
+
+      renderGlobalChrome(frame, timeSec);
+
+      if (frame < 144) {
+        renderScene1(frame, timeSec);
+      } else if (frame < 384) {
+        renderScene2(frame, timeSec);
+      } else if (frame < 624) {
+        renderScene3(frame, timeSec);
+      } else if (frame < 912) {
+        renderScene4(frame, timeSec);
+      } else if (frame < 1248) {
+        renderScene5(frame, timeSec);
+      } else {
+        renderScene6(frame, timeSec);
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    window.addEventListener('load', () => {
+      resizeCanvas();
+      requestAnimationFrame(tick);
+    });
+  </script>
+</body>
+</html>

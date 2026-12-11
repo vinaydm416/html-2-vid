@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Any Percentage in Seconds — 10% · 5% · 1% Mental Trick</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="percentCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_DURATION = 41.0; // 41.0s @ 24fps = 984 deterministic frames
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        ink: "#1F2421",
+        slate: "#6E7370",
+        faint: "#E4E2DF",
+        track: "#EFECE8"
+      };
+
+      const FONTS = {
+        sans: '"Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        mono: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace'
+      };
+
+      const canvas = document.getElementById("percentCanvas");
+      const ctx = canvas.getContext("2d");
+
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & SEGMENT ENVELOPE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES (BORDERLESS TYPOGRAPHY & KINETIC ARCS)
+       * =========================================================================
+       */
+
+      /**
+       * Extruded monospace glyph with subtle rust depth for tactile figure-ground clarity.
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      /**
+       * Clean geometric sans-serif text with automatic max-width guard.
+       */
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      /**
+       * Clean monospace formula/number text with automatic max-width guard.
+       */
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      /**
+       * Draws a borderless floating terracotta coral pill badge (used for 10%, 5%, 1%).
+       */
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        // Subtle rust relief offset
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2.5, -h / 2 + 3.5, w, h, r);
+        ctx.fill();
+
+        // Primary badge body
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.46)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a glowing terracotta decimal-jump arc jumping leftward from xStart to xEnd.
+       */
+      function drawDecimalJumpArc(xStart, xEnd, yBase, arcHeight, progress, alpha) {
+        if (progress <= 0.005 || alpha <= 0.005) return;
+        const p = easeInOutCubic(progress);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.lineCap = "round";
+
+        // Soft terracotta halo glow
+        ctx.strokeStyle = "rgba(224, 120, 70, 0.25)";
+        ctx.lineWidth = 11;
+        ctx.beginPath();
+        const steps = 32;
+        const maxI = Math.floor(steps * p);
+        for (let i = 0; i <= maxI; i++) {
+          const u = i / steps;
+          const px = lerp(xStart, xEnd, u);
+          const py = yBase - Math.sin(u * Math.PI) * arcHeight;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // Crisp coral trajectory
+        ctx.strokeStyle = COLORS.coral;
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        for (let i = 0; i <= maxI; i++) {
+          const u = i / steps;
+          const px = lerp(xStart, xEnd, u);
+          const py = yBase - Math.sin(u * Math.PI) * arcHeight;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // Origin anchor dot
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.arc(xStart, yBase, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Animated arrowhead / landing dot at current tip
+        const tipU = maxI / steps;
+        const tipX = lerp(xStart, xEnd, tipU);
+        const tipY = yBase - Math.sin(tipU * Math.PI) * arcHeight;
+
+        ctx.fillStyle = COLORS.coral;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, 6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a clean horizontal hairline divider to separate stages without boxes.
+       */
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.faint;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (0.0s - 3.5s): HOOK — "ANY PERCENTAGE IN SECONDS"
+       * =========================================================================
+       */
+      function renderBeat1Hook(t) {
+        if (t > 3.6) return;
+        const env = envelope(t, 0.0, 0.4, 3.0, 3.5);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.5));
+        const p2 = easeOutCubic(seg(t, 0.25, 0.7));
+        const p3 = easeOutCubic(seg(t, 0.55, 1.0));
+
+        drawSans("MENTAL MATH BLUEPRINT", 360, 295 + (1 - p1) * 18, 22, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("ANY PERCENTAGE", 360, 390 + (1 - p2) * 28, 62, "900", COLORS.ink, env * p2, 650);
+        drawSans("IN SECONDS", 360, 466 + (1 - p2) * 28, 64, "900", COLORS.coral, env * p2, 650);
+
+        drawMono("10% · 5% · 1% BUILDING BLOCKS", 360, 560 + (1 - p3) * 20, 26, "800", COLORS.rust, env * p3, 650);
+
+        // Sliding monospace percentage badges: [ 10% ]   [ 5% ]   [ 1% ]
+        const badgeXs = [190, 360, 530];
+        const labels = ["10%", "5%", "1%"];
+        const subLabels = ["÷ 10", "HALF OF 10%", "÷ 100"];
+
+        for (let i = 0; i < 3; i++) {
+          const delay = 0.85 + i * 0.2;
+          const slideP = easeOutBack(seg(t, delay, delay + 0.55));
+          const slideOffset = (1 - clamp(slideP, 0, 1.2)) * 90;
+          const bAlpha = env * clamp(seg(t, delay, delay + 0.35), 0, 1);
+
+          drawPillBadge(
+            labels[i],
+            badgeXs[i] + slideOffset,
+            685,
+            132,
+            64,
+            i === 0 ? COLORS.coral : i === 1 ? COLORS.ink : COLORS.rust,
+            "#FFFFFF",
+            bAlpha,
+            1.0
+          );
+
+          drawSans(
+            subLabels[i],
+            badgeXs[i],
+            750,
+            17,
+            "800",
+            COLORS.slate,
+            bAlpha,
+            150
+          );
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 2 (3.5s - 9.0s): THE 3-STEP MENTAL ANCHOR ON 240
+       * =========================================================================
+       */
+      function renderBeat2MentalAnchor(t) {
+        if (t < 3.45 || t > 9.15) return;
+        const env = envelope(t, 3.5, 3.95, 8.5, 9.05);
+        if (env <= 0.005) return;
+
+        // Top Eyebrow
+        drawSans("THE 3-STEP MENTAL ANCHOR", 360, 125, 22, "800", COLORS.coral, env, 640);
+        drawSans("Start with any base number:", 360, 170, 21, "600", COLORS.slate, env, 620);
+
+        // Hero Base Number: "240." with animated decimal point position
+        // Digit slots for "2", "4", "0": centered around x = 360
+        const digitXs = [295, 360, 425];
+        const digits = ["2", "4", "0"];
+        const heroY = 265;
+
+        // Determine active decimal position:
+        // Initial (3.5s - 4.3s): after '0' -> x = 456
+        // 10% phase (4.3s - 6.8s): between '4' and '0' -> x = 392.5
+        // 1% phase (6.8s - 9.0s): between '2' and '4' -> x = 327.5
+        const jump1P = easeInOutCubic(seg(t, 4.35, 5.05));
+        const jump2P = easeInOutCubic(seg(t, 6.95, 7.65));
+
+        let decX = 456;
+        if (jump2P > 0) {
+          decX = lerp(392.5, 327.5, jump2P);
+        } else if (jump1P > 0) {
+          decX = lerp(456, 392.5, jump1P);
+        }
+
+        for (let i = 0; i < 3; i++) {
+          const isMutedZero = i === 2 && jump1P > 0.7;
+          drawExtrudedMono(
+            digits[i],
+            digitXs[i],
+            heroY,
+            92,
+            isMutedZero ? COLORS.slate : COLORS.ink,
+            COLORS.faint,
+            4,
+            env,
+            1.0
+          );
+        }
+
+        // Glowing terracotta decimal point
+        ctx.save();
+        ctx.globalAlpha = env;
+        ctx.fillStyle = COLORS.coral;
+        ctx.beginPath();
+        ctx.arc(decX, heroY + 32, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Decimal Jump Arc 1 (456 -> 392.5)
+        if (t >= 4.25 && t < 6.95) {
+          const arc1Fade = 1 - easeInOutCubic(seg(t, 6.5, 6.95));
+          drawDecimalJumpArc(456, 392.5, heroY + 46, 34, jump1P, env * arc1Fade);
+        }
+
+        // Decimal Jump Arc 2 (456 -> 392.5 -> 327.5)
+        if (t >= 6.85) {
+          const arc2a = seg(t, 6.9, 7.35);
+          const arc2b = seg(t, 7.25, 7.75);
+          drawDecimalJumpArc(456, 392.5, heroY + 46, 30, arc2a, env * 0.55);
+          drawDecimalJumpArc(392.5, 327.5, heroY + 46, 36, arc2b, env);
+        }
+
+        drawHairline(110, 610, 360, env * 0.8);
+
+        // ---------------------------------------------------------------------
+        // THREE PROGRESSIVE ROWS: 10% (y=465), 5% (y=675), 1% (y=885)
+        // ---------------------------------------------------------------------
+        // ROW 1: 10% (appears 4.3s)
+        const r1P = easeOutCubic(seg(t, 4.3, 4.85));
+        if (r1P > 0.01) {
+          const r1Y = 465;
+          drawPillBadge("10%", 155, r1Y, 114, 54, COLORS.coral, "#FFFFFF", env * r1P, 1.0);
+          drawSans("Shift decimal left 1 place", 415, r1Y - 22, 22, "700", COLORS.ink, env * r1P, 360);
+          drawMono("240  →  24.0", 415, r1Y + 20, 34, "800", COLORS.coral, env * r1P, 360);
+        }
+
+        // ROW 2: 5% (appears 5.6s)
+        const r2P = easeOutCubic(seg(t, 5.6, 6.15));
+        if (r2P > 0.01) {
+          const r2Y = 675;
+          drawPillBadge("5%", 155, r2Y, 114, 54, COLORS.ink, "#FFFFFF", env * r2P, 1.0);
+          drawSans("Half of 10%", 415, r2Y - 22, 22, "700", COLORS.ink, env * r2P, 360);
+          drawMono("24 ÷ 2  =  12", 415, r2Y + 20, 34, "800", COLORS.ink, env * r2P, 360);
+        }
+
+        // ROW 3: 1% (appears 6.95s)
+        const r3P = easeOutCubic(seg(t, 6.95, 7.5));
+        if (r3P > 0.01) {
+          const r3Y = 885;
+          drawPillBadge("1%", 155, r3Y, 114, 54, COLORS.rust, "#FFFFFF", env * r3P, 1.0);
+          drawSans("Shift decimal left 2 places", 415, r3Y - 22, 22, "700", COLORS.ink, env * r3P, 360);
+          drawMono("240  →  2.40", 415, r3Y + 20, 34, "800", COLORS.rust, env * r3P, 360);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 3 (9.0s - 20.0s): LIVE CALCULATION 1 — "35% of 240 = 84"
+       * =========================================================================
+       */
+      function renderBeat3Calc1(t) {
+        if (t < 8.95 || t > 20.15) return;
+        const env = envelope(t, 9.0, 9.45, 19.45, 20.05);
+        if (env <= 0.005) return;
+
+        // Top Eyebrow & Target Prompt
+        drawSans("LIVE EXAMPLE 1  •  ADDITIVE SPLIT", 360, 120, 21, "800", COLORS.coral, env, 640);
+
+        drawExtrudedMono("35% of 240", 360, 205, 58, COLORS.ink, COLORS.faint, 3, env, 1.0);
+
+        // Split Breakdown Visual (9.7s+)
+        const splitP = easeOutCubic(seg(t, 9.7, 10.3));
+        if (splitP > 0.01) {
+          drawMono("↓", 360, 268, 30, "800", COLORS.coral, env * splitP, 100);
+          drawMono("35%  =  (10% × 3)  +  5%", 360, 322, 30, "800", COLORS.rust, env * splitP, 640);
+        }
+
+        drawHairline(110, 610, 375, env * splitP * 0.8);
+
+        // ---------------------------------------------------------------------
+        // STEP 1 (10.8s): 10% of 240 = 24 -> × 3 = 72
+        // ---------------------------------------------------------------------
+        const s1Start = 10.8;
+        const s1P = easeOutCubic(seg(t, s1Start, s1Start + 0.55));
+        const s1ResP = easeOutCubic(seg(t, s1Start + 1.15, s1Start + 1.65));
+        if (s1P > 0.01) {
+          const y1 = 465;
+          drawSans("STEP 1  •  FIND 10% & TRIPLE IT", 360, y1 - 36, 19, "800", COLORS.coral, env * s1P, 620);
+          drawMono("10% of 240 = 24", 360, y1 + 6, 32, "700", COLORS.ink, env * s1P, 620);
+
+          if (s1ResP > 0.01) {
+            drawMono("24 × 3  =  72", 360, y1 + 52 + (1 - s1ResP) * 10, 38, "800", COLORS.coral, env * s1ResP, 620);
+          }
+        }
+
+        // ---------------------------------------------------------------------
+        // STEP 2 (13.6s): 5% of 240 = 12 (half of 24)
+        // ---------------------------------------------------------------------
+        const s2Start = 13.6;
+        const s2P = easeOutCubic(seg(t, s2Start, s2Start + 0.55));
+        const s2ResP = easeOutCubic(seg(t, s2Start + 1.0, s2Start + 1.5));
+        if (s2P > 0.01) {
+          const y2 = 635;
+          drawSans("STEP 2  •  ADD 5% (HALF OF 10%)", 360, y2 - 36, 19, "800", COLORS.ink, env * s2P, 620);
+          drawMono("24 ÷ 2  =  12", 360, y2 + 12 + (1 - s2ResP) * 10, 38, "800", COLORS.ink, env * Math.max(s2P * 0.5, s2ResP), 620);
+        }
+
+        drawHairline(140, 580, 725, env * easeOutCubic(seg(t, 16.0, 16.45)) * 0.85);
+
+        // ---------------------------------------------------------------------
+        // STEP 3 (16.2s): Add 72 + 12 = 84 (Bold Terracotta Coral with Kinetic Pop)
+        // ---------------------------------------------------------------------
+        const s3Start = 16.2;
+        const s3P = easeOutCubic(seg(t, s3Start, s3Start + 0.5));
+        const popP = easeOutBack(seg(t, s3Start + 0.75, s3Start + 1.3));
+        if (s3P > 0.01) {
+          drawSans("STEP 3  •  COMBINE PARTS", 360, 775, 20, "800", COLORS.rust, env * s3P, 620);
+          drawMono("72  +  12", 360, 835, 42, "800", COLORS.ink, env * s3P, 620);
+
+          if (popP > 0.01) {
+            const scalePop = lerp(0.82, 1.0, clamp(popP, 0, 1.15));
+            drawExtrudedMono(
+              "= 84",
+              360,
+              945,
+              104,
+              COLORS.coral,
+              COLORS.rust,
+              5,
+              env * clamp(popP * 2, 0, 1),
+              scalePop
+            );
+            drawMono("35% of 240 = 84", 360, 1045, 28, "800", COLORS.ink, env * clamp(popP, 0, 1), 620);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 4 (20.0s - 30.5s): LIVE CALCULATION 2 — "17% of 320 = 54.4"
+       * =========================================================================
+       */
+      function renderBeat4Calc2(t) {
+        if (t < 19.95 || t > 30.65) return;
+        const env = envelope(t, 20.0, 20.45, 29.95, 30.55);
+        if (env <= 0.005) return;
+
+        // Top Eyebrow & Target Prompt
+        drawSans("LIVE EXAMPLE 2  •  1% PRECISION SPLIT", 360, 118, 21, "800", COLORS.coral, env, 650);
+        drawExtrudedMono("17% of 320", 360, 198, 56, COLORS.ink, COLORS.faint, 3, env, 1.0);
+
+        // Split Formula (20.6s+)
+        const splitP = easeOutCubic(seg(t, 20.6, 21.15));
+        if (splitP > 0.01) {
+          drawMono("17%  =  10%  +  5%  +  2% (2 × 1%)", 360, 272, 26, "800", COLORS.rust, env * splitP, 650);
+        }
+
+        drawHairline(110, 610, 320, env * splitP * 0.8);
+
+        // ---------------------------------------------------------------------
+        // STEP 1 (21.5s): 10% = 32
+        // ---------------------------------------------------------------------
+        const s1P = easeOutCubic(seg(t, 21.5, 22.0));
+        if (s1P > 0.01) {
+          drawPillBadge("10%", 145, 395, 104, 48, COLORS.coral, "#FFFFFF", env * s1P, 1.0);
+          drawMono("320 → 32", 425, 395, 36, "800", COLORS.ink, env * s1P, 420);
+        }
+
+        // ---------------------------------------------------------------------
+        // STEP 2 (23.2s): 5% = 16
+        // ---------------------------------------------------------------------
+        const s2P = easeOutCubic(seg(t, 23.2, 23.7));
+        if (s2P > 0.01) {
+          drawPillBadge("5%", 145, 495, 104, 48, COLORS.ink, "#FFFFFF", env * s2P, 1.0);
+          drawMono("32 ÷ 2 = 16", 425, 495, 36, "800", COLORS.ink, env * s2P, 420);
+        }
+
+        // ---------------------------------------------------------------------
+        // STEP 3 (24.9s): 2% = 2 × 3.2 = 6.4
+        // ---------------------------------------------------------------------
+        const s3P = easeOutCubic(seg(t, 24.9, 25.45));
+        const s3SubP = easeOutCubic(seg(t, 25.6, 26.1));
+        if (s3P > 0.01) {
+          drawPillBadge("2%", 145, 605, 104, 48, COLORS.rust, "#FFFFFF", env * s3P, 1.0);
+          drawMono("1% = 3.2", 425, 585, 28, "700", COLORS.slate, env * s3P, 420);
+          if (s3SubP > 0.01) {
+            drawMono("2 × 3.2 = 6.4", 425, 628, 36, "800", COLORS.rust, env * s3SubP, 420);
+          }
+        }
+
+        drawHairline(130, 590, 695, env * easeOutCubic(seg(t, 26.8, 27.2)) * 0.85);
+
+        // ---------------------------------------------------------------------
+        // STEP 4 (27.1s): Add 32 + 16 + 6.4 = 54.4
+        // ---------------------------------------------------------------------
+        const s4P = easeOutCubic(seg(t, 27.1, 27.6));
+        const finalPop = easeOutBack(seg(t, 27.8, 28.35));
+        if (s4P > 0.01) {
+          drawSans("STEP 4  •  SUM ALL THREE", 360, 742, 20, "800", COLORS.coral, env * s4P, 620);
+          drawMono("32  +  16  +  6.4", 360, 800, 38, "800", COLORS.ink, env * s4P, 640);
+
+          if (finalPop > 0.01) {
+            const sc = lerp(0.84, 1.0, clamp(finalPop, 0, 1.15));
+            drawExtrudedMono(
+              "= 54.4",
+              360,
+              915,
+              98,
+              COLORS.coral,
+              COLORS.rust,
+              5,
+              env * clamp(finalPop * 2, 0, 1),
+              sc
+            );
+            drawMono("17% of 320 = 54.4", 360, 1015, 28, "800", COLORS.ink, env * clamp(finalPop, 0, 1), 620);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 5 (30.5s - 37.5s): PRO SPEED HACK — FLIP SYMMETRY (X% of Y = Y% of X)
+       * =========================================================================
+       */
+      function renderBeat5FlipHack(t) {
+        if (t < 30.45 || t > 37.65) return;
+        const env = envelope(t, 30.5, 30.95, 36.95, 37.55);
+        if (env <= 0.005) return;
+
+        // Top Eyebrow & Universal Symmetry Rule
+        drawSans("PRO SPEED HACK  •  FLIP SYMMETRY", 360, 130, 22, "800", COLORS.coral, env, 650);
+        drawMono("X% of Y  =  Y% of X", 360, 195, 38, "800", COLORS.ink, env, 640);
+
+        drawHairline(120, 600, 250, env * 0.8);
+
+        // ---------------------------------------------------------------------
+        // LIVE SWAP ANIMATION: "16% of 25"  <--->  "25% of 16"
+        // ---------------------------------------------------------------------
+        const swapP = easeInOutCubic(seg(t, 32.0, 33.1));
+        const swapY = 395;
+
+        // Horizontal positions of the two numbers swap along semicircular arcs
+        const leftBaseX = 225;
+        const rightBaseX = 495;
+        const x16 = lerp(leftBaseX, rightBaseX, swapP);
+        const x25 = lerp(rightBaseX, leftBaseX, swapP);
+        const y16 = swapY - Math.sin(swapP * Math.PI) * 58;
+        const y25 = swapY + Math.sin(swapP * Math.PI) * 58;
+
+        // Status label above ("LOOKS HARD..." -> "FLIP IT! INSTANT!")
+        if (swapP < 0.5) {
+          drawSans("LOOKS TRICKY AT FIRST...", 360, 305, 20, "700", COLORS.slate, env * (1 - swapP * 2), 600);
+        } else {
+          drawSans("FLIPPED! MUCH EASIER!", 360, 305, 21, "800", COLORS.coral, env * ((swapP - 0.5) * 2), 600);
+        }
+
+        // Fixed "%" attached to the left slot & "of" in the middle
+        drawMono("%", leftBaseX + 76, swapY, 44, "800", COLORS.coral, env, 80);
+        drawSans("of", 368, swapY, 32, "700", COLORS.slate, env, 80);
+
+        // Moving "16" and "25"
+        drawExtrudedMono(
+          "16",
+          x16,
+          y16,
+          76,
+          swapP > 0.5 ? COLORS.ink : COLORS.slate,
+          COLORS.faint,
+          3,
+          env,
+          1.0
+        );
+
+        drawExtrudedMono(
+          "25",
+          x25,
+          y25,
+          76,
+          swapP > 0.5 ? COLORS.coral : COLORS.ink,
+          swapP > 0.5 ? COLORS.rust : COLORS.faint,
+          4,
+          env,
+          1.0
+        );
+
+        // Clean rotating flip indicator icon below the swap (y = 515)
+        ctx.save();
+        ctx.globalAlpha = env * 0.9;
+        ctx.translate(360, 515);
+        ctx.rotate(swapP * Math.PI);
+        ctx.strokeStyle = COLORS.coral;
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+
+        // Top curved arrow
+        ctx.beginPath();
+        ctx.arc(0, 0, 24, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+        // Bottom curved arrow
+        ctx.beginPath();
+        ctx.arc(0, 0, 24, Math.PI * 0.15, Math.PI * 0.85);
+        ctx.stroke();
+
+        // Arrow tips
+        ctx.fillStyle = COLORS.coral;
+        ctx.beginPath();
+        ctx.arc(21, -11, 4.5, 0, Math.PI * 2);
+        ctx.arc(-21, 11, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // INSTANT QUARTER RESOLUTION (33.4s+): 25% = 1/4 of 16 = 4
+        // ---------------------------------------------------------------------
+        const res1P = easeOutCubic(seg(t, 33.4, 33.95));
+        const res2P = easeOutBack(seg(t, 34.2, 34.8));
+
+        if (res1P > 0.01) {
+          drawMono("25%  =  1/4", 360, 625, 38, "800", COLORS.rust, env * res1P, 620);
+          drawMono("1/4 of 16  =  16 ÷ 4", 360, 695, 34, "700", COLORS.ink, env * res1P, 620);
+        }
+
+        if (res2P > 0.01) {
+          const popScale = lerp(0.84, 1.0, clamp(res2P, 0, 1.15));
+          drawExtrudedMono(
+            "= 4",
+            360,
+            825,
+            108,
+            COLORS.coral,
+            COLORS.rust,
+            5,
+            env * clamp(res2P * 2, 0, 1),
+            popScale
+          );
+          drawMono("16% of 25 = 25% of 16 = 4", 360, 935, 26, "800", COLORS.ink, env * clamp(res2P, 0, 1), 650);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 6 (37.5s - 41.0s): MENTAL PATTERN RECAP & SEAMLESS LOOP
+       * =========================================================================
+       */
+      function renderBeat6Recap(t) {
+        if (t < 37.45) return;
+        const env = envelope(t, 37.5, 37.95, 40.35, 41.0);
+        if (env <= 0.005) return;
+
+        const pHead = easeOutCubic(seg(t, 37.55, 38.0));
+        drawSans("LOCK THE MENTAL TOOLKIT", 360, 260, 24, "800", COLORS.coral, env * pHead, 640);
+
+        // 3 Building Block Badges
+        const badgeXs = [190, 360, 530];
+        const labels = ["10%", "5%", "1%"];
+        const rules = ["Shift 1 Left", "Half of 10%", "Shift 2 Left"];
+        const colors = [COLORS.coral, COLORS.ink, COLORS.rust];
+
+        for (let i = 0; i < 3; i++) {
+          const p = easeOutBack(seg(t, 37.8 + i * 0.16, 38.3 + i * 0.16));
+          const a = env * clamp(p, 0, 1);
+          drawPillBadge(labels[i], badgeXs[i], 405, 132, 62, colors[i], "#FFFFFF", a, 1.0);
+          drawSans(rules[i], badgeXs[i], 470, 17, "800", COLORS.slate, a, 165);
+        }
+
+        drawHairline(130, 590, 555, env * 0.85);
+
+        // Plus Pro Flip Symmetry Rule
+        const pSym = easeOutCubic(seg(t, 38.5, 39.05));
+        drawSans("PRO FLIP SHORTCUT", 360, 625, 20, "800", COLORS.rust, env * pSym, 620);
+        drawMono("X% of Y  =  Y% of X", 360, 695 + (1 - pSym) * 14, 42, "800", COLORS.ink, env * pSym, 640);
+        drawSans("Calculate any percentage effortlessly.", 360, 775 + (1 - pSym) * 12, 23, "700", COLORS.slate, env * pSym, 640);
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (41.0s SEAMLESS LOOP)
+       * =========================================================================
+       */
+      function renderFrame(timeSec) {
+        const t = ((timeSec % TOTAL_DURATION) + TOTAL_DURATION) % TOTAL_DURATION;
+
+        // Pure white #FFFFFF canvas background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Render all 6 choreographed beats
+        renderBeat1Hook(t);
+        renderBeat2MentalAnchor(t);
+        renderBeat3Calc1(t);
+        renderBeat4Calc2(t);
+        renderBeat5FlipHack(t);
+        renderBeat6Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI buttons)
+        const progress = t / TOTAL_DURATION;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx / FPS);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame / FPS);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

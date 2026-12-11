@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>2-Digit Mental Multiplication Trick</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #05070D;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85);
+      background-color: #0B0F19;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="reelCanvas"></canvas>
+
+  <script>
+    /**
+     * 60-Second (1440 Frames @ 24fps) Vertical Motion Graphics Reel (720 x 1200)
+     * Topic: 2-Digit Multiplication Mental Math Trick (No Pen & Paper)
+     * Pure HTML5 Canvas, zero UI clutter, deterministic frame timeline.
+     */
+    (function () {
+      const canvas = document.getElementById("reelCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Logical 9:15 vertical resolution
+      const W = 720;
+      const H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds exact
+
+      // High-contrast vibrant palette
+      const COLORS = {
+        bg: "#0B0F19",
+        bgDeep: "#070A12",
+        grid: "rgba(255, 255, 255, 0.04)",
+        cyan: "#00F5D4",
+        amber: "#FF9F1C",
+        magenta: "#FF2A85",
+        white: "#FFFFFF",
+        muted: "#8D99AE",
+        dim: "rgba(255, 255, 255, 0.14)"
+      };
+
+      // Responsive viewport scaling without cropping or scrollbars
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      // Easing & math helpers
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Safe-zone text renderer with measureText clamping (>=48px horizontal padding)
+      function drawClampedText(text, x, y, maxWidth, font, color, align = "center", baseline = "middle") {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+        const measured = ctx.measureText(text).width;
+        if (measured > maxWidth && measured > 0) {
+          const scale = maxWidth / measured;
+          ctx.translate(x, y);
+          ctx.scale(scale, scale);
+          ctx.fillText(text, 0, 0);
+        } else {
+          ctx.fillText(text, x, y);
+        }
+        ctx.restore();
+      }
+
+      // Draw glowing line segment with progress (0..1)
+      function drawGlowLine(x1, y1, x2, y2, progress, color, width = 7, glow = 22) {
+        if (progress <= 0) return;
+        const cx = lerp(x1, x2, progress);
+        const cy = lerp(y1, y2, progress);
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = glow;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+
+        // Bright core
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = width * 0.36;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw circular node around a digit
+      function drawDigitNode(char, x, y, radius, scale, activeColor, alpha = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Soft radial aura when active
+        if (activeColor) {
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 1.18, 0, Math.PI * 2);
+          ctx.fillStyle = activeColor;
+          ctx.globalAlpha = alpha * 0.16;
+          ctx.fill();
+
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = activeColor;
+          ctx.shadowColor = activeColor;
+          ctx.shadowBlur = 18;
+          ctx.lineWidth = 4;
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(255,255,255,0.16)";
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+
+        ctx.font = "800 68px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.fillStyle = activeColor ? "#FFFFFF" : "rgba(255,255,255,0.9)";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(char, 0, 3);
+        ctx.restore();
+      }
+
+      // Draw subtle ambient background motion & grid
+      function drawBackdrop(frame) {
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        // Drifting radial glow orbs
+        const t = frame / TOTAL_FRAMES;
+        const orb1X = W * 0.25 + Math.sin(t * Math.PI * 4) * 90;
+        const orb1Y = H * 0.35 + Math.cos(t * Math.PI * 2) * 110;
+        const g1 = ctx.createRadialGradient(orb1X, orb1Y, 10, orb1X, orb1Y, 340);
+        g1.addColorStop(0, "rgba(0, 245, 212, 0.08)");
+        g1.addColorStop(1, "rgba(0, 245, 212, 0)");
+        ctx.fillStyle = g1;
+        ctx.fillRect(0, 0, W, H);
+
+        const orb2X = W * 0.78 + Math.cos(t * Math.PI * 3) * 80;
+        const orb2Y = H * 0.68 + Math.sin(t * Math.PI * 4) * 100;
+        const g2 = ctx.createRadialGradient(orb2X, orb2Y, 10, orb2X, orb2Y, 360);
+        g2.addColorStop(0, "rgba(255, 42, 133, 0.08)");
+        g2.addColorStop(1, "rgba(255, 42, 133, 0)");
+        ctx.fillStyle = g2;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle animated dot matrix
+        ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+        const spacing = 48;
+        const offsetY = (frame * 0.45) % spacing;
+        for (let gx = 48; gx <= W - 48; gx += spacing) {
+          for (let gy = 110 + offsetY; gy <= H - 48; gy += spacing) {
+            ctx.beginPath();
+            ctx.arc(gx, gy, 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Fixed Minimal Top Header & Top Progress Bar (strictly zero extra UI)
+      function drawFixedHeader(frame) {
+        // Top-edge progress bar (6px height)
+        const progress = clamp(frame / (TOTAL_FRAMES - 1));
+        ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+        ctx.fillRect(0, 0, W, 6);
+
+        const grad = ctx.createLinearGradient(0, 0, W * progress, 0);
+        grad.addColorStop(0, COLORS.cyan);
+        grad.addColorStop(0.5, COLORS.amber);
+        grad.addColorStop(1, COLORS.magenta);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W * progress, 6);
+
+        // Fixed topic title cleanly at top
+        drawClampedText(
+          "2-DIGIT MENTAL MATH TRICK",
+          W / 2,
+          56,
+          W - 96,
+          "800 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          "rgba(255, 255, 255, 0.92)"
+        );
+
+        // Subtle hairline divider below header
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(48, 92);
+        ctx.lineTo(W - 48, 92);
+        ctx.stroke();
+      }
+
+      // Smooth circular wipe transition between scenes
+      function drawSceneWipe(progress, color = COLORS.cyan) {
+        if (progress <= 0 || progress >= 1) return;
+        const radius = easeInOutCubic(progress) * Math.hypot(W, H);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(W / 2, H / 2, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 6 * (1 - progress);
+        ctx.globalAlpha = 0.55 * (1 - progress);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 1: HOOK (0-5s, Frames 0 - 120)
+       * Kinetic math challenge "43 × 21 = ?" -> shatters slow grid -> reveals "LEFT → CROSS → RIGHT"
+       */
+      function renderHook(f) {
+        const local = f; // 0..120
+        const camZoom = 1 + 0.04 * Math.sin((local / 120) * Math.PI);
+        ctx.save();
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-W / 2, -H / 2);
+
+        // Phase A (0-58): Flashing challenge + stopwatch arc + slow pen/paper cross-out
+        const phaseAOut = 1 - easeInOutCubic(invLerp(50, 66, local));
+        if (phaseAOut > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = phaseAOut;
+
+          // Stopwatch ring
+          const ringProgress = easeOutCubic(invLerp(0, 48, local));
+          const cx = W / 2;
+          const cy = 410;
+          const r = 135;
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(255,255,255,0.1)";
+          ctx.lineWidth = 8;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ringProgress);
+          ctx.strokeStyle = COLORS.amber;
+          ctx.shadowColor = COLORS.amber;
+          ctx.shadowBlur = 18;
+          ctx.lineWidth = 8;
+          ctx.lineCap = "round";
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          // Lightning bolt icon inside top of stopwatch
+          const boltScale = easeOutBack(invLerp(4, 20, local));
+          ctx.save();
+          ctx.translate(cx, cy - 34);
+          ctx.scale(boltScale, boltScale);
+          ctx.fillStyle = COLORS.cyan;
+          ctx.beginPath();
+          ctx.moveTo(6, -34);
+          ctx.lineTo(-18, 4);
+          ctx.lineTo(-2, 4);
+          ctx.lineTo(-10, 36);
+          ctx.lineTo(20, -4);
+          ctx.lineTo(3, -4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+
+          // "3 SECONDS?" callout
+          drawClampedText(
+            "SOLVE IN 3s?",
+            cx,
+            cy + 42,
+            230,
+            "800 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            COLORS.cyan
+          );
+
+          // Big kinetic problem "43 × 21 = ?"
+          const eqScale = easeOutBack(invLerp(8, 26, local));
+          ctx.save();
+          ctx.translate(W / 2, 650);
+          ctx.scale(eqScale, eqScale);
+          drawClampedText(
+            "43 × 21 = ?",
+            0,
+            0,
+            W - 96,
+            "900 84px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            COLORS.white
+          );
+          ctx.restore();
+
+          // "NO PEN & PAPER" slashed badge
+          const slashIn = easeOutCubic(invLerp(24, 42, local));
+          ctx.globalAlpha = phaseAOut * slashIn;
+          drawClampedText(
+            "NO PEN • NO PAPER",
+            W / 2,
+            785,
+            W - 96,
+            "800 34px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            COLORS.magenta
+          );
+
+          ctx.restore();
+        }
+
+        // Shatter particles at frame 56..95
+        if (local >= 54 && local <= 105) {
+          const pT = invLerp(54, 105, local);
+          const count = 24;
+          for (let i = 0; i < count; i++) {
+            const angle = (i / count) * Math.PI * 2 + 0.3;
+            const dist = easeOutQuint(pT) * (180 + (i % 4) * 75);
+            const px = W / 2 + Math.cos(angle) * dist;
+            const py = 620 + Math.sin(angle) * dist;
+            const sz = (1 - pT) * 14;
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate(angle + pT * 4);
+            ctx.fillStyle = i % 3 === 0 ? COLORS.cyan : i % 3 === 1 ? COLORS.amber : COLORS.magenta;
+            ctx.globalAlpha = 1 - pT;
+            ctx.fillRect(-sz / 2, -sz / 2, sz, sz);
+            ctx.restore();
+          }
+        }
+
+        // Phase B (58-120): Clean reveal of the 3 Mental Steps
+        if (local >= 58) {
+          const step1In = easeOutBack(invLerp(60, 76, local));
+          const step2In = easeOutBack(invLerp(70, 86, local));
+          const step3In = easeOutBack(invLerp(80, 96, local));
+
+          drawClampedText(
+            "3 MENTAL STEPS",
+            W / 2,
+            290,
+            W - 96,
+            "800 36px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            COLORS.muted
+          );
+
+          const items = [
+            { label: "1. LEFT", color: COLORS.cyan, y: 460, s: step1In },
+            { label: "2. CROSS", color: COLORS.amber, y: 630, s: step2In },
+            { label: "3. RIGHT", color: COLORS.magenta, y: 800, s: step3In }
+          ];
+
+          items.forEach((it, idx) => {
+            if (it.s <= 0.01) return;
+            ctx.save();
+            ctx.translate(W / 2, it.y);
+            ctx.scale(it.s, it.s);
+
+            // Glowing underline accent
+            ctx.strokeStyle = it.color;
+            ctx.shadowColor = it.color;
+            ctx.shadowBlur = 20;
+            ctx.lineWidth = 6;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(-160, 48);
+            ctx.lineTo(160, 48);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            drawClampedText(
+              it.label,
+              0,
+              0,
+              W - 120,
+              "900 74px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              it.color
+            );
+            ctx.restore();
+
+            // Connecting downward chevron arrow
+            if (idx < 2 && it.s > 0.7) {
+              const arrowAlpha = invLerp(0.7, 1, it.s);
+              ctx.save();
+              ctx.globalAlpha = arrowAlpha * 0.7;
+              ctx.strokeStyle = COLORS.white;
+              ctx.lineWidth = 4;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(W / 2 - 14, it.y + 76);
+              ctx.lineTo(W / 2, it.y + 92);
+              ctx.lineTo(W / 2 + 14, it.y + 76);
+              ctx.stroke();
+              ctx.restore();
+            }
+          });
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 2: CONCEPT VISUAL BLUEPRINT (5-14s, Frames 120 - 336, duration 216f)
+       * Geometric diagram showing AB × CD with glowing paths:
+       * Step 1 (Cyan): Vertical Left (A × C)
+       * Step 2 (Amber): Criss-Cross Sum (A×D + B×C)
+       * Step 3 (Magenta): Vertical Right (B × D)
+       */
+      function renderBlueprint(f) {
+        const local = f - 120; // 0..216
+        const intro = easeOutCubic(invLerp(0, 20, local));
+        const outro = 1 - easeInOutCubic(invLerp(198, 216, local));
+        const alpha = intro * outro;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Subtle camera breath
+        const zoom = 1 + 0.025 * Math.sin((local / 216) * Math.PI);
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W / 2, -H / 2);
+
+        drawClampedText(
+          "VISUAL BLUEPRINT",
+          W / 2,
+          175,
+          W - 96,
+          "800 34px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          COLORS.muted
+        );
+
+        // Node coordinates for 2x2 digit grid:
+        //   A   B
+        // × C   D
+        const leftX = 255;
+        const rightX = 465;
+        const topY = 360;
+        const botY = 580;
+        const r = 54;
+
+        // Multiplication sign
+        drawClampedText(
+          "×",
+          135,
+          (topY + botY) / 2,
+          80,
+          "800 58px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          COLORS.muted
+        );
+
+        // Determine active phase:
+        // 0..72: Step 1 Left (A×C)
+        // 72..148: Step 2 Cross (A×D + B×C)
+        // 148..216: Step 3 Right (B×D)
+        const p1 = easeOutCubic(invLerp(12, 42, local));
+        const p2a = easeOutCubic(invLerp(74, 102, local));
+        const p2b = easeOutCubic(invLerp(92, 120, local));
+        const p3 = easeOutCubic(invLerp(150, 178, local));
+
+        const activeStep = local < 72 ? 1 : local < 148 ? 2 : 3;
+
+        // Dim residual paths + bright active path
+        if (activeStep === 1) {
+          drawGlowLine(leftX, topY, leftX, botY, p1, COLORS.cyan, 10, 26);
+        } else if (activeStep === 2) {
+          drawGlowLine(leftX, topY, leftX, botY, 1, "rgba(0,245,212,0.22)", 4, 0);
+          drawGlowLine(leftX, topY, rightX, botY, p2a, COLORS.amber, 10, 26);
+          drawGlowLine(rightX, topY, leftX, botY, p2b, COLORS.amber, 10, 26);
+        } else {
+          drawGlowLine(leftX, topY, leftX, botY, 1, "rgba(0,245,212,0.22)", 4, 0);
+          drawGlowLine(leftX, topY, rightX, botY, 1, "rgba(255,159,28,0.22)", 4, 0);
+          drawGlowLine(rightX, topY, leftX, botY, 1, "rgba(255,159,28,0.22)", 4, 0);
+          drawGlowLine(rightX, topY, rightX, botY, p3, COLORS.magenta, 10, 26);
+        }
+
+        // Digit nodes
+        const cA = activeStep === 1 ? COLORS.cyan : activeStep === 2 ? COLORS.amber : null;
+        const cB = activeStep === 2 ? COLORS.amber : activeStep === 3 ? COLORS.magenta : null;
+        const cC = activeStep === 1 ? COLORS.cyan : activeStep === 2 ? COLORS.amber : null;
+        const cD = activeStep === 2 ? COLORS.amber : activeStep === 3 ? COLORS.magenta : null;
+
+        drawDigitNode("A", leftX, topY, r, activeStep <= 2 ? 1.06 : 1, cA);
+        drawDigitNode("B", rightX, topY, r, activeStep >= 2 ? 1.06 : 1, cB);
+        drawDigitNode("C", leftX, botY, r, activeStep <= 2 ? 1.06 : 1, cC);
+        drawDigitNode("D", rightX, botY, r, activeStep >= 2 ? 1.06 : 1, cD);
+
+        // Horizontal answer bar
+        ctx.strokeStyle = "rgba(255,255,255,0.25)";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(150, 685);
+        ctx.lineTo(570, 685);
+        ctx.stroke();
+
+        // Active Step Callout at lower half (760..980)
+        if (activeStep === 1) {
+          const s = easeOutBack(invLerp(10, 28, local));
+          ctx.save();
+          ctx.translate(W / 2, 810);
+          ctx.scale(s, s);
+          drawClampedText("STEP 1: LEFT", 0, -45, W - 96, "900 46px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.cyan);
+          drawClampedText("A × C", 0, 35, W - 96, "900 76px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.white);
+          drawClampedText("START FROM LEFT", 0, 115, W - 96, "700 28px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.cyan);
+          ctx.restore();
+        } else if (activeStep === 2) {
+          const s = easeOutBack(invLerp(72, 90, local));
+          ctx.save();
+          ctx.translate(W / 2, 810);
+          ctx.scale(s, s);
+          drawClampedText("STEP 2: CROSS", 0, -45, W - 96, "900 46px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.amber);
+          drawClampedText("(A×D) + (B×C)", 0, 35, W - 96, "900 64px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.white);
+          drawClampedText("CROSS & ADD", 0, 115, W - 96, "700 28px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.amber);
+          ctx.restore();
+        } else {
+          const s = easeOutBack(invLerp(148, 166, local));
+          ctx.save();
+          ctx.translate(W / 2, 810);
+          ctx.scale(s, s);
+          drawClampedText("STEP 3: RIGHT", 0, -45, W - 96, "900 46px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.magenta);
+          drawClampedText("B × D", 0, 35, W - 96, "900 76px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.white);
+          drawClampedText("FINISH & CARRY", 0, 115, W - 96, "700 28px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.magenta);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * REUSABLE WORKED EXAMPLE RENDERER
+       * Shows step-by-step Left -> Cross -> Right mental accumulation with place-value clarity
+       */
+      function renderWorkedExample(local, duration, config) {
+        const intro = easeOutCubic(invLerp(0, 18, local));
+        const outro = 1 - easeInOutCubic(invLerp(duration - 18, duration, local));
+        const alpha = intro * outro;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        // Subtle dynamic camera pan/zoom
+        const zoom = 1 + 0.02 * Math.sin((local / duration) * Math.PI);
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W / 2, -H / 2);
+
+        // Example Header Tag
+        drawClampedText(
+          config.badge,
+          W / 2,
+          155,
+          W - 96,
+          "800 30px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          config.badgeColor
+        );
+
+        // Timeline splits across `duration`:
+        // Phase 1 (Left): 0 .. 0.30 * duration
+        // Phase 2 (Cross): 0.30 * duration .. 0.64 * duration
+        // Phase 3 (Right): 0.64 * duration .. 0.84 * duration
+        // Phase 4 (Final Pulse): 0.84 * duration .. duration
+        const t1End = Math.floor(duration * 0.30);
+        const t2End = Math.floor(duration * 0.64);
+        const t3End = Math.floor(duration * 0.84);
+
+        const activeStep = local < t1End ? 1 : local < t2End ? 2 : local < t3End ? 3 : 4;
+
+        // Grid coordinates
+        const leftX = 265;
+        const rightX = 455;
+        const topY = 290;
+        const botY = 470;
+        const r = 48;
+
+        drawClampedText(
+          "×",
+          150,
+          (topY + botY) / 2,
+          70,
+          "800 54px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          COLORS.muted
+        );
+
+        const p1 = easeOutCubic(invLerp(8, 32, local));
+        const p2a = easeOutCubic(invLerp(t1End + 4, t1End + 26, local));
+        const p2b = easeOutCubic(invLerp(t1End + 18, t1End + 40, local));
+        const p3 = easeOutCubic(invLerp(t2End + 4, t2End + 26, local));
+
+        // Draw paths
+        if (activeStep === 1) {
+          drawGlowLine(leftX, topY, leftX, botY, p1, COLORS.cyan, 9, 24);
+        } else if (activeStep === 2) {
+          drawGlowLine(leftX, topY, leftX, botY, 1, "rgba(0,245,212,0.22)", 4, 0);
+          drawGlowLine(leftX, topY, rightX, botY, p2a, COLORS.amber, 9, 24);
+          drawGlowLine(rightX, topY, leftX, botY, p2b, COLORS.amber, 9, 24);
+        } else if (activeStep === 3) {
+          drawGlowLine(leftX, topY, leftX, botY, 1, "rgba(0,245,212,0.22)", 4, 0);
+          drawGlowLine(leftX, topY, rightX, botY, 1, "rgba(255,159,28,0.22)", 4, 0);
+          drawGlowLine(rightX, topY, leftX, botY, 1, "rgba(255,159,28,0.22)", 4, 0);
+          drawGlowLine(rightX, topY, rightX, botY, p3, COLORS.magenta, 9, 24);
+        } else {
+          // All 3 paths glowing in harmony
+          drawGlowLine(leftX, topY, leftX, botY, 1, COLORS.cyan, 6, 16);
+          drawGlowLine(leftX, topY, rightX, botY, 1, COLORS.amber, 6, 16);
+          drawGlowLine(rightX, topY, leftX, botY, 1, COLORS.amber, 6, 16);
+          drawGlowLine(rightX, topY, rightX, botY, 1, COLORS.magenta, 6, 16);
+        }
+
+        // Digit nodes
+        const cA = activeStep === 1 ? COLORS.cyan : activeStep === 2 ? COLORS.amber : activeStep === 4 ? COLORS.cyan : null;
+        const cB = activeStep === 2 ? COLORS.amber : activeStep === 3 ? COLORS.magenta : activeStep === 4 ? COLORS.magenta : null;
+        const cC = activeStep === 1 ? COLORS.cyan : activeStep === 2 ? COLORS.amber : activeStep === 4 ? COLORS.cyan : null;
+        const cD = activeStep === 2 ? COLORS.amber : activeStep === 3 ? COLORS.magenta : activeStep === 4 ? COLORS.magenta : null;
+
+        drawDigitNode(config.a, leftX, topY, r, activeStep <= 2 ? 1.05 : 1, cA);
+        drawDigitNode(config.b, rightX, topY, r, activeStep === 2 || activeStep === 3 ? 1.05 : 1, cB);
+        drawDigitNode(config.c, leftX, botY, r, activeStep <= 2 ? 1.05 : 1, cC);
+        drawDigitNode(config.d, rightX, botY, r, activeStep === 2 || activeStep === 3 ? 1.05 : 1, cD);
+
+        // Step Breakdown Rows (Clean typographic rows without boxes)
+        const s1In = easeOutCubic(invLerp(10, 30, local));
+        const s2In = easeOutCubic(invLerp(t1End + 4, t1End + 28, local));
+        const s3In = easeOutCubic(invLerp(t2End + 4, t2End + 24, local));
+
+        // Row 1: LEFT
+        if (s1In > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * s1In;
+          const y1 = 605;
+          drawClampedText("LEFT", 115, y1, 130, "800 28px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.cyan, "left");
+          drawClampedText(config.leftMath, 360, y1, 280, "800 38px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.white, "center");
+          drawClampedText(config.leftPlace, 625, y1, 170, "900 40px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.cyan, "right");
+          ctx.restore();
+        }
+
+        // Row 2: CROSS
+        if (s2In > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * s2In;
+          const y2 = 710;
+          drawClampedText("CROSS", 115, y2, 130, "800 28px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.amber, "left");
+          drawClampedText(config.crossMath, 360, y2, 290, "800 36px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.white, "center");
+          drawClampedText(config.crossPlace, 625, y2, 170, "900 40px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.amber, "right");
+
+          // Running mental sum indicator
+          const sumIn = easeOutCubic(invLerp(t1End + 28, t1End + 48, local));
+          if (sumIn > 0.01) {
+            ctx.globalAlpha = alpha * sumIn;
+            drawClampedText(
+              `RUNNING SUM: ${config.midSum}`,
+              W / 2,
+              775,
+              W - 120,
+              "800 28px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+              COLORS.amber
+            );
+          }
+          ctx.restore();
+        }
+
+        // Row 3: RIGHT
+        if (s3In > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * s3In;
+          const y3 = 855;
+          drawClampedText("RIGHT", 115, y3, 130, "800 28px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.magenta, "left");
+          drawClampedText(config.rightMath, 360, y3, 280, "800 38px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.white, "center");
+          drawClampedText(config.rightPlace, 625, y3, 170, "900 40px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif", COLORS.magenta, "right");
+          ctx.restore();
+        }
+
+        // Final Result Reveal
+        const resStart = t2End + 22;
+        const resIn = easeOutBack(invLerp(resStart, resStart + 22, local));
+        if (resIn > 0.01) {
+          const pulse = activeStep === 4 ? 1 + 0.05 * Math.sin(((local - t3End) / 14) * Math.PI * 2) : 1;
+          ctx.save();
+          ctx.translate(W / 2, 1025);
+          ctx.scale(resIn * pulse, resIn * pulse);
+
+          // Glowing divider line above final answer
+          ctx.strokeStyle = COLORS.cyan;
+          ctx.shadowColor = COLORS.cyan;
+          ctx.shadowBlur = 18;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(-210, -68);
+          ctx.lineTo(210, -68);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          drawClampedText(
+            `${config.a}${config.b} × ${config.c}${config.d} = ${config.finalAnswer}`,
+            0,
+            0,
+            W - 96,
+            "900 72px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            COLORS.white
+          );
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 6: STRONG PAYOFF ENDING (54-60s, Frames 1296 - 1440, duration 144f)
+       * High-energy summary burst recapping "LEFT • CROSS • RIGHT" + 3 solved equations pulsing + closing flash
+       */
+      function renderPayoff(f) {
+        const local = f - 1296; // 0..144
+        const intro = easeOutCubic(invLerp(0, 16, local));
+        const loopFade = 1 - easeInOutCubic(invLerp(130, 144, local));
+
+        ctx.save();
+        ctx.globalAlpha = intro * loopFade;
+
+        // Kinetic burst rays behind formula
+        const rayRot = local * 0.015;
+        ctx.save();
+        ctx.translate(W / 2, 310);
+        ctx.rotate(rayRot);
+        for (let i = 0; i < 12; i++) {
+          const ang = (i / 12) * Math.PI * 2;
+          ctx.strokeStyle = i % 3 === 0 ? "rgba(0,245,212,0.14)" : i % 3 === 1 ? "rgba(255,159,28,0.14)" : "rgba(255,42,133,0.14)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang) * 70, Math.sin(ang) * 70);
+          ctx.lineTo(Math.cos(ang) * 260, Math.sin(ang) * 260);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Recap Formula Header
+        const fScale = easeOutBack(invLerp(4, 24, local));
+        ctx.save();
+        ctx.translate(W / 2, 240);
+        ctx.scale(fScale, fScale);
+        drawClampedText(
+          "MENTAL FORMULA",
+          0,
+          -45,
+          W - 96,
+          "800 32px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          COLORS.muted
+        );
+        drawClampedText(
+          "LEFT • CROSS • RIGHT",
+          0,
+          25,
+          W - 96,
+          "900 54px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+          COLORS.cyan
+        );
+        ctx.restore();
+
+        // 3 Solved Equations pulsing in harmony
+        const examples = [
+          { eq: "21 × 34 = 714", tag: "NO CARRY", color: COLORS.cyan, y: 470, delay: 16 },
+          { eq: "42 × 31 = 1302", tag: "SINGLE CARRY", color: COLORS.amber, y: 650, delay: 28 },
+          { eq: "64 × 23 = 1472", tag: "DOUBLE CARRY", color: COLORS.magenta, y: 830, delay: 40 }
+        ];
+
+        examples.forEach((ex, i) => {
+          const s = easeOutBack(invLerp(ex.delay, ex.delay + 20, local));
+          if (s <= 0.01) return;
+          const pulse = 1 + 0.03 * Math.sin(((local - ex.delay) / 16) * Math.PI * 2 + i);
+          ctx.save();
+          ctx.translate(W / 2, ex.y);
+          ctx.scale(s * pulse, s * pulse);
+
+          drawClampedText(
+            ex.tag,
+            0,
+            -42,
+            W - 120,
+            "800 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            ex.color
+          );
+          drawClampedText(
+            ex.eq,
+            0,
+            12,
+            W - 96,
+            "900 62px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            COLORS.white
+          );
+          ctx.restore();
+        });
+
+        // Closing high-energy callout
+        const endIn = easeOutBack(invLerp(56, 78, local));
+        if (endIn > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 1030);
+          ctx.scale(endIn, endIn);
+          drawClampedText(
+            "ZERO PEN • PURE SPEED",
+            0,
+            0,
+            W - 96,
+            "900 42px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+            COLORS.amber
+          );
+          ctx.restore();
+        }
+
+        // Bold closing flash around frame 115..134
+        if (local >= 112 && local <= 134) {
+          const flashT = 1 - Math.abs(local - 120) / 14;
+          ctx.fillStyle = `rgba(0, 245, 212, ${clamp(flashT) * 0.22})`;
+          ctx.fillRect(0, 0, W, H);
+        }
+
+        ctx.restore();
+      }
+
+      // Master frame renderer (deterministic 0..1439)
+      function renderFrame(frame) {
+        drawBackdrop(frame);
+
+        if (frame < 120) {
+          renderHook(frame);
+        } else if (frame < 336) {
+          renderBlueprint(frame);
+          drawSceneWipe(invLerp(120, 142, frame), COLORS.cyan);
+        } else if (frame < 648) {
+          // Example 1: Easy / No Carry (14-27s, frames 336-648, duration 312)
+          renderWorkedExample(frame - 336, 312, {
+            badge: "EXAMPLE 1 • NO CARRY",
+            badgeColor: COLORS.cyan,
+            a: "2", b: "1", c: "3", d: "4",
+            leftMath: "2 × 3 = 6",
+            leftPlace: "600",
+            crossMath: "(2×4)+(1×3) = 11",
+            crossPlace: "+110",
+            midSum: "710",
+            rightMath: "1 × 4 = 4",
+            rightPlace: "+4",
+            finalAnswer: "714"
+          });
+          drawSceneWipe(invLerp(336, 358, frame), COLORS.cyan);
+        } else if (frame < 984) {
+          // Example 2: Medium / Single Carry (27-41s, frames 648-984, duration 336)
+          renderWorkedExample(frame - 648, 336, {
+            badge: "EXAMPLE 2 • SINGLE CARRY",
+            badgeColor: COLORS.amber,
+            a: "4", b: "2", c: "3", d: "1",
+            leftMath: "4 × 3 = 12",
+            leftPlace: "1200",
+            crossMath: "(4×1)+(2×3) = 10",
+            crossPlace: "+100",
+            midSum: "1300",
+            rightMath: "2 × 1 = 2",
+            rightPlace: "+2",
+            finalAnswer: "1302"
+          });
+          drawSceneWipe(invLerp(648, 670, frame), COLORS.amber);
+        } else if (frame < 1296) {
+          // Example 3: Pro / Double Carry (41-54s, frames 984-1296, duration 312)
+          renderWorkedExample(frame - 984, 312, {
+            badge: "EXAMPLE 3 • DOUBLE CARRY",
+            badgeColor: COLORS.magenta,
+            a: "6", b: "4", c: "2", d: "3",
+            leftMath: "6 × 2 = 12",
+            leftPlace: "1200",
+            crossMath: "(6×3)+(4×2) = 26",
+            crossPlace: "+260",
+            midSum: "1460",
+            rightMath: "4 × 3 = 12",
+            rightPlace: "+12",
+            finalAnswer: "1472"
+          });
+          drawSceneWipe(invLerp(984, 1006, frame), COLORS.magenta);
+        } else {
+          renderPayoff(frame);
+          drawSceneWipe(invLerp(1296, 1318, frame), COLORS.cyan);
+        }
+
+        // Always render fixed top progress bar & title above scenes
+        drawFixedHeader(frame);
+      }
+
+      // Locked 24fps playback loop (60s = 1440 frames, auto-play & seamless loop)
+      const FRAME_INTERVAL = 1000 / FPS;
+      let startTime = null;
+
+      function tick(now) {
+        if (startTime === null) startTime = now;
+        const elapsed = now - startTime;
+        const currentFrame = Math.floor(elapsed / FRAME_INTERVAL) % TOTAL_FRAMES;
+        renderFrame(currentFrame);
+        requestAnimationFrame(tick);
+      }
+
+      window.onload = function () {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      };
+    })();
+  </script>
+</body>
+</html>

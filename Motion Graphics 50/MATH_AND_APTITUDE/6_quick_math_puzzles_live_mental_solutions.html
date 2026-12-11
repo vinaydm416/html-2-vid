@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>6 Quick Math Puzzles — Live Mental Solutions</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="puzzleCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_DURATION = 38.0; // 38.0s @ 24fps = 912 deterministic frames
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        ink: "#1F2421",
+        slate: "#6E7370",
+        faint: "#E4E2DF",
+        track: "#EFECE8",
+        coralGlow: "rgba(224, 120, 70, 0.14)"
+      };
+
+      const FONTS = {
+        sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+        mono: '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace'
+      };
+
+      const canvas = document.getElementById("puzzleCanvas");
+      const ctx = canvas.getContext("2d");
+
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & TIMELINE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES
+       * =========================================================================
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        // Subtle rust relief offset
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2, -h / 2 + 3, w, h, r);
+        ctx.fill();
+
+        // Main pill body
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.46)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a borderless focus bracket / underline accent beneath a sub-expression
+       */
+      function drawFocusBracket(cx, y, width, progress, color, alpha) {
+        if (progress <= 0.005 || alpha <= 0.005) return;
+        const p = easeInOutCubic(progress);
+        const halfW = (width / 2) * p;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 5;
+        ctx.lineCap = "round";
+
+        // Soft terracotta halo
+        ctx.fillStyle = COLORS.coralGlow;
+        ctx.beginPath();
+        ctx.roundRect(cx - halfW - 10, y - 42, (halfW + 10) * 2, 54, 14);
+        ctx.fill();
+
+        // Crisp underline bracket with end ticks
+        ctx.beginPath();
+        ctx.moveTo(cx - halfW, y + 10);
+        ctx.lineTo(cx - halfW, y + 18);
+        ctx.lineTo(cx + halfW, y + 18);
+        ctx.lineTo(cx + halfW, y + 10);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a clean horizontal hairline divider
+       */
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.faint;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Top Puzzle Progress Dots (1..6) for Beats 2-7
+       */
+      function drawPuzzleTracker(activeNum, alpha) {
+        if (alpha <= 0.005) return;
+        const startX = 210;
+        const gap = 60;
+        const y = 115;
+
+        for (let i = 1; i <= 6; i++) {
+          const x = startX + (i - 1) * gap;
+          const isCur = i === activeNum;
+          const isDone = i < activeNum;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isCur ? COLORS.coral : isDone ? COLORS.ink : COLORS.faint;
+          ctx.beginPath();
+          ctx.arc(x, y, isCur ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `800 ${isCur ? 18 : 14}px ${FONTS.mono}`;
+          ctx.fillStyle = isCur || isDone ? "#FFFFFF" : COLORS.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i), x, y + 1);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (0.0s - 3.0s): KINETIC TITLE HOOK
+       * =========================================================================
+       */
+      function renderBeat1Hook(t) {
+        if (t > 3.1) return;
+        const env = envelope(t, 0.0, 0.35, 2.55, 3.0);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.45));
+        const p2 = easeOutCubic(seg(t, 0.2, 0.65));
+        const p3 = easeOutCubic(seg(t, 0.45, 0.9));
+
+        drawSans("MENTAL SPEED CHALLENGE", 360, 290 + (1 - p1) * 18, 22, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("6 QUICK MATH", 360, 385 + (1 - p2) * 28, 66, "900", COLORS.ink, env * p2, 650);
+        drawSans("PUZZLES", 360, 464 + (1 - p2) * 28, 68, "900", COLORS.coral, env * p2, 650);
+
+        drawMono("TEST YOUR SPEED & ORDER OF OPS", 360, 558 + (1 - p3) * 20, 24, "800", COLORS.rust, env * p3, 640);
+
+        // Numbered pill indicators 1–6
+        const pillXs = [135, 225, 315, 405, 495, 585];
+        for (let i = 0; i < 6; i++) {
+          const delay = 0.75 + i * 0.12;
+          const pop = easeOutBack(seg(t, delay, delay + 0.45));
+          const pAlpha = env * clamp(seg(t, delay, delay + 0.25), 0, 1);
+          const isLast = i === 5;
+          drawPillBadge(
+            String(i + 1),
+            pillXs[i],
+            690,
+            66,
+            66,
+            isLast ? COLORS.rust : i % 2 === 0 ? COLORS.coral : COLORS.ink,
+            "#FFFFFF",
+            pAlpha,
+            clamp(pop, 0, 1.15)
+          );
+        }
+
+        const subP = easeOutCubic(seg(t, 1.55, 2.0));
+        drawSans("SOLVE BEFORE THE ANSWER DROPS", 360, 790, 20, "800", COLORS.slate, env * subP, 620);
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 2 (3.0s - 8.0s): PUZZLE #1 — 100 - 10 × 5 = 50
+       * =========================================================================
+       */
+      function renderBeat2Puzzle1(t) {
+        if (t < 2.95 || t > 8.1) return;
+        const env = envelope(t, 3.0, 3.4, 7.5, 8.0);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(1, env);
+        drawSans("PUZZLE 1  •  ORDER OF OPERATIONS", 360, 175, 21, "800", COLORS.coral, env, 640);
+
+        // Original Expression: 100 - 10 × 5 = ?
+        const exprY = 290;
+        drawExtrudedMono("100 - 10 × 5 = ?", 360, exprY, 52, COLORS.ink, COLORS.faint, 3, env, 1.0);
+
+        // Step 1 (3.8s): Highlight (10 × 5) first -> 50
+        const s1P = easeOutCubic(seg(t, 3.8, 4.35));
+        if (s1P > 0.01) {
+          drawFocusBracket(444, exprY, 185, s1P, COLORS.coral, env);
+          drawSans("STEP 1  •  MULTIPLY FIRST (PEMDAS)", 360, 415, 20, "800", COLORS.coral, env * s1P, 640);
+          drawMono("10 × 5  =  50", 360, 472, 42, "800", COLORS.coral, env * s1P, 620);
+        }
+
+        drawHairline(120, 600, 545, env * s1P * 0.85);
+
+        // Step 2 (5.0s): Morphed expression 100 - 50 -> 50
+        const s2P = easeOutCubic(seg(t, 5.0, 5.5));
+        const ansPop = easeOutBack(seg(t, 5.65, 6.2));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  SUBTRACT LEFT TO RIGHT", 360, 605, 20, "800", COLORS.ink, env * s2P, 640);
+          drawMono("100  −  50", 360, 672, 46, "800", COLORS.ink, env * s2P, 620);
+
+          if (ansPop > 0.01) {
+            const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+            drawExtrudedMono("= 50", 360, 795, 108, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          }
+        }
+
+        // Subtle trap callout (6.1s)
+        const trapP = easeOutCubic(seg(t, 6.1, 6.6));
+        if (trapP > 0.01) {
+          drawSans("COMMON TRAP: (100 − 10) × 5 = 450 ✗", 360, 935, 21, "700", COLORS.rust, env * trapP, 640);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 3 (8.0s - 13.0s): PUZZLE #2 — 50 + 50 ÷ 2 = 75
+       * =========================================================================
+       */
+      function renderBeat3Puzzle2(t) {
+        if (t < 7.95 || t > 13.1) return;
+        const env = envelope(t, 8.0, 8.4, 12.5, 13.0);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(2, env);
+        drawSans("PUZZLE 2  •  DIVISION BEFORE ADDITION", 360, 175, 21, "800", COLORS.coral, env, 650);
+
+        const exprY = 290;
+        drawExtrudedMono("50 + 50 ÷ 2 = ?", 360, exprY, 52, COLORS.ink, COLORS.faint, 3, env, 1.0);
+
+        // Step 1 (8.8s): Highlight (50 ÷ 2) first -> 25
+        const s1P = easeOutCubic(seg(t, 8.8, 9.35));
+        if (s1P > 0.01) {
+          drawFocusBracket(428, exprY, 185, s1P, COLORS.coral, env);
+          drawSans("STEP 1  •  DIVIDE FIRST", 360, 415, 20, "800", COLORS.coral, env * s1P, 640);
+          drawMono("50 ÷ 2  =  25", 360, 472, 42, "800", COLORS.coral, env * s1P, 620);
+        }
+
+        drawHairline(120, 600, 545, env * s1P * 0.85);
+
+        // Step 2 (10.0s): Morphed expression 50 + 25 -> 75
+        const s2P = easeOutCubic(seg(t, 10.0, 10.5));
+        const ansPop = easeOutBack(seg(t, 10.65, 11.2));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  ADD REMAINING TERMS", 360, 605, 20, "800", COLORS.ink, env * s2P, 640);
+          drawMono("50  +  25", 360, 672, 46, "800", COLORS.ink, env * s2P, 620);
+
+          if (ansPop > 0.01) {
+            const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+            drawExtrudedMono("= 75", 360, 795, 108, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          }
+        }
+
+        // Brief trap note (11.1s)
+        const trapP = easeOutCubic(seg(t, 11.1, 11.6));
+        if (trapP > 0.01) {
+          drawSans("NOT (50 + 50) ÷ 2 = 50 ✗", 360, 935, 22, "700", COLORS.rust, env * trapP, 640);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 4 (13.0s - 17.5s): PUZZLE #3 — 25 × 4 - 20 = 80
+       * =========================================================================
+       */
+      function renderBeat4Puzzle3(t) {
+        if (t < 12.95 || t > 17.6) return;
+        const env = envelope(t, 13.0, 13.4, 17.0, 17.5);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(3, env);
+        drawSans("PUZZLE 3  •  ANCHOR PRODUCT SHORTCUT", 360, 175, 21, "800", COLORS.coral, env, 650);
+
+        const exprY = 290;
+        drawExtrudedMono("25 × 4 - 20 = ?", 360, exprY, 52, COLORS.ink, COLORS.faint, 3, env, 1.0);
+
+        // Step 1 (13.75s): Highlight (25 × 4) -> 100
+        const s1P = easeOutCubic(seg(t, 13.75, 14.3));
+        if (s1P > 0.01) {
+          drawFocusBracket(244, exprY, 185, s1P, COLORS.coral, env);
+          drawSans("STEP 1  •  25 × 4 = 100 ANCHOR", 360, 415, 20, "800", COLORS.coral, env * s1P, 640);
+          drawMono("25 × 4  =  100", 360, 472, 42, "800", COLORS.coral, env * s1P, 620);
+        }
+
+        drawHairline(120, 600, 545, env * s1P * 0.85);
+
+        // Step 2 (14.85s): 100 - 20 -> 80
+        const s2P = easeOutCubic(seg(t, 14.85, 15.35));
+        const ansPop = easeOutBack(seg(t, 15.5, 16.05));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  SUBTRACT 20", 360, 605, 20, "800", COLORS.ink, env * s2P, 640);
+          drawMono("100  −  20", 360, 672, 46, "800", COLORS.ink, env * s2P, 620);
+
+          if (ansPop > 0.01) {
+            const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+            drawExtrudedMono("= 80", 360, 795, 108, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 5 (17.5s - 22.5s): PUZZLE #4 — 99 + 99 + 99 = 297
+       * =========================================================================
+       */
+      function renderBeat5Puzzle4(t) {
+        if (t < 17.45 || t > 22.6) return;
+        const env = envelope(t, 17.5, 17.9, 22.0, 22.5);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(4, env);
+        drawSans("PUZZLE 4  •  ROUND & ADJUST SHORTCUT", 360, 175, 21, "800", COLORS.coral, env, 650);
+
+        const exprY = 290;
+        drawExtrudedMono("99 + 99 + 99 = ?", 360, exprY, 50, COLORS.ink, COLORS.faint, 3, env, 1.0);
+
+        // Step 1 (18.3s): Rewrite 99 as (100 - 1) × 3
+        const s1P = easeOutCubic(seg(t, 18.3, 18.85));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  THINK 99 = 100 − 1", 360, 405, 20, "800", COLORS.coral, env * s1P, 640);
+          drawMono("(100 − 1) × 3", 360, 468, 42, "800", COLORS.rust, env * s1P, 620);
+        }
+
+        drawHairline(120, 600, 540, env * s1P * 0.85);
+
+        // Step 2 (19.5s): 300 - 3 -> 297
+        const s2P = easeOutCubic(seg(t, 19.5, 20.0));
+        const ansPop = easeOutBack(seg(t, 20.15, 20.7));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  MULTIPLY & SUBTRACT 3", 360, 600, 20, "800", COLORS.ink, env * s2P, 640);
+          drawMono("300  −  3", 360, 668, 46, "800", COLORS.ink, env * s2P, 620);
+
+          if (ansPop > 0.01) {
+            const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+            drawExtrudedMono("= 297", 360, 795, 108, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 6 (22.5s - 27.5s): PUZZLE #5 — 125 × 8 = 1,000
+       * =========================================================================
+       */
+      function renderBeat6Puzzle5(t) {
+        if (t < 22.45 || t > 27.6) return;
+        const env = envelope(t, 22.5, 22.9, 27.0, 27.5);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(5, env);
+        drawSans("PUZZLE 5  •  PLACE-VALUE SPLIT", 360, 175, 21, "800", COLORS.coral, env, 650);
+
+        const exprY = 290;
+        drawExtrudedMono("125 × 8 = ?", 360, exprY, 56, COLORS.ink, COLORS.faint, 3, env, 1.0);
+
+        // Step 1 (23.3s): Split 125 into (100 × 8) + (25 × 8)
+        const s1P = easeOutCubic(seg(t, 23.3, 23.85));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  SPLIT 125 INTO 100 + 25", 360, 405, 20, "800", COLORS.coral, env * s1P, 640);
+          drawMono("(100 × 8)  +  (25 × 8)", 360, 468, 36, "800", COLORS.rust, env * s1P, 640);
+        }
+
+        drawHairline(120, 600, 540, env * s1P * 0.85);
+
+        // Step 2 (24.5s): 800 + 200 -> 1,000
+        const s2P = easeOutCubic(seg(t, 24.5, 25.0));
+        const ansPop = easeOutBack(seg(t, 25.15, 25.7));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  COMBINE PRODUCTS", 360, 600, 20, "800", COLORS.ink, env * s2P, 640);
+          drawMono("800  +  200", 360, 668, 46, "800", COLORS.ink, env * s2P, 620);
+
+          if (ansPop > 0.01) {
+            const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+            drawExtrudedMono("= 1,000", 360, 795, 102, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 7 (27.5s - 34.5s): PUZZLE #6 BOSS TRAP — 48 ÷ 2(3 + 3) = 144
+       * =========================================================================
+       */
+      function renderBeat7Puzzle6(t) {
+        if (t < 27.45 || t > 34.6) return;
+        const env = envelope(t, 27.5, 27.9, 34.0, 34.5);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(6, env);
+        drawSans("PUZZLE 6  •  VIRAL ORDER OF OPS BOSS", 360, 175, 21, "800", COLORS.coral, env, 650);
+
+        const exprY = 280;
+        drawExtrudedMono("48 ÷ 2(3 + 3) = ?", 360, exprY, 48, COLORS.ink, COLORS.faint, 3, env, 1.0);
+
+        // Step 1 (28.3s): Parentheses first (3 + 3) -> 6 => 48 ÷ 2 × 6
+        const s1P = easeOutCubic(seg(t, 28.3, 28.85));
+        if (s1P > 0.01) {
+          drawFocusBracket(432, exprY, 155, s1P, COLORS.coral, env);
+          drawSans("STEP 1  •  PARENTHESES FIRST: (3 + 3) = 6", 360, 385, 19, "800", COLORS.coral, env * s1P, 650);
+          drawMono("48  ÷  2  ×  6", 360, 442, 42, "800", COLORS.ink, env * s1P, 620);
+        }
+
+        drawHairline(120, 600, 502, env * s1P * 0.85);
+
+        // Step 2 (30.0s): Left-to-right rule for ÷ and ×: (48 ÷ 2) = 24
+        const s2P = easeOutCubic(seg(t, 30.0, 30.55));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  ÷ & × HAVE EQUAL RANK (LEFT → RIGHT)", 360, 555, 19, "800", COLORS.rust, env * s2P, 660);
+          drawMono("(48 ÷ 2) × 6  =  24 × 6", 360, 615, 36, "800", COLORS.ink, env * s2P, 640);
+        }
+
+        // Step 3 (31.5s): 24 × 6 = 144
+        const ansPop = easeOutBack(seg(t, 31.5, 32.05));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("= 144", 360, 745, 108, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+
+        // Modern PEMDAS/BODMAS clarification note (32.3s)
+        const noteP = easeOutCubic(seg(t, 32.3, 32.8));
+        if (noteP > 0.01) {
+          drawSans("MODERN PEMDAS / BODMAS: LEFT TO RIGHT", 360, 868, 19, "800", COLORS.ink, env * noteP, 650);
+          drawSans("(Old implied-juxtaposition trap gives 48 ÷ 12 = 4 ✗)", 360, 906, 18, "600", COLORS.slate, env * noteP, 650);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 8 (34.5s - 38.0s): RAPID-FIRE ANSWER KEY RECAP
+       * =========================================================================
+       */
+      function renderBeat8Recap(t) {
+        if (t < 34.45) return;
+        const env = envelope(t, 34.5, 34.9, 37.45, 38.0);
+        if (env <= 0.005) return;
+
+        const headP = easeOutCubic(seg(t, 34.55, 34.95));
+        drawSans("COMPLETE ANSWER KEY", 360, 145, 26, "900", COLORS.coral, env * headP, 640);
+        drawSans("ALL 6 PUZZLES SOLVED", 360, 190, 19, "700", COLORS.slate, env * headP, 640);
+
+        drawHairline(110, 610, 235, env * headP * 0.85);
+
+        const rows = [
+          { num: "1.", eq: "100 − 10 × 5", ans: "= 50" },
+          { num: "2.", eq: "50 + 50 ÷ 2", ans: "= 75" },
+          { num: "3.", eq: "25 × 4 − 20", ans: "= 80" },
+          { num: "4.", eq: "99 + 99 + 99", ans: "= 297" },
+          { num: "5.", eq: "125 × 8", ans: "= 1,000" },
+          { num: "6.", eq: "48 ÷ 2(3 + 3)", ans: "= 144" }
+        ];
+
+        const startY = 305;
+        const rowGap = 112;
+
+        for (let i = 0; i < rows.length; i++) {
+          const delay = 34.75 + i * 0.14;
+          const rp = easeOutCubic(seg(t, delay, delay + 0.4));
+          const rAlpha = env * rp;
+          if (rAlpha <= 0.005) continue;
+
+          const y = startY + i * rowGap + (1 - rp) * 16;
+
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+
+          // Left index
+          ctx.font = `800 30px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.slate;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(rows[i].num, 90, y);
+
+          // Left-aligned expression
+          ctx.font = `800 32px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(rows[i].eq, 155, y);
+
+          // Right-aligned terracotta coral answer
+          ctx.font = `800 36px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.coral;
+          ctx.textAlign = "right";
+          ctx.fillText(rows[i].ans, 630, y);
+
+          ctx.restore();
+
+          if (i < rows.length - 1) {
+            drawHairline(90, 630, y + rowGap * 0.5, rAlpha * 0.55);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (38.0s SEAMLESS LOOP)
+       * =========================================================================
+       */
+      function renderFrame(timeSec) {
+        const t = ((timeSec % TOTAL_DURATION) + TOTAL_DURATION) % TOTAL_DURATION;
+
+        // Pure white #FFFFFF background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Choreographed 8-Beat Sequence
+        renderBeat1Hook(t);
+        renderBeat2Puzzle1(t);
+        renderBeat3Puzzle2(t);
+        renderBeat4Puzzle3(t);
+        renderBeat5Puzzle4(t);
+        renderBeat6Puzzle5(t);
+        renderBeat7Puzzle6(t);
+        renderBeat8Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI controls)
+        const progress = t / TOTAL_DURATION;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx / FPS);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame / FPS);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

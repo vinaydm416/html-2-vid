@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ages in Aptitude — Visual Timelines &amp; Worked Examples</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="agesCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS (STRICT 24FPS DETERMINISTIC TIMELINE)
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_FRAMES = 1152; // 48.0 seconds @ 24fps
+      const TOTAL_DURATION = TOTAL_FRAMES / FPS; // 48.0s
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        ink: "#1F2421",
+        slate: "#5A625E",
+        hairline: "#E4E6E5",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        wash: "rgba(224, 120, 70, 0.13)",
+        inkWash: "rgba(31, 36, 33, 0.08)",
+        track: "#F1F3F2"
+      };
+
+      const FONTS = {
+        sans: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+        mono: '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace'
+      };
+
+      const canvas = document.getElementById("agesCanvas");
+      const ctx = canvas.getContext("2d");
+
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & SEGMENT ENVELOPE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES (TACTILE RELIEF & GUARANTEED NON-OVERLAP)
+       * =========================================================================
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        // Subtle rust relief offset
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2, -h / 2 + 3, w, h, r);
+        ctx.fill();
+
+        // Main pill body
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.42)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Top Section Progress Tracker Dots (1..4)
+       */
+      function drawSectionTracker(activeNum, alpha) {
+        if (alpha <= 0.005) return;
+        const startX = 270;
+        const gap = 60;
+        const y = 104;
+
+        for (let i = 1; i <= 4; i++) {
+          const x = startX + (i - 1) * gap;
+          const isCur = i === activeNum;
+          const isDone = i < activeNum;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isCur ? COLORS.coral : isDone ? COLORS.ink : COLORS.hairline;
+          ctx.beginPath();
+          ctx.arc(x, y, isCur ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `800 ${isCur ? 18 : 14}px ${FONTS.mono}`;
+          ctx.fillStyle = isCur || isDone ? "#FFFFFF" : COLORS.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i), x, y + 1);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * Draws a rigid dimension bracket between x1 and x2 at y with optional terracotta wash.
+       */
+      function drawRigidGapBar(x1, x2, y, label, color, tickDir, alpha) {
+        if (alpha <= 0.005 || Math.abs(x2 - x1) < 8) return;
+        const dir = tickDir === "down" ? 1 : -1;
+        const tickH = 9;
+        const left = Math.min(x1, x2);
+        const w = Math.abs(x2 - x1);
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        // Soft terracotta highlight wash inside the gap span
+        ctx.fillStyle = COLORS.wash;
+        ctx.beginPath();
+        ctx.roundRect(left, y - (dir > 0 ? 4 : 20), w, 24, 6);
+        ctx.fill();
+
+        // Rigid caliper line with vertical end stops
+        ctx.strokeStyle = color || COLORS.coral;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y - dir * tickH);
+        ctx.lineTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.lineTo(x2, y - dir * tickH);
+        ctx.stroke();
+
+        ctx.restore();
+
+        if (label) {
+          drawMono(
+            label,
+            (x1 + x2) / 2,
+            y + dir * 22,
+            19,
+            "800",
+            color || COLORS.coral,
+            alpha,
+            Math.max(200, w + 40)
+          );
+        }
+      }
+
+      /**
+       * Draws a horizontal linear timeline bar with Past (-k), Present (P), Future (+k) nodes.
+       */
+      function drawTimelineAxis(x1, x2, y, nodes, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          const nx = n.x;
+          const isLit = Boolean(n.lit);
+
+          if (isLit) {
+            ctx.fillStyle = COLORS.wash;
+            ctx.beginPath();
+            ctx.arc(nx, y, 16, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          ctx.fillStyle = isLit ? COLORS.coral : COLORS.ink;
+          ctx.beginPath();
+          ctx.arc(nx, y, isLit ? 8 : 6, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (n.topLabel) {
+            drawMono(n.topLabel, nx, y - 24, 17, "800", isLit ? COLORS.coral : COLORS.ink, alpha, 150);
+          }
+          if (n.botLabel) {
+            drawMono(n.botLabel, nx, y + 24, 16, "700", isLit ? COLORS.rust : COLORS.slate, alpha, 160);
+          }
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws segmented ratio unit blocks (e.g., 3 units vs 5 units) with clear unit ticks.
+       */
+      function drawRatioBlockBar(xLeft, y, units, unitWidth, height, fillColor, label, alpha) {
+        if (alpha <= 0.005 || units <= 0) return;
+        const totalW = units * unitWidth;
+        const r = 8;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+
+        // Subtle rust relief shadow
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(xLeft + 2, y + 3, totalW, height, r);
+        ctx.fill();
+
+        // Main bar fill
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(xLeft, y, totalW, height, r);
+        ctx.fill();
+
+        // Crisp white vertical unit dividers
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 2.5;
+        for (let u = 1; u < units; u++) {
+          const ux = xLeft + u * unitWidth;
+          ctx.beginPath();
+          ctx.moveTo(ux, y + 3);
+          ctx.lineTo(ux, y + height - 3);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        if (label) {
+          drawMono(label, xLeft + totalW + 46, y + height / 2, 20, "800", fillColor, alpha, 120);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 0 (0.0s - 3.5s): TITLE HOOK & TIMELINE BADGES
+       * =========================================================================
+       */
+      function renderBeat0Hook(t) {
+        if (t > 3.6) return;
+        const env = envelope(t, 0.0, 0.35, 3.05, 3.5);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.45));
+        const p2 = easeOutCubic(seg(t, 0.2, 0.65));
+        const p3 = easeOutCubic(seg(t, 0.45, 0.9));
+
+        drawSans("QUANTITATIVE APTITUDE MASTERY", 360, 210 + (1 - p1) * 16, 21, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("AGES PROBLEMS", 360, 295 + (1 - p2) * 26, 66, "900", COLORS.ink, env * p2, 650);
+        drawSans("EXPLAINED VISUALLY", 360, 372 + (1 - p2) * 26, 48, "900", COLORS.coral, env * p2, 650);
+
+        drawMono("THE CONSTANT-DIFFERENCE RULE", 360, 455 + (1 - p3) * 18, 23, "800", COLORS.rust, env * p3, 640);
+
+        // Linear Timeline Axis with PAST (-k) / PRESENT (P) / FUTURE (+k) Pills
+        const axisP = easeInOutCubic(seg(t, 0.6, 1.3));
+        const xLeft = 145;
+        const xMid = 360;
+        const xRight = 575;
+        const axisY = 585;
+
+        if (axisP > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = env * axisP;
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 4;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(xLeft, axisY);
+          ctx.lineTo(lerp(xLeft, xRight, axisP), axisY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        const badges = [
+          { title: "PAST", formula: "P − k", x: xLeft, fill: COLORS.ink, delay: 0.75 },
+          { title: "PRESENT", formula: "P", x: xMid, fill: COLORS.coral, delay: 1.0 },
+          { title: "FUTURE", formula: "P + k", x: xRight, fill: COLORS.rust, delay: 1.25 }
+        ];
+
+        for (let i = 0; i < badges.length; i++) {
+          const b = badges[i];
+          const pop = easeOutBack(seg(t, b.delay, b.delay + 0.45));
+          const bA = env * clamp(seg(t, b.delay, b.delay + 0.25), 0, 1);
+          const sc = lerp(0.82, 1.0, clamp(pop, 0, 1.15));
+
+          drawPillBadge(b.title, b.x, axisY, 156, 54, b.fill, "#FFFFFF", bA, sc);
+          drawMono(b.formula, b.x, axisY + 52, 24, "800", b.fill, bA, 150);
+        }
+
+        drawHairline(110, 610, 705, env * p3 * 0.85);
+
+        const footP = easeOutCubic(seg(t, 1.65, 2.15));
+        drawSans("AGE GAP NEVER CHANGES OVER TIME", 360, 775, 24, "800", COLORS.ink, env * footP, 640);
+        drawMono("1 CORE RULE  +  3 WORKED EXAMPLES", 360, 822, 20, "700", COLORS.slate, env * footP, 640);
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (3.5s - 12.5s): CORE RULE — CONSTANT AGE DIFFERENCE (24 YEARS)
+       * =========================================================================
+       */
+      function renderBeat1ConstantDiff(t) {
+        if (t < 3.45 || t > 12.6) return;
+        const env = envelope(t, 3.5, 3.9, 12.0, 12.5);
+        if (env <= 0.005) return;
+
+        drawSectionTracker(1, env);
+        drawSans("CONCEPT 1  •  CONSTANT AGE DIFFERENCE", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Father (36) & Son (12) — Gap is always 24 yrs", 360, 208, 25, "800", COLORS.ink, env, 650);
+
+        // Interactive Age Scale: 0 to 52 years mapped to x = [100, 620] (10px per year)
+        // Phase A (3.9s - 6.3s): Present (Son=12, Father=36)
+        // Phase B (6.3s - 9.0s): 6 Years Ago (Son=6, Father=30)
+        // Phase C (9.0s - 12.5s): 10 Years Later (Son=22, Father=46)
+        const toPastP = easeInOutCubic(seg(t, 6.1, 7.1));
+        const toFutureP = easeInOutCubic(seg(t, 8.9, 10.0));
+
+        let sonAge = 12;
+        let phaseTitle = "TODAY (PRESENT)";
+        if (toFutureP > 0) {
+          sonAge = lerp(6, 22, toFutureP);
+          phaseTitle = toFutureP > 0.5 ? "10 YEARS LATER (+10)" : "6 YEARS AGO (−6)";
+        } else if (toPastP > 0) {
+          sonAge = lerp(12, 6, toPastP);
+          phaseTitle = toPastP > 0.5 ? "6 YEARS AGO (−6)" : "TODAY (PRESENT)";
+        }
+        const fatherAge = sonAge + 24;
+
+        const scaleX0 = 100;
+        const pxPerYr = 10; // 52 yrs = 520px -> x = 620
+        const sonX = scaleX0 + sonAge * pxPerYr;
+        const fatherX = scaleX0 + fatherAge * pxPerYr;
+        const axisY = 395;
+
+        // Current Era Pill Badge
+        drawPillBadge(phaseTitle, 360, 282, 310, 46, COLORS.ink, "#FFFFFF", env, 1.0);
+
+        // Age Scale Line (0 to 50 yrs)
+        drawTimelineAxis(
+          scaleX0,
+          620,
+          axisY,
+          [
+            { x: scaleX0, botLabel: "0" },
+            { x: scaleX0 + 100, botLabel: "10" },
+            { x: scaleX0 + 200, botLabel: "20" },
+            { x: scaleX0 + 300, botLabel: "30" },
+            { x: scaleX0 + 400, botLabel: "40" },
+            { x: scaleX0 + 500, botLabel: "50 yrs" }
+          ],
+          env
+        );
+
+        // Rigid 24-Year Caliper Bar between Son and Father (constant 240px width!)
+        drawRigidGapBar(
+          sonX,
+          fatherX,
+          axisY - 52,
+          "FIXED GAP = 24 YRS",
+          COLORS.coral,
+          "up",
+          env
+        );
+
+        // Son Marker Node (Charcoal Ink)
+        ctx.save();
+        ctx.globalAlpha = env;
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(sonX, axisY, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(sonX, axisY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Father Marker Node (Terracotta Coral)
+        ctx.fillStyle = COLORS.coral;
+        ctx.beginPath();
+        ctx.arc(fatherX, axisY, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(fatherX, axisY, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        drawMono(`Son: ${Math.round(sonAge)}`, sonX, axisY + 54, 21, "800", COLORS.ink, env, 130);
+        drawMono(`Father: ${Math.round(fatherAge)}`, fatherX, axisY + 54, 21, "800", COLORS.coral, env, 160);
+
+        drawHairline(110, 610, 505, env * 0.85);
+
+        // Three Proof Rows Showing 24-Year Invariance (y = 560..940)
+        const r1P = easeOutCubic(seg(t, 4.3, 4.9));
+        const r2P = easeOutCubic(seg(t, 6.8, 7.4));
+        const r3P = easeOutCubic(seg(t, 9.6, 10.2));
+
+        if (r1P > 0.01) {
+          drawMono("Present:       36 − 12  =  24 yrs", 360, 565, 26, "800", COLORS.ink, env * r1P, 640);
+        }
+        if (r2P > 0.01) {
+          drawMono("6 yrs ago:     30 −  6  =  24 yrs", 360, 625, 26, "800", COLORS.slate, env * r2P, 640);
+        }
+        if (r3P > 0.01) {
+          drawMono("10 yrs later:  46 − 22  =  24 yrs", 360, 685, 26, "800", COLORS.rust, env * r3P, 640);
+        }
+
+        const popTakeaway = easeOutBack(seg(t, 10.4, 11.0));
+        if (popTakeaway > 0.01) {
+          drawHairline(140, 580, 745, env * 0.85);
+          const sc = lerp(0.84, 1.0, clamp(popTakeaway, 0, 1.15));
+          drawExtrudedMono(
+            "F − S = CONSTANT",
+            360,
+            845,
+            56,
+            COLORS.coral,
+            COLORS.rust,
+            4,
+            env * clamp(popTakeaway * 2, 0, 1),
+            sc
+          );
+          drawSans("Always equalize ratio gaps before comparing!", 360, 922, 21, "700", COLORS.slate, env * clamp(popTakeaway, 0, 1), 640);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 2 (12.5s - 23.5s): EXAMPLE 1 — RATIO SCALING TRICK (A=18, B=30)
+       * =========================================================================
+       */
+      function renderBeat2Example1(t) {
+        if (t < 12.45 || t > 23.6) return;
+        const env = envelope(t, 12.5, 12.9, 23.0, 23.5);
+        if (env <= 0.005) return;
+
+        drawSectionTracker(2, env);
+        drawSans("EXAMPLE 1  •  RATIO SCALING TRICK", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Now A : B = 3 : 5  •  After 6 yrs = 2 : 3", 360, 208, 27, "800", COLORS.ink, env, 650);
+
+        // Visual Unit Block Comparison (y = 275..535):
+        // Top Group: PRESENT (3 units vs 5 units -> gap = 2 units)
+        // Bottom Group: AFTER 6 YRS (morphs from 2:3 [gap=1] to scaled 4:6 [gap=2]!)
+        const unitW = 46;
+        const barH = 26;
+        const leftMargin = 155;
+
+        const scaleMorph = easeInOutCubic(seg(t, 15.2, 16.5));
+        const futAUnits = lerp(2, 4, scaleMorph);
+        const futBUnits = lerp(3, 6, scaleMorph);
+
+        // PRESENT GROUP
+        drawSans("PRESENT", 95, 295, 17, "800", COLORS.ink, env, 110);
+        drawRatioBlockBar(leftMargin, 272, 3, unitW, barH, COLORS.ink, "A: 3u", env);
+        drawRatioBlockBar(leftMargin, 308, 5, unitW, barH, COLORS.coral, "B: 5u", env);
+        drawMono("Gap = 2 units", 555, 295, 18, "800", COLORS.rust, env, 180);
+
+        // FUTURE (+6 YRS) GROUP
+        const futIn = easeOutCubic(seg(t, 13.6, 14.2));
+        if (futIn > 0.01) {
+          drawSans("+6 YRS", 95, 425, 17, "800", COLORS.coral, env * futIn, 110);
+          drawRatioBlockBar(
+            leftMargin,
+            402,
+            Math.round(futAUnits),
+            unitW,
+            barH,
+            COLORS.ink,
+            scaleMorph > 0.5 ? "A: 4u" : "A: 2u",
+            env * futIn
+          );
+          drawRatioBlockBar(
+            leftMargin,
+            438,
+            Math.round(futBUnits),
+            unitW,
+            barH,
+            COLORS.coral,
+            scaleMorph > 0.5 ? "B: 6u" : "B: 3u",
+            env * futIn
+          );
+
+          const gapLabel = scaleMorph > 0.5 ? "Gap = 2u ✓" : "Gap = 1u (×2)";
+          drawMono(gapLabel, 555, 425, 18, "800", scaleMorph > 0.5 ? COLORS.coral : COLORS.slate, env * futIn, 180);
+        }
+
+        drawHairline(110, 610, 505, env * 0.85);
+
+        // Step-by-Step Live Calculation (y = 548..985)
+        const s1P = easeOutCubic(seg(t, 15.0, 15.6));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  EQUALIZE RATIO DIFFERENCE", 360, 548, 18, "800", COLORS.rust, env * s1P, 650);
+          drawMono("Scale 2 : 3  × 2  →  4 : 6  (Gap = 2 units)", 360, 592, 24, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 17.0, 17.6));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  COMPARE UNIT SHIFT (+6 YEARS)", 360, 652, 18, "800", COLORS.coral, env * s2P, 640);
+          drawMono("A: 3u → 4u  (+1 unit = 6 years)", 360, 696, 26, "800", COLORS.coral, env * s2P, 650);
+        }
+
+        const s3P = easeOutCubic(seg(t, 18.5, 19.1));
+        if (s3P > 0.01) {
+          drawMono("A = 3 × 6 = 18 yrs   •   B = 5 × 6 = 30 yrs", 360, 756, 23, "800", COLORS.slate, env * s3P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 19.6, 20.2));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("A = 18  •  B = 30", 360, 872, 62, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 3 (23.5s - 34.5s): EXAMPLE 2 — PAST-TO-FUTURE SPAN (D=14, M=54)
+       * =========================================================================
+       */
+      function renderBeat3Example2(t) {
+        if (t < 23.45 || t > 34.6) return;
+        const env = envelope(t, 23.5, 23.9, 34.0, 34.5);
+        if (env <= 0.005) return;
+
+        drawSectionTracker(3, env);
+        drawSans("EXAMPLE 2  •  PAST-TO-FUTURE SPAN", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("4 yrs ago: M = 5×D  •  6 yrs hence: M = 3×D", 360, 208, 26, "800", COLORS.ink, env, 650);
+
+        // 3-Node Linear Timeline: -4 yrs (x=145), Present 0 (x=320), +6 yrs (x=575)
+        const xPast = 145;
+        const xPres = 320;
+        const xFut = 575;
+        const axisY = 335;
+
+        drawTimelineAxis(
+          xPast,
+          xFut,
+          axisY,
+          [
+            { x: xPast, topLabel: "−4 YRS", botLabel: "5x : x", lit: true },
+            { x: xPres, topLabel: "NOW", botLabel: "0", lit: false },
+            { x: xFut, topLabel: "+6 YRS", botLabel: "5x+10 : x+10", lit: true }
+          ],
+          env
+        );
+
+        // Total Span Bracket = 4 + 6 = 10 years
+        const spanP = easeOutCubic(seg(t, 24.3, 25.0));
+        if (spanP > 0.01) {
+          drawRigidGapBar(
+            xPast,
+            lerp(xPast, xFut, spanP),
+            axisY + 62,
+            "TOTAL SPAN = 4 + 6 = 10 YEARS",
+            COLORS.coral,
+            "down",
+            env
+          );
+        }
+
+        drawHairline(110, 610, 452, env * 0.85);
+
+        // Step-by-Step Algebraic Equation Transformation (y = 495..985)
+        const s1P = easeOutCubic(seg(t, 25.3, 25.9));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  ADD 10 YEARS TO BOTH AGES", 360, 495, 18, "800", COLORS.rust, env * s1P, 650);
+          drawMono("5x + 10  =  3(x + 10)", 360, 544, 34, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 27.0, 27.6));
+        if (s2P > 0.01) {
+          drawMono("5x + 10  =  3x + 30", 360, 602, 30, "800", COLORS.slate, env * s2P, 650);
+          drawMono("2x = 20   →   x = 10  (4 yrs ago)", 360, 654, 26, "800", COLORS.coral, env * s2P, 650);
+        }
+
+        const s3P = easeOutCubic(seg(t, 28.8, 29.4));
+        if (s3P > 0.01) {
+          drawSans("STEP 2  •  ADD +4 YEARS TO REACH PRESENT", 360, 718, 18, "800", COLORS.rust, env * s3P, 650);
+          drawMono("D = 10 + 4 = 14   •   M = 50 + 4 = 54", 360, 764, 24, "800", COLORS.ink, env * s3P, 650);
+        }
+
+        const ansPop = easeOutBack(seg(t, 30.2, 30.8));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("D = 14  •  M = 54", 360, 882, 62, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 4 (34.5s - 43.5s): EXAMPLE 3 — SUM OF AGES OVER TIME (SON = 15)
+       * =========================================================================
+       */
+      function renderBeat4Example3(t) {
+        if (t < 34.45 || t > 43.6) return;
+        const env = envelope(t, 34.5, 34.9, 43.0, 43.5);
+        if (env <= 0.005) return;
+
+        drawSectionTracker(4, env);
+        drawSans("EXAMPLE 3  •  SUM SHIFT OVER TIME", 360, 158, 21, "800", COLORS.coral, env, 650);
+        drawSans("Present Sum = 60  •  5 yrs ago: F = 4×S", 360, 208, 27, "800", COLORS.ink, env, 650);
+
+        // Visual Sum Bar Morph: Present Sum = 60 -> Minus 2×5 = 10 -> Past Sum = 50 (5 equal parts of 10!)
+        const barLeft = 110;
+        const fullW = 500; // 60 yrs
+        const pastW = (50 / 60) * fullW; // 416.7px for 50 yrs
+        const dropP = easeInOutCubic(seg(t, 35.6, 36.8));
+        const splitP = easeOutCubic(seg(t, 37.3, 38.1));
+
+        const barY = 305;
+        const barH = 44;
+
+        ctx.save();
+        ctx.globalAlpha = env;
+
+        // Ghost outline of original 60-year sum
+        ctx.fillStyle = COLORS.track;
+        ctx.beginPath();
+        ctx.roundRect(barLeft, barY, fullW, barH, 10);
+        ctx.fill();
+
+        // Active sum bar shrinking from 60 to 50
+        const curW = lerp(fullW, pastW, dropP);
+        ctx.fillStyle = dropP > 0.5 ? COLORS.coral : COLORS.ink;
+        ctx.beginPath();
+        ctx.roundRect(barLeft, barY, curW, barH, 10);
+        ctx.fill();
+
+        // Highlight the -10 yrs removed (2 people × 5 yrs)
+        if (dropP > 0.15) {
+          drawMono("−10 yrs", barLeft + pastW + (fullW - pastW) / 2, barY - 22, 17, "800", COLORS.rust, dropP, 110);
+        }
+
+        // Subdivide the 50-year bar into 5 equal parts (4 parts Father, 1 part Son)
+        if (splitP > 0.01) {
+          ctx.strokeStyle = "#FFFFFF";
+          ctx.lineWidth = 3;
+          const partW = pastW / 5;
+          for (let p = 1; p < 5; p++) {
+            const px = barLeft + p * partW;
+            ctx.beginPath();
+            ctx.moveTo(px, barY + 4);
+            ctx.lineTo(px, barY + barH - 4);
+            ctx.stroke();
+          }
+
+          drawMono("Father: 4 parts (40)", barLeft + partW * 2, barY + barH + 24, 18, "800", COLORS.ink, splitP, 260);
+          drawMono("Son: 1p (10)", barLeft + partW * 4.5, barY + barH + 24, 18, "800", COLORS.coral, splitP, 150);
+        }
+        ctx.restore();
+
+        drawHairline(110, 610, 425, env * 0.85);
+
+        // Step-by-Step Calculation (y = 472..985)
+        const s1P = easeOutCubic(seg(t, 35.4, 36.0));
+        if (s1P > 0.01) {
+          drawSans("STEP 1  •  BOTH AGES DROP BY 5 YEARS", 360, 472, 18, "800", COLORS.rust, env * s1P, 650);
+          drawMono("Sum 5 yrs ago = 60 − (2 × 5) = 50", 360, 518, 26, "800", COLORS.ink, env * s1P, 650);
+        }
+
+        const s2P = easeOutCubic(seg(t, 37.2, 37.8));
+        if (s2P > 0.01) {
+          drawSans("STEP 2  •  DIVIDE 50 BY RATIO SUM (4 + 1 = 5)", 360, 582, 18, "800", COLORS.coral, env * s2P, 650);
+          drawMono("Son (5 yrs ago) = 50 ÷ 5 = 10 yrs", 360, 628, 26, "800", COLORS.coral, env * s2P, 650);
+        }
+
+        const s3P = easeOutCubic(seg(t, 38.8, 39.4));
+        if (s3P > 0.01) {
+          drawSans("STEP 3  •  ADD +5 YEARS FOR PRESENT AGE", 360, 692, 18, "800", COLORS.slate, env * s3P, 650);
+          drawMono("Son Now = 10 + 5", 360, 738, 28, "800", COLORS.ink, env * s3P, 620);
+        }
+
+        const ansPop = easeOutBack(seg(t, 39.8, 40.4));
+        if (ansPop > 0.01) {
+          const sc = lerp(0.82, 1.0, clamp(ansPop, 0, 1.15));
+          drawExtrudedMono("SON = 15 YRS", 360, 862, 74, COLORS.coral, COLORS.rust, 5, env * clamp(ansPop * 2, 0, 1), sc);
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 5 (43.5s - 48.0s): CHEAT SHEET RECAP & SEAMLESS LOOP
+       * =========================================================================
+       */
+      function renderBeat5Recap(t) {
+        if (t < 43.45) return;
+        const env = envelope(t, 43.5, 43.9, 47.4, 48.0);
+        if (env <= 0.005) return;
+
+        const headP = easeOutCubic(seg(t, 43.55, 43.95));
+        drawSans("AGES CHEAT SHEET RECAP", 360, 145, 26, "900", COLORS.coral, env * headP, 640);
+        drawSans("CORE RULE + 3 WORKED EXAMPLES", 360, 190, 19, "700", COLORS.slate, env * headP, 640);
+
+        drawHairline(72, 648, 238, env * headP * 0.85);
+
+        const rows = [
+          { tag: "RULE", title: "Constant Age Gap", sub: "F − S never changes", ans: "Fixed Δ" },
+          { tag: "EX 1", title: "Ratio Scaling (3:5 → 2:3)", sub: "Scale 2:3 → 4:6 (+6y)", ans: "18 & 30" },
+          { tag: "EX 2", title: "Past-to-Future (−4y → +6y)", sub: "5x + 10 = 3(x + 10)", ans: "14 & 54" },
+          { tag: "EX 3", title: "Sum Shift (60 → 50)", sub: "Subtract n × k for n people", ans: "Son = 15" }
+        ];
+
+        const startY = 335;
+        const rowGap = 158;
+
+        for (let i = 0; i < rows.length; i++) {
+          const delay = 43.75 + i * 0.16;
+          const rp = easeOutCubic(seg(t, delay, delay + 0.42));
+          const rAlpha = env * rp;
+          if (rAlpha <= 0.005) continue;
+
+          const y = startY + i * rowGap + (1 - rp) * 16;
+
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+
+          // Left tag
+          ctx.font = `800 22px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.coral;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(rows[i].tag, 62, y - 14);
+
+          // Title
+          ctx.font = `800 23px ${FONTS.sans}`;
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(rows[i].title, 138, y - 14);
+
+          // Subtitle rule
+          ctx.font = `700 17px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.slate;
+          ctx.fillText(rows[i].sub, 138, y + 18);
+
+          // Right-aligned answer
+          ctx.font = `800 26px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.rust;
+          ctx.textAlign = "right";
+          ctx.fillText(rows[i].ans, 658, y);
+
+          ctx.restore();
+
+          if (i < rows.length - 1) {
+            drawHairline(62, 658, y + rowGap * 0.5, rAlpha * 0.55);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (1152 FRAMES @ 24FPS = 48.0s LOOP)
+       * =========================================================================
+       */
+      function renderFrame(frameIdx) {
+        const wrappedFrame = ((frameIdx % TOTAL_FRAMES) + TOTAL_FRAMES) % TOTAL_FRAMES;
+        const t = wrappedFrame / FPS;
+
+        // Pure white #FFFFFF canvas background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Choreographed 6-Beat Visual Sequence
+        renderBeat0Hook(t);
+        renderBeat1ConstantDiff(t);
+        renderBeat2Example1(t);
+        renderBeat3Example2(t);
+        renderBeat4Example3(t);
+        renderBeat5Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI controls)
+        const progress = wrappedFrame / TOTAL_FRAMES;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

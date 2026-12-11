@@ -1,0 +1,1299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FRACTIONS: EXPLAINED VISUALLY — Motion Graphics Explainer</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #05070C;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      background-color: #090D16;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.92);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="reelCanvas"></canvas>
+
+  <script>
+    /**
+     * 60-Second (1440 Frames @ 24fps) Vertical Motion Graphics Reel (720 x 1200)
+     * Topic: FRACTIONS: EXPLAINED VISUALLY
+     * Architecture:
+     *  - Single-file self-contained HTML5 Canvas 2D API animation
+     *  - Top 4px progress bar (y=0..4) + compact fixed header ("FRACTIONS: EXPLAINED VISUALLY" at y=36)
+     *  - Top 2-to-3 line Kinetic Karaoke Subtitles (y=68..185) synced word-by-word
+     *  - Main kinetic visual stage strictly inside x=48..672 and y=215..1140
+     *  - Zero HTML buttons, zero overlays, zero tables, zero boxed cards, zero audio
+     */
+    (function () {
+      const canvas = document.getElementById("reelCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Logical 9:15 vertical resolution
+      const W = 720;
+      const H = 1200;
+      const FPS = 24;
+      const TOTAL_FRAMES = 1440; // 60 seconds exact
+
+      // High-Contrast Deep Cosmic Slate & Vibrant Geometry Palette
+      const COLORS = {
+        bg: "#090D16",
+        cyan: "#38BDF8",
+        amber: "#F59E0B",
+        gold: "#FFD166",
+        emerald: "#10B981",
+        rose: "#F43F5E",
+        violet: "#A855F7",
+        white: "#F8FAFC",
+        muted: "#94A3B8",
+        hairline: "rgba(248, 250, 252, 0.12)"
+      };
+
+      const SANS = "Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      const MONO = "'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Monaco, Consolas, monospace";
+
+      // Responsive viewport scaling + crisp devicePixelRatio rendering
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const targetRatio = W / H;
+        const viewRatio = vw / vh;
+
+        let displayW, displayH;
+        if (viewRatio < targetRatio) {
+          displayW = vw;
+          displayH = vw / targetRatio;
+        } else {
+          displayH = vh;
+          displayW = vh * targetRatio;
+        }
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.style.width = `${Math.floor(displayW)}px`;
+        canvas.style.height = `${Math.floor(displayH)}px`;
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resizeCanvas);
+      resizeCanvas();
+
+      // Math & Easing Helpers
+      const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp((v - a) / (b - a));
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp(t), 3);
+      const easeInOutCubic = (t) => {
+        t = clamp(t);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      };
+      const easeOutQuint = (t) => 1 - Math.pow(1 - clamp(t), 5);
+      const easeOutBack = (t) => {
+        t = clamp(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      };
+
+      // Safe-zone text renderer with ctx.measureText() clamping (>= 48px horizontal margins)
+      function drawClampedText(text, x, y, maxWidth, font, color, align = "center", baseline = "middle") {
+        ctx.save();
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.textAlign = align;
+        ctx.textBaseline = baseline;
+        const measured = ctx.measureText(text).width;
+        if (measured > maxWidth && measured > 0) {
+          const scale = maxWidth / measured;
+          ctx.translate(x, y);
+          ctx.scale(scale, scale);
+          ctx.fillText(text, 0, 0);
+        } else {
+          ctx.fillText(text, x, y);
+        }
+        ctx.restore();
+      }
+
+      // Draw a stacked fraction (numerator over crisp horizontal bar over denominator)
+      function drawStackedFraction(num, den, x, y, fontSize, numColor, denColor, barColor, maxWidth = 160, alpha = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const font = `900 ${fontSize}px ${MONO}`;
+        const offset = fontSize * 0.72;
+        const barHalfW = Math.min(maxWidth * 0.48, fontSize * 0.68);
+
+        drawClampedText(String(num), x, y - offset, maxWidth, font, numColor);
+
+        ctx.strokeStyle = barColor;
+        ctx.lineWidth = Math.max(3, fontSize * 0.09);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x - barHalfW, y);
+        ctx.lineTo(x + barHalfW, y);
+        ctx.stroke();
+
+        drawClampedText(String(den), x, y + offset, maxWidth, font, denColor);
+        ctx.restore();
+      }
+
+      // Draw a segmented pie circle with optional slice lift & laser cut lines
+      function drawFractionCircle(cx, cy, radius, totalSlices, filledSlices, fillColor, sliceCutProg = 1, liftAmount = 0, alpha = 1) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const stepAngle = (Math.PI * 2) / totalSlices;
+        const startOffset = -Math.PI / 2;
+
+        // Draw each wedge
+        for (let i = 0; i < totalSlices; i++) {
+          const a0 = startOffset + i * stepAngle;
+          const a1 = a0 + stepAngle;
+          const midA = (a0 + a1) / 2;
+          const isFilled = i < filledSlices;
+          const lift = isFilled ? liftAmount : 0;
+          const ox = Math.cos(midA) * lift;
+          const oy = Math.sin(midA) * lift;
+
+          ctx.save();
+          ctx.translate(cx + ox, cy + oy);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, radius, a0, a1);
+          ctx.closePath();
+
+          if (isFilled) {
+            ctx.fillStyle = fillColor;
+            ctx.globalAlpha = alpha * 0.28;
+            ctx.fill();
+            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = fillColor;
+            ctx.shadowColor = fillColor;
+            ctx.shadowBlur = 14;
+            ctx.lineWidth = 3.5;
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+          } else {
+            ctx.fillStyle = "rgba(248, 250, 252, 0.04)";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(248, 250, 252, 0.22)";
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Animated laser cut radii
+        if (sliceCutProg > 0 && sliceCutProg < 1) {
+          const rCut = radius * easeOutCubic(sliceCutProg);
+          ctx.strokeStyle = COLORS.gold;
+          ctx.shadowColor = COLORS.gold;
+          ctx.shadowBlur = 16;
+          ctx.lineWidth = 3.5;
+          for (let i = 0; i < totalSlices; i++) {
+            const a = startOffset + i * stepAngle;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(cx + Math.cos(a) * rCut, cy + Math.sin(a) * rCut);
+            ctx.stroke();
+          }
+          ctx.shadowBlur = 0;
+        }
+
+        ctx.restore();
+      }
+
+      // Draw a segmented horizontal fraction bar (rounded capsule segments, zero boxed cards)
+      function drawFractionBar(x, y, totalW, height, totalParts, filledParts, fillColor, alpha = 1, secondFillParts = 0, secondFillColor = COLORS.amber) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const gap = totalParts >= 6 ? 8 : 10;
+        const segW = (totalW - gap * (totalParts - 1)) / totalParts;
+        const startX = x - totalW / 2;
+
+        for (let i = 0; i < totalParts; i++) {
+          const sx = startX + i * (segW + gap);
+          const isPrimary = i < filledParts;
+          const isSecondary = !isPrimary && i < filledParts + secondFillParts;
+          const activeColor = isPrimary ? fillColor : isSecondary ? secondFillColor : null;
+
+          ctx.beginPath();
+          ctx.roundRect(sx, y - height / 2, segW, height, 10);
+
+          if (activeColor) {
+            ctx.fillStyle = activeColor;
+            ctx.globalAlpha = alpha * 0.30;
+            ctx.fill();
+            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = activeColor;
+            ctx.shadowColor = activeColor;
+            ctx.shadowBlur = 14;
+            ctx.lineWidth = 3.5;
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+          } else {
+            ctx.fillStyle = "rgba(248, 250, 252, 0.05)";
+            ctx.fill();
+            ctx.strokeStyle = "rgba(248, 250, 252, 0.22)";
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      // Draw a luminous curved flow arrow with arrowhead
+      function drawCurvedArrow(x1, y1, cx, cy, x2, y2, progress, color, width = 3.5, alpha = 1) {
+        const p = easeOutCubic(clamp(progress));
+        if (p <= 0.01 || alpha <= 0.01) return;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = width;
+        ctx.lineCap = "round";
+
+        const steps = 26;
+        const maxStep = Math.max(1, Math.floor(steps * p));
+        ctx.beginPath();
+        for (let i = 0; i <= maxStep; i++) {
+          const t = (i / steps) * (p / (maxStep / steps));
+          const u = 1 - t;
+          const px = u * u * x1 + 2 * u * t * cx + t * t * x2;
+          const py = u * u * y1 + 2 * u * t * cy + t * t * y2;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        if (p > 0.25) {
+          const t = p;
+          const u = 1 - t;
+          const tipX = u * u * x1 + 2 * u * t * cx + t * t * x2;
+          const tipY = u * u * y1 + 2 * u * t * cy + t * t * y2;
+          const dx = 2 * u * (cx - x1) + 2 * t * (x2 - cx);
+          const dy = 2 * u * (cy - y1) + 2 * t * (y2 - cy);
+          const angle = Math.atan2(dy, dx);
+          const headLen = 11;
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(tipX - headLen * Math.cos(angle - 0.42), tipY - headLen * Math.sin(angle - 0.42));
+          ctx.lineTo(tipX - headLen * Math.cos(angle + 0.42), tipY - headLen * Math.sin(angle + 0.42));
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      /**
+       * KINETIC KARAOKE SUBTITLE ENGINE (y=68..185)
+       * Wraps narration into 2–3 balanced lines inside 616px width
+       * and highlights/scales each spoken word in real time synced to 24fps frames.
+       */
+      const KARAOKE_SEGMENTS = [
+        {
+          start: 0,
+          end: 143,
+          accent: COLORS.cyan,
+          text: "What is a fraction? Take one whole, slice it into equal parts, and count the pieces you have—like three out of four."
+        },
+        {
+          start: 144,
+          end: 311,
+          accent: COLORS.amber,
+          text: "Every fraction has three parts: the top numerator counts your pieces, the bar means divide, and the bottom denominator sets total equal parts."
+        },
+        {
+          start: 312,
+          end: 527,
+          accent: COLORS.cyan,
+          text: "Equivalent fractions look different but cover the exact same amount: one-half, two-fourths, and four-eighths all fill half the circle."
+        },
+        {
+          start: 528,
+          end: 767,
+          accent: COLORS.violet,
+          text: "Three fraction types: proper is less than one whole like three-fifths; improper overflows one whole like seven-fourths, which equals mixed number one and three-fourths."
+        },
+        {
+          start: 768,
+          end: 1031,
+          accent: COLORS.emerald,
+          text: "To add one-half plus one-third, never add bottoms! Slice both into six equal sixths: three-sixths plus two-sixths equals five-sixths."
+        },
+        {
+          start: 1032,
+          end: 1271,
+          accent: COLORS.emerald,
+          text: "Multiplying fractions means taking a part of a part: one-half of three-fourths overlaps three out of eight grid squares—three-eighths!"
+        },
+        {
+          start: 1272,
+          end: 1440,
+          accent: COLORS.gold,
+          text: "Fractions, decimals, and percentages all tell the same story: one-half is fifty percent, one-fourth is twenty-five, and three-fourths is seventy-five."
+        }
+      ];
+
+      const layoutCache = new Map();
+      function getKaraokeLayout(seg) {
+        if (layoutCache.has(seg.start)) return layoutCache.get(seg.start);
+
+        const words = seg.text.split(/\s+/);
+        const fontSize = words.length > 26 ? 21 : words.length > 20 ? 23 : 24;
+        const font = `800 ${fontSize}px ${SANS}`;
+        ctx.save();
+        ctx.font = font;
+
+        const maxLineW = W - 104; // >= 52px safe margins on left & right
+        const spaceW = ctx.measureText(" ").width;
+
+        // Balanced wrapping into at most 3 lines
+        const lines = [];
+        let currentLine = [];
+        let currentW = 0;
+
+        words.forEach((word, idx) => {
+          const wWidth = ctx.measureText(word).width;
+          const addW = currentLine.length === 0 ? wWidth : spaceW + wWidth;
+          if (currentW + addW > maxLineW && currentLine.length > 0 && lines.length < 2) {
+            lines.push({ words: currentLine, width: currentW });
+            currentLine = [{ text: word, width: wWidth, index: idx }];
+            currentW = wWidth;
+          } else {
+            currentLine.push({ text: word, width: wWidth, index: idx });
+            currentW += addW;
+          }
+        });
+        if (currentLine.length > 0) {
+          lines.push({ words: currentLine, width: currentW });
+        }
+
+        let maxActualW = 0;
+        lines.forEach((ln) => {
+          if (ln.width > maxActualW) maxActualW = ln.width;
+        });
+        const fitScale = maxActualW > maxLineW ? maxLineW / maxActualW : 1;
+        ctx.restore();
+
+        const weights = words.map((w) => Math.max(2, w.replace(/[^a-zA-Z0-9]/g, "").length) + (/[.,:;?!—]$/.test(w) ? 3 : 0));
+        const totalWeight = weights.reduce((a, b) => a + b, 0);
+        let acc = 0;
+        const wordRanges = weights.map((wt) => {
+          const s = acc / totalWeight;
+          acc += wt;
+          const e = acc / totalWeight;
+          return { start: s, end: e };
+        });
+
+        const result = { lines, fontSize, font, spaceW, fitScale, wordRanges };
+        layoutCache.set(seg.start, result);
+        return result;
+      }
+
+      function drawKineticKaraokeSubtitles(frame) {
+        const seg = KARAOKE_SEGMENTS.find((s) => frame >= s.start && frame <= s.end) || KARAOKE_SEGMENTS[0];
+        const layout = getKaraokeLayout(seg);
+        const segDuration = Math.max(1, seg.end - seg.start);
+        const localProgress = clamp((frame - seg.start) / (segDuration * 0.94));
+
+        const segFadeIn = easeOutCubic(invLerp(seg.start, seg.start + 10, frame));
+        const segFadeOut = 1 - easeInOutCubic(invLerp(seg.end - 8, seg.end, frame));
+        const segAlpha = segFadeIn * segFadeOut;
+
+        const lineCount = layout.lines.length;
+        const lineHeight = layout.fontSize + 8;
+        const blockCenterY = 126; // Strictly inside y=68..185
+        const startY = blockCenterY - ((lineCount - 1) * lineHeight) / 2;
+
+        ctx.save();
+        ctx.globalAlpha = segAlpha;
+        ctx.font = layout.font;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "left";
+
+        layout.lines.forEach((line, lineIdx) => {
+          const y = startY + lineIdx * lineHeight;
+          ctx.save();
+          ctx.translate(W / 2, y);
+          ctx.scale(layout.fitScale, layout.fitScale);
+
+          let cursorX = -line.width / 2;
+          line.words.forEach((wObj) => {
+            const range = layout.wordRanges[wObj.index];
+            const isPast = localProgress > range.end;
+            const isActive = localProgress >= range.start && localProgress <= range.end;
+            const wordMidX = cursorX + wObj.width / 2;
+
+            if (isActive) {
+              const wordT = invLerp(range.start, range.end, localProgress);
+              const popScale = 1 + 0.11 * Math.sin(wordT * Math.PI);
+
+              // Glowing underline accent beneath currently spoken word
+              ctx.save();
+              ctx.strokeStyle = seg.accent;
+              ctx.shadowColor = seg.accent;
+              ctx.shadowBlur = 12;
+              ctx.lineWidth = 3;
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(cursorX, layout.fontSize * 0.62);
+              ctx.lineTo(cursorX + wObj.width * easeOutCubic(Math.min(1, wordT * 1.4)), layout.fontSize * 0.62);
+              ctx.stroke();
+              ctx.restore();
+
+              // Pop-scaled illuminated active word
+              ctx.save();
+              ctx.translate(wordMidX, 0);
+              ctx.scale(popScale, popScale);
+              ctx.fillStyle = seg.accent;
+              ctx.shadowColor = seg.accent;
+              ctx.shadowBlur = 10;
+              ctx.fillText(wObj.text, -wObj.width / 2, 0);
+              ctx.restore();
+            } else if (isPast) {
+              ctx.fillStyle = COLORS.white;
+              ctx.fillText(wObj.text, cursorX, 0);
+            } else {
+              ctx.fillStyle = "rgba(248, 250, 252, 0.36)";
+              ctx.fillText(wObj.text, cursorX, 0);
+            }
+
+            cursorX += wObj.width + layout.spaceW;
+          });
+
+          ctx.restore();
+        });
+
+        // Clean hairline separator below subtitle zone at y=195px
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(48, 195);
+        ctx.lineTo(W - 48, 195);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Deep Cosmic Slate Backdrop (#090D16) with ambient glows & faint geometric grid
+      function drawBackdrop(frame) {
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        const t = frame / TOTAL_FRAMES;
+        const orb1X = W * 0.24 + Math.sin(t * Math.PI * 4) * 75;
+        const orb1Y = H * 0.42 + Math.cos(t * Math.PI * 2) * 90;
+        const g1 = ctx.createRadialGradient(orb1X, orb1Y, 10, orb1X, orb1Y, 370);
+        g1.addColorStop(0, "rgba(56, 189, 248, 0.065)");
+        g1.addColorStop(1, "rgba(56, 189, 248, 0)");
+        ctx.fillStyle = g1;
+        ctx.fillRect(0, 0, W, H);
+
+        const orb2X = W * 0.76 + Math.cos(t * Math.PI * 3) * 75;
+        const orb2Y = H * 0.72 + Math.sin(t * Math.PI * 4) * 85;
+        const g2 = ctx.createRadialGradient(orb2X, orb2Y, 10, orb2X, orb2Y, 380);
+        g2.addColorStop(0, "rgba(245, 158, 11, 0.06)");
+        g2.addColorStop(1, "rgba(245, 158, 11, 0)");
+        ctx.fillStyle = g2;
+        ctx.fillRect(0, 0, W, H);
+
+        // Subtle architectural grid lines strictly inside main diagram zone (y=215..1140)
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.03)";
+        ctx.lineWidth = 1;
+        const gridStep = 64;
+        const shiftY = (frame * 0.35) % gridStep;
+        ctx.beginPath();
+        for (let gx = 48; gx <= W - 48; gx += gridStep) {
+          ctx.moveTo(gx, 215);
+          ctx.lineTo(gx, 1140);
+        }
+        for (let gy = 215 + shiftY; gy <= 1140; gy += gridStep) {
+          ctx.moveTo(48, gy);
+          ctx.lineTo(W - 48, gy);
+        }
+        ctx.stroke();
+      }
+
+      // Top-edge 4px progress bar (y=0..4) & fixed top header ("FRACTIONS: EXPLAINED VISUALLY" at y=36)
+      function drawFixedHeader(frame) {
+        const progress = clamp(frame / (TOTAL_FRAMES - 1));
+
+        ctx.fillStyle = "rgba(248, 250, 252, 0.10)";
+        ctx.fillRect(0, 0, W, 4);
+
+        const grad = ctx.createLinearGradient(0, 0, W * Math.max(0.01, progress), 0);
+        grad.addColorStop(0, COLORS.cyan);
+        grad.addColorStop(0.5, COLORS.amber);
+        grad.addColorStop(1, COLORS.emerald);
+        ctx.fillStyle = grad;
+        ctx.shadowColor = COLORS.cyan;
+        ctx.shadowBlur = 10;
+        ctx.fillRect(0, 0, W * progress, 4);
+        ctx.shadowBlur = 0;
+
+        drawClampedText(
+          "FRACTIONS: EXPLAINED VISUALLY",
+          W / 2,
+          36,
+          W - 96,
+          `900 22px ${SANS}`,
+          "rgba(248, 250, 252, 0.92)"
+        );
+      }
+
+      /**
+       * SCENE 1 (Frames 0–144, 0s–6s) — VISUAL HOOK: WHAT IS A FRACTION?
+       * - Glowing whole golden circle ("1 WHOLE") drops in
+       * - Laser-slices cleanly into 4 equal quarters
+       * - 3 slices lift out and illuminate in electric cyan while 1 remains muted
+       * - Morphs smoothly into the stacked fraction 3 / 4 ("A PART OF AN EQUAL WHOLE")
+       */
+      function renderScene1Hook(f) {
+        const local = f; // 0..144
+        const outro = 1 - easeInOutCubic(invLerp(128, 144, local));
+
+        ctx.save();
+        ctx.globalAlpha = outro;
+
+        // Phase 0 (0..36f): Whole Golden Circle drops in
+        // Phase 1 (36..68f): Laser slices into 4 equal quarters
+        // Phase 2 (68..144f): 3 slices lift out in cyan + stacked 3/4 emerges below
+        const dropIn = easeOutBack(invLerp(0, 24, local));
+        const cutProg = invLerp(32, 62, local);
+        const liftProg = easeOutBack(invLerp(64, 92, local));
+        const isSliced = local >= 32;
+
+        const circleX = W / 2;
+        const circleY = lerp(520, 445, easeInOutCubic(invLerp(68, 96, local)));
+        const radius = 152 * dropIn;
+
+        if (!isSliced) {
+          // Solid glowing golden circle
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(circleX, circleY, radius, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(245, 158, 11, 0.24)";
+          ctx.fill();
+          ctx.strokeStyle = COLORS.amber;
+          ctx.shadowColor = COLORS.amber;
+          ctx.shadowBlur = 22;
+          ctx.lineWidth = 4.5;
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          drawClampedText("1 WHOLE", circleX, circleY, 220, `900 36px ${MONO}`, COLORS.amber);
+          ctx.restore();
+        } else {
+          const filledCount = local >= 64 ? 3 : 0;
+          drawFractionCircle(
+            circleX,
+            circleY,
+            radius,
+            4,
+            filledCount,
+            COLORS.cyan,
+            cutProg,
+            18 * clamp(liftProg),
+            outro
+          );
+
+          if (local < 64) {
+            drawClampedText("4 EQUAL PARTS", circleX, circleY + radius + 54, W - 96, `900 28px ${SANS}`, COLORS.gold);
+          }
+        }
+
+        // Stacked Fraction 3 / 4 & Definition Callout (frames 76..144)
+        const fracIn = easeOutBack(invLerp(76, 98, local));
+        if (fracIn > 0.01) {
+          ctx.save();
+          ctx.translate(W / 2, 765);
+          ctx.scale(fracIn, fracIn);
+
+          drawStackedFraction(3, 4, 0, 0, 74, COLORS.cyan, COLORS.white, COLORS.gold, 180, outro);
+          drawClampedText("A PART OF AN EQUAL WHOLE", 0, 145, W - 96, `900 30px ${SANS}`, COLORS.gold);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 2 (Frames 144–312, 6s–13s, duration 168f) — ANATOMY OF A FRACTION
+       * - Giant stacked 3 / 4 alongside a 4-segment horizontal bar (3 lit cyan, 1 dim)
+       * - Animated callout beams label:
+       *   - Top 3 = NUMERATOR ("HOW MANY PARTS WE HAVE")
+       *   - Middle line = FRACTION BAR ("MEANS ÷ DIVIDE")
+       *   - Bottom 4 = DENOMINATOR ("TOTAL EQUAL PARTS")
+       */
+      function renderScene2Anatomy(f) {
+        const local = f - 144; // 0..168
+        const duration = 168;
+        const intro = easeOutCubic(invLerp(0, 14, local));
+        const outro = 1 - easeInOutCubic(invLerp(duration - 14, duration, local));
+        const alpha = intro * outro;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawClampedText("ANATOMY OF A FRACTION", W / 2, 242, W - 96, `900 25px ${SANS}`, COLORS.amber);
+
+        // Top Horizontal Bar Visual (y = 335): 3 cyan segments + 1 dim segment
+        const barIn = easeOutBack(invLerp(4, 24, local));
+        if (barIn > 0.01) {
+          drawFractionBar(W / 2, 335, 520 * barIn, 54, 4, 3, COLORS.cyan, alpha);
+        }
+
+        // Left Giant Stacked 3 / 4 at x = 165, y = 675
+        const fracX = 165;
+        const fracY = 675;
+        const fracScale = easeOutBack(invLerp(10, 30, local));
+
+        const hlNum = local >= 22 && local < 68;
+        const hlBar = local >= 68 && local < 112;
+        const hlDen = local >= 112;
+
+        ctx.save();
+        ctx.translate(fracX, fracY);
+        ctx.scale(fracScale, fracScale);
+        drawStackedFraction(
+          3,
+          4,
+          0,
+          0,
+          96,
+          hlNum ? COLORS.cyan : COLORS.white,
+          hlDen ? COLORS.amber : COLORS.white,
+          hlBar ? COLORS.emerald : COLORS.gold,
+          170,
+          alpha
+        );
+        ctx.restore();
+
+        // Callout 1: NUMERATOR (frames 22..168) -> y = 515
+        const c1Prog = invLerp(22, 44, local);
+        if (c1Prog > 0.01) {
+          drawCurvedArrow(fracX + 64, fracY - 72, 260, 515, 315, 515, c1Prog, COLORS.cyan, 3.5, alpha);
+          const pop1 = easeOutBack(invLerp(28, 48, local));
+          ctx.save();
+          ctx.translate(332, 515);
+          ctx.scale(pop1, pop1);
+          drawClampedText("NUMERATOR", 0, -16, 330, `900 30px ${SANS}`, COLORS.cyan, "left");
+          drawClampedText("HOW MANY PARTS WE HAVE", 0, 18, 330, `800 20px ${SANS}`, COLORS.muted, "left");
+          ctx.restore();
+        }
+
+        // Callout 2: FRACTION BAR (frames 68..168) -> y = 675
+        const c2Prog = invLerp(68, 90, local);
+        if (c2Prog > 0.01) {
+          drawCurvedArrow(fracX + 76, fracY, 265, 675, 315, 675, c2Prog, COLORS.emerald, 3.5, alpha);
+          const pop2 = easeOutBack(invLerp(74, 94, local));
+          ctx.save();
+          ctx.translate(332, 675);
+          ctx.scale(pop2, pop2);
+          drawClampedText("FRACTION BAR", 0, -16, 330, `900 30px ${SANS}`, COLORS.emerald, "left");
+          drawClampedText("MEANS  ÷  DIVIDE  (3 ÷ 4)", 0, 18, 330, `800 20px ${MONO}`, COLORS.muted, "left");
+          ctx.restore();
+        }
+
+        // Callout 3: DENOMINATOR (frames 112..168) -> y = 835
+        const c3Prog = invLerp(112, 134, local);
+        if (c3Prog > 0.01) {
+          drawCurvedArrow(fracX + 64, fracY + 72, 260, 835, 315, 835, c3Prog, COLORS.amber, 3.5, alpha);
+          const pop3 = easeOutBack(invLerp(118, 138, local));
+          ctx.save();
+          ctx.translate(332, 835);
+          ctx.scale(pop3, pop3);
+          drawClampedText("DENOMINATOR", 0, -16, 330, `900 30px ${SANS}`, COLORS.amber, "left");
+          drawClampedText("TOTAL EQUAL PARTS", 0, 18, 330, `800 20px ${SANS}`, COLORS.muted, "left");
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 3 (Frames 312–528, 13s–22s, duration 216f) — EQUIVALENT FRACTIONS
+       * - Three identical circles arranged cleanly across the stage:
+       *   1. 1 / 2 (1 of 2 halves filled cyan)
+       *   2. Laser-slices into 2 / 4 (2 of 4 quarters filled cyan, identical half-circle area)
+       *   3. Laser-slices into 4 / 8 (4 of 8 eighths filled cyan, identical half-circle area)
+       * - Pulsing "=" signs and "×2" top & bottom multipliers
+       */
+      function renderScene3Equivalent(f) {
+        const local = f - 312; // 0..216
+        const duration = 216;
+        const intro = easeOutCubic(invLerp(0, 14, local));
+        const outro = 1 - easeInOutCubic(invLerp(duration - 14, duration, local));
+        const alpha = intro * outro;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawClampedText("EQUIVALENT FRACTIONS", W / 2, 242, W - 96, `900 25px ${SANS}`, COLORS.cyan);
+        drawClampedText("SAME AMOUNT • MORE SLICES", W / 2, 284, W - 96, `800 20px ${SANS}`, COLORS.muted);
+
+        const cols = [
+          { x: 145, slices: 2, filled: 1, num: 1, den: 2, delay: 8, cutDelay: 24 },
+          { x: 360, slices: 4, filled: 2, num: 2, den: 4, delay: 56, cutDelay: 72 },
+          { x: 575, slices: 8, filled: 4, num: 4, den: 8, delay: 108, cutDelay: 124 }
+        ];
+
+        const circleY = 475;
+        const fracY = 685;
+
+        cols.forEach((col, idx) => {
+          const cIn = easeOutBack(invLerp(col.delay, col.delay + 18, local));
+          if (cIn <= 0.01) return;
+
+          const cutProg = invLerp(col.cutDelay, col.cutDelay + 24, local);
+          drawFractionCircle(col.x, circleY, 82 * cIn, col.slices, col.filled, COLORS.cyan, cutProg, 0, alpha);
+
+          // Stacked fraction directly beneath circle
+          ctx.save();
+          ctx.translate(col.x, fracY);
+          ctx.scale(cIn, cIn);
+          drawStackedFraction(col.num, col.den, 0, 0, 50, COLORS.cyan, COLORS.white, COLORS.gold, 130, alpha);
+          ctx.restore();
+
+          // Equals "=" sign & "×2" top/bottom bridge between columns
+          if (idx < 2) {
+            const midX = (col.x + cols[idx + 1].x) / 2;
+            const eqIn = easeOutBack(invLerp(cols[idx + 1].delay + 8, cols[idx + 1].delay + 24, local));
+            if (eqIn > 0.01) {
+              ctx.save();
+              ctx.translate(midX, fracY);
+              ctx.scale(eqIn, eqIn);
+              drawClampedText("=", 0, 0, 50, `900 48px ${MONO}`, COLORS.emerald);
+              drawClampedText("×2", 0, -56, 70, `900 22px ${MONO}`, COLORS.amber);
+              drawClampedText("×2", 0, 56, 70, `900 22px ${MONO}`, COLORS.amber);
+              ctx.restore();
+            }
+          }
+        });
+
+        // Bottom Golden Rule Banner at y = 895 (frames 148..216)
+        const ruleIn = easeOutBack(invLerp(148, 170, local));
+        if (ruleIn > 0.01) {
+          const pulse = 1 + 0.03 * Math.sin(((local - 170) / 14) * Math.PI * 2);
+          ctx.save();
+          ctx.translate(W / 2, 895);
+          ctx.scale(ruleIn * pulse, ruleIn * pulse);
+
+          ctx.strokeStyle = COLORS.emerald;
+          ctx.shadowColor = COLORS.emerald;
+          ctx.shadowBlur = 18;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(-250, -68);
+          ctx.lineTo(250, -68);
+          ctx.moveTo(-250, 68);
+          ctx.lineTo(250, 68);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          drawClampedText("1/2  =  2/4  =  4/8", 0, -16, W - 96, `900 44px ${MONO}`, COLORS.white);
+          drawClampedText("MULTIPLY TOP & BOTTOM BY SAME NUMBER", 0, 36, W - 96, `800 21px ${SANS}`, COLORS.emerald);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 4 (Frames 528–768, 22s–32s, duration 240f) — THE 3 TYPES OF FRACTIONS
+       * - Visualizes all three types cleanly with filled shape models:
+       *   1. PROPER (3 / 5): Numerator < Denominator -> Less than 1 whole bar
+       *   2. IMPROPER (7 / 4): Numerator > Denominator -> Overflows 1 full circle into a second (4/4 + 3/4)
+       *   3. MIXED (1 3/4): Morphs the 4/4 full circle into a bold "1" beside 3/4, proving 7/4 = 1 3/4
+       */
+      function renderScene4Types(f) {
+        const local = f - 528; // 0..240
+        const duration = 240;
+        const intro = easeOutCubic(invLerp(0, 14, local));
+        const outro = 1 - easeInOutCubic(invLerp(duration - 14, duration, local));
+        const alpha = intro * outro;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawClampedText("THE 3 TYPES OF FRACTIONS", W / 2, 242, W - 96, `900 25px ${SANS}`, COLORS.violet);
+
+        // Tier 1 (y = 375): PROPER FRACTION (3 / 5)
+        const t1In = easeOutBack(invLerp(8, 28, local));
+        if (t1In > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp(t1In);
+          drawClampedText("1. PROPER  (TOP < BOTTOM)", 72, 322, 420, `900 22px ${SANS}`, COLORS.cyan, "left");
+          drawStackedFraction(3, 5, 118, 395, 38, COLORS.cyan, COLORS.white, COLORS.cyan, 110, alpha * clamp(t1In));
+          drawFractionBar(425, 395, 380 * clamp(t1In), 44, 5, 3, COLORS.cyan, alpha * clamp(t1In));
+          ctx.restore();
+        }
+
+        // Hairline separator 1
+        ctx.strokeStyle = COLORS.hairline;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(72, 485);
+        ctx.lineTo(W - 72, 485);
+        ctx.stroke();
+
+        // Tier 2 (y = 625): IMPROPER FRACTION (7 / 4) -> 2 circles (4/4 + 3/4)
+        const t2In = easeOutBack(invLerp(68, 88, local));
+        if (t2In > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp(t2In);
+          drawClampedText("2. IMPROPER  (TOP > BOTTOM)", 72, 535, 440, `900 22px ${SANS}`, COLORS.amber, "left");
+          drawStackedFraction(7, 4, 118, 630, 38, COLORS.amber, COLORS.white, COLORS.amber, 110, alpha * clamp(t2In));
+          drawFractionCircle(330, 630, 64 * clamp(t2In), 4, 4, COLORS.amber, 1, 0, alpha * clamp(t2In));
+          drawClampedText("+", 428, 630, 40, `900 36px ${MONO}`, COLORS.muted);
+          drawFractionCircle(525, 630, 64 * clamp(t2In), 4, 3, COLORS.amber, 1, 0, alpha * clamp(t2In));
+          ctx.restore();
+        }
+
+        // Hairline separator 2
+        ctx.beginPath();
+        ctx.moveTo(72, 735);
+        ctx.lineTo(W - 72, 735);
+        ctx.stroke();
+
+        // Tier 3 (y = 895): MIXED NUMBER (1 3/4) -> Proves 7/4 = 1 3/4
+        const t3In = easeOutBack(invLerp(136, 158, local));
+        if (t3In > 0.01) {
+          const pulse = local >= 175 ? 1 + 0.03 * Math.sin(((local - 175) / 14) * Math.PI * 2) : 1;
+          ctx.save();
+          ctx.globalAlpha = alpha * clamp(t3In);
+          drawClampedText("3. MIXED NUMBER  (WHOLE + FRACTION)", 72, 785, 560, `900 22px ${SANS}`, COLORS.emerald, "left");
+
+          // Left side: 7/4 = 1  3/4
+          ctx.save();
+          ctx.translate(W / 2, 905);
+          ctx.scale(clamp(t3In) * pulse, clamp(t3In) * pulse);
+
+          drawStackedFraction(7, 4, -155, 0, 46, COLORS.amber, COLORS.white, COLORS.amber, 120, alpha * clamp(t3In));
+          drawClampedText("=", -55, 0, 50, `900 48px ${MONO}`, COLORS.white);
+          drawClampedText("1", 40, 0, 90, `900 84px ${MONO}`, COLORS.emerald);
+          drawStackedFraction(3, 4, 135, 0, 46, COLORS.cyan, COLORS.white, COLORS.emerald, 120, alpha * clamp(t3In));
+          ctx.restore();
+
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 5 (Frames 768–1032, 32s–43s, duration 264f) — VISUAL FRACTION ADDITION (1/2 + 1/3)
+       * - Shows why 1/2 + 1/3 != 2/5 (different slice sizes!)
+       * - Subdivides both bars into 6ths: 1/2 -> 3/6 (cyan) and 1/3 -> 2/6 (amber)
+       * - Slides 3 cyan sixths + 2 amber sixths into a single 6-slot bar -> 5 / 6
+       */
+      function renderScene5Addition(f) {
+        const local = f - 768; // 0..264
+        const duration = 264;
+        const intro = easeOutCubic(invLerp(0, 14, local));
+        const outro = 1 - easeInOutCubic(invLerp(duration - 14, duration, local));
+        const alpha = intro * outro;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawClampedText("ADDING FRACTIONS: 1/2 + 1/3", W / 2, 242, W - 96, `900 25px ${SANS}`, COLORS.emerald);
+
+        // Phase 0 (0..78f): Different slice sizes (1/2 vs 1/3) -> warning: "DIFFERENT SLICES ≠ 2/5"
+        // Phase 1 (78..176f): Subdivide into 6ths (3/6 + 2/6)
+        // Phase 2 (176..264f): Unified 6-slot bar -> 5 / 6
+        const isSixthGrid = local >= 78;
+        const mergeProg = easeInOutCubic(invLerp(166, 198, local));
+
+        // Top Bar: 1/2 -> 3/6 (Cyan)
+        const bar1Y = lerp(375, 415, mergeProg);
+        drawStackedFraction(
+          isSixthGrid ? 3 : 1,
+          isSixthGrid ? 6 : 2,
+          112,
+          bar1Y,
+          36,
+          COLORS.cyan,
+          COLORS.white,
+          COLORS.cyan,
+          100,
+          alpha * (1 - mergeProg * 0.65)
+        );
+        drawFractionBar(
+          410,
+          bar1Y,
+          410,
+          48,
+          isSixthGrid ? 6 : 2,
+          isSixthGrid ? 3 : 1,
+          COLORS.cyan,
+          alpha * (1 - mergeProg * 0.65)
+        );
+
+        // Bottom Bar: 1/3 -> 2/6 (Amber)
+        const bar2Y = lerp(505, 415, mergeProg);
+        drawStackedFraction(
+          isSixthGrid ? 2 : 1,
+          isSixthGrid ? 6 : 3,
+          112,
+          bar2Y,
+          36,
+          COLORS.amber,
+          COLORS.white,
+          COLORS.amber,
+          100,
+          alpha * (1 - mergeProg * 0.65)
+        );
+        drawFractionBar(
+          410,
+          bar2Y,
+          410,
+          48,
+          isSixthGrid ? 6 : 3,
+          isSixthGrid ? 2 : 1,
+          COLORS.amber,
+          alpha * (1 - mergeProg * 0.65)
+        );
+
+        // Middle Status Callout (y = 635)
+        if (local < 78) {
+          const warnPop = easeOutBack(invLerp(14, 34, local));
+          ctx.save();
+          ctx.translate(W / 2, 645);
+          ctx.scale(warnPop, warnPop);
+          drawClampedText("UNEQUAL SLICES CANNOT MERGE", 0, -24, W - 96, `900 28px ${SANS}`, COLORS.rose);
+          drawClampedText("1/2 + 1/3  ≠  2/5", 0, 28, W - 96, `900 42px ${MONO}`, COLORS.white);
+          ctx.restore();
+        } else if (local < 176) {
+          const gridPop = easeOutBack(invLerp(78, 98, local));
+          ctx.save();
+          ctx.translate(W / 2, 645);
+          ctx.scale(gridPop, gridPop);
+          drawClampedText("COMMON DENOMINATOR = 6", 0, -24, W - 96, `900 28px ${SANS}`, COLORS.gold);
+          drawClampedText("3/6  +  2/6", 0, 28, W - 96, `900 46px ${MONO}`, COLORS.white);
+          ctx.restore();
+        }
+
+        // Unified 6-Slot Merged Result Bar & 5 / 6 Final Lock (frames 176..264)
+        if (local >= 176) {
+          const resLoc = local - 176;
+          const resIn = easeOutBack(invLerp(0, 20, resLoc));
+          const pulse = 1 + 0.03 * Math.sin((resLoc / 14) * Math.PI * 2);
+
+          // Unified bar showing 3 cyan + 2 amber + 1 empty = 5/6
+          drawFractionBar(W / 2, 575, 520, 58, 6, 3, COLORS.cyan, alpha * resIn, 2, COLORS.amber);
+
+          ctx.save();
+          ctx.translate(W / 2, 815);
+          ctx.scale(resIn * pulse, resIn * pulse);
+
+          ctx.strokeStyle = COLORS.emerald;
+          ctx.shadowColor = COLORS.emerald;
+          ctx.shadowBlur = 18;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(-240, -86);
+          ctx.lineTo(240, -86);
+          ctx.moveTo(-240, 86);
+          ctx.lineTo(240, 86);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          drawClampedText("3/6 + 2/6 =", -80, 0, 260, `900 44px ${MONO}`, COLORS.white);
+          drawStackedFraction(5, 6, 130, 0, 56, COLORS.emerald, COLORS.white, COLORS.emerald, 140, alpha * resIn);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 6 (Frames 1032–1272, 43s–53s, duration 240f) — VISUAL FRACTION MULTIPLICATION (1/2 × 3/4)
+       * - "OF" means multiply!
+       * - Square shaded 3/4 vertically in cyan (3 of 4 vertical columns)
+       * - Horizontal laser cuts the square in half (1/2)
+       * - Overlapping top-left 3 cells glow in radiant emerald out of 8 total grid cells -> 3 / 8
+       */
+      function renderScene6Multiply(f) {
+        const local = f - 1032; // 0..240
+        const duration = 240;
+        const intro = easeOutCubic(invLerp(0, 14, local));
+        const outro = 1 - easeInOutCubic(invLerp(duration - 14, duration, local));
+        const alpha = intro * outro;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+
+        drawClampedText("MULTIPLYING FRACTIONS: 1/2 × 3/4", W / 2, 242, W - 96, `900 25px ${SANS}`, COLORS.emerald);
+        drawClampedText('"OF" MEANS MULTIPLY', W / 2, 284, W - 96, `800 20px ${SANS}`, COLORS.gold);
+
+        // 4 Columns × 2 Rows Area Model Square at (W/2, 515), size = 320 x 240
+        const gridW = 340;
+        const gridH = 220;
+        const gx0 = W / 2 - gridW / 2;
+        const gy0 = 375;
+        const colW = gridW / 4;
+        const rowH = gridH / 2;
+
+        const vSliceIn = easeOutCubic(invLerp(8, 42, local));
+        const hCutProg = easeInOutCubic(invLerp(74, 114, local));
+        const overlapGlow = easeOutCubic(invLerp(116, 152, local));
+
+        // Draw 8 cells (4 cols x 2 rows)
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 4; c++) {
+            const cx = gx0 + c * colW;
+            const cy = gy0 + r * rowH;
+            const inThreeFourths = c < 3;
+            const inTopHalf = r === 0;
+            const isOverlap = inThreeFourths && inTopHalf;
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(cx + 4, cy + 4, colW - 8, rowH - 8, 8);
+
+            if (isOverlap && overlapGlow > 0.05) {
+              ctx.fillStyle = COLORS.emerald;
+              ctx.globalAlpha = alpha * (0.25 + 0.25 * overlapGlow);
+              ctx.fill();
+              ctx.globalAlpha = alpha;
+              ctx.strokeStyle = COLORS.emerald;
+              ctx.shadowColor = COLORS.emerald;
+              ctx.shadowBlur = 16;
+              ctx.lineWidth = 3.5;
+              ctx.stroke();
+              ctx.shadowBlur = 0;
+            } else if (inThreeFourths && vSliceIn > 0.05) {
+              ctx.fillStyle = COLORS.cyan;
+              ctx.globalAlpha = alpha * 0.22 * vSliceIn;
+              ctx.fill();
+              ctx.globalAlpha = alpha;
+              ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+              ctx.lineWidth = 2.5;
+              ctx.stroke();
+            } else {
+              ctx.fillStyle = "rgba(248, 250, 252, 0.04)";
+              ctx.fill();
+              ctx.strokeStyle = "rgba(248, 250, 252, 0.20)";
+              ctx.lineWidth = 2;
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        }
+
+        // Top bracket label: 3/4 (cyan)
+        drawClampedText("3/4 COLUMNS", W / 2 - colW * 0.5, gy0 - 24, 240, `800 20px ${MONO}`, COLORS.cyan);
+
+        // Horizontal laser cutting square in half (1/2)
+        if (hCutProg > 0.01) {
+          const midY = gy0 + rowH;
+          ctx.save();
+          ctx.strokeStyle = COLORS.gold;
+          ctx.shadowColor = COLORS.gold;
+          ctx.shadowBlur = 16;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(gx0 - 18, midY);
+          ctx.lineTo(lerp(gx0 - 18, gx0 + gridW + 18, hCutProg), midY);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          drawClampedText("1/2", gx0 - 52, gy0 + rowH * 0.5, 80, `900 24px ${MONO}`, COLORS.gold);
+          ctx.restore();
+        }
+
+        // Bottom Equation Lock (frames 138..240) at y = 805
+        const eqIn = easeOutBack(invLerp(138, 162, local));
+        if (eqIn > 0.01) {
+          const pulse = 1 + 0.03 * Math.sin(((local - 162) / 14) * Math.PI * 2);
+          ctx.save();
+          ctx.translate(W / 2, 805);
+          ctx.scale(eqIn * pulse, eqIn * pulse);
+
+          drawClampedText("3 OVERLAPPING CELLS / 8 TOTAL", 0, -96, W - 96, `800 22px ${SANS}`, COLORS.emerald);
+
+          drawStackedFraction(1, 2, -175, 0, 48, COLORS.gold, COLORS.white, COLORS.gold, 110, alpha * eqIn);
+          drawClampedText("×", -105, 0, 40, `900 44px ${MONO}`, COLORS.muted);
+          drawStackedFraction(3, 4, -35, 0, 48, COLORS.cyan, COLORS.white, COLORS.cyan, 110, alpha * eqIn);
+          drawClampedText("=", 55, 0, 40, `900 44px ${MONO}`, COLORS.white);
+          drawStackedFraction(3, 8, 155, 0, 56, COLORS.emerald, COLORS.white, COLORS.emerald, 130, alpha * eqIn);
+
+          drawClampedText("TOP × TOP   •   BOTTOM × BOTTOM", 0, 96, W - 96, `800 21px ${SANS}`, COLORS.muted);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * SCENE 7 (Frames 1272–1440, 53s–60s, duration 168f) — REAL-WORLD BRIDGE & PAYOFF FINALE
+       * - Morphs unified fraction benchmarks into:
+       *     1/2 = 50% = 0.5
+       *     1/4 = 25% = 0.25
+       *     3/4 = 75% = 0.75
+       * - Ends on bold glowing emblem: "EQUAL PARTS · CLEAR VISION"
+       */
+      function renderScene7Payoff(f) {
+        const local = f - 1272; // 0..168
+        const intro = easeOutCubic(invLerp(0, 14, local));
+        const loopFade = 1 - easeInOutCubic(invLerp(152, 168, local));
+
+        ctx.save();
+        ctx.globalAlpha = intro * loopFade;
+
+        // Rotating ambient sunburst rays behind bottom emblem
+        ctx.save();
+        ctx.translate(W / 2, 920);
+        ctx.rotate(local * 0.014);
+        for (let i = 0; i < 16; i++) {
+          const ang = (i / 16) * Math.PI * 2;
+          ctx.strokeStyle =
+            i % 3 === 0
+              ? "rgba(56, 189, 248, 0.14)"
+              : i % 3 === 1
+              ? "rgba(245, 158, 11, 0.14)"
+              : "rgba(16, 185, 129, 0.14)";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(ang) * 70, Math.sin(ang) * 70);
+          ctx.lineTo(Math.cos(ang) * 235, Math.sin(ang) * 235);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        drawClampedText("FRACTION • PERCENT • DECIMAL", W / 2, 242, W - 96, `900 25px ${SANS}`, COLORS.gold);
+
+        const benchmarks = [
+          { slices: 2, filled: 1, num: 1, den: 2, pct: "50%", dec: "0.5", color: COLORS.cyan, y: 365, delay: 6 },
+          { slices: 4, filled: 1, num: 1, den: 4, pct: "25%", dec: "0.25", color: COLORS.amber, y: 525, delay: 24 },
+          { slices: 4, filled: 3, num: 3, den: 4, pct: "75%", dec: "0.75", color: COLORS.emerald, y: 685, delay: 42 }
+        ];
+
+        benchmarks.forEach((b, idx) => {
+          const bIn = easeOutBack(invLerp(b.delay, b.delay + 18, local));
+          if (bIn <= 0.01) return;
+
+          ctx.save();
+          ctx.globalAlpha = intro * loopFade * clamp(bIn);
+
+          // Mini fraction circle on left (x = 128)
+          drawFractionCircle(128, b.y, 44 * clamp(bIn), b.slices, b.filled, b.color, 1, 0, intro * loopFade * clamp(bIn));
+
+          // Stacked fraction (x = 245)
+          drawStackedFraction(b.num, b.den, 245, b.y, 38, b.color, COLORS.white, b.color, 100, intro * loopFade * clamp(bIn));
+
+          // = Percent = Decimal
+          drawClampedText("=", 325, b.y, 40, `900 38px ${MONO}`, COLORS.muted);
+          drawClampedText(b.pct, 425, b.y, 130, `900 44px ${MONO}`, b.color);
+          drawClampedText("=", 515, b.y, 40, `900 38px ${MONO}`, COLORS.muted);
+          drawClampedText(b.dec, 605, b.y, 130, `900 44px ${MONO}`, COLORS.white);
+
+          if (idx < 2) {
+            ctx.strokeStyle = COLORS.hairline;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(72, b.y + 78);
+            ctx.lineTo(W - 72, b.y + 78);
+            ctx.stroke();
+          }
+          ctx.restore();
+        });
+
+        // Bold Glowing Emblem: "EQUAL PARTS · CLEAR VISION" (y = 920)
+        const emblemIn = easeOutBack(invLerp(64, 88, local));
+        if (emblemIn > 0.01) {
+          const pulse = 1 + 0.032 * Math.sin(((local - 88) / 14) * Math.PI * 2);
+          ctx.save();
+          ctx.translate(W / 2, 920);
+          ctx.scale(emblemIn * pulse, emblemIn * pulse);
+
+          ctx.strokeStyle = COLORS.cyan;
+          ctx.shadowColor = COLORS.cyan;
+          ctx.shadowBlur = 20;
+          ctx.lineWidth = 4.5;
+          ctx.beginPath();
+          ctx.moveTo(-265, -84);
+          ctx.lineTo(265, -84);
+          ctx.moveTo(-265, 84);
+          ctx.lineTo(265, 84);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          drawClampedText("EQUAL PARTS · CLEAR VISION", 0, -14, W - 96, `900 38px ${SANS}`, COLORS.white);
+          drawClampedText("FRACTIONS MASTERED VISUALLY", 0, 42, W - 96, `800 22px ${SANS}`, COLORS.gold);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // Master Deterministic Frame Renderer (0..1439)
+      function renderFrame(frame) {
+        drawBackdrop(frame);
+
+        if (frame < 144) {
+          renderScene1Hook(frame);
+        } else if (frame < 312) {
+          renderScene2Anatomy(frame);
+        } else if (frame < 528) {
+          renderScene3Equivalent(frame);
+        } else if (frame < 768) {
+          renderScene4Types(frame);
+        } else if (frame < 1032) {
+          renderScene5Addition(frame);
+        } else if (frame < 1272) {
+          renderScene6Multiply(frame);
+        } else {
+          renderScene7Payoff(frame);
+        }
+
+        // Top-edge 4px Progress Bar, Fixed Header & Top 2-3 Line Kinetic Karaoke Subtitles
+        drawFixedHeader(frame);
+        drawKineticKaraokeSubtitles(frame);
+      }
+
+      // Locked 24fps Playback Loop (60s = 1440 frames, auto-play & seamless loop)
+      const FRAME_INTERVAL = 1000 / FPS;
+      let startTime = null;
+
+      function tick(now) {
+        if (startTime === null) startTime = now;
+        const elapsed = now - startTime;
+        const currentFrame = Math.floor(elapsed / FRAME_INTERVAL) % TOTAL_FRAMES;
+        renderFrame(currentFrame);
+        requestAnimationFrame(tick);
+      }
+
+      window.onload = function () {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      };
+    })();
+  </script>
+</body>
+</html>

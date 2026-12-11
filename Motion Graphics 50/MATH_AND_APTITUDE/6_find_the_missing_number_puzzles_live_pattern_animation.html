@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>6 Find the Missing Number Puzzles — Live Pattern Animation</title>
+  <style>
+    /* Ultra-minimalist pure white borderless full-viewport canvas presentation */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(177.7778vw, 100vh);
+      max-width: 100%;
+      max-height: 100%;
+      background-color: #FFFFFF;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sequenceCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /**
+       * =========================================================================
+       * CONFIGURATION & DESIGN TOKENS
+       * =========================================================================
+       */
+      const LOGICAL_W = 720;
+      const LOGICAL_H = 1280;
+      const FPS = 24;
+      const FRAME_MS = 1000 / FPS;
+      const TOTAL_DURATION = 42.0; // 42.0s @ 24fps = 1,008 deterministic frames
+
+      const COLORS = {
+        bg: "#FFFFFF",
+        coral: "#E07846",
+        rust: "#9E4A24",
+        ink: "#1F2421",
+        slate: "#6E7370",
+        faint: "#E4E2DF",
+        track: "#EFECE8",
+        coralGlow: "rgba(224, 120, 70, 0.14)"
+      };
+
+      const FONTS = {
+        sans: '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        mono: '"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace'
+      };
+
+      const canvas = document.getElementById("sequenceCanvas");
+      const ctx = canvas.getContext("2d");
+
+      function setupHighDPICanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = LOGICAL_W * dpr;
+        canvas.height = LOGICAL_H * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC EASING & TIMELINE HELPERS
+       * =========================================================================
+       */
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function easeOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function easeInOutCubic(t) {
+        t = clamp(t, 0, 1);
+        return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      }
+
+      function easeOutBack(t) {
+        t = clamp(t, 0, 1);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      }
+
+      function seg(t, s, e) {
+        if (e <= s) return t >= s ? 1 : 0;
+        return clamp((t - s) / (e - s), 0, 1);
+      }
+
+      function envelope(t, inS, inE, outS, outE) {
+        const fadeIn = easeOutCubic(seg(t, inS, inE));
+        const fadeOut = 1 - easeInOutCubic(seg(t, outS, outE));
+        return fadeIn * fadeOut;
+      }
+
+      /**
+       * =========================================================================
+       * VECTOR DRAWING PRIMITIVES (TACTILE RELIEF & BORDERLESS PRECISION)
+       * =========================================================================
+       */
+
+      /**
+       * Extruded monospace glyph with subtle rust depth for tactile figure-ground clarity.
+       */
+      function drawExtrudedMono(text, x, y, size, faceColor, extrudeColor, depth, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+        ctx.font = `800 ${size}px ${FONTS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        if (depth > 0 && extrudeColor) {
+          ctx.fillStyle = extrudeColor;
+          const layers = Math.max(2, Math.round(depth));
+          for (let i = layers; i >= 1; i--) {
+            ctx.fillText(text, i * 0.85, i * 1.1);
+          }
+        }
+
+        ctx.fillStyle = faceColor;
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+
+      /**
+       * Clean geometric sans-serif text with automatic max-width guard.
+       */
+      function drawSans(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.sans}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.sans}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      /**
+       * Clean monospace formula/number text with automatic max-width guard.
+       */
+      function drawMono(text, x, y, size, weight, color, alpha, maxW) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.font = `${weight} ${size}px ${FONTS.mono}`;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        const limit = maxW || 640;
+        const measured = ctx.measureText(text).width;
+        if (measured > limit) {
+          ctx.font = `${weight} ${Math.floor(size * (limit / measured))}px ${FONTS.mono}`;
+        }
+
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      /**
+       * Borderless floating terracotta/ink pill badge.
+       */
+      function drawPillBadge(label, x, y, w, h, fillColor, textColor, alpha, scale) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        if (scale && scale !== 1) {
+          ctx.scale(scale, scale);
+        }
+
+        const r = h / 2;
+
+        // Subtle rust relief offset
+        ctx.fillStyle = COLORS.rust;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + 2, -h / 2 + 3, w, h, r);
+        ctx.fill();
+
+        // Main pill body
+        ctx.fillStyle = fillColor;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, r);
+        ctx.fill();
+
+        ctx.font = `800 ${Math.round(h * 0.46)}px ${FONTS.mono}`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, 1);
+
+        ctx.restore();
+      }
+
+      /**
+       * Clean horizontal hairline divider.
+       */
+      function drawHairline(x1, x2, y, alpha) {
+        if (alpha <= 0.005) return;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.strokeStyle = COLORS.faint;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x1, y);
+        ctx.lineTo(x2, y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Top Puzzle Progress Dots (1..6).
+       */
+      function drawPuzzleTracker(activeNum, alpha) {
+        if (alpha <= 0.005) return;
+        const startX = 210;
+        const gap = 60;
+        const y = 112;
+
+        for (let i = 1; i <= 6; i++) {
+          const x = startX + (i - 1) * gap;
+          const isCur = i === activeNum;
+          const isDone = i < activeNum;
+
+          ctx.save();
+          ctx.globalAlpha = clamp(alpha, 0, 1);
+          ctx.fillStyle = isCur ? COLORS.coral : isDone ? COLORS.ink : COLORS.faint;
+          ctx.beginPath();
+          ctx.arc(x, y, isCur ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = `800 ${isCur ? 18 : 14}px ${FONTS.mono}`;
+          ctx.fillStyle = isCur || isDone ? "#FFFFFF" : COLORS.slate;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(i), x, y + 1);
+          ctx.restore();
+        }
+      }
+
+      /**
+       * Draws an animated jump arc between two sequence terms (above or below)
+       * with an animated trajectory dot and a crisp monospace operator label.
+       */
+      function drawJumpArc(x1, x2, yBase, arcHeight, direction, label, progress, isFinalStep, alpha) {
+        if (progress <= 0.005 || alpha <= 0.005) return;
+        const p = easeInOutCubic(progress);
+        const dir = direction === "down" ? 1 : -1;
+        const midX = (x1 + x2) / 2;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.lineCap = "round";
+
+        // Soft terracotta halo on active/final jump
+        if (isFinalStep) {
+          ctx.strokeStyle = COLORS.coralGlow;
+          ctx.lineWidth = 10;
+          ctx.beginPath();
+          const steps = 28;
+          const maxI = Math.floor(steps * p);
+          for (let i = 0; i <= maxI; i++) {
+            const u = i / steps;
+            const px = lerp(x1, x2, u);
+            const py = yBase + dir * Math.sin(u * Math.PI) * arcHeight;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+
+        // Main arc trajectory
+        ctx.strokeStyle = isFinalStep ? COLORS.coral : COLORS.rust;
+        ctx.lineWidth = isFinalStep ? 4.5 : 3.5;
+        ctx.beginPath();
+        const steps = 28;
+        const maxI = Math.floor(steps * p);
+        for (let i = 0; i <= maxI; i++) {
+          const u = i / steps;
+          const px = lerp(x1, x2, u);
+          const py = yBase + dir * Math.sin(u * Math.PI) * arcHeight;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        // Origin anchor dot
+        ctx.fillStyle = isFinalStep ? COLORS.coral : COLORS.rust;
+        ctx.beginPath();
+        ctx.arc(x1, yBase, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Moving tip dot
+        const tipU = maxI / steps;
+        const tipX = lerp(x1, x2, tipU);
+        const tipY = yBase + dir * Math.sin(tipU * Math.PI) * arcHeight;
+        ctx.beginPath();
+        ctx.arc(tipX, tipY, isFinalStep ? 5.5 : 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Operator label at apex of arc
+        if (label && p > 0.35) {
+          const labelAlpha = clamp((p - 0.35) / 0.45, 0, 1) * alpha;
+          const apexY = yBase + dir * (arcHeight + 22);
+          drawMono(
+            label,
+            midX,
+            apexY,
+            isFinalStep ? 24 : 21,
+            "800",
+            isFinalStep ? COLORS.coral : COLORS.rust,
+            labelAlpha,
+            110
+          );
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a clean, evenly spaced sequence row with upper jump arcs,
+       * optional lower power/sub-labels, missing-slot pulse, and final pop reveal.
+       */
+      function renderSequencePuzzle(t, cfg) {
+        const {
+          puzzleNum,
+          startT,
+          endT,
+          eyebrow,
+          terms,
+          answer,
+          jumpLabels,
+          subLabels,
+          formulaTitle,
+          formulaMain,
+          formulaSub,
+          revealT
+        } = cfg;
+
+        if (t < startT - 0.05 || t > endT + 0.05) return;
+        const env = envelope(t, startT, startT + 0.4, endT - 0.45, endT);
+        if (env <= 0.005) return;
+
+        drawPuzzleTracker(puzzleNum, env);
+        drawSans(eyebrow, 360, 172, 21, "800", COLORS.coral, env, 650);
+
+        // Compute horizontal layout for N terms + 1 missing target slot
+        const totalSlots = terms.length + 1;
+        const marginX = totalSlots >= 7 ? 62 : totalSlots === 6 ? 72 : 95;
+        const spanW = LOGICAL_W - marginX * 2;
+        const stepX = spanW / (totalSlots - 1);
+        const slotXs = [];
+        for (let i = 0; i < totalSlots; i++) {
+          slotXs.push(marginX + i * stepX);
+        }
+
+        const seqY = 395;
+        const fontSize = totalSlots >= 7 ? 42 : totalSlots === 6 ? 48 : 56;
+
+        // 1. Draw given terms with staggered entrance
+        for (let i = 0; i < terms.length; i++) {
+          const termIn = easeOutCubic(seg(t, startT + 0.1 + i * 0.08, startT + 0.45 + i * 0.08));
+          const isHelperPair = puzzleNum === 6 && i >= 4 && t >= revealT - 0.7;
+          drawExtrudedMono(
+            String(terms[i]),
+            slotXs[i],
+            seqY + (1 - termIn) * 16,
+            fontSize,
+            isHelperPair ? COLORS.coral : COLORS.ink,
+            isHelperPair ? COLORS.rust : COLORS.faint,
+            3,
+            env * termIn,
+            isHelperPair ? 1.06 : 1.0
+          );
+
+          // Optional sub-label (e.g., 1², 2², 3², 4², 5² for Puzzle #3)
+          if (subLabels && subLabels[i]) {
+            const subP = easeOutCubic(seg(t, startT + 0.65 + i * 0.25, startT + 1.05 + i * 0.25));
+            drawMono(
+              subLabels[i],
+              slotXs[i],
+              seqY + 52,
+              21,
+              "800",
+              COLORS.rust,
+              env * subP,
+              90
+            );
+          }
+        }
+
+        // 2. Draw missing target slot ("?" morphing into final terracotta coral answer)
+        const targetX = slotXs[totalSlots - 1];
+        const qIn = easeOutCubic(seg(t, startT + 0.45, startT + 0.8));
+        const revP = seg(t, revealT, revealT + 0.55);
+
+        if (revP < 0.35) {
+          const qAlpha = env * qIn * (1 - revP / 0.35);
+          // Subtle terracotta target underline
+          ctx.save();
+          ctx.globalAlpha = qAlpha;
+          ctx.strokeStyle = COLORS.coral;
+          ctx.lineWidth = 4.5;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(targetX - 24, seqY + 34);
+          ctx.lineTo(targetX + 24, seqY + 34);
+          ctx.stroke();
+          ctx.restore();
+
+          drawExtrudedMono("?", targetX, seqY - 2, fontSize, COLORS.coral, COLORS.rust, 3, qAlpha, 1.0);
+        }
+
+        if (revP > 0.01) {
+          const pop = easeOutBack(revP);
+          const sc = lerp(0.75, 1.06, clamp(pop, 0, 1.18));
+          drawExtrudedMono(
+            String(answer),
+            targetX,
+            seqY,
+            fontSize + 4,
+            COLORS.coral,
+            COLORS.rust,
+            4,
+            env * clamp(revP * 2.2, 0, 1),
+            sc
+          );
+
+          if (subLabels && subLabels[totalSlots - 1]) {
+            drawMono(
+              subLabels[totalSlots - 1],
+              targetX,
+              seqY + 54,
+              23,
+              "800",
+              COLORS.coral,
+              env * clamp(revP * 2, 0, 1),
+              90
+            );
+          }
+        }
+
+        // 3. Draw animated jump arcs between adjacent terms
+        if (jumpLabels && jumpLabels.length > 0) {
+          const arcStartBase = startT + 0.75;
+          const arcSpan = (revealT - 0.25 - arcStartBase) / jumpLabels.length;
+
+          for (let j = 0; j < jumpLabels.length; j++) {
+            const jStart = arcStartBase + j * arcSpan;
+            const jEnd = jStart + Math.min(0.65, arcSpan * 1.15);
+            const jProg = seg(t, jStart, jEnd);
+            const isFinal = j === jumpLabels.length - 1;
+            drawJumpArc(
+              slotXs[j] + 10,
+              slotXs[j + 1] - 10,
+              seqY - 36,
+              isFinal ? 56 : 44,
+              "up",
+              jumpLabels[j],
+              jProg,
+              isFinal,
+              env
+            );
+          }
+        }
+
+        // Special Fibonacci dual-connector arcs for Puzzle #6 (5 + 8 -> 13)
+        if (puzzleNum === 6) {
+          // Show early Fibonacci pair arcs (1+1->2, 1+2->3, 2+3->5, 3+5->8) and final (5+8->13)
+          const fibPairs = [
+            { a: 0, b: 1, to: 2, label: "1+1=2", st: startT + 0.75 },
+            { a: 1, b: 2, to: 3, label: "1+2=3", st: startT + 1.25 },
+            { a: 2, b: 3, to: 4, label: "2+3=5", st: startT + 1.75 },
+            { a: 3, b: 4, to: 5, label: "3+5=8", st: startT + 2.25 },
+            { a: 4, b: 5, to: 6, label: "5+8=13", st: revealT - 0.65 }
+          ];
+
+          for (let k = 0; k < fibPairs.length; k++) {
+            const fp = fibPairs[k];
+            const isFinal = k === fibPairs.length - 1;
+            const pArc = seg(t, fp.st, fp.st + 0.6);
+            if (pArc <= 0.005) continue;
+
+            // Fade earlier helper arcs slightly once final pair lights up
+            const fadePrev = !isFinal && t >= revealT - 0.65 ? 0.35 : 1.0;
+
+            drawJumpArc(
+              slotXs[fp.a],
+              slotXs[fp.to] - 6,
+              seqY - 34,
+              isFinal ? 68 : 48,
+              "up",
+              isFinal ? "5 + 8" : "",
+              pArc,
+              isFinal,
+              env * fadePrev
+            );
+            drawJumpArc(
+              slotXs[fp.b],
+              slotXs[fp.to] - 4,
+              seqY + 34,
+              isFinal ? 52 : 36,
+              "down",
+              fp.label,
+              pArc,
+              isFinal,
+              env * fadePrev
+            );
+          }
+        }
+
+        // 4. Lower Stage Pattern Breakdown & Final Callout (y = 560..980)
+        drawHairline(120, 600, 545, env * 0.85);
+
+        const ruleP = easeOutCubic(seg(t, startT + 0.85, startT + 1.4));
+        drawSans(formulaTitle, 360, 610, 22, "800", COLORS.coral, env * ruleP, 640);
+        drawMono(formulaMain, 360, 682 + (1 - ruleP) * 14, 38, "800", COLORS.ink, env * ruleP, 650);
+
+        if (revP > 0.01) {
+          const subReveal = easeOutCubic(seg(t, revealT + 0.1, revealT + 0.55));
+          drawSans(
+            formulaSub,
+            360,
+            775 + (1 - subReveal) * 12,
+            26,
+            "800",
+            COLORS.rust,
+            env * subReveal,
+            640
+          );
+
+          const pop = easeOutBack(revP);
+          const sc = lerp(0.84, 1.0, clamp(pop, 0, 1.15));
+          drawExtrudedMono(
+            `= ${answer}`,
+            360,
+            900,
+            104,
+            COLORS.coral,
+            COLORS.rust,
+            5,
+            env * clamp(revP * 2, 0, 1),
+            sc
+          );
+        }
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 1 (0.0s - 3.0s): KINETIC TITLE HOOK
+       * =========================================================================
+       */
+      function renderBeat1Hook(t) {
+        if (t > 3.1) return;
+        const env = envelope(t, 0.0, 0.35, 2.55, 3.0);
+        if (env <= 0.005) return;
+
+        const p1 = easeOutCubic(seg(t, 0.05, 0.45));
+        const p2 = easeOutCubic(seg(t, 0.2, 0.65));
+        const p3 = easeOutCubic(seg(t, 0.45, 0.9));
+
+        drawSans("NUMBER SERIES CHALLENGE", 360, 290 + (1 - p1) * 18, 22, "800", COLORS.coral, env * p1, 640);
+
+        drawSans("FIND THE", 360, 385 + (1 - p2) * 28, 66, "900", COLORS.ink, env * p2, 650);
+        drawSans("MISSING NUMBER", 360, 464 + (1 - p2) * 28, 60, "900", COLORS.coral, env * p2, 650);
+
+        drawMono("SPOT THE PATTERN IN SECONDS", 360, 558 + (1 - p3) * 20, 24, "800", COLORS.rust, env * p3, 640);
+
+        // Numbered pill indicators 1–6
+        const pillXs = [135, 225, 315, 405, 495, 585];
+        for (let i = 0; i < 6; i++) {
+          const delay = 0.75 + i * 0.12;
+          const pop = easeOutBack(seg(t, delay, delay + 0.45));
+          const pAlpha = env * clamp(seg(t, delay, delay + 0.25), 0, 1);
+          drawPillBadge(
+            String(i + 1),
+            pillXs[i],
+            690,
+            66,
+            66,
+            i === 5 ? COLORS.rust : i % 2 === 0 ? COLORS.coral : COLORS.ink,
+            "#FFFFFF",
+            pAlpha,
+            clamp(pop, 0, 1.15)
+          );
+        }
+
+        const subP = easeOutCubic(seg(t, 1.55, 2.0));
+        drawSans("6 SEQUENCES  •  LIVE VISUAL PROOFS", 360, 790, 20, "800", COLORS.slate, env * subP, 620);
+      }
+
+      /**
+       * =========================================================================
+       * BEAT 8 (37.5s - 42.0s): COMPLETE ANSWER KEY RECAP
+       * =========================================================================
+       */
+      function renderBeat8Recap(t) {
+        if (t < 37.45) return;
+        const env = envelope(t, 37.5, 37.9, 41.35, 42.0);
+        if (env <= 0.005) return;
+
+        const headP = easeOutCubic(seg(t, 37.55, 37.95));
+        drawSans("COMPLETE ANSWER KEY", 360, 140, 26, "900", COLORS.coral, env * headP, 640);
+        drawSans("ALL 6 PATTERNS SOLVED", 360, 184, 19, "700", COLORS.slate, env * headP, 640);
+
+        drawHairline(110, 610, 228, env * headP * 0.85);
+
+        const rows = [
+          { num: "1.", seq: "2, 4, 8, 16, __", rule: "×2", ans: "32" },
+          { num: "2.", seq: "3, 6, 11, 18, 27, __", rule: "+odd", ans: "38" },
+          { num: "3.", seq: "1, 4, 9, 16, 25, __", rule: "n²", ans: "36" },
+          { num: "4.", seq: "2, 6, 12, 20, 30, __", rule: "+even", ans: "42" },
+          { num: "5.", seq: "100, 90, 81, 73, 66, __", rule: "−10..−6", ans: "60" },
+          { num: "6.", seq: "1, 1, 2, 3, 5, 8, __", rule: "Fib", ans: "13" }
+        ];
+
+        const startY = 298;
+        const rowGap = 114;
+
+        for (let i = 0; i < rows.length; i++) {
+          const delay = 37.75 + i * 0.14;
+          const rp = easeOutCubic(seg(t, delay, delay + 0.4));
+          const rAlpha = env * rp;
+          if (rAlpha <= 0.005) continue;
+
+          const y = startY + i * rowGap + (1 - rp) * 16;
+
+          ctx.save();
+          ctx.globalAlpha = rAlpha;
+
+          // Index number
+          ctx.font = `800 26px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.slate;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(rows[i].num, 75, y);
+
+          // Sequence text
+          ctx.font = `800 25px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.ink;
+          ctx.fillText(rows[i].seq, 128, y);
+
+          // Subtle rule tag
+          ctx.font = `700 18px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.rust;
+          ctx.textAlign = "right";
+          ctx.fillText(`(${rows[i].rule})`, 558, y);
+
+          // Right-aligned terracotta coral answer
+          ctx.font = `800 36px ${FONTS.mono}`;
+          ctx.fillStyle = COLORS.coral;
+          ctx.textAlign = "right";
+          ctx.fillText(rows[i].ans, 645, y);
+
+          ctx.restore();
+
+          if (i < rows.length - 1) {
+            drawHairline(75, 645, y + rowGap * 0.5, rAlpha * 0.55);
+          }
+        }
+      }
+
+      /**
+       * =========================================================================
+       * MAIN DETERMINISTIC FRAME RENDERER (42.0s SEAMLESS LOOP)
+       * =========================================================================
+       */
+      function renderFrame(timeSec) {
+        const t = ((timeSec % TOTAL_DURATION) + TOTAL_DURATION) % TOTAL_DURATION;
+
+        // Pure white #FFFFFF canvas background
+        ctx.fillStyle = COLORS.bg;
+        ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+        // Beat 1: Title Hook (0.0s - 3.0s)
+        renderBeat1Hook(t);
+
+        // Beat 2: Puzzle 1 — 2, 4, 8, 16, __? -> 32 (3.0s - 8.5s)
+        renderSequencePuzzle(t, {
+          puzzleNum: 1,
+          startT: 3.0,
+          endT: 8.5,
+          eyebrow: "PUZZLE 1  •  GEOMETRIC DOUBLING",
+          terms: [2, 4, 8, 16],
+          answer: 32,
+          jumpLabels: ["×2", "×2", "×2", "×2"],
+          subLabels: null,
+          formulaTitle: "MULTIPLY EACH TERM BY 2",
+          formulaMain: "16 × 2  =  32",
+          formulaSub: "Powers of 2: 2¹, 2², 2³, 2⁴, 2⁵",
+          revealT: 6.3
+        });
+
+        // Beat 3: Puzzle 2 — 3, 6, 11, 18, 27, __? -> 38 (8.5s - 14.2s)
+        renderSequencePuzzle(t, {
+          puzzleNum: 2,
+          startT: 8.5,
+          endT: 14.2,
+          eyebrow: "PUZZLE 2  •  CONSECUTIVE ODD GAPS",
+          terms: [3, 6, 11, 18, 27],
+          answer: 38,
+          jumpLabels: ["+3", "+5", "+7", "+9", "+11"],
+          subLabels: null,
+          formulaTitle: "ADD CONSECUTIVE ODD NUMBERS",
+          formulaMain: "27 + 11  =  38",
+          formulaSub: "Also matches n² + 2  (6² + 2 = 38)",
+          revealT: 12.0
+        });
+
+        // Beat 4: Puzzle 3 — 1, 4, 9, 16, 25, __? -> 36 (14.2s - 19.8s)
+        renderSequencePuzzle(t, {
+          puzzleNum: 3,
+          startT: 14.2,
+          endT: 19.8,
+          eyebrow: "PUZZLE 3  •  PERFECT SQUARES",
+          terms: [1, 4, 9, 16, 25],
+          answer: 36,
+          jumpLabels: ["+3", "+5", "+7", "+9", "+11"],
+          subLabels: ["1²", "2²", "3²", "4²", "5²", "6²"],
+          formulaTitle: "CONSECUTIVE SQUARE NUMBERS",
+          formulaMain: "6²  =  6 × 6  =  36",
+          formulaSub: "1², 2², 3², 4², 5², 6²",
+          revealT: 17.6
+        });
+
+        // Beat 5: Puzzle 4 — 2, 6, 12, 20, 30, __? -> 42 (19.8s - 25.5s)
+        renderSequencePuzzle(t, {
+          puzzleNum: 4,
+          startT: 19.8,
+          endT: 25.5,
+          eyebrow: "PUZZLE 4  •  CONSECUTIVE EVEN GAPS",
+          terms: [2, 6, 12, 20, 30],
+          answer: 42,
+          jumpLabels: ["+4", "+6", "+8", "+10", "+12"],
+          subLabels: null,
+          formulaTitle: "ADD CONSECUTIVE EVEN NUMBERS",
+          formulaMain: "30 + 12  =  42",
+          formulaSub: "Also n(n + 1): 6 × 7 = 42",
+          revealT: 23.3
+        });
+
+        // Beat 6: Puzzle 5 — 100, 90, 81, 73, 66, __? -> 60 (25.5s - 31.2s)
+        renderSequencePuzzle(t, {
+          puzzleNum: 5,
+          startT: 25.5,
+          endT: 31.2,
+          eyebrow: "PUZZLE 5  •  DECREASING SUBTRACTION",
+          terms: [100, 90, 81, 73, 66],
+          answer: 60,
+          jumpLabels: ["−10", "−9", "−8", "−7", "−6"],
+          subLabels: null,
+          formulaTitle: "SUBTRACT DECREASING INTEGERS",
+          formulaMain: "66 − 6  =  60",
+          formulaSub: "Step size shrinks by 1 each jump",
+          revealT: 29.0
+        });
+
+        // Beat 7: Puzzle 6 — 1, 1, 2, 3, 5, 8, __? -> 13 (31.2s - 37.5s)
+        renderSequencePuzzle(t, {
+          puzzleNum: 6,
+          startT: 31.2,
+          endT: 37.5,
+          eyebrow: "PUZZLE 6  •  FIBONACCI SEQUENCE",
+          terms: [1, 1, 2, 3, 5, 8],
+          answer: 13,
+          jumpLabels: null,
+          subLabels: null,
+          formulaTitle: "ADD THE PREVIOUS TWO TERMS",
+          formulaMain: "5 + 8  =  13",
+          formulaSub: "Classic Fibonacci spiral sequence",
+          revealT: 35.1
+        });
+
+        // Beat 8: Answer-Key Recap (37.5s - 42.0s)
+        renderBeat8Recap(t);
+
+        // Minimalist top hairline progress bar (4px height, zero UI controls)
+        const progress = t / TOTAL_DURATION;
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(0, 0, LOGICAL_W, 4);
+        ctx.fillStyle = COLORS.coral;
+        ctx.fillRect(0, 0, LOGICAL_W * progress, 4);
+      }
+
+      /**
+       * =========================================================================
+       * DETERMINISTIC 24 FPS ANIMATION LOOP
+       * =========================================================================
+       */
+      let startMs = null;
+      let lastFrame = -1;
+
+      function tick(nowMs) {
+        if (startMs === null) {
+          startMs = nowMs;
+        }
+
+        const elapsedMs = nowMs - startMs;
+        const frameIdx = Math.floor(elapsedMs / FRAME_MS);
+
+        if (frameIdx !== lastFrame) {
+          lastFrame = frameIdx;
+          renderFrame(frameIdx / FPS);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      window.addEventListener("resize", function () {
+        setupHighDPICanvas();
+        if (lastFrame >= 0) {
+          renderFrame(lastFrame / FPS);
+        }
+      });
+
+      window.addEventListener("load", function () {
+        setupHighDPICanvas();
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>
