@@ -1,0 +1,1086 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Serial Protocols in Action — 60s Vertical Canvas</title>
+  <style>
+    /* Pure black edge-to-edge viewport with zero borders, padding, or wrapper boxes */
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      background-color: #000000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Full-bleed 9:16 scaling filling 100% of available viewport height or width */
+    canvas {
+      display: block;
+      width: min(100vw, 56.25vh);
+      height: min(100vh, 177.78vw);
+      object-fit: contain;
+      background-color: #F8FAFC;
+    }
+  </style>
+</head>
+<body>
+  <!-- Single 720x1280 (9:16) HTML5 Canvas -->
+  <canvas id="protocolCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("protocolCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Locked technical specifications
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const DURATION = 60.0; // Exact 60 seconds (1440 frames)
+
+      // Clean technical schematic palette matching the reference diagram
+      const THEME = {
+        bg: "#F8FAFC",
+        ink: "#1E293B",
+        muted: "#475569",
+        uart: {
+          panelBg: "#F1F7FD",
+          panelBorder: "#CBDCEB",
+          boxFill: "#D5E6F7",
+          boxStroke: "#5B9BD5",
+          accent: "#2563EB"
+        },
+        i2c: {
+          panelBg: "#F6F3FC",
+          panelBorder: "#DCD3F2",
+          boxFill: "#E5DDF7",
+          boxStroke: "#8B6FD1",
+          accent: "#7C3AED"
+        },
+        spi: {
+          panelBg: "#FDF7EC",
+          panelBorder: "#EFE0C2",
+          boxFill: "#F5E2C1",
+          boxStroke: "#D99B38",
+          activeBorder: "#DC2626",
+          accent: "#D97706"
+        },
+        can: {
+          panelBg: "#F0FAF3",
+          panelBorder: "#C6E8D1",
+          boxFill: "#D2F0DC",
+          boxStroke: "#48A868",
+          accent: "#16A34A"
+        }
+      };
+
+      // Interactive tap/hover boost (zero extra UI chrome)
+      const pointer = { x: WIDTH * 0.5, y: HEIGHT * 0.5, active: false };
+      function updatePointer(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        pointer.x = ((clientX - rect.left) / rect.width) * WIDTH;
+        pointer.y = ((clientY - rect.top) / rect.height) * HEIGHT;
+        pointer.active = true;
+      }
+      canvas.addEventListener("pointermove", (e) => updatePointer(e.clientX, e.clientY));
+      canvas.addEventListener("pointerdown", (e) => updatePointer(e.clientX, e.clientY));
+      canvas.addEventListener("pointerleave", () => {
+        pointer.active = false;
+      });
+
+      function clamp01(v) {
+        return Math.max(0, Math.min(1, v));
+      }
+
+      function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function drawRoundedRect(x, y, w, h, r) {
+        const radius = Math.min(r, w * 0.5, h * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        ctx.lineTo(x + radius, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+        ctx.lineTo(x, y + radius);
+        ctx.quadraticCurveTo(x, y, x + radius, y);
+        ctx.closePath();
+      }
+
+      /**
+       * Draws a sharp directional arrowhead at (x, y) pointing in `dir` ('right', 'left', 'down', 'up')
+       */
+      function drawArrowHead(x, y, dir, size, color) {
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        if (dir === "right") {
+          ctx.moveTo(x - size, y - size * 0.65);
+          ctx.lineTo(x, y);
+          ctx.lineTo(x - size, y + size * 0.65);
+        } else if (dir === "left") {
+          ctx.moveTo(x + size, y - size * 0.65);
+          ctx.lineTo(x, y);
+          ctx.lineTo(x + size, y + size * 0.65);
+        } else if (dir === "down") {
+          ctx.moveTo(x - size * 0.65, y - size);
+          ctx.lineTo(x, y);
+          ctx.lineTo(x + size * 0.65, y - size);
+        } else if (dir === "up") {
+          ctx.moveTo(x - size * 0.65, y + size);
+          ctx.lineTo(x, y);
+          ctx.lineTo(x + size * 0.65, y + size);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /**
+       * Draws a glowing animated signal pulse traveling along a line segment
+       */
+      function drawSignalPulse(x1, y1, x2, y2, progress, color, label) {
+        const px = x1 + (x2 - x1) * progress;
+        const py = y1 + (y2 - y1) * progress;
+
+        ctx.save();
+        // Trail
+        const trailLen = 0.14;
+        const t0 = Math.max(0, progress - trailLen);
+        const tx = x1 + (x2 - x1) * t0;
+        const ty = y1 + (y2 - y1) * t0;
+
+        const grad = ctx.createLinearGradient(tx, ty, px, py);
+        grad.addColorStop(0, "rgba(255,255,255,0)");
+        grad.addColorStop(1, color);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+
+        // Core glowing electron dot
+        ctx.shadowColor = color;
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(px, py, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (label) {
+          ctx.shadowBlur = 0;
+          ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillStyle = color;
+          ctx.textAlign = "center";
+          ctx.fillText(label, px, py - 10);
+        }
+        ctx.restore();
+      }
+
+      /**
+       * Renders subtle engineering blueprint grid background & header title
+       */
+      function renderHeaderAndBackdrop(elapsed) {
+        ctx.fillStyle = THEME.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle animated engineering dot matrix
+        ctx.fillStyle = "rgba(148, 163, 184, 0.22)";
+        const step = 36;
+        const drift = (elapsed * 6) % step;
+        for (let gx = 18; gx < WIDTH; gx += step) {
+          for (let gy = 36 + drift; gy < HEIGHT; gy += step) {
+            ctx.fillRect(gx, gy, 1.5, 1.5);
+          }
+        }
+
+        // Main Title: "Serial Protocols in Action"
+        const intro = easeOutCubic(clamp01(elapsed / 0.5));
+        ctx.save();
+        ctx.globalAlpha = intro;
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 44px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("Serial Protocols in Action", WIDTH * 0.5, 72 - (1 - intro) * 14);
+        ctx.restore();
+      }
+
+      /**
+       * 1. UART SECTION (Asynchronous Full-Duplex TX <-> RX with Live Square-Wave Bit Stream)
+       */
+      function renderUARTSection(elapsed, isFocused) {
+        const x = 22;
+        const y = 112;
+        const w = WIDTH - 44;
+        const h = 236;
+
+        ctx.save();
+        // Section Card Container
+        drawRoundedRect(x, y, w, h, 16);
+        ctx.fillStyle = THEME.uart.panelBg;
+        ctx.fill();
+        ctx.lineWidth = isFocused ? 2.6 : 1.6;
+        ctx.strokeStyle = isFocused ? THEME.uart.boxStroke : THEME.uart.panelBorder;
+        ctx.stroke();
+
+        // Section Title
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("UART", WIDTH * 0.5, y + 32);
+
+        // Device 1 (Left) & Device 2 (Right)
+        const devW = 132;
+        const devH = 148;
+        const devY = y + 64;
+        const d1X = x + 18;
+        const d2X = x + w - 18 - devW;
+
+        // Device 1 Box
+        drawRoundedRect(d1X, devY, devW, devH, 10);
+        ctx.fillStyle = THEME.uart.boxFill;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = THEME.uart.boxStroke;
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Device 1", d1X + devW * 0.44, devY + devH * 0.5 + 5);
+
+        ctx.font = "700 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "right";
+        ctx.fillText("TX", d1X + devW - 10, devY + 38);
+        ctx.fillText("RX", d1X + devW - 10, devY + 118);
+
+        // Device 2 Box
+        drawRoundedRect(d2X, devY, devW, devH, 10);
+        ctx.fillStyle = THEME.uart.boxFill;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = THEME.uart.boxStroke;
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Device 2", d2X + devW * 0.56, devY + devH * 0.5 + 5);
+
+        ctx.font = "700 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText("RX", d2X + 10, devY + 38);
+        ctx.fillText("TX", d2X + 10, devY + 118);
+
+        // TX -> RX Line (Top wire with square-wave bit packet 0 | 1 | 0)
+        const wireStart = d1X + devW;
+        const wireEnd = d2X;
+        const txY = devY + 33;
+        const rxY = devY + 113;
+
+        // Animated square-wave bit cells sliding from TX to RX
+        const txCycle = (elapsed * 0.42) % 1;
+        const packetStartX = wireStart + 10 + txCycle * (wireEnd - wireStart - 135);
+        const bitW = 28;
+        const bitH = 24;
+
+        // Draw continuous TX wire broken by the live square wave packet
+        ctx.strokeStyle = THEME.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(wireStart, txY);
+        ctx.lineTo(packetStartX, txY);
+        // Bit 0 (Low)
+        ctx.lineTo(packetStartX, txY + bitH);
+        ctx.lineTo(packetStartX + bitW, txY + bitH);
+        // Bit 1 (High)
+        ctx.lineTo(packetStartX + bitW, txY);
+        ctx.lineTo(packetStartX + bitW * 2, txY);
+        // Bit 0 (Low)
+        ctx.lineTo(packetStartX + bitW * 2, txY + bitH);
+        ctx.lineTo(packetStartX + bitW * 3, txY + bitH);
+        // Return High to RX
+        ctx.lineTo(packetStartX + bitW * 3, txY);
+        ctx.lineTo(wireEnd - 3, txY);
+        ctx.stroke();
+        drawArrowHead(wireEnd - 2, txY, "right", 9, THEME.ink);
+
+        // Highlighted bit cells ("0", "1", "0") + "START" label
+        const bits = ["0", "1", "0"];
+        for (let b = 0; b < 3; b++) {
+          const bx = packetStartX + b * bitW;
+          ctx.fillStyle = b % 2 === 0 ? "rgba(91, 155, 213, 0.28)" : "rgba(255, 255, 255, 0.85)";
+          ctx.fillRect(bx + 1, txY + 1, bitW - 2, bitH - 2);
+
+          ctx.fillStyle = THEME.ink;
+          ctx.font = "700 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(bits[b], bx + bitW * 0.5, txY + 17);
+        }
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("START", packetStartX + bitW * 2.5, txY - 7);
+
+        // Bottom RX <- TX Return Wire with live ACK packet pulse
+        ctx.strokeStyle = THEME.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(wireEnd, rxY);
+        ctx.lineTo(wireStart + 3, rxY);
+        ctx.stroke();
+        drawArrowHead(wireStart + 2, rxY, "left", 9, THEME.ink);
+
+        const ackCycle = (elapsed * 0.42 + 0.5) % 1;
+        drawSignalPulse(wireEnd - 6, rxY, wireStart + 8, rxY, ackCycle, THEME.uart.accent, "ACK 0x06");
+
+        ctx.restore();
+      }
+
+      /**
+       * 2. I2C SECTION (Multi-Slave Shared Bus: SCL Clock + SDA Address 0x48 & R/W Frame)
+       */
+      function renderI2CSection(elapsed, isFocused) {
+        const x = 22;
+        const y = 364;
+        const w = WIDTH - 44;
+        const h = 258;
+
+        ctx.save();
+        drawRoundedRect(x, y, w, h, 16);
+        ctx.fillStyle = THEME.i2c.panelBg;
+        ctx.fill();
+        ctx.lineWidth = isFocused ? 2.6 : 1.6;
+        ctx.strokeStyle = isFocused ? THEME.i2c.boxStroke : THEME.i2c.panelBorder;
+        ctx.stroke();
+
+        // Title
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("I2C", WIDTH * 0.5, y + 32);
+
+        // Master Box (Left)
+        const mX = x + 16;
+        const mY = y + 54;
+        const mW = 128;
+        const mH = 74;
+        drawRoundedRect(mX, mY, mW, mH, 10);
+        ctx.fillStyle = THEME.i2c.boxFill;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = THEME.i2c.boxStroke;
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Master", mX + mW * 0.5, mY + mH * 0.5 + 6);
+
+        // Shared SCL & SDA Bus Lines
+        const busStartX = mX + mW;
+        const busEndX = x + w - 18;
+        const sclY = mY + 22;
+        const sdaY = mY + 54;
+
+        // Animated clock square wave pulse near Master on SCL
+        const clkToggle = Math.floor(elapsed * 8) % 2 === 0;
+        ctx.strokeStyle = THEME.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(busStartX, sclY);
+        ctx.lineTo(busStartX + 10, sclY);
+        ctx.lineTo(busStartX + 10, clkToggle ? sclY - 8 : sclY + 8);
+        ctx.lineTo(busStartX + 20, clkToggle ? sclY - 8 : sclY + 8);
+        ctx.lineTo(busStartX + 20, clkToggle ? sclY + 8 : sclY - 8);
+        ctx.lineTo(busStartX + 30, clkToggle ? sclY + 8 : sclY - 8);
+        ctx.lineTo(busStartX + 30, sclY);
+        ctx.stroke();
+
+        // Dashed SCL horizontal line
+        ctx.save();
+        ctx.setLineDash([7, 6]);
+        ctx.beginPath();
+        ctx.moveTo(busStartX + 32, sclY);
+        ctx.lineTo(busEndX, sclY);
+        ctx.stroke();
+        ctx.restore();
+
+        // Solid SDA horizontal line
+        ctx.beginPath();
+        ctx.moveTo(busStartX, sdaY);
+        ctx.lineTo(busEndX, sdaY);
+        ctx.stroke();
+
+        // SCL & SDA Right Labels
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "right";
+        ctx.fillText("SCL", busEndX, sclY - 8);
+        ctx.fillText("SDA", busEndX, sdaY - 8);
+
+        // "START" badge above SCL
+        const startBadgeX = busStartX + 54;
+        drawRoundedRect(startBadgeX, sclY - 26, 54, 20, 10);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = THEME.ink;
+        ctx.stroke();
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("START", startBadgeX + 27, sclY - 12);
+
+        // Cycle target slave address dynamically (0x48 highlighted primarily, cycling 0x3C -> 0x48 -> 0x68)
+        const slaves = [
+          { addr: "0x3C", cx: 344 },
+          { addr: "0x48", cx: 484 },
+          { addr: "0x68", cx: 620 }
+        ];
+        const i2cPhase = (elapsed * 0.25) % 3;
+        const targetIdx = Math.floor(i2cPhase);
+        const phaseT = i2cPhase % 1;
+        const targetSlave = slaves[targetIdx];
+
+        // Draw Slave Boxes & Vertical Bus Taps
+        slaves.forEach((sl, idx) => {
+          const sW = 122;
+          const sH = 44;
+          const sX = sl.cx - sW * 0.5;
+          const sY = y + h - 58;
+          const isMatched = idx === targetIdx && phaseT > 0.35;
+
+          // Dashed SCL tap down to slave
+          ctx.save();
+          ctx.strokeStyle = isMatched ? THEME.i2c.accent : THEME.ink;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(sl.cx - 18, sclY);
+          ctx.lineTo(sl.cx - 18, sY - 3);
+          ctx.stroke();
+          ctx.restore();
+          drawArrowHead(sl.cx - 18, sY - 2, "down", 7, isMatched ? THEME.i2c.accent : THEME.ink);
+
+          // Solid SDA tap down to slave
+          ctx.strokeStyle = isMatched ? THEME.i2c.accent : THEME.ink;
+          ctx.lineWidth = isMatched ? 2.6 : 2;
+          ctx.beginPath();
+          ctx.moveTo(sl.cx + 18, sdaY);
+          ctx.lineTo(sl.cx + 18, sY - 3);
+          ctx.stroke();
+          drawArrowHead(sl.cx + 18, sY - 2, "down", 7, isMatched ? THEME.i2c.accent : THEME.ink);
+
+          // Junction dots on SCL & SDA
+          ctx.fillStyle = THEME.ink;
+          ctx.beginPath();
+          ctx.arc(sl.cx - 18, sclY, 3.5, 0, Math.PI * 2);
+          ctx.arc(sl.cx + 18, sdaY, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Slave Box
+          ctx.save();
+          if (isMatched) {
+            ctx.shadowColor = "rgba(124, 58, 237, 0.35)";
+            ctx.shadowBlur = 14;
+          }
+          drawRoundedRect(sX, sY, sW, sH, 9);
+          ctx.fillStyle = isMatched ? "#DDD0FA" : THEME.i2c.boxFill;
+          ctx.fill();
+          ctx.lineWidth = isMatched ? 2.6 : 1.8;
+          ctx.strokeStyle = isMatched ? THEME.i2c.accent : THEME.i2c.boxStroke;
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.fillStyle = THEME.ink;
+          ctx.font = "700 14px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(`Slave ${sl.addr}`, sl.cx, sY + 27);
+        });
+
+        // Traveling ADDR | R/W Frame sliding along SDA toward target slave
+        const frameSlide = Math.min(1, phaseT * 1.45);
+        const frameX = busStartX + 76 + (targetSlave.cx - 48 - (busStartX + 76)) * easeOutCubic(frameSlide);
+        const frameY = sdaY + 12;
+
+        drawRoundedRect(frameX, frameY, 96, 36, 6);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = THEME.ink;
+        ctx.stroke();
+
+        // Divider between ADDR and R/W
+        ctx.beginPath();
+        ctx.moveTo(frameX + 60, frameY);
+        ctx.lineTo(frameX + 60, frameY + 36);
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("ADDR", frameX + 30, frameY + 14);
+        ctx.fillStyle = THEME.i2c.accent;
+        ctx.fillText(targetSlave.addr, frameX + 30, frameY + 29);
+
+        ctx.fillStyle = THEME.ink;
+        ctx.fillText("R/W", frameX + 78, frameY + 14);
+        ctx.fillText("W", frameX + 78, frameY + 29);
+
+        // Live clock pulse traveling along SCL
+        drawSignalPulse(busStartX + 32, sclY, busEndX, sclY, (elapsed * 0.9) % 1, THEME.i2c.accent, "");
+
+        ctx.restore();
+      }
+
+      /**
+       * 3. SPI SECTION (4-Wire Full-Duplex Master <-> Slave 1 & Slave 2 with CS1/CS2 Chip Select)
+       */
+      function renderSPISection(elapsed, isFocused) {
+        const x = 22;
+        const y = 638;
+        const w = WIDTH - 44;
+        const h = 302;
+
+        ctx.save();
+        drawRoundedRect(x, y, w, h, 16);
+        ctx.fillStyle = THEME.spi.panelBg;
+        ctx.fill();
+        ctx.lineWidth = isFocused ? 2.6 : 1.6;
+        ctx.strokeStyle = isFocused ? THEME.spi.boxStroke : THEME.spi.panelBorder;
+        ctx.stroke();
+
+        // Title
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("SPI", WIDTH * 0.5, y + 32);
+
+        // Master Box (Left tall block)
+        const mX = x + 16;
+        const mY = y + 48;
+        const mW = 158;
+        const mH = 232;
+        drawRoundedRect(mX, mY, mW, mH, 10);
+        ctx.fillStyle = THEME.spi.boxFill;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = THEME.spi.boxStroke;
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 19px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("Master", mX + 16, mY + mH * 0.5 + 6);
+
+        // 5 Pin Rows on Master Right Edge
+        const pinLabels = ["SCLK", "MOSI", "MISO", "CS1", "CS2"];
+        const pinYs = [
+          mY + 26,
+          mY + 72,
+          mY + 118,
+          mY + 166,
+          mY + 210
+        ];
+
+        ctx.font = "800 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "right";
+        pinLabels.forEach((lbl, i) => {
+          ctx.fillStyle = THEME.ink;
+          ctx.fillText(lbl, mX + mW - 10, pinYs[i] + 5);
+        });
+
+        // Alternate active slave selection every 5 seconds (Slave 1 selected primarily)
+        const slave1Selected = Math.floor(elapsed / 5) % 2 === 0;
+        const s1X = 342;
+        const s2X = 532;
+        const sW = 136;
+        const sH = 54;
+        const sY = mY + 144;
+
+        const busStart = mX + mW;
+        const s1Center = s1X + sW * 0.5;
+        const s2Center = s2X + sW * 0.5;
+
+        // 1. SCLK (Dashed clock line to both slaves)
+        const clkPulse = Math.floor(elapsed * 10) % 2 === 0;
+        ctx.strokeStyle = THEME.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(busStart, pinYs[0]);
+        ctx.lineTo(busStart + 10, pinYs[0]);
+        ctx.lineTo(busStart + 10, clkPulse ? pinYs[0] - 8 : pinYs[0] + 8);
+        ctx.lineTo(busStart + 20, clkPulse ? pinYs[0] - 8 : pinYs[0] + 8);
+        ctx.lineTo(busStart + 20, clkPulse ? pinYs[0] + 8 : pinYs[0] - 8);
+        ctx.lineTo(busStart + 30, clkPulse ? pinYs[0] + 8 : pinYs[0] - 8);
+        ctx.lineTo(busStart + 30, pinYs[0]);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(busStart + 32, pinYs[0]);
+        ctx.lineTo(s2Center - 26, pinYs[0]);
+        ctx.lineTo(s2Center - 26, sY - 3);
+        // Branch down to Slave 1
+        ctx.moveTo(s1Center - 26, pinYs[0]);
+        ctx.lineTo(s1Center - 26, sY - 3);
+        ctx.stroke();
+        ctx.restore();
+        drawArrowHead(s1Center - 26, sY - 2, "down", 7, THEME.ink);
+        drawArrowHead(s2Center - 26, sY - 2, "down", 7, THEME.ink);
+
+        // 2. MOSI (Master Out Slave In)
+        ctx.strokeStyle = THEME.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(busStart, pinYs[1]);
+        ctx.lineTo(s2Center, pinYs[1]);
+        ctx.lineTo(s2Center, sY - 3);
+        ctx.moveTo(s1Center, pinYs[1]);
+        ctx.lineTo(s1Center, sY - 3);
+        ctx.stroke();
+        drawArrowHead(s1Center, sY - 2, "down", 7, THEME.ink);
+        drawArrowHead(s2Center, sY - 2, "down", 7, THEME.ink);
+
+        // 3. MISO (Master In Slave Out)
+        ctx.beginPath();
+        ctx.moveTo(s2Center + 26, sY);
+        ctx.lineTo(s2Center + 26, pinYs[2]);
+        ctx.lineTo(busStart + 3, pinYs[2]);
+        ctx.moveTo(s1Center + 26, sY);
+        ctx.lineTo(s1Center + 26, pinYs[2]);
+        ctx.stroke();
+        drawArrowHead(busStart + 2, pinYs[2], "left", 8, THEME.ink);
+
+        // 4. CS1 Line to Slave 1 (Active RED when Slave 1 selected)
+        ctx.strokeStyle = slave1Selected ? THEME.spi.activeBorder : THEME.ink;
+        ctx.lineWidth = slave1Selected ? 2.8 : 2;
+        ctx.beginPath();
+        ctx.moveTo(busStart, pinYs[3]);
+        ctx.lineTo(s1X - 4, pinYs[3]);
+        ctx.stroke();
+        drawArrowHead(s1X - 3, pinYs[3], "right", 8, slave1Selected ? THEME.spi.activeBorder : THEME.ink);
+
+        // 5. CS2 Line routed cleanly under Slave 1 to Slave 2
+        const cs2Color = !slave1Selected ? THEME.spi.activeBorder : THEME.ink;
+        ctx.strokeStyle = cs2Color;
+        ctx.lineWidth = !slave1Selected ? 2.8 : 2;
+        ctx.beginPath();
+        ctx.moveTo(busStart, pinYs[4]);
+        ctx.lineTo(s1X + sW + 18, pinYs[4]);
+        ctx.lineTo(s1X + sW + 18, pinYs[3]);
+        ctx.lineTo(s2X - 4, pinYs[3]);
+        ctx.stroke();
+        drawArrowHead(s2X - 3, pinYs[3], "right", 8, cs2Color);
+
+        // Slave 1 Box
+        ctx.save();
+        if (slave1Selected) {
+          ctx.shadowColor = "rgba(220, 38, 38, 0.35)";
+          ctx.shadowBlur = 16;
+        }
+        drawRoundedRect(s1X, sY, sW, sH, 10);
+        ctx.fillStyle = THEME.spi.boxFill;
+        ctx.fill();
+        ctx.lineWidth = slave1Selected ? 2.8 : 2;
+        ctx.strokeStyle = slave1Selected ? THEME.spi.activeBorder : THEME.spi.boxStroke;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Slave 1", s1Center, sY + 33);
+
+        // Slave 2 Box
+        ctx.save();
+        if (!slave1Selected) {
+          ctx.shadowColor = "rgba(220, 38, 38, 0.35)";
+          ctx.shadowBlur = 16;
+        }
+        drawRoundedRect(s2X, sY, sW, sH, 10);
+        ctx.fillStyle = THEME.spi.boxFill;
+        ctx.fill();
+        ctx.lineWidth = !slave1Selected ? 2.8 : 2;
+        ctx.strokeStyle = !slave1Selected ? THEME.spi.activeBorder : THEME.spi.boxStroke;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Slave 2", s2Center, sY + 33);
+
+        // Active Chip-Select Status Pill ("CS1 low = selected" or "CS2 low = selected")
+        const pillX = busStart + 14;
+        const pillY = pinYs[3] + 13;
+        drawRoundedRect(pillX, pillY, 134, 22, 11);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = THEME.spi.activeBorder;
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(
+          slave1Selected ? "CS1 low = selected" : "CS2 low = selected",
+          pillX + 67,
+          pillY + 15
+        );
+
+        // Live Full-Duplex Shift Register Data Badges: MOSI `0xA5` -> Slave & Slave -> MISO `0x7E`
+        const activeCenter = slave1Selected ? s1Center : s2Center;
+        const spiT = (elapsed * 0.55) % 1;
+
+        // MOSI byte badge (`0xA5`) sliding right along MOSI bus
+        const mosiX = busStart + 22 + (activeCenter - 24 - (busStart + 22)) * spiT;
+        drawRoundedRect(mosiX, pinYs[1] - 11, 46, 22, 6);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = THEME.spi.boxStroke;
+        ctx.stroke();
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillText("0xA5", mosiX + 23, pinYs[1] + 4);
+
+        // MISO byte badge (`0x7E`) sliding left simultaneously along MISO bus
+        const misoX = activeCenter + 6 - (activeCenter + 6 - (busStart + 18)) * spiT;
+        drawRoundedRect(misoX, pinYs[2] - 11, 46, 22, 6);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = THEME.spi.boxStroke;
+        ctx.stroke();
+        ctx.fillStyle = THEME.ink;
+        ctx.fillText("0x7E", misoX + 23, pinYs[2] + 4);
+
+        ctx.restore();
+      }
+
+      /**
+       * 4. CAN SECTION (Differential CAN H / CAN L Broadcast Bus & Hardware ID Acceptance Filtering)
+       */
+      function renderCANSection(elapsed, isFocused) {
+        const x = 22;
+        const y = 956;
+        const w = WIDTH - 44;
+        const h = 258;
+
+        ctx.save();
+        drawRoundedRect(x, y, w, h, 16);
+        ctx.fillStyle = THEME.can.panelBg;
+        ctx.fill();
+        ctx.lineWidth = isFocused ? 2.6 : 1.6;
+        ctx.strokeStyle = isFocused ? THEME.can.boxStroke : THEME.can.panelBorder;
+        ctx.stroke();
+
+        // Title
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 26px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("CAN", WIDTH * 0.5, y + 32);
+
+        // Differential Bus Lines: CAN H & CAN L
+        const busStart = x + 16;
+        const busEnd = x + w - 16;
+        const canHY = y + 66;
+        const canLY = y + 98;
+
+        ctx.strokeStyle = THEME.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(busStart, canHY);
+        ctx.lineTo(busEnd, canHY);
+        ctx.moveTo(busStart, canLY);
+        ctx.lineTo(busEnd, canLY);
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "800 14px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.fillText("CAN H", busStart + 2, canHY - 8);
+        ctx.fillText("CAN L", busStart + 2, canLY + 18);
+
+        // 3 CAN Nodes along bottom
+        const nodes = [
+          { name: "Node 1", filter: "accepts 0x300-0x3FF", cx: 158, nW: 196, acceptId: "0x31A" },
+          { name: "Node 2", filter: "accepts 0x100-0x1FF", cx: 374, nW: 196, acceptId: "0x123" },
+          { name: "Node 3", filter: "accepts 0x200-0x2FF", cx: 586, nW: 188, acceptId: "0x24F" }
+        ];
+
+        // Cycle active message ID broadcast across the differential bus
+        const canCycle = (elapsed * 0.3) % 3;
+        const activeReceiverIdx = canCycle < 1 ? 1 : canCycle < 2 ? 2 : 0;
+        const broadcastId = nodes[activeReceiverIdx].acceptId;
+        const msgProgress = canCycle % 1;
+
+        nodes.forEach((nd, idx) => {
+          const nH = 68;
+          const nX = nd.cx - nd.nW * 0.5;
+          const nY = y + h - 84;
+          const isSender = idx === 0;
+          const isReceiver = idx === activeReceiverIdx && msgProgress > 0.45;
+
+          // Tap to CAN H & CAN L
+          ctx.strokeStyle = isReceiver ? THEME.can.accent : THEME.ink;
+          ctx.lineWidth = isReceiver ? 2.6 : 2;
+          ctx.beginPath();
+          ctx.moveTo(nd.cx - 10, canHY);
+          ctx.lineTo(nd.cx - 10, nY);
+          ctx.moveTo(nd.cx + 10, canLY);
+          ctx.lineTo(nd.cx + 10, nY);
+          ctx.stroke();
+
+          // Bus junction dots
+          ctx.fillStyle = THEME.ink;
+          ctx.beginPath();
+          ctx.arc(nd.cx - 10, canHY, 3.5, 0, Math.PI * 2);
+          ctx.arc(nd.cx + 10, canLY, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Node Box
+          ctx.save();
+          if (isSender || isReceiver) {
+            ctx.shadowColor = "rgba(22, 163, 74, 0.32)";
+            ctx.shadowBlur = 14;
+          }
+          drawRoundedRect(nX, nY, nd.nW, nH, 10);
+          ctx.fillStyle = isReceiver ? "#BCEAD0" : THEME.can.boxFill;
+          ctx.fill();
+          ctx.lineWidth = isSender || isReceiver ? 2.8 : 2;
+          ctx.strokeStyle = isSender || isReceiver ? THEME.can.accent : THEME.can.boxStroke;
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.fillStyle = THEME.ink;
+          ctx.font = "800 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(nd.name, nd.cx, nY + 28);
+
+          ctx.fillStyle = "#1E3A2F";
+          ctx.font = "600 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillText(nd.filter, nd.cx, nY + 50);
+
+          // "↑ sends" pill badge above Node 1
+          if (isSender) {
+            const sbX = nd.cx + 18;
+            const sbY = nY - 28;
+            drawRoundedRect(sbX, sbY, 68, 22, 11);
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fill();
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = THEME.can.accent;
+            ctx.stroke();
+
+            ctx.fillStyle = THEME.can.accent;
+            ctx.font = "800 12px ui-monospace, SFMono-Regular, Menlo, monospace";
+            ctx.textAlign = "center";
+            ctx.fillText("↑ sends", sbX + 34, sbY + 15);
+          }
+
+          // "✓ ID MATCH" badge above matching receiver node
+          if (isReceiver && idx !== 0) {
+            const rbX = nd.cx + 16;
+            const rbY = nY - 28;
+            drawRoundedRect(rbX, rbY, 72, 22, 11);
+            ctx.fillStyle = THEME.can.accent;
+            ctx.fill();
+
+            ctx.fillStyle = "#FFFFFF";
+            ctx.font = "800 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+            ctx.textAlign = "center";
+            ctx.fillText("✓ ACCEPT", rbX + 36, rbY + 15);
+          }
+        });
+
+        // Traveling CAN Frame (`ID 0x123` | `DATA 0F A0`) broadcasting from Node 1 across the differential bus
+        const packetStartX = 96;
+        const packetEndX = WIDTH - 175;
+        const frameX = packetStartX + (packetEndX - packetStartX) * msgProgress;
+        const frameY = canHY - 16;
+
+        drawRoundedRect(frameX, frameY, 124, 38, 6);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = THEME.can.accent;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(frameX + 58, frameY);
+        ctx.lineTo(frameX + 58, frameY + 38);
+        ctx.stroke();
+
+        ctx.fillStyle = THEME.ink;
+        ctx.font = "700 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText("ID", frameX + 29, frameY + 14);
+        ctx.fillStyle = THEME.can.accent;
+        ctx.fillText(broadcastId, frameX + 29, frameY + 30);
+
+        ctx.fillStyle = THEME.ink;
+        ctx.fillText("DATA", frameX + 91, frameY + 14);
+        ctx.fillText("0F A0", frameX + 91, frameY + 30);
+
+        // Differential mirror pulses traveling along CAN H and CAN L
+        drawSignalPulse(busStart + 40, canHY, busEnd - 12, canHY, msgProgress, THEME.can.accent, "");
+        drawSignalPulse(busStart + 40, canLY, busEnd - 12, canLY, msgProgress, THEME.can.boxStroke, "");
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders subtle bottom microchip emblem & signature matching reference diagram
+       */
+      function renderBottomSignature() {
+        const cx = WIDTH * 0.5;
+        const cy = 1236;
+
+        ctx.save();
+        ctx.strokeStyle = "#64748B";
+        ctx.fillStyle = "#64748B";
+        ctx.lineWidth = 1.4;
+
+        // Tiny microchip icon
+        ctx.strokeRect(cx - 8, cy - 8, 16, 16);
+        ctx.strokeRect(cx - 4, cy - 4, 8, 8);
+        for (let i = -4; i <= 4; i += 4) {
+          ctx.beginPath();
+          ctx.moveTo(cx + i, cy - 8);
+          ctx.lineTo(cx + i, cy - 12);
+          ctx.moveTo(cx + i, cy + 8);
+          ctx.lineTo(cx + i, cy + 12);
+          ctx.moveTo(cx - 8, cy + i);
+          ctx.lineTo(cx - 12, cy + i);
+          ctx.moveTo(cx + 8, cy + i);
+          ctx.lineTo(cx + 12, cy + i);
+          ctx.stroke();
+        }
+
+        ctx.font = "700 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Ala BitAcademy", cx, cy + 26);
+        ctx.restore();
+      }
+
+      /**
+       * Renders the fixed thin top progress bar (`y = 0`, `height = 6px`) and running elapsed timer (`00:00 / 01:00`).
+       */
+      function renderHUD(elapsed) {
+        const clamped = Math.min(DURATION, Math.max(0, elapsed));
+        const progress = clamped / DURATION;
+
+        ctx.save();
+
+        // 1. Fixed progress bar spanning full 720px width at top edge (y = 0, height = 6px)
+        const barH = 6;
+        ctx.fillStyle = "rgba(30, 41, 59, 0.14)";
+        ctx.fillRect(0, 0, WIDTH, barH);
+
+        ctx.fillStyle = THEME.ink;
+        ctx.fillRect(0, 0, WIDTH * progress, barH);
+
+        // 2. Minimal running timer formatted strictly as `00:00 / 01:00`
+        const totalSecs = Math.floor(clamped + 1e-6);
+        const mins = String(Math.floor(totalSecs / 60)).padStart(2, "0");
+        const secs = String(totalSecs % 60).padStart(2, "0");
+        const label = `${mins}:${secs} / 01:00`;
+
+        ctx.font = "700 20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+
+        ctx.fillStyle = THEME.ink;
+        ctx.fillText(label, WIDTH - 20, 14);
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a single complete frame at timestamp `elapsed` (0.0s -> 60.0s).
+       */
+      function renderFrame(elapsed) {
+        // Sequential spotlight rotation across the 4 protocols every 3.75s (4 full cycles in 60s)
+        const focusedProtocol = Math.floor(elapsed / 3.75) % 4;
+
+        // 1. Engineering grid backdrop & title
+        renderHeaderAndBackdrop(elapsed);
+
+        // 2. Live animated UART, I2C, SPI, and CAN protocol blocks
+        renderUARTSection(elapsed, focusedProtocol === 0);
+        renderI2CSection(elapsed, focusedProtocol === 1);
+        renderSPISection(elapsed, focusedProtocol === 2);
+        renderCANSection(elapsed, focusedProtocol === 3);
+
+        // 3. Bottom microchip emblem
+        renderBottomSignature();
+
+        // 4. Fixed top progress bar and `00:00 / 01:00` running timer
+        renderHUD(elapsed);
+      }
+
+      // Locked 24 FPS playback engine for an exact 60-second (1440-frame) sequence
+      let startTime = null;
+      let lastFrameIdx = -1;
+
+      function animate(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const rawElapsed = (now - startTime) / 1000;
+        const clampedElapsed = Math.min(DURATION, rawElapsed);
+        const frameIdx = Math.floor(clampedElapsed * FPS);
+
+        if (frameIdx !== lastFrameIdx || clampedElapsed >= DURATION) {
+          lastFrameIdx = frameIdx;
+          const quantizedElapsed = clampedElapsed >= DURATION ? DURATION : frameIdx / FPS;
+          renderFrame(quantizedElapsed);
+        }
+
+        if (clampedElapsed < DURATION) {
+          requestAnimationFrame(animate);
+        }
+      }
+
+      // Render frame 0 immediately and launch continuous 60-second sequence
+      renderFrame(0);
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
