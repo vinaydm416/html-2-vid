@@ -27,22 +27,6 @@
 └── 🎭 STORIES_AND_ART/ (19)
 ```
 
-| Section | Link | Count |
-| :--- | :--- | :---: |
-| 🌐 **3D WEBSITES** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![3D WEBSITES](https://img.shields.io/badge/3D%20WEBSITES-20-teal?style=flat-square) |
-| 🤖 **AI_AND_TECH** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/AI_AND_TECH" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![AI_AND_TECH](https://img.shields.io/badge/AI__AND__TECH-64-blue?style=flat-square) |
-| 📁 **EDITORIAL_AND_DESIGN** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/EDITORIAL_AND_DESIGN" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![EDITORIAL_AND_DESIGN](https://img.shields.io/badge/EDITORIAL__AND__DESIGN-22-cyan?style=flat-square) |
-| 📁 **FINANCE_AND_GEOPOLITICS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/FINANCE_AND_GEOPOLITICS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![FINANCE_AND_GEOPOLITICS](https://img.shields.io/badge/FINANCE__AND__GEOPOLITICS-11-yellowgreen?style=flat-square) |
-| 📁 **MATH_AND_APTITUDE** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/MATH_AND_APTITUDE" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![MATH_AND_APTITUDE](https://img.shields.io/badge/MATH__AND__APTITUDE-31-ff69b4?style=flat-square) |
-| 📁 **MOTION_REELS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/MOTION_REELS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![MOTION_REELS](https://img.shields.io/badge/MOTION__REELS-41-informational?style=flat-square) |
-| 📁 **NATURE_AND_SCENES** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/NATURE_AND_SCENES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![NATURE_AND_SCENES](https://img.shields.io/badge/NATURE__AND__SCENES-30-success?style=flat-square) |
-| 📁 **PRODUCTIVITY_AND_BOOKS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/PRODUCTIVITY_AND_BOOKS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![PRODUCTIVITY_AND_BOOKS](https://img.shields.io/badge/PRODUCTIVITY__AND__BOOKS-8-important?style=flat-square) |
-| 📁 **PSYCHOLOGY** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/PSYCHOLOGY" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![PSYCHOLOGY](https://img.shields.io/badge/PSYCHOLOGY-7-cyan?style=flat-square) |
-| 📁 **SCIENCE_AND_ENGINEERING** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/SCIENCE_AND_ENGINEERING" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![SCIENCE_AND_ENGINEERING](https://img.shields.io/badge/SCIENCE__AND__ENGINEERING-45-yellowgreen?style=flat-square) |
-| 📁 **SCIENCE_AND_PHYSICS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/SCIENCE_AND_PHYSICS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![SCIENCE_AND_PHYSICS](https://img.shields.io/badge/SCIENCE__AND__PHYSICS-40-ff69b4?style=flat-square) |
-| 📁 **SELF_HELP_AND_BOOKS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/SELF_HELP_AND_BOOKS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![SELF_HELP_AND_BOOKS](https://img.shields.io/badge/SELF__HELP__AND__BOOKS-25-informational?style=flat-square) |
-| 🎭 **STORIES_AND_ART** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/STORIES_AND_ART" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![STORIES_AND_ART](https://img.shields.io/badge/STORIES__AND__ART-19-ff69b4?style=flat-square) |
-
 ---
 
 ## 🌐 3D WEBSITES
