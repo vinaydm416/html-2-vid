@@ -12,7 +12,7 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-373-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
+![Total Templates](https://img.shields.io/badge/Total%20Templates-380-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
@@ -20,10 +20,10 @@
   <img alt="github contribution grid snake animation" src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
 </picture>
 
-**Total Templates: 373**
+**Total Templates: 380**
 
 ```text
-📦 html-2-vid (373 templates)
+📦 html-2-vid (380 templates)
 ├── 🌐 3D WEBSITES/ (20)
 ├── 📁 AI_AND_TECH/ (63)
 ├── 📁 EDITORIAL_AND_DESIGN/ (21)
@@ -32,7 +32,7 @@
 ├── 📁 MATH_AND_APTITUDE/ (31)
 ├── 📁 MOTION_REELS/ (16)
 ├── 🎞️ Motion Graphics 50/ (21)
-├── 📁 NATURE_AND_SCENES/ (23)
+├── 📁 NATURE_AND_SCENES/ (30)
 ├── 📁 PRODUCTIVITY_AND_BOOKS/ (8)
 ├── 📁 PSYCHOLOGY/ (7)
 ├── 📁 SCIENCE_AND_ENGINEERING/ (26)
@@ -51,7 +51,7 @@
 | 📁 **MATH_AND_APTITUDE** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/MATH_AND_APTITUDE" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![MATH_AND_APTITUDE](https://img.shields.io/badge/MATH__AND__APTITUDE-31-informational?style=flat-square) |
 | 📁 **MOTION_REELS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/MOTION_REELS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![MOTION_REELS](https://img.shields.io/badge/MOTION__REELS-16-success?style=flat-square) |
 | 🎞️ **Motion Graphics 50** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/Motion%20Graphics%2050" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![Motion Graphics 50](https://img.shields.io/badge/Motion%20Graphics%2050-21-violet?style=flat-square) |
-| 📁 **NATURE_AND_SCENES** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/NATURE_AND_SCENES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![NATURE_AND_SCENES](https://img.shields.io/badge/NATURE__AND__SCENES-23-important?style=flat-square) |
+| 📁 **NATURE_AND_SCENES** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/NATURE_AND_SCENES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![NATURE_AND_SCENES](https://img.shields.io/badge/NATURE__AND__SCENES-30-important?style=flat-square) |
 | 📁 **PRODUCTIVITY_AND_BOOKS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/PRODUCTIVITY_AND_BOOKS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![PRODUCTIVITY_AND_BOOKS](https://img.shields.io/badge/PRODUCTIVITY__AND__BOOKS-8-cyan?style=flat-square) |
 | 📁 **PSYCHOLOGY** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/PSYCHOLOGY" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![PSYCHOLOGY](https://img.shields.io/badge/PSYCHOLOGY-7-yellowgreen?style=flat-square) |
 | 📁 **SCIENCE_AND_ENGINEERING** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/SCIENCE_AND_ENGINEERING" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![SCIENCE_AND_ENGINEERING](https://img.shields.io/badge/SCIENCE__AND__ENGINEERING-26-ff69b4?style=flat-square) |
@@ -372,7 +372,7 @@
 ---
 
 <details>
-<summary><b>📁 NATURE_AND_SCENES (23)</b></summary>
+<summary><b>📁 NATURE_AND_SCENES (30)</b></summary>
 
 1. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/60s%20Botanical%20Candle%20Lamp%20Multi-Scene%20Preview.html" target="_blank" rel="noopener noreferrer">▶ 60s Botanical Candle Lamp Multi-Scene Preview</a>
 2. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/Botanical%20Candle%20Lamp%2060s%20Loop.html" target="_blank" rel="noopener noreferrer">▶ Botanical Candle Lamp 60s Loop</a>
@@ -397,6 +397,13 @@
 21. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/Ukiyo-e%20Woodblock%20Wave.html" target="_blank" rel="noopener noreferrer">▶ Ukiyo-e Woodblock Wave</a>
 22. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/Velocity%20in%20the%20Wind%20%E2%80%94%2060s%20Animated%20Explainer.html" target="_blank" rel="noopener noreferrer">▶ Velocity in the Wind — 60s Animated Explainer</a>
 23. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/amber_sunset_skyline_canvas.html" target="_blank" rel="noopener noreferrer">▶ amber sunset skyline canvas</a>
+24. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/dolphins_layered_teal_waves_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ dolphins layered teal waves canvas preview</a>
+25. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/egyptian_desert_pyramids_camel_caravans_60s_canvas.html" target="_blank" rel="noopener noreferrer">▶ egyptian desert pyramids camel caravans 60s canvas</a>
+26. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_power_lines_60s_minimalist_canvas_sequence.html" target="_blank" rel="noopener noreferrer">▶ golden hour power lines 60s minimalist canvas sequence</a>
+27. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/lush_tropical_jungle_animation.html" target="_blank" rel="noopener noreferrer">▶ lush tropical jungle animation</a>
+28. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/minimalist_mountain_golden_sun_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ minimalist mountain golden sun canvas preview</a>
+29. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/misty_slate_blue_mountain_valley_60s_canvas.html" target="_blank" rel="noopener noreferrer">▶ misty slate blue mountain valley 60s canvas</a>
+30. <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/parisian_rain_window_60s_vertical_canvas.html" target="_blank" rel="noopener noreferrer">▶ parisian rain window 60s vertical canvas</a>
 
 </details>
 
