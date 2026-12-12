@@ -8,7 +8,7 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-384-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
+![Total Templates](https://img.shields.io/badge/Total%20Templates-384-purple?style=for-the-badge) ![Total Categories](https://img.shields.io/badge/Total%20Categories-15-orange?style=for-the-badge) ![Last Updated](https://img.shields.io/badge/Last%20Updated-2026--12--12-teal?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
@@ -573,3 +573,23 @@
 18. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/sunset_cowboy_60s_vertical_canvas.html" target="_blank" rel="noopener noreferrer">▶ sunset cowboy 60s vertical canvas</a>
 
 </details>
+
+---
+
+## 🆕 Recently Added
+
+1. 📁 **STORIES_AND_ART** — <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/levitating_organic_blue_blob.html" target="_blank" rel="noopener noreferrer">▶ levitating organic blue blob</a>
+2. 📁 **STORIES_AND_ART** — <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/noir_rainy_street_animation.html" target="_blank" rel="noopener noreferrer">▶ noir rainy street animation</a>
+3. 📁 **STORIES_AND_ART** — <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/sharingan_evolution_7_stage_60s_preview%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ sharingan evolution 7 stage 60s preview (1)</a>
+4. 📁 **STORIES_AND_ART** — <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/sunset_cowboy_60s_vertical_canvas.html" target="_blank" rel="noopener noreferrer">▶ sunset cowboy 60s vertical canvas</a>
+5. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/dolphins_layered_teal_waves_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ dolphins layered teal waves canvas preview</a>
+6. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/egyptian_desert_pyramids_camel_caravans_60s_canvas.html" target="_blank" rel="noopener noreferrer">▶ egyptian desert pyramids camel caravans 60s canvas</a>
+7. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_power_lines_60s_minimalist_canvas_sequence.html" target="_blank" rel="noopener noreferrer">▶ golden hour power lines 60s minimalist canvas sequence</a>
+8. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/lush_tropical_jungle_animation.html" target="_blank" rel="noopener noreferrer">▶ lush tropical jungle animation</a>
+9. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/minimalist_mountain_golden_sun_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ minimalist mountain golden sun canvas preview</a>
+10. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/misty_slate_blue_mountain_valley_60s_canvas.html" target="_blank" rel="noopener noreferrer">▶ misty slate blue mountain valley 60s canvas</a>
+11. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/parisian_rain_window_60s_vertical_canvas.html" target="_blank" rel="noopener noreferrer">▶ parisian rain window 60s vertical canvas</a>
+12. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/100_1_gearbox_robotic_arm_physics_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ 100 1 gearbox robotic arm physics canvas preview</a>
+13. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_a_cyclone_vacuum_works_60s_technical_canvas.html" target="_blank" rel="noopener noreferrer">▶ how a cyclone vacuum works 60s technical canvas</a>
+14. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/the_del_operator_vector_fields_60s_canvas.html" target="_blank" rel="noopener noreferrer">▶ the del operator vector fields 60s canvas</a>
+15. 📁 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/graphene_bandgap_silicon_comparison.html" target="_blank" rel="noopener noreferrer">▶ graphene bandgap silicon comparison</a>
