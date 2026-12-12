@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Sunset Cowboy — 60s Vertical Sequence</title>
+  <style>
+    /* Reset and full-bleed dark viewport framing */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    /* Fit 9:16 (720x1280) canvas seamlessly within any screen without scrolling */
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #000000;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sceneCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONFIGURATION & TIMING CONSTANTS (720x1280 @ 24 FPS, 60.0s exact)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS; // ~41.6667 ms per frame
+      const TOTAL_DURATION = 60.0;       // Exact 60 seconds
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION; // 1,440 frames
+
+      const canvas = document.getElementById('sceneCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Configure crisp 720x1280 logical resolution
+      canvas.width = LOGICAL_WIDTH;
+      canvas.height = LOGICAL_HEIGHT;
+
+      // =========================================================================
+      // 2. COLOR INTERPOLATION & EASING HELPERS
+      // =========================================================================
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function hexToRgb(hex) {
+        const clean = hex.replace('#', '');
+        const num = parseInt(clean, 16);
+        return {
+          r: (num >> 16) & 255,
+          g: (num >> 8) & 255,
+          b: num & 255
+        };
+      }
+
+      function lerpColor(hexA, hexB, t) {
+        const c1 = hexToRgb(hexA);
+        const c2 = hexToRgb(hexB);
+        const r = Math.round(lerp(c1.r, c2.r, t));
+        const g = Math.round(lerp(c1.g, c2.g, t));
+        const b = Math.round(lerp(c1.b, c2.b, t));
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      // =========================================================================
+      // 3. PROCEDURAL TERRAIN, ATMOSPHERIC BIRDS & DUST MOTES
+      // =========================================================================
+      const HORIZON_BASE_Y = 832; // ~65% down (ground occupies lower ~35%)
+
+      // Multi-harmonic rolling ridge line matching the subtle silhouette bumps
+      function getTerrainY(worldX) {
+        const n1 = Math.sin(worldX * 0.0042) * 5.2;
+        const n2 = Math.sin(worldX * 0.0115 + 1.4) * 2.8;
+        const n3 = Math.cos(worldX * 0.023 + 0.7) * 1.4;
+        const n4 = Math.sin(worldX * 0.048) * 0.6;
+        return HORIZON_BASE_Y + n1 + n2 + n3 + n4;
+      }
+
+      // Subtle distant birds gliding across the upper sky during the 60s sequence
+      const birds = [
+        { startTime: 6.0, duration: 15.0, startX: -35, endX: 760, baseY: 215, scale: 0.72, speedPhase: 0.0, flapFreq: 3.1 },
+        { startTime: 7.4, duration: 15.6, startX: -55, endX: 765, baseY: 238, scale: 0.56, speedPhase: 1.7, flapFreq: 3.4 },
+        { startTime: 28.0, duration: 17.5, startX: 755, endX: -45, baseY: 175, scale: 0.64, speedPhase: 0.8, flapFreq: 2.9 },
+        { startTime: 43.0, duration: 15.5, startX: -40, endX: 760, baseY: 265, scale: 0.52, speedPhase: 2.3, flapFreq: 3.3 }
+      ];
+
+      // Faint dust motes kicked up gently near the horse's hooves along the ridge
+      const dustMotes = [];
+      for (let i = 0; i < 18; i++) {
+        dustMotes.push({
+          seed: i * 13.7,
+          offset: (i / 18),
+          size: 1.2 + (i % 3) * 0.65,
+          driftY: 4 + (i % 5) * 3.5,
+          driftX: 28 + (i % 4) * 14
+        });
+      }
+
+      // =========================================================================
+      // 4. SKELETAL KINEMATICS & COWBOY + HORSE SILHOUETTE RENDERER
+      // =========================================================================
+      /**
+       * Draws a tapered organic limb segment between two joints so silhouette
+       * anatomy looks clean, muscular, and faithful to the reference image.
+       */
+      function drawTaperedLimb(ctx, x1, y1, x2, y2, r1, r2) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 0.001) return;
+        const nx = -dy / len;
+        const ny = dx / len;
+
+        ctx.beginPath();
+        ctx.moveTo(x1 + nx * r1, y1 + ny * r1);
+        ctx.lineTo(x2 + nx * r2, y2 + ny * r2);
+        ctx.arc(x2, y2, r2, Math.atan2(ny, nx), Math.atan2(-ny, -nx));
+        ctx.lineTo(x1 - nx * r1, y1 - ny * r1);
+        ctx.arc(x1, y1, r1, Math.atan2(-ny, -nx), Math.atan2(ny, nx));
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      /**
+       * Computes an authentic 4-beat equine walk leg pose for phase [0, 1)
+       */
+      function computeHorseLeg(shoulderX, shoulderY, groundY, phase, isFront, isFarSide) {
+        const p = ((phase % 1) + 1) % 1;
+        // Stance phase (foot on ground moving backward) vs Swing phase (foot lifted forward)
+        const stanceRatio = 0.62;
+        let strideOffset = 0;
+        let lift = 0;
+        let kneeBend = 0;
+        let fetlockAngle = 0;
+
+        if (p < stanceRatio) {
+          // Foot planted on ground, sweeping smoothly backward
+          const u = p / stanceRatio; // 0 (front reach) -> 1 (back push-off)
+          strideOffset = lerp(24, -24, u);
+          lift = 0;
+          kneeBend = isFront ? lerp(0.04, 0.08, u) : lerp(-0.14, 0.12, u);
+          fetlockAngle = lerp(-0.18, 0.35, u);
+        } else {
+          // Swing phase: lift hoof, bend knee/hock, reach forward
+          const u = (p - stanceRatio) / (1 - stanceRatio); // 0 -> 1
+          const smoothU = u * u * (3 - 2 * u);
+          strideOffset = lerp(-24, 24, smoothU);
+          lift = Math.sin(u * Math.PI) * 14.5;
+          if (isFront) {
+            kneeBend = Math.sin(u * Math.PI) * 0.72 + 0.06;
+            fetlockAngle = Math.sin(u * Math.PI) * 0.65 - 0.1;
+          } else {
+            kneeBend = -Math.sin(u * Math.PI) * 0.58 + 0.05;
+            fetlockAngle = Math.sin(u * Math.PI) * 0.55;
+          }
+        }
+
+        const hoofX = shoulderX + strideOffset + (isFront ? 5 : -6);
+        const hoofY = groundY - lift + (isFarSide ? -1.5 : 0.5);
+
+        // Two-bone inverse-kinematics style knee/hock positioning
+        const midX = lerp(shoulderX, hoofX, 0.52);
+        const midY = lerp(shoulderY, hoofY, 0.52);
+        const dx = hoofX - shoulderX;
+        const dy = hoofY - shoulderY;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const perpX = -dy / dist;
+        const perpY = dx / dist;
+
+        // Front knees bend forward (+perpX), hind hocks point backward (-perpX)
+        const bendDir = isFront ? 1 : -1;
+        const bendAmount = (isFront ? 7.5 : 9.5) + Math.abs(kneeBend) * 14;
+        const kneeX = midX + perpX * bendDir * bendAmount;
+        const kneeY = midY + perpY * bendDir * bendAmount - (isFront ? 1 : 3);
+
+        // Fetlock joint just above hoof
+        const fetlockX = lerp(kneeX, hoofX, 0.78) - fetlockAngle * 4.5;
+        const fetlockY = lerp(kneeY, hoofY, 0.78) - 2.5;
+
+        return {
+          shoulderX, shoulderY,
+          kneeX, kneeY,
+          fetlockX, fetlockY,
+          hoofX, hoofY
+        };
+      }
+
+      function renderHorseLeg(ctx, leg, isFront) {
+        const upperR = isFront ? 7.2 : 9.2;
+        const kneeR = isFront ? 3.8 : 4.4;
+        const fetlockR = 2.6;
+        const hoofR = 3.1;
+
+        // Upper leg (forearm / gaskin)
+        drawTaperedLimb(ctx, leg.shoulderX, leg.shoulderY, leg.kneeX, leg.kneeY, upperR, kneeR);
+        // Cannon bone
+        drawTaperedLimb(ctx, leg.kneeX, leg.kneeY, leg.fetlockX, leg.fetlockY, kneeR * 0.92, fetlockR);
+        // Pastern & hoof
+        drawTaperedLimb(ctx, leg.fetlockX, leg.fetlockY, leg.hoofX, leg.hoofY, fetlockR, hoofR);
+
+        // Crisp flat-bottomed hoof silhouette
+        ctx.beginPath();
+        ctx.ellipse(leg.hoofX + 1.5, leg.hoofY, 4.2, 2.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      /**
+       * Renders the full cowboy + horse silhouette centered horizontally at `centerX`
+       * walking steadily right across the rolling ridge line.
+       */
+      function drawCowboyAndHorse(ctx, centerX, walkPhase, worldScrollX) {
+        // Sample ground height under front and back hooves for natural terrain following
+        const groundBackY = getTerrainY(worldScrollX + centerX - 32);
+        const groundFrontY = getTerrainY(worldScrollX + centerX + 34);
+        const groundMidY = (groundBackY + groundFrontY) * 0.5;
+        const terrainSlope = Math.atan2(groundFrontY - groundBackY, 66);
+
+        // Double-frequency vertical body bob (2 dips per full 4-beat stride)
+        const doubleStride = walkPhase * Math.PI * 4;
+        const bodyBobY = Math.sin(doubleStride) * 2.1;
+        const bodyPitch = Math.cos(doubleStride) * 0.016 + terrainSlope * 0.65;
+
+        // 4-beat equine walk phase offsets:
+        // Hind Left (0.00) -> Front Left (0.25) -> Hind Right (0.50) -> Front Right (0.75)
+        const phaseHL = walkPhase;
+        const phaseFL = walkPhase + 0.25;
+        const phaseHR = walkPhase + 0.50;
+        const phaseFR = walkPhase + 0.75;
+
+        ctx.save();
+        ctx.fillStyle = '#000000';
+        ctx.strokeStyle = '#000000';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Anchor pelvis/barrel height above terrain
+        const barrelCenterX = centerX - 4;
+        const barrelCenterY = groundMidY - 56 + bodyBobY;
+
+        // Compute hip & shoulder sockets in world coordinates
+        const hipX = barrelCenterX - 27;
+        const hipY = barrelCenterY - 2;
+        const shoulderX = barrelCenterX + 27;
+        const shoulderY = barrelCenterY + 1;
+
+        // Compute all four articulated legs
+        const legHL = computeHorseLeg(hipX + 2, hipY + 3, groundBackY + 1, phaseHL, false, true);
+        const legFL = computeHorseLeg(shoulderX - 2, shoulderY + 4, groundFrontY + 1, phaseFL, true, true);
+        const legHR = computeHorseLeg(hipX - 2, hipY + 4, groundBackY + 2, phaseHR, false, false);
+        const legFR = computeHorseLeg(shoulderX + 2, shoulderY + 5, groundFrontY + 2, phaseFR, true, false);
+
+        // 1. Draw far-side legs first (Hind Left & Front Left)
+        renderHorseLeg(ctx, legHL, false);
+        renderHorseLeg(ctx, legFL, true);
+
+        // 2. Draw Horse Torso, Neck, Head & Flowing Tail in pitched body space
+        ctx.save();
+        ctx.translate(barrelCenterX, barrelCenterY);
+        ctx.rotate(bodyPitch);
+
+        // Flowing tail with gentle rhythmic sway
+        const tailSway = Math.sin(walkPhase * Math.PI * 2 - 0.6) * 4.2;
+        const tailTipSway = Math.sin(walkPhase * Math.PI * 2 - 1.3) * 7.5;
+        ctx.beginPath();
+        ctx.moveTo(-34, -12);
+        ctx.bezierCurveTo(
+          -49, -14 + tailSway * 0.3,
+          -55 + tailSway, 8,
+          -53 + tailTipSway, 35
+        );
+        ctx.bezierCurveTo(
+          -49 + tailTipSway * 0.8, 38,
+          -45 + tailSway * 0.6, 22,
+          -42, 4
+        );
+        ctx.bezierCurveTo(-39, -3, -36, -6, -34, -8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Horse muscular barrel, hindquarters (croup), chest, and saddle dip
+        ctx.beginPath();
+        // Start at top of croup (rump)
+        ctx.moveTo(-24, -17);
+        // Rounded hindquarters
+        ctx.bezierCurveTo(-37, -16, -40, -2, -35, 11);
+        // Underbelly curve
+        ctx.bezierCurveTo(-22, 18, 12, 18, 28, 13);
+        // Broad chest / brisket
+        ctx.bezierCurveTo(39, 9, 41, -4, 34, -14);
+        // Withers (base of neck)
+        ctx.bezierCurveTo(27, -20, 19, -20, 13, -16);
+        // Saddle seat dip along back
+        ctx.bezierCurveTo(4, -12, -11, -13, -24, -17);
+        ctx.closePath();
+        ctx.fill();
+
+        // Neck & Head with characteristic equine walking nod
+        const headNod = Math.sin(doubleStride - 0.5) * 0.055;
+        ctx.save();
+        ctx.translate(27, -11);
+        ctx.rotate(headNod);
+
+        // Muscular arched neck
+        ctx.beginPath();
+        ctx.moveTo(-7, 13);
+        ctx.bezierCurveTo(8, 10, 19, -2, 23, -19);
+        ctx.lineTo(13, -24);
+        ctx.bezierCurveTo(4, -17, -4, -10, -12, -6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Horse head, jawline, muzzle & ears
+        ctx.beginPath();
+        // Poll / crest behind ears
+        ctx.moveTo(13, -23);
+        // Alert forward-pointing ears
+        ctx.lineTo(14, -31);
+        ctx.lineTo(17.5, -24.5);
+        ctx.lineTo(20, -30);
+        ctx.lineTo(21.5, -23.5);
+        // Forehead & bridge of nose sloping down to muzzle
+        ctx.bezierCurveTo(27, -21, 33, -12, 36, -3);
+        // Soft muzzle & chin
+        ctx.bezierCurveTo(36.5, 1, 32, 4, 28, 2.5);
+        // Under-jaw & cheek curve
+        ctx.bezierCurveTo(24, 1, 20, -1, 16, -3);
+        ctx.bezierCurveTo(12, -6, 11, -14, 13, -23);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle reins connecting cowboy's hand to horse's bit
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(-14, -13);
+        ctx.quadraticCurveTo(6, -3, 29, -1);
+        ctx.stroke();
+
+        ctx.restore(); // End Neck & Head
+
+        // 3. Draw Cowboy Silhouette in the Saddle
+        const riderRock = -Math.cos(doubleStride - 0.3) * 0.032;
+        const riderBounceY = Math.sin(doubleStride - 0.35) * 1.4;
+
+        ctx.save();
+        ctx.translate(-1, -14 + riderBounceY);
+        ctx.rotate(riderRock);
+
+        // Saddle cantle & pommel
+        ctx.beginPath();
+        ctx.moveTo(-13, 2);
+        ctx.quadraticCurveTo(-15, -4, -10, -4);
+        ctx.lineTo(8, -3);
+        ctx.quadraticCurveTo(12, -6, 13, -2);
+        ctx.lineTo(11, 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cowboy torso & shoulders (upright, slightly leaned into stride)
+        ctx.beginPath();
+        ctx.moveTo(-8, -1);
+        ctx.bezierCurveTo(-10, -12, -9, -24, -5, -31);
+        ctx.bezierCurveTo(0, -33, 6, -32, 8, -26);
+        ctx.bezierCurveTo(9, -18, 8, -9, 6, -1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cowboy arm bent holding the reins forward
+        ctx.beginPath();
+        ctx.moveTo(4, -27);
+        ctx.lineTo(8, -15);
+        ctx.lineTo(16, -12);
+        ctx.lineTo(15, -9);
+        ctx.lineTo(4, -12);
+        ctx.lineTo(0, -24);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cowboy leg bent in stirrup (extending down across horse's barrel)
+        ctx.beginPath();
+        ctx.moveTo(-4, -2);
+        ctx.lineTo(4, 12);
+        ctx.lineTo(1, 25);
+        ctx.lineTo(5, 27);
+        ctx.lineTo(-4, 27);
+        ctx.lineTo(-3, 13);
+        ctx.lineTo(-9, 1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Cowboy neck & head profile facing right
+        ctx.beginPath();
+        ctx.arc(1.5, -36.5, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Chin / nose profile
+        ctx.beginPath();
+        ctx.moveTo(4, -39);
+        ctx.lineTo(8, -36.5);
+        ctx.lineTo(5.5, -33.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Iconic wide-brimmed cowboy hat silhouette
+        ctx.save();
+        ctx.translate(1, -41);
+        ctx.rotate(-0.04);
+        // Hat brim with subtle upward curl at edges
+        ctx.beginPath();
+        ctx.moveTo(-15.5, -1.5);
+        ctx.quadraticCurveTo(0, 1.8, 16.5, -1.8);
+        ctx.quadraticCurveTo(17.5, -0.2, 15.5, 1.0);
+        ctx.quadraticCurveTo(0, 3.6, -14.5, 0.8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Hat crown (pinched Stetson crown)
+        ctx.beginPath();
+        ctx.moveTo(-7.5, 0);
+        ctx.lineTo(-6.5, -8.5);
+        ctx.quadraticCurveTo(-2.5, -10.5, 0, -9.2);
+        ctx.quadraticCurveTo(3, -10.5, 6.5, -8.2);
+        ctx.lineTo(7.5, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore(); // End Hat
+
+        ctx.restore(); // End Cowboy
+        ctx.restore(); // End Horse Torso
+
+        // 4. Draw near-side legs on top of barrel (Hind Right & Front Right)
+        renderHorseLeg(ctx, legHR, false);
+        renderHorseLeg(ctx, legFR, true);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. MAIN FRAME RENDERER (720 x 1280)
+      // =========================================================================
+      function formatTime(seconds) {
+        const clamped = clamp(Math.floor(seconds + 0.0001), 0, 60);
+        const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const secs = String(clamped % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      function renderFrame(elapsedSeconds) {
+        const t = clamp(elapsedSeconds / TOTAL_DURATION, 0, 1);
+
+        // -----------------------------------------------------------------------
+        // A. SKY GRADIENT (Crimson Red -> Fiery Vermilion -> Golden Amber)
+        //    Subtly deepens over the 60-second sunset progression
+        // -----------------------------------------------------------------------
+        const topSkyColor = lerpColor('#E01904', '#9E0F04', t);
+        const upperMidColor = lerpColor('#F23D05', '#C92704', t);
+        const lowerMidColor = lerpColor('#FA6B02', '#E34E02', t);
+        const horizonSkyColor = lerpColor('#FFA300', '#F07400', t);
+
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HORIZON_BASE_Y + 30);
+        skyGrad.addColorStop(0.00, topSkyColor);
+        skyGrad.addColorStop(0.28, upperMidColor);
+        skyGrad.addColorStop(0.62, lowerMidColor);
+        skyGrad.addColorStop(1.00, horizonSkyColor);
+
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // -----------------------------------------------------------------------
+        // B. SETTING GOLDEN-YELLOW SUN DISC
+        //    Centered at X = 360, descending slowly behind the black horizon
+        //    so at frame 0 the cowboy rides squarely in front of the golden orb
+        //    and over 60 seconds the sun sinks gradually toward dusk.
+        // -----------------------------------------------------------------------
+        const sunX = LOGICAL_WIDTH * 0.5;
+        const sunRadius = 212;
+        // Start Y = 775 (framing the cowboy & horse inside the upper dome, matching reference)
+        // End Y   = 918 (descending smoothly into the horizon over 60s)
+        const sunY = lerp(772, 922, t);
+
+        // Subtle warm atmospheric solar halo
+        const haloGrad = ctx.createRadialGradient(sunX, sunY, sunRadius * 0.85, sunX, sunY, sunRadius * 1.95);
+        haloGrad.addColorStop(0, `rgba(255, 224, 30, ${lerp(0.24, 0.14, t)})`);
+        haloGrad.addColorStop(0.5, `rgba(255, 175, 0, ${lerp(0.10, 0.05, t)})`);
+        haloGrad.addColorStop(1, 'rgba(255, 140, 0, 0)');
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunRadius * 1.95, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp bright golden-yellow sun disc
+        const sunGrad = ctx.createLinearGradient(sunX, sunY - sunRadius, sunX, sunY + sunRadius);
+        sunGrad.addColorStop(0, lerpColor('#FFF01F', '#FFDC14', t));
+        sunGrad.addColorStop(1, lerpColor('#FFD500', '#FFB300', t));
+
+        ctx.fillStyle = sunGrad;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // -----------------------------------------------------------------------
+        // C. DISTANT GLIDING BIRD SILHOUETTES (UPPER SKY)
+        // -----------------------------------------------------------------------
+        ctx.save();
+        ctx.strokeStyle = 'rgba(15, 4, 0, 0.78)';
+        ctx.lineCap = 'round';
+
+        for (let i = 0; i < birds.length; i++) {
+          const b = birds[i];
+          if (elapsedSeconds >= b.startTime && elapsedSeconds <= b.startTime + b.duration) {
+            const bt = (elapsedSeconds - b.startTime) / b.duration;
+            const bx = lerp(b.startX, b.endX, bt);
+            const by = b.baseY + Math.sin(bt * Math.PI * 2 + b.speedPhase) * 14;
+            const wingAngle = Math.sin(elapsedSeconds * b.flapFreq + b.speedPhase) * 0.48;
+            const span = 11 * b.scale;
+
+            ctx.lineWidth = 1.9 * b.scale;
+            ctx.beginPath();
+            ctx.moveTo(bx - span, by - Math.sin(wingAngle) * span * 0.65);
+            ctx.quadraticCurveTo(bx - span * 0.45, by - span * 0.35, bx, by);
+            ctx.quadraticCurveTo(bx + span * 0.45, by - span * 0.35, bx + span, by - Math.sin(wingAngle) * span * 0.65);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // -----------------------------------------------------------------------
+        // D. HERO COWBOY ON WALKING HORSE SILHOUETTE
+        //    Steady 4-beat walk cycle: 0.68 strides per second (~40.8 strides in 60s)
+        // -----------------------------------------------------------------------
+        const strideFrequency = 0.68; // cycles per second
+        const walkPhase = (elapsedSeconds * strideFrequency) % 1;
+        // Ground scrolls smoothly right-to-left at matching gait speed (~66 px/sec)
+        const worldScrollX = elapsedSeconds * (strideFrequency * 96);
+
+        drawCowboyAndHorse(ctx, sunX - 18, walkPhase, worldScrollX);
+
+        // -----------------------------------------------------------------------
+        // E. SUBTLE DUST MOTES KICKED UP ALONG THE RIDGE
+        // -----------------------------------------------------------------------
+        ctx.save();
+        for (let i = 0; i < dustMotes.length; i++) {
+          const m = dustMotes[i];
+          const life = ((elapsedSeconds * 0.55 + m.offset) % 1);
+          const mx = (sunX - 42) - life * m.driftX - Math.sin(m.seed) * 18;
+          const baseGroundY = getTerrainY(worldScrollX + mx);
+          const my = baseGroundY - Math.sin(life * Math.PI) * m.driftY - 1.5;
+          const alpha = Math.sin(life * Math.PI) * 0.38;
+
+          ctx.fillStyle = `rgba(10, 4, 0, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.size * (1 - life * 0.35), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // -----------------------------------------------------------------------
+        // F. PITCH-BLACK GROUND HORIZON (LOWER ~35% OF FRAME)
+        // -----------------------------------------------------------------------
+        ctx.fillStyle = '#000000';
+        ctx.beginPath();
+        ctx.moveTo(-4, LOGICAL_HEIGHT + 4);
+        ctx.lineTo(-4, getTerrainY(worldScrollX - 4));
+
+        const stepX = 6;
+        for (let x = 0; x <= LOGICAL_WIDTH + stepX; x += stepX) {
+          ctx.lineTo(x, getTerrainY(worldScrollX + x));
+        }
+
+        ctx.lineTo(LOGICAL_WIDTH + 4, LOGICAL_HEIGHT + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // -----------------------------------------------------------------------
+        // G. TOP FIXED PROGRESS BAR & MINIMAL TIMER HUD (`00:00 / 01:00`)
+        // -----------------------------------------------------------------------
+        const barHeight = 5;
+        // Subtle translucent track along the very top edge
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, barHeight);
+
+        // Crisp progress fill from 0% to 100%
+        ctx.fillStyle = 'rgba(255, 244, 214, 0.92)';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH * t, barHeight);
+
+        // Minimal, crisp timer readout neatly beneath the top progress bar
+        const timerText = `${formatTime(elapsedSeconds)} / 01:00`;
+        ctx.save();
+        ctx.font = '500 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = 'rgba(255, 248, 232, 0.85)';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        ctx.fillText(timerText, LOGICAL_WIDTH - 20, barHeight + 14);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. LOCKED 24 FPS PLAYBACK LOOP (EXACT 60.0s DURATION)
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+      let isFinished = false;
+
+      function restartSequence() {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        isFinished = false;
+        renderFrame(0);
+      }
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        if (!isFinished) {
+          const elapsedMs = now - startTime;
+          const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_INTERVAL));
+
+          if (currentFrame !== lastRenderedFrame) {
+            lastRenderedFrame = currentFrame;
+            const exactSeconds = currentFrame / FPS;
+            renderFrame(exactSeconds);
+
+            if (currentFrame >= TOTAL_FRAMES) {
+              isFinished = true;
+            }
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Allow clean replay from 00:00 if user clicks/taps after completion
+      canvas.addEventListener('click', () => {
+        if (isFinished) {
+          restartSequence();
+        }
+      });
+
+      // Start immediately on load at frame 0 (00:00 / 01:00)
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Noir Rainy Street — 60s Vertical Canvas</title>
+  <style>
+    /* Reset and pure dark canvas-only framing */
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #050505;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Responsive 9:16 container scaling cleanly to any viewport without cropping */
+    canvas {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: 100vh;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.9);
+      background-color: #0D0D0D;
+    }
+
+    @media (max-aspect-ratio: 9/16) {
+      canvas {
+        width: 100vw;
+        height: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Single 720x1280 (9:16) HTML5 Canvas -->
+  <canvas id="noirCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("noirCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      // Core timeline & video specs
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const DURATION = 60.0; // Exact 60 seconds
+
+      // Palette matching the high-contrast yellow & black noir print
+      const YELLOW_PRIMARY = "#F6C619";
+      const YELLOW_BRIGHT = "#FFD426";
+      const YELLOW_DEEP = "#E0AD0C";
+      const BLACK_INK = "#0D0D0D";
+      const BLACK_DEEP = "#080808";
+      const BRICK_DARK = "#141414";
+      const BRICK_HIGHLIGHT = "#242424";
+
+      // Deterministic pseudo-random generator for crisp stippling & grain
+      function mulberry32(seed) {
+        return function () {
+          let t = (seed += 0x6D2B79F5);
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // Offscreen static layers for rich print texture & crisp 24 FPS performance
+      const staticBgCanvas = document.createElement("canvas");
+      staticBgCanvas.width = WIDTH;
+      staticBgCanvas.height = HEIGHT;
+      const bgCtx = staticBgCanvas.getContext("2d");
+
+      const grainOverlayCanvas = document.createElement("canvas");
+      grainOverlayCanvas.width = WIDTH;
+      grainOverlayCanvas.height = HEIGHT;
+      const grainCtx = grainOverlayCanvas.getContext("2d");
+
+      // Isometric geometry constants derived from the reference illustration
+      // Building corner vertical edge meets the sidewalk at (448, 995)
+      const CORNER_X = 448;
+      const CORNER_TOP_Y = 0;
+      const CORNER_BOT_Y = 995;
+
+      // Left facade slopes up-left; Right facade slopes up-right
+      const LEFT_WALL_X = 232;
+      const LEFT_SLOPE = 0.635; // dy / dx going left (upwards -> y decreases)
+      const RIGHT_SLOPE = 0.68; // dy / dx going right (upwards -> y decreases)
+
+      // Helper: project a point onto the left facade (u in [0..1] from left edge to corner, v in [0..1] top to bottom)
+      function leftWallPoint(u, yAtCorner) {
+        const x = LEFT_WALL_X + u * (CORNER_X - LEFT_WALL_X);
+        const dxFromCorner = CORNER_X - x;
+        const y = yAtCorner - dxFromCorner * LEFT_SLOPE;
+        return { x, y };
+      }
+
+      // Helper: project a point onto the right facade
+      function rightWallPoint(x, yAtCorner) {
+        const dxFromCorner = x - CORNER_X;
+        const y = yAtCorner - dxFromCorner * RIGHT_SLOPE;
+        return { x, y };
+      }
+
+      /**
+       * Pre-render the detailed noir stippled background, isometric building,
+       * curb lines, and parked vintage taxi onto an offscreen canvas.
+       */
+      function buildStaticScene() {
+        const rand = mulberry32(194809);
+
+        // 1. Base yellow field
+        bgCtx.fillStyle = YELLOW_PRIMARY;
+        bgCtx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // 2. Top-left dark stippled sky gradient (matching the reference's upper-left shadow wash)
+        const skyGrad = bgCtx.createLinearGradient(60, 0, 250, 620);
+        skyGrad.addColorStop(0, "rgba(13, 13, 13, 0.96)");
+        skyGrad.addColorStop(0.32, "rgba(13, 13, 13, 0.65)");
+        skyGrad.addColorStop(0.68, "rgba(13, 13, 13, 0.14)");
+        skyGrad.addColorStop(1, "rgba(13, 13, 13, 0)");
+        bgCtx.fillStyle = skyGrad;
+        bgCtx.fillRect(0, 0, 320, 720);
+
+        // Stipple ink dots across the upper-left sky gradient for authentic lithograph grain
+        bgCtx.fillStyle = BLACK_INK;
+        for (let i = 0; i < 42000; i++) {
+          const sx = rand() * 310;
+          const sy = Math.pow(rand(), 1.55) * 680;
+          const density = Math.max(0, 1 - sy / 660 - sx / 420);
+          if (rand() < density * 0.85) {
+            const size = rand() > 0.75 ? 2 : 1.2;
+            bgCtx.fillRect(sx, sy, size, size);
+          }
+        }
+
+        // 3. Dark right-hand alley shadow behind the building
+        bgCtx.beginPath();
+        bgCtx.moveTo(CORNER_X, CORNER_BOT_Y);
+        bgCtx.lineTo(WIDTH, CORNER_BOT_Y - (WIDTH - CORNER_X) * RIGHT_SLOPE);
+        bgCtx.lineTo(WIDTH, 1245);
+        bgCtx.lineTo(CORNER_X, CORNER_BOT_Y);
+        bgCtx.closePath();
+        bgCtx.fillStyle = BLACK_INK;
+        bgCtx.fill();
+
+        // Stipple feathering along the bottom edge of the right-hand alley shadow
+        for (let i = 0; i < 18000; i++) {
+          const t = rand();
+          const baseX = CORNER_X + t * (WIDTH - CORNER_X);
+          const edgeY = CORNER_BOT_Y + t * (1245 - CORNER_BOT_Y);
+          const spread = (rand() - 0.35) * 48;
+          const py = edgeY + spread;
+          if (spread > 0) {
+            // Yellow dots bleeding into black shadow
+            bgCtx.fillStyle = YELLOW_PRIMARY;
+            if (rand() < 1 - spread / 35) {
+              bgCtx.fillRect(baseX, py, 1.5, 1.5);
+            }
+          } else {
+            // Black dots bleeding onto yellow street
+            bgCtx.fillStyle = BLACK_INK;
+            if (rand() < 1 - Math.abs(spread) / 22) {
+              bgCtx.fillRect(baseX, py, 1.5, 1.5);
+            }
+          }
+        }
+
+        // 4. Sidewalk curb lines wrapping around the building block
+        bgCtx.strokeStyle = BLACK_INK;
+        bgCtx.lineWidth = 2.2;
+
+        // Inner sidewalk line (closer to building)
+        bgCtx.beginPath();
+        bgCtx.moveTo(232, 650);
+        bgCtx.lineTo(148, 695);
+        bgCtx.lineTo(145, 722);
+        bgCtx.lineTo(720, 1255);
+        bgCtx.stroke();
+
+        // Outer curb double-line
+        bgCtx.lineWidth = 1.4;
+        bgCtx.beginPath();
+        bgCtx.moveTo(232, 658);
+        bgCtx.lineTo(156, 700);
+        bgCtx.lineTo(154, 718);
+        bgCtx.lineTo(720, 1244);
+        bgCtx.stroke();
+
+        // Stippled shading along the curb drop
+        bgCtx.fillStyle = BLACK_INK;
+        for (let i = 0; i < 4500; i++) {
+          const t = rand();
+          const cx = 148 + t * (720 - 148);
+          const cy = 720 + t * (1250 - 720) + (rand() - 0.5) * 9;
+          bgCtx.fillRect(cx, cy, 1.2, 1.2);
+        }
+
+        // 5. Tall Apartment Building — Left Facade
+        bgCtx.beginPath();
+        bgCtx.moveTo(LEFT_WALL_X, 0);
+        bgCtx.lineTo(CORNER_X, 0);
+        bgCtx.lineTo(CORNER_X, CORNER_BOT_Y);
+        bgCtx.lineTo(LEFT_WALL_X, CORNER_BOT_Y - (CORNER_X - LEFT_WALL_X) * LEFT_SLOPE);
+        bgCtx.closePath();
+        bgCtx.fillStyle = BLACK_INK;
+        bgCtx.fill();
+
+        // Subtle textured brick courses on the Left Facade
+        bgCtx.save();
+        bgCtx.clip();
+        bgCtx.strokeStyle = BRICK_HIGHLIGHT;
+        bgCtx.lineWidth = 1.1;
+        for (let y0 = -160; y0 < 1020; y0 += 11) {
+          bgCtx.beginPath();
+          bgCtx.moveTo(LEFT_WALL_X, y0 - (CORNER_X - LEFT_WALL_X) * LEFT_SLOPE);
+          bgCtx.lineTo(CORNER_X, y0);
+          bgCtx.stroke();
+
+          // Vertical brick joints
+          const offset = (Math.floor(y0 / 11) % 2) * 14;
+          for (let bx = LEFT_WALL_X + offset; bx < CORNER_X; bx += 28) {
+            const by = y0 - (CORNER_X - bx) * LEFT_SLOPE;
+            bgCtx.beginPath();
+            bgCtx.moveTo(bx, by);
+            bgCtx.lineTo(bx, by + 11);
+            bgCtx.stroke();
+          }
+        }
+        // Dark stipple over bricks for distressed print feel
+        bgCtx.fillStyle = BLACK_DEEP;
+        for (let i = 0; i < 16000; i++) {
+          const bx = LEFT_WALL_X + rand() * (CORNER_X - LEFT_WALL_X);
+          const by = rand() * 1000;
+          bgCtx.fillRect(bx, by, 1.8, 1.8);
+        }
+        bgCtx.restore();
+
+        // 6. Tall Apartment Building — Right Facade
+        bgCtx.beginPath();
+        bgCtx.moveTo(CORNER_X, 0);
+        bgCtx.lineTo(WIDTH, 0);
+        bgCtx.lineTo(WIDTH, CORNER_BOT_Y - (WIDTH - CORNER_X) * RIGHT_SLOPE);
+        bgCtx.lineTo(CORNER_X, CORNER_BOT_Y);
+        bgCtx.closePath();
+        bgCtx.fillStyle = BLACK_DEEP;
+        bgCtx.fill();
+
+        // Subtle brick texture on Right Facade
+        bgCtx.save();
+        bgCtx.clip();
+        bgCtx.strokeStyle = "#1B1B1B";
+        bgCtx.lineWidth = 1;
+        for (let y0 = -200; y0 < 1020; y0 += 11) {
+          bgCtx.beginPath();
+          bgCtx.moveTo(CORNER_X, y0);
+          bgCtx.lineTo(WIDTH, y0 - (WIDTH - CORNER_X) * RIGHT_SLOPE);
+          bgCtx.stroke();
+        }
+        bgCtx.restore();
+
+        // Crisp vertical corner edge highlight
+        bgCtx.strokeStyle = "#2A2A2A";
+        bgCtx.lineWidth = 1.5;
+        bgCtx.beginPath();
+        bgCtx.moveTo(CORNER_X, 0);
+        bgCtx.lineTo(CORNER_X, CORNER_BOT_Y);
+        bgCtx.stroke();
+
+        // 7. Ground Floor Entrance Doorway on Left Facade
+        drawLeftFacadeDoor(bgCtx);
+
+        // 8. Parked Vintage Black & Yellow Taxi on Lower-Left Street
+        drawVintageTaxi(bgCtx, rand);
+      }
+
+      /**
+       * Draws an isometric window on the left facade with warm yellow glow and black mullions.
+       */
+      function drawLeftWindow(targetCtx, uStart, uEnd, yCornerTop, height, brightness = 1.0) {
+        const p1 = leftWallPoint(uStart, yCornerTop);
+        const p2 = leftWallPoint(uEnd, yCornerTop);
+        const p3 = leftWallPoint(uEnd, yCornerTop + height);
+        const p4 = leftWallPoint(uStart, yCornerTop + height);
+
+        // Warm window glow fill
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.moveTo(p1.x, p1.y);
+        targetCtx.lineTo(p2.x, p2.y);
+        targetCtx.lineTo(p3.x, p3.y);
+        targetCtx.lineTo(p4.x, p4.y);
+        targetCtx.closePath();
+
+        if (brightness < 0.99) {
+          targetCtx.fillStyle = `rgba(255, 212, 38, ${brightness.toFixed(3)})`;
+        } else {
+          targetCtx.fillStyle = YELLOW_BRIGHT;
+        }
+        targetCtx.fill();
+
+        // Window frame & cross mullions
+        targetCtx.strokeStyle = BLACK_INK;
+        targetCtx.lineWidth = 2.2;
+        targetCtx.stroke();
+
+        // Vertical center mullion
+        const uMid = (uStart + uEnd) * 0.5;
+        const pmTop = leftWallPoint(uMid, yCornerTop);
+        const pmBot = leftWallPoint(uMid, yCornerTop + height);
+        targetCtx.beginPath();
+        targetCtx.moveTo(pmTop.x, pmTop.y);
+        targetCtx.lineTo(pmBot.x, pmBot.y);
+        targetCtx.stroke();
+
+        // Horizontal transom mullion
+        const yMid = yCornerTop + height * 0.48;
+        const phLeft = leftWallPoint(uStart, yMid);
+        const phRight = leftWallPoint(uEnd, yMid);
+        targetCtx.beginPath();
+        targetCtx.moveTo(phLeft.x, phLeft.y);
+        targetCtx.lineTo(phRight.x, phRight.y);
+        targetCtx.stroke();
+        targetCtx.restore();
+      }
+
+      /**
+       * Draws an isometric window on the right facade.
+       */
+      function drawRightWindow(targetCtx, xStart, xEnd, yCornerTop, height, brightness = 1.0) {
+        const p1 = rightWallPoint(xStart, yCornerTop);
+        const p2 = rightWallPoint(xEnd, yCornerTop);
+        const p3 = rightWallPoint(xEnd, yCornerTop + height);
+        const p4 = rightWallPoint(xStart, yCornerTop + height);
+
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.moveTo(p1.x, p1.y);
+        targetCtx.lineTo(p2.x, p2.y);
+        targetCtx.lineTo(p3.x, p3.y);
+        targetCtx.lineTo(p4.x, p4.y);
+        targetCtx.closePath();
+
+        if (brightness < 0.99) {
+          targetCtx.fillStyle = `rgba(255, 212, 38, ${brightness.toFixed(3)})`;
+        } else {
+          targetCtx.fillStyle = YELLOW_BRIGHT;
+        }
+        targetCtx.fill();
+
+        targetCtx.strokeStyle = BLACK_INK;
+        targetCtx.lineWidth = 2.2;
+        targetCtx.stroke();
+
+        const xMid = (xStart + xEnd) * 0.5;
+        const pmTop = rightWallPoint(xMid, yCornerTop);
+        const pmBot = rightWallPoint(xMid, yCornerTop + height);
+        targetCtx.beginPath();
+        targetCtx.moveTo(pmTop.x, pmTop.y);
+        targetCtx.lineTo(pmBot.x, pmBot.y);
+        targetCtx.stroke();
+
+        const yMid = yCornerTop + height * 0.48;
+        const phLeft = rightWallPoint(xStart, yMid);
+        const phRight = rightWallPoint(xEnd, yMid);
+        targetCtx.beginPath();
+        targetCtx.moveTo(phLeft.x, phLeft.y);
+        targetCtx.lineTo(phRight.x, phRight.y);
+        targetCtx.stroke();
+        targetCtx.restore();
+      }
+
+      /**
+       * Draws the recessed apartment entrance door and transom on the lower left facade.
+       */
+      function drawLeftFacadeDoor(targetCtx) {
+        // Transom light above door
+        const t1 = leftWallPoint(0.54, 838);
+        const t2 = leftWallPoint(0.71, 838);
+        const t3 = leftWallPoint(0.71, 855);
+        const t4 = leftWallPoint(0.54, 855);
+
+        targetCtx.fillStyle = YELLOW_BRIGHT;
+        targetCtx.beginPath();
+        targetCtx.moveTo(t1.x, t1.y);
+        targetCtx.lineTo(t2.x, t2.y);
+        targetCtx.lineTo(t3.x, t3.y);
+        targetCtx.lineTo(t4.x, t4.y);
+        targetCtx.closePath();
+        targetCtx.fill();
+
+        // Door frame & vertical iron bars
+        const d1 = leftWallPoint(0.54, 862);
+        const d2 = leftWallPoint(0.71, 862);
+        const d3 = leftWallPoint(0.71, 995);
+        const d4 = leftWallPoint(0.54, 995);
+
+        targetCtx.strokeStyle = YELLOW_DEEP;
+        targetCtx.lineWidth = 1.6;
+        targetCtx.beginPath();
+        targetCtx.moveTo(d4.x, d4.y);
+        targetCtx.lineTo(d1.x, d1.y);
+        targetCtx.lineTo(d2.x, d2.y);
+        targetCtx.lineTo(d3.x, d3.y);
+        targetCtx.stroke();
+
+        // Vertical door slats
+        for (let u = 0.57; u <= 0.69; u += 0.03) {
+          const topP = leftWallPoint(u, 865);
+          const botP = leftWallPoint(u, 995);
+          targetCtx.beginPath();
+          targetCtx.moveTo(topP.x, topP.y);
+          targetCtx.lineTo(botP.x, botP.y);
+          targetCtx.stroke();
+        }
+      }
+
+      /**
+       * Draws the parked vintage 1940s black-and-yellow taxi on the lower left
+       * along with its long stippled diagonal shadow.
+       */
+      function drawVintageTaxi(targetCtx, rand) {
+        targetCtx.save();
+
+        // Long stippled shadow extending down-right from the taxi
+        targetCtx.beginPath();
+        targetCtx.moveTo(24, 1110);
+        targetCtx.lineTo(205, 1135);
+        targetCtx.lineTo(295, 1280);
+        targetCtx.lineTo(155, 1280);
+        targetCtx.closePath();
+        targetCtx.fillStyle = BLACK_INK;
+        targetCtx.fill();
+
+        // Stipple texture along the taxi shadow edges
+        for (let i = 0; i < 6500; i++) {
+          const t = rand();
+          const sx = 24 + t * 265 + (rand() - 0.5) * 16;
+          const sy = 1112 + t * 170 + (rand() - 0.5) * 14;
+          targetCtx.fillStyle = rand() > 0.45 ? BLACK_INK : YELLOW_PRIMARY;
+          targetCtx.fillRect(sx, sy, 1.5, 1.5);
+        }
+
+        // Car body (isometric angle pointing up-left)
+        // Lower black chassis
+        targetCtx.fillStyle = BLACK_INK;
+        targetCtx.beginPath();
+        targetCtx.moveTo(0, 1068);
+        targetCtx.lineTo(68, 1012);
+        targetCtx.lineTo(212, 1132);
+        targetCtx.lineTo(198, 1168);
+        targetCtx.lineTo(142, 1196);
+        targetCtx.lineTo(0, 1084);
+        targetCtx.closePath();
+        targetCtx.fill();
+
+        // Yellow upper cabin & trunk hood
+        targetCtx.fillStyle = YELLOW_PRIMARY;
+        targetCtx.beginPath();
+        targetCtx.moveTo(45, 1054);
+        targetCtx.lineTo(86, 1026);
+        targetCtx.lineTo(132, 1058);
+        targetCtx.lineTo(164, 1088);
+        targetCtx.lineTo(185, 1118);
+        targetCtx.lineTo(138, 1148);
+        targetCtx.lineTo(95, 1112);
+        targetCtx.closePath();
+        targetCtx.fill();
+
+        // Stipple shading on taxi roof
+        targetCtx.fillStyle = BLACK_INK;
+        for (let i = 0; i < 900; i++) {
+          const rx = 60 + rand() * 115;
+          const ry = 1040 + rand() * 100;
+          if (rand() < 0.4) {
+            targetCtx.fillRect(rx, ry, 1.2, 1.2);
+          }
+        }
+
+        // Taxi roof sign
+        targetCtx.fillStyle = BLACK_INK;
+        targetCtx.beginPath();
+        targetCtx.moveTo(77, 1042);
+        targetCtx.lineTo(92, 1033);
+        targetCtx.lineTo(104, 1043);
+        targetCtx.lineTo(89, 1052);
+        targetCtx.closePath();
+        targetCtx.fill();
+
+        // Rear windshield (dark glass)
+        targetCtx.fillStyle = BLACK_INK;
+        targetCtx.beginPath();
+        targetCtx.moveTo(114, 1088);
+        targetCtx.lineTo(145, 1069);
+        targetCtx.lineTo(163, 1086);
+        targetCtx.lineTo(132, 1106);
+        targetCtx.closePath();
+        targetCtx.fill();
+
+        // Side windows
+        targetCtx.beginPath();
+        targetCtx.moveTo(54, 1055);
+        targetCtx.lineTo(75, 1045);
+        targetCtx.lineTo(88, 1056);
+        targetCtx.lineTo(68, 1068);
+        targetCtx.closePath();
+        targetCtx.fill();
+
+        targetCtx.beginPath();
+        targetCtx.moveTo(74, 1072);
+        targetCtx.lineTo(95, 1061);
+        targetCtx.lineTo(116, 1080);
+        targetCtx.lineTo(95, 1091);
+        targetCtx.closePath();
+        targetCtx.fill();
+
+        // Wheels (yellow hubs with dark tires)
+        const wheels = [
+          { x: 14, y: 1082, rx: 8, ry: 12 },
+          { x: 102, y: 1154, rx: 9, ry: 13 }
+        ];
+        wheels.forEach((w) => {
+          targetCtx.fillStyle = BLACK_INK;
+          targetCtx.beginPath();
+          targetCtx.ellipse(w.x, w.y, w.rx + 3, w.ry + 3, -0.35, 0, Math.PI * 2);
+          targetCtx.fill();
+
+          targetCtx.fillStyle = YELLOW_DEEP;
+          targetCtx.beginPath();
+          targetCtx.ellipse(w.x, w.y, w.rx * 0.65, w.ry * 0.65, -0.35, 0, Math.PI * 2);
+          targetCtx.fill();
+        });
+
+        targetCtx.restore();
+      }
+
+      /**
+       * Pre-render a subtle film-grain & stipple overlay texture that shifts slightly
+       * each frame to create organic analog print shimmer without heavy CPU cost.
+       */
+      function buildGrainOverlay() {
+        const rand = mulberry32(99817);
+        grainCtx.clearRect(0, 0, WIDTH, HEIGHT);
+        for (let i = 0; i < 22000; i++) {
+          const gx = rand() * WIDTH;
+          const gy = rand() * HEIGHT;
+          grainCtx.fillStyle = rand() > 0.5 ? "rgba(13, 13, 13, 0.08)" : "rgba(255, 225, 80, 0.07)";
+          grainCtx.fillRect(gx, gy, 1.5, 1.5);
+        }
+      }
+
+      // Initialize rain particles (fine diagonal noir streaks)
+      const RAIN_COUNT = 260;
+      const rainDrops = [];
+      (function initRain() {
+        const rand = mulberry32(424242);
+        for (let i = 0; i < RAIN_COUNT; i++) {
+          rainDrops.push({
+            x: rand() * (WIDTH + 200) - 100,
+            y: rand() * HEIGHT,
+            len: 16 + rand() * 26,
+            speed: 540 + rand() * 260, // pixels per second
+            alpha: 0.16 + rand() * 0.28,
+            isLight: rand() > 0.72 // subtle bright streaks over dark building
+          });
+        }
+      })();
+
+      // Initialize static layers once
+      buildStaticScene();
+      buildGrainOverlay();
+
+      /**
+       * Draws all apartment windows with subtle, realistic warm flickering on select panes.
+       */
+      function renderWindows(elapsed) {
+        // Left facade windows (2 columns x 6 rows)
+        // Column 1 (leftmost): u = 0.24..0.37
+        // Column 2 (inner): u = 0.65..0.78
+        const leftRows = [
+          { yTop: 120, h: 98, col1: true, col2: true },
+          { yTop: 295, h: 100, col1: true, col2: true },
+          { yTop: 472, h: 102, col1: true, col2: true },
+          { yTop: 648, h: 104, col1: true, col2: true },
+          { yTop: 825, h: 105, col1: true, col2: false } // col2 has entrance door here
+        ];
+
+        // Top partial row
+        drawLeftWindow(ctx, 0.65, 0.78, -55, 95, 1.0);
+
+        leftRows.forEach((row, rIdx) => {
+          if (row.col1) {
+            // Subtle warm flicker on row 2 col 1
+            let b1 = 1.0;
+            if (rIdx === 1) {
+              b1 = 0.93 + 0.07 * Math.sin(elapsed * 3.1) * Math.cos(elapsed * 7.3);
+            }
+            drawLeftWindow(ctx, 0.24, 0.37, row.yTop, row.h, b1);
+          }
+          if (row.col2) {
+            // Subtle warm flicker on row 3 col 2
+            let b2 = 1.0;
+            if (rIdx === 2) {
+              b2 = 0.92 + 0.08 * Math.sin(elapsed * 2.4 + 1.2) * Math.sin(elapsed * 5.9);
+            }
+            drawLeftWindow(ctx, 0.65, 0.78, row.yTop, row.h, b2);
+          }
+        });
+
+        // Lower-right small ground window next to entrance door
+        drawLeftWindow(ctx, 0.78, 0.85, 895, 68, 1.0);
+
+        // Right facade windows (column near x = 545..575 and far right edge x = 706..720)
+        const rightRowsY = [125, 315, 505, 695, 885];
+        drawRightWindow(ctx, 545, 575, -65, 100, 1.0);
+        rightRowsY.forEach((yTop, idx) => {
+          let b = 1.0;
+          if (idx === 3) {
+            b = 0.94 + 0.06 * Math.cos(elapsed * 4.2);
+          }
+          drawRightWindow(ctx, 545, 575, yTop, 105, b);
+        });
+
+        // Far-right edge window peeking into frame
+        drawRightWindow(ctx, 706, 725, 795, 105, 1.0);
+      }
+
+      /**
+       * Draws the solitary noir figure holding a black umbrella walking smoothly
+       * down the diagonal yellow sidewalk over the 60-second sequence, complete
+       * with walking gait sway and long stippled shadow.
+       */
+      function renderWalker(elapsed) {
+        const progress = Math.min(1, Math.max(0, elapsed / DURATION));
+
+        // Smooth continuous path along the diagonal sidewalk
+        // Starts around (205, 938) and walks down-right toward (465, 1172) over 60 seconds
+        const startX = 202;
+        const startY = 936;
+        const endX = 468;
+        const endY = 1175;
+
+        const baseX = startX + (endX - startX) * progress;
+        const baseY = startY + (endY - startY) * progress;
+
+        // Subtle perspective scale increase as the figure moves slightly closer to foreground
+        const scale = 0.94 + progress * 0.14;
+
+        // Gentle walking step cadence (~1.35 steps per second)
+        const stepPhase = elapsed * Math.PI * 2.7;
+        const bobY = Math.abs(Math.sin(stepPhase)) * 2.4 * scale;
+        const swayX = Math.sin(stepPhase * 0.5) * 1.4 * scale;
+        const legSwing = Math.sin(stepPhase) * 4.2 * scale;
+
+        const x = baseX + swayX;
+        const y = baseY;
+
+        ctx.save();
+
+        // 1. Long diagonal stippled shadow extending down-right along the sidewalk
+        const shadowLen = 128 * scale;
+        const shadowAngle = 0.67; // matches street diagonal & low-angle light
+        const shEndX = x + Math.cos(shadowAngle) * shadowLen;
+        const shEndY = y + Math.sin(shadowAngle) * shadowLen;
+
+        const shadowGrad = ctx.createLinearGradient(x, y, shEndX, shEndY);
+        shadowGrad.addColorStop(0, "rgba(13, 13, 13, 0.95)");
+        shadowGrad.addColorStop(0.55, "rgba(13, 13, 13, 0.72)");
+        shadowGrad.addColorStop(1, "rgba(13, 13, 13, 0.0)");
+
+        ctx.fillStyle = shadowGrad;
+        ctx.beginPath();
+        ctx.moveTo(x - 6 * scale, y + 2 * scale);
+        ctx.lineTo(x + 8 * scale, y - 3 * scale);
+        ctx.lineTo(shEndX + 14 * scale, shEndY - 5 * scale);
+        ctx.lineTo(shEndX - 11 * scale, shEndY + 7 * scale);
+        ctx.closePath();
+        ctx.fill();
+
+        // Stipple dots around the shadow tail for lithograph print consistency
+        ctx.fillStyle = BLACK_INK;
+        for (let i = 0; i < 65; i++) {
+          const st = (i / 65);
+          const jitter = Math.sin(i * 19.3 + elapsed * 0.5) * 7 * scale;
+          const sx = x + Math.cos(shadowAngle) * (shadowLen * (0.35 + st * 0.65)) + jitter;
+          const sy = y + Math.sin(shadowAngle) * (shadowLen * (0.35 + st * 0.65)) - jitter * 0.6;
+          ctx.fillRect(sx, sy, 1.4, 1.4);
+        }
+
+        // 2. Walking Legs / Feet
+        ctx.fillStyle = BLACK_INK;
+        // Back leg
+        ctx.beginPath();
+        ctx.moveTo(x - 4 * scale, y - 22 * scale - bobY);
+        ctx.lineTo(x - 1 * scale, y - 22 * scale - bobY);
+        ctx.lineTo(x - 3 * scale - legSwing, y + 1 * scale);
+        ctx.lineTo(x - 7 * scale - legSwing, y + 1 * scale);
+        ctx.closePath();
+        ctx.fill();
+
+        // Front leg
+        ctx.beginPath();
+        ctx.moveTo(x + 1 * scale, y - 22 * scale - bobY);
+        ctx.lineTo(x + 5 * scale, y - 22 * scale - bobY);
+        ctx.lineTo(x + 6 * scale + legSwing, y + 2 * scale);
+        ctx.lineTo(x + 2 * scale + legSwing, y + 2 * scale);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Trench Coat / Silhouette Torso
+        ctx.beginPath();
+        ctx.moveTo(x - 9 * scale, y - 50 * scale - bobY);
+        ctx.quadraticCurveTo(x, y - 53 * scale - bobY, x + 9 * scale, y - 50 * scale - bobY);
+        ctx.lineTo(x + 11 * scale, y - 16 * scale - bobY);
+        ctx.quadraticCurveTo(x, y - 14 * scale - bobY, x - 11 * scale, y - 16 * scale - bobY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Head & Collar
+        ctx.beginPath();
+        ctx.arc(x + 1 * scale, y - 55 * scale - bobY, 5.2 * scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Umbrella shaft
+        ctx.strokeStyle = BLACK_INK;
+        ctx.lineWidth = 2.0 * scale;
+        ctx.beginPath();
+        ctx.moveTo(x + 3 * scale, y - 44 * scale - bobY);
+        ctx.lineTo(x + 2 * scale, y - 76 * scale - bobY);
+        ctx.stroke();
+
+        // 4. Faceted Black Umbrella Canopy (tilted slightly into the rain)
+        const uCenterX = x + 1 * scale;
+        const uCenterY = y - 68 * scale - bobY;
+        const uRadiusX = 31 * scale;
+        const uRadiusY = 15 * scale;
+
+        ctx.save();
+        ctx.translate(uCenterX, uCenterY);
+        ctx.rotate(-0.08 + Math.sin(stepPhase * 0.5) * 0.03);
+
+        // Main umbrella dome
+        ctx.fillStyle = BLACK_INK;
+        ctx.beginPath();
+        ctx.moveTo(-uRadiusX, 5 * scale);
+        ctx.quadraticCurveTo(-uRadiusX * 0.65, -uRadiusY * 1.15, 0, -uRadiusY * 1.25);
+        ctx.quadraticCurveTo(uRadiusX * 0.65, -uRadiusY * 1.15, uRadiusX, 5 * scale);
+        // Scalloped bottom edges
+        ctx.quadraticCurveTo(uRadiusX * 0.55, 2 * scale, uRadiusX * 0.33, 6 * scale);
+        ctx.quadraticCurveTo(0, 2 * scale, -uRadiusX * 0.33, 6 * scale);
+        ctx.quadraticCurveTo(-uRadiusX * 0.55, 2 * scale, -uRadiusX, 5 * scale);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle rib highlights on umbrella dome
+        ctx.strokeStyle = "#2E2E2E";
+        ctx.lineWidth = 1.1 * scale;
+        ctx.beginPath();
+        ctx.moveTo(0, -uRadiusY * 1.2);
+        ctx.quadraticCurveTo(-uRadiusX * 0.25, -uRadiusY * 0.3, -uRadiusX * 0.33, 5 * scale);
+        ctx.moveTo(0, -uRadiusY * 1.2);
+        ctx.quadraticCurveTo(uRadiusX * 0.25, -uRadiusY * 0.3, uRadiusX * 0.33, 5 * scale);
+        ctx.stroke();
+
+        // Top tip finial
+        ctx.fillStyle = BLACK_INK;
+        ctx.fillRect(-1.2 * scale, -uRadiusY * 1.25 - 4 * scale, 2.4 * scale, 4.5 * scale);
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      /**
+       * Draws the vintage ornate streetlamp on the lower right with a warm pulsing halo.
+       */
+      function renderStreetLamp(elapsed) {
+        const lampX = 692;
+        const lampBaseY = 1280;
+        const lampHeadY = 1068;
+
+        ctx.save();
+
+        // Subtle warm halo pulse around the lantern
+        const pulse = 0.88 + 0.12 * Math.sin(elapsed * 2.8) * Math.cos(elapsed * 4.5);
+        const haloRadius = 46 * pulse;
+        const haloGrad = ctx.createRadialGradient(lampX, lampHeadY, 4, lampX, lampHeadY, haloRadius);
+        haloGrad.addColorStop(0, `rgba(255, 232, 102, ${0.42 * pulse})`);
+        haloGrad.addColorStop(0.55, `rgba(255, 212, 38, ${0.16 * pulse})`);
+        haloGrad.addColorStop(1, "rgba(255, 212, 38, 0)");
+
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.arc(lampX, lampHeadY, haloRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Fluted cast-iron post
+        ctx.fillStyle = BLACK_INK;
+        ctx.beginPath();
+        ctx.moveTo(lampX - 5.5, lampBaseY);
+        ctx.lineTo(lampX - 3.5, lampHeadY + 18);
+        ctx.lineTo(lampX + 3.5, lampHeadY + 18);
+        ctx.lineTo(lampX + 5.5, lampBaseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Decorative collar rings
+        ctx.fillRect(lampX - 7, 1210, 14, 5);
+        ctx.fillRect(lampX - 6, lampHeadY + 15, 12, 4);
+
+        // Lantern cage base
+        ctx.beginPath();
+        ctx.moveTo(lampX - 8, lampHeadY + 15);
+        ctx.lineTo(lampX + 8, lampHeadY + 15);
+        ctx.lineTo(lampX + 11, lampHeadY + 8);
+        ctx.lineTo(lampX - 11, lampHeadY + 8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing warm lantern glass
+        ctx.fillStyle = YELLOW_BRIGHT;
+        ctx.beginPath();
+        ctx.moveTo(lampX - 10, lampHeadY + 8);
+        ctx.lineTo(lampX + 10, lampHeadY + 8);
+        ctx.lineTo(lampX + 13, lampHeadY - 8);
+        ctx.lineTo(lampX - 13, lampHeadY - 8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lantern black ribs & pointed cap
+        ctx.strokeStyle = BLACK_INK;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(lampX, lampHeadY + 8);
+        ctx.lineTo(lampX, lampHeadY - 8);
+        ctx.stroke();
+
+        // Lantern roof & finial
+        ctx.fillStyle = BLACK_INK;
+        ctx.beginPath();
+        ctx.moveTo(lampX - 15, lampHeadY - 8);
+        ctx.lineTo(lampX + 15, lampHeadY - 8);
+        ctx.lineTo(lampX + 6, lampHeadY - 19);
+        ctx.lineTo(lampX, lampHeadY - 28);
+        ctx.lineTo(lampX - 6, lampHeadY - 19);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders continuous fine diagonal noir rain streaks across the frame.
+       */
+      function renderRain(elapsed) {
+        ctx.save();
+        ctx.lineWidth = 1.15;
+        ctx.lineCap = "round";
+
+        // Slight diagonal wind angle matching the reference's vertical-diagonal grain
+        const angle = 0.14; // radians (~8 degrees tilt)
+        const sinA = Math.sin(angle);
+        const cosA = Math.cos(angle);
+
+        for (let i = 0; i < rainDrops.length; i++) {
+          const drop = rainDrops[i];
+          const totalTravel = elapsed * drop.speed;
+          const y = (drop.y + totalTravel * cosA) % (HEIGHT + 60) - 30;
+          const x = ((drop.x - totalTravel * sinA) % (WIDTH + 120) + (WIDTH + 120)) % (WIDTH + 120) - 60;
+
+          if (drop.isLight) {
+            ctx.strokeStyle = `rgba(255, 224, 90, ${drop.alpha * 0.7})`;
+          } else {
+            ctx.strokeStyle = `rgba(13, 13, 13, ${drop.alpha})`;
+          }
+
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x - drop.len * sinA, y + drop.len * cosA);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders the fixed top progress bar (0% -> 100%) and clean running timer (00:00 / 01:00).
+       */
+      function renderHUD(elapsed) {
+        const clamped = Math.min(DURATION, Math.max(0, elapsed));
+        const progress = clamped / DURATION;
+
+        ctx.save();
+
+        // 1. Fixed thin progress bar at the very top edge of the canvas
+        const barHeight = 6;
+        // Subtle dark track
+        ctx.fillStyle = "rgba(13, 13, 13, 0.75)";
+        ctx.fillRect(0, 0, WIDTH, barHeight);
+
+        // High-contrast yellow progress fill
+        ctx.fillStyle = YELLOW_BRIGHT;
+        ctx.fillRect(0, 0, WIDTH * progress, barHeight);
+
+        // Crisp 1px bottom border under progress bar
+        ctx.fillStyle = "rgba(13, 13, 13, 0.9)";
+        ctx.fillRect(0, barHeight, WIDTH, 1);
+
+        // 2. Clean minimal running timer at top-right formatted strictly as 00:00 / 01:00
+        const totalSeconds = Math.floor(clamped + 1e-6);
+        const mins = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+        const secs = String(totalSeconds % 60).padStart(2, "0");
+        const timerText = `${mins}:${secs} / 01:00`;
+
+        ctx.font = "600 22px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+
+        const textX = WIDTH - 22;
+        const textY = 20;
+
+        // Subtle dark ink outline/shadow so timer remains crisp over both yellow sky & black building
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "rgba(13, 13, 13, 0.88)";
+        ctx.strokeText(timerText, textX, textY);
+
+        ctx.fillStyle = YELLOW_BRIGHT;
+        ctx.fillText(timerText, textX, textY);
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a single frame at the exact elapsed timestamp (0.0s .. 60.0s).
+       */
+      function renderFrame(elapsed) {
+        const progress = Math.min(1, Math.max(0, elapsed / DURATION));
+
+        // Base clear
+        ctx.fillStyle = BLACK_INK;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle continuous camera micro-zoom & drift over 60 seconds (1.00x -> 1.045x)
+        const zoom = 1.0 + progress * 0.045;
+        const panX = -progress * 14;
+        const panY = -progress * 26;
+
+        ctx.save();
+        ctx.translate(WIDTH * 0.5 + panX, HEIGHT * 0.5 + panY);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-WIDTH * 0.5, -HEIGHT * 0.5);
+
+        // 1. Static pre-rendered noir street, building, curb & parked taxi
+        ctx.drawImage(staticBgCanvas, 0, 0);
+
+        // 2. Glowing warm apartment windows with subtle flickering
+        renderWindows(elapsed);
+
+        // 3. Solitary umbrella walker progressing smoothly along the sidewalk
+        renderWalker(elapsed);
+
+        // 4. Lower-right streetlamp with pulsing warm lantern halo
+        renderStreetLamp(elapsed);
+
+        // 5. Continuous diagonal noir rain streaks
+        renderRain(elapsed);
+
+        // 6. Subtle animated print grain shimmer
+        const grainShiftX = ((Math.floor(elapsed * FPS) * 37) % 64) - 32;
+        const grainShiftY = ((Math.floor(elapsed * FPS) * 53) % 64) - 32;
+        ctx.drawImage(grainOverlayCanvas, grainShiftX, grainShiftY);
+
+        ctx.restore();
+
+        // 7. Fixed top progress bar and 00:00 / 01:00 timer overlay (unaffected by camera zoom)
+        renderHUD(elapsed);
+      }
+
+      // Main 24 FPS playback controller locked to an exact 60-second duration
+      let startTime = null;
+      let lastFrameIndex = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const rawElapsed = (now - startTime) / 1000;
+        const clampedElapsed = Math.min(DURATION, rawElapsed);
+        const currentFrameIndex = Math.floor(clampedElapsed * FPS);
+
+        // Render strictly at 24 FPS intervals (and guarantee final 60.0s frame at 01:00 / 01:00)
+        if (currentFrameIndex !== lastFrameIndex || clampedElapsed >= DURATION) {
+          lastFrameIndex = currentFrameIndex;
+          const quantizedTime = clampedElapsed >= DURATION ? DURATION : currentFrameIndex / FPS;
+          renderFrame(quantizedTime);
+        }
+
+        if (clampedElapsed < DURATION) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Render frame 0 immediately and begin the 60-second continuous sequence
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

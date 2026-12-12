@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Levitating Organic Blue Blob</title>
+  <style>
+    /* Reset and full-viewport clean layout */
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #eef4ff;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <!-- Full-viewport HTML5 Canvas -->
+  <canvas id="blobCanvas"></canvas>
+
+  <script>
+    /**
+     * Levitating Organic Periwinkle-to-Cobalt Blob Animation
+     * Renders a smooth Catmull-Rom closed organic shape matching the reference silhouette,
+     * with minimal gentle surface waves, soft ambient ground shadow, and cute minimalist eyes & mouth.
+     */
+    (function () {
+      const canvas = document.getElementById('blobCanvas');
+      const ctx = canvas.getContext('2d');
+
+      let width = 0;
+      let height = 0;
+      let dpr = 1;
+
+      // Base shape profile (16 radial control points around 2*PI) crafted to match
+      // the exact asymmetric organic pebble silhouette in the reference image:
+      // - Upper-left slight gentle indent around -125 deg (-2.18 rad)
+      // - Fuller rounded upper-right dome around -55 deg (-0.96 rad)
+      // - Broad right/lower-right cheek and soft rounded bottom
+      // - Smooth rounded left flank
+      const NUM_POINTS = 16;
+      const baseRadiiProfile = [
+        1.01, // 0: Right (0 rad)
+        1.04, // 1: Lower-right
+        1.03, // 2: Bottom-right
+        0.98, // 3: Bottom-lower-right
+        0.94, // 4: Bottom (PI/2)
+        0.95, // 5: Bottom-left
+        0.97, // 6: Lower-left
+        0.99, // 7: Left-lower
+        1.01, // 8: Left (PI)
+        0.99, // 9: Upper-left flank
+        0.93, // 10: Upper-left gentle curve / subtle dip
+        0.91, // 11: Top-left subtle indent
+        0.97, // 12: Top (3*PI/2)
+        1.03, // 13: Top-right dome
+        1.04, // 14: Upper-right full curve
+        1.02  // 15: Right-upper
+      ];
+
+      // Subtle phase offsets for minimal, calm organic surface waves
+      const waveConfigs = Array.from({ length: NUM_POINTS }, (_, i) => ({
+        phase1: i * 0.85,
+        phase2: i * 1.45 + 0.7,
+        speed1: 0.9 + (i % 3) * 0.12,
+        speed2: 1.3 + (i % 4) * 0.1
+      }));
+
+      // Blinking state machine for cute natural eye blinks
+      const blinkState = {
+        nextBlinkTime: 2.2,
+        isBlinking: false,
+        blinkStart: 0,
+        blinkDuration: 0.17,
+        doubleBlinkPending: false
+      };
+
+      /**
+       * Resize handler supporting high-DPI (Retina) displays cleanly
+       */
+      function resizeCanvas() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        width = window.innerWidth;
+        height = window.innerHeight;
+
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      /**
+       * Draws a smooth closed loop through an array of {x, y} points using
+       * centripetal/uniform Catmull-Rom to Cubic Bezier conversion.
+       */
+      function traceSmoothClosedBlob(context, points) {
+        const len = points.length;
+        if (len < 3) return;
+
+        context.beginPath();
+        const tension = 0.22; // Smooth, organic curvature without sharp corners
+
+        for (let i = 0; i < len; i++) {
+          const p0 = points[(i - 1 + len) % len];
+          const p1 = points[i];
+          const p2 = points[(i + 1) % len];
+          const p3 = points[(i + 2) % len];
+
+          if (i === 0) {
+            context.moveTo(p1.x, p1.y);
+          }
+
+          const cp1x = p1.x + (p2.x - p0.x) * tension;
+          const cp1y = p1.y + (p2.y - p0.y) * tension;
+          const cp2x = p2.x - (p3.x - p1.x) * tension;
+          const cp2y = p2.y - (p3.y - p1.y) * tension;
+
+          context.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
+        }
+
+        context.closePath();
+      }
+
+      /**
+       * Renders the cool light pastel background gradient
+       */
+      function drawBackground() {
+        const bgGrad = ctx.createLinearGradient(0, 0, width * 0.45, height);
+        bgGrad.addColorStop(0, '#f3f7ff');   // Soft ice white-blue at top-left
+        bgGrad.addColorStop(0.55, '#ebf2ff'); // Cool light periwinkle mist
+        bgGrad.addColorStop(1, '#e1ebfe');   // Soft pastel lavender-blue at bottom
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      /**
+       * Renders the soft ambient levitation shadow beneath the blob
+       */
+      function drawAmbientShadow(centerX, shadowY, baseRadius, liftNorm) {
+        // liftNorm ranges from -1 (lowest point, closest to shadow) to +1 (highest point)
+        // When higher in air, shadow becomes slightly smaller and softer
+        const scaleFactor = 1 - liftNorm * 0.14;
+        const opacityFactor = 0.14 - liftNorm * 0.035;
+
+        const shadowRx = baseRadius * 0.72 * scaleFactor;
+        const shadowRy = baseRadius * 0.13 * scaleFactor;
+
+        ctx.save();
+        ctx.translate(centerX, shadowY);
+        ctx.scale(1, shadowRy / shadowRx);
+
+        const shadowGrad = ctx.createRadialGradient(0, 0, shadowRx * 0.08, 0, 0, shadowRx);
+        shadowGrad.addColorStop(0, `rgba(68, 98, 210, ${opacityFactor.toFixed(3)})`);
+        shadowGrad.addColorStop(0.55, `rgba(92, 122, 232, ${(opacityFactor * 0.45).toFixed(3)})`);
+        shadowGrad.addColorStop(1, 'rgba(110, 140, 245, 0)');
+
+        ctx.fillStyle = shadowGrad;
+        ctx.beginPath();
+        ctx.arc(0, 0, shadowRx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      /**
+       * Computes blink closure factor (0 = fully open, 1 = fully closed)
+       */
+      function updateAndGetBlinkFactor(t) {
+        if (!blinkState.isBlinking && t >= blinkState.nextBlinkTime) {
+          blinkState.isBlinking = true;
+          blinkState.blinkStart = t;
+        }
+
+        if (blinkState.isBlinking) {
+          const elapsed = t - blinkState.blinkStart;
+          const progress = elapsed / blinkState.blinkDuration;
+
+          if (progress >= 1) {
+            blinkState.isBlinking = false;
+            if (blinkState.doubleBlinkPending) {
+              blinkState.doubleBlinkPending = false;
+              blinkState.nextBlinkTime = t + 0.14;
+            } else {
+              // Occasionally schedule a cute double blink
+              const doDouble = Math.random() < 0.24;
+              blinkState.doubleBlinkPending = doDouble;
+              blinkState.nextBlinkTime = t + 2.6 + Math.random() * 2.8;
+            }
+            return 0;
+          }
+
+          // Smooth sine arch for blink closure
+          return Math.sin(progress * Math.PI);
+        }
+
+        return 0;
+      }
+
+      /**
+       * Draws the small, cute minimalist eyes and sweet curved smile on the blob
+       */
+      function drawFace(centerX, centerY, baseRadius, tiltAngle, t, blinkFactor) {
+        ctx.save();
+        // Slight offset slightly below geometric center for friendly chibi proportions
+        ctx.translate(centerX, centerY + baseRadius * 0.03);
+        ctx.rotate(tiltAngle * 0.75);
+
+        // Subtle secondary micro-bob of facial features for soft jelly feel
+        const microY = Math.sin(t * 1.9 - 0.5) * (baseRadius * 0.012);
+        ctx.translate(0, microY);
+
+        const eyeOffsetX = baseRadius * 0.165;
+        const eyeY = -baseRadius * 0.025;
+        const eyeRadiusX = Math.max(3.2, baseRadius * 0.036);
+        const maxEyeRadiusY = Math.max(4.0, baseRadius * 0.046);
+        const currentEyeRadiusY = Math.max(0.8, maxEyeRadiusY * (1 - blinkFactor * 0.92));
+
+        // Deep charcoal-navy tone that harmonizes cleanly with cobalt/periwinkle
+        const featureColor = '#1c2546';
+
+        // Draw Left and Right Eyes
+        [-1, 1].forEach((side) => {
+          const ex = side * eyeOffsetX;
+
+          if (blinkFactor > 0.78) {
+            // Closed happy-blink tiny curved line
+            ctx.strokeStyle = featureColor;
+            ctx.lineWidth = Math.max(2, baseRadius * 0.015);
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.arc(ex, eyeY, eyeRadiusX * 0.95, Math.PI * 0.12, Math.PI * 0.88, false);
+            ctx.stroke();
+          } else {
+            // Open soft oval eye
+            ctx.fillStyle = featureColor;
+            ctx.beginPath();
+            ctx.ellipse(ex, eyeY, eyeRadiusX, currentEyeRadiusY, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Tiny crisp specular eye catchlight when eyes are open
+            if (blinkFactor < 0.35) {
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+              ctx.beginPath();
+              ctx.arc(
+                ex - eyeRadiusX * 0.3,
+                eyeY - currentEyeRadiusY * 0.32,
+                eyeRadiusX * 0.32,
+                0,
+                Math.PI * 2
+              );
+              ctx.fill();
+            }
+          }
+        });
+
+        // Draw small, sweet, minimal curved mouth centered between eyes
+        const mouthY = eyeY + baseRadius * 0.078;
+        const mouthWidth = baseRadius * 0.088;
+        const mouthCurveDepth = baseRadius * 0.042;
+
+        ctx.strokeStyle = featureColor;
+        ctx.lineWidth = Math.max(2.1, baseRadius * 0.0155);
+        ctx.lineCap = 'round';
+
+        ctx.beginPath();
+        ctx.moveTo(-mouthWidth * 0.5, mouthY);
+        ctx.quadraticCurveTo(0, mouthY + mouthCurveDepth, mouthWidth * 0.5, mouthY);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      /**
+       * Main animation frame loop
+       */
+      function render(timestamp) {
+        const t = timestamp * 0.001; // Seconds
+
+        // Clear and paint cool pastel background
+        drawBackground();
+
+        // Responsive sizing so blob looks balanced on mobile, tablet, and desktop
+        const minDim = Math.min(width, height);
+        const baseRadius = Math.max(85, Math.min(minDim * 0.24, 210));
+
+        // Smooth levitation in mid-air (up & down sine wave + tiny horizontal drift)
+        const levitationAmp = baseRadius * 0.095;
+        const liftPhase = Math.sin(t * 1.65); // -1 to +1
+        const floatY = -liftPhase * levitationAmp;
+        const floatX = Math.sin(t * 0.85) * (baseRadius * 0.022);
+
+        // Very gentle mid-air hover tilt
+        const tiltAngle = Math.sin(t * 1.15) * 0.038;
+
+        const centerX = width * 0.5 + floatX;
+        const restCenterY = height * 0.47;
+        const centerY = restCenterY + floatY;
+
+        // Ground shadow position fixed below the resting hover zone
+        const shadowY = restCenterY + baseRadius * 1.36;
+        drawAmbientShadow(centerX, shadowY, baseRadius, liftPhase);
+
+        // Compute organic perimeter vertices with minimal, calm waves
+        const points = [];
+        for (let i = 0; i < NUM_POINTS; i++) {
+          const angle = (i / NUM_POINTS) * Math.PI * 2 + tiltAngle;
+          const cfg = waveConfigs[i];
+
+          // Minimal radial wave displacement (~1.4% of baseRadius) to keep silhouette faithful
+          const wave1 = Math.sin(t * cfg.speed1 + cfg.phase1) * 0.011;
+          const wave2 = Math.cos(t * cfg.speed2 + cfg.phase2) * 0.006;
+          const r = baseRadius * (baseRadiiProfile[i] + wave1 + wave2);
+
+          points.push({
+            x: centerX + Math.cos(angle) * r,
+            y: centerY + Math.sin(angle) * r
+          });
+        }
+
+        // Draw the blob body with the exact diagonal periwinkle-to-cobalt gradient
+        ctx.save();
+        traceSmoothClosedBlob(ctx, points);
+
+        // Diagonal linear gradient from upper-left (#88a4f8) to lower-right (#4768f2)
+        const gradOffset = baseRadius * 0.88;
+        const blobGrad = ctx.createLinearGradient(
+          centerX - gradOffset,
+          centerY - gradOffset,
+          centerX + gradOffset,
+          centerY + gradOffset
+        );
+        blobGrad.addColorStop(0, '#8ca8fa');   // Soft luminous periwinkle highlight
+        blobGrad.addColorStop(0.25, '#829ff7'); // Periwinkle blue (#88a4f8 range)
+        blobGrad.addColorStop(0.68, '#5a7cf4'); // Mid-tone royal periwinkle
+        blobGrad.addColorStop(1, '#4768f2');    // Vibrant cobalt blue lower-right
+
+        ctx.fillStyle = blobGrad;
+        ctx.fill();
+        ctx.restore();
+
+        // Draw cute minimalist eyes (with blinking) and curved smile
+        const blinkFactor = updateAndGetBlinkFactor(t);
+        drawFace(centerX, centerY, baseRadius, tiltAngle, t, blinkFactor);
+
+        requestAnimationFrame(render);
+      }
+
+      // Start animation on window load
+      window.onload = function () {
+        requestAnimationFrame(render);
+      };
+    })();
+  </script>
+</body>
+</html>
