@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Misty Mountain Valley — 60s Vertical Sequence</title>
+  <style>
+    /* Full-bleed dark viewport framing with zero external UI clutter */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #081018;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    /* Responsively fit 9:16 (720x1280) canvas cleanly inside any viewport */
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #0F1C28;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sceneCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONFIGURATION & LOCKED TIMING CONSTANTS (720x1280 @ 24 FPS, 60.0s)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS; // ~41.6667 ms per frame
+      const TOTAL_DURATION = 60.0;       // Exact 60 seconds
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION; // 1,440 frames
+
+      const canvas = document.getElementById('sceneCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      canvas.width = LOGICAL_WIDTH;
+      canvas.height = LOGICAL_HEIGHT;
+
+      // =========================================================================
+      // 2. MATH & COLOR UTILITIES
+      // =========================================================================
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function hexToRgb(hex) {
+        const clean = hex.replace('#', '');
+        const num = parseInt(clean, 16);
+        return {
+          r: (num >> 16) & 255,
+          g: (num >> 8) & 255,
+          b: num & 255
+        };
+      }
+
+      function lerpColor(hexA, hexB, t) {
+        const c1 = hexToRgb(hexA);
+        const c2 = hexToRgb(hexB);
+        const r = Math.round(lerp(c1.r, c2.r, t));
+        const g = Math.round(lerp(c1.g, c2.g, t));
+        const b = Math.round(lerp(c1.b, c2.b, t));
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      // Deterministic pseudo-random helper for crisp organic silhouettes
+      function seededRandom(seed) {
+        const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      // =========================================================================
+      // 3. PROCEDURAL CONIFER / PINE TREE SILHOUETTE GENERATOR
+      // =========================================================================
+      /**
+       * Renders a painterly, organic pine/spruce silhouette matching the tall
+       * slender foreground and midground conifers in the reference artwork.
+       */
+      function drawPineTree(ctx, config) {
+        const {
+          baseX,
+          baseY,
+          height,
+          maxWidth,
+          color,
+          swayAngle = 0,
+          seed = 1,
+          tiers = 16,
+          trunkWidth = 5
+        } = config;
+
+        ctx.save();
+        ctx.translate(baseX, baseY);
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+
+        // Slight natural trunk curve + gentle wind sway
+        const topOffsetX = Math.sin(swayAngle) * height * 0.055;
+
+        // Draw central tapered trunk
+        ctx.beginPath();
+        ctx.moveTo(-trunkWidth * 0.65, 6);
+        ctx.quadraticCurveTo(topOffsetX * 0.35 - trunkWidth * 0.25, -height * 0.5, topOffsetX, -height);
+        ctx.quadraticCurveTo(topOffsetX * 0.35 + trunkWidth * 0.25, -height * 0.5, trunkWidth * 0.65, 6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Draw spire tip
+        ctx.beginPath();
+        ctx.moveTo(topOffsetX, -height - 6);
+        ctx.lineTo(topOffsetX - maxWidth * 0.08, -height + height * 0.07);
+        ctx.lineTo(topOffsetX + maxWidth * 0.08, -height + height * 0.07);
+        ctx.closePath();
+        ctx.fill();
+
+        // Draw tiered drooping evergreen boughs from top to bottom
+        for (let i = 0; i < tiers; i++) {
+          const frac = (i + 0.6) / tiers; // 0 near top -> 1 near bottom
+          const yPos = -height * (1 - frac * 0.86);
+          const localSwayX = topOffsetX * Math.pow(1 - frac, 1.35);
+
+          // Asymmetric organic branch widths
+          const rLeft = seededRandom(seed + i * 3.1);
+          const rRight = seededRandom(seed + i * 7.3 + 1.9);
+          const profile = Math.pow(frac, 0.78);
+          const spanLeft = maxWidth * (0.16 + 0.84 * profile) * (0.76 + rLeft * 0.44);
+          const spanRight = maxWidth * (0.16 + 0.84 * profile) * (0.76 + rRight * 0.44);
+
+          const droopLeft = (6 + profile * 16) * (0.85 + rLeft * 0.3) + Math.sin(swayAngle * 1.4 + i) * 1.5;
+          const droopRight = (6 + profile * 16) * (0.85 + rRight * 0.3) - Math.sin(swayAngle * 1.4 + i) * 1.5;
+          const boughThickness = 3.2 + profile * 5.2;
+
+          // Left bough cluster with drooping needle sub-tips
+          ctx.beginPath();
+          ctx.moveTo(localSwayX, yPos - boughThickness * 0.6);
+          ctx.quadraticCurveTo(
+            localSwayX - spanLeft * 0.55,
+            yPos + droopLeft * 0.15,
+            localSwayX - spanLeft,
+            yPos + droopLeft
+          );
+          ctx.quadraticCurveTo(
+            localSwayX - spanLeft * 0.68,
+            yPos + droopLeft * 0.85 + boughThickness * 0.45,
+            localSwayX - spanLeft * 0.42,
+            yPos + droopLeft * 0.52 + boughThickness * 0.6
+          );
+          ctx.quadraticCurveTo(
+            localSwayX - spanLeft * 0.2,
+            yPos + boughThickness * 0.75,
+            localSwayX,
+            yPos + boughThickness * 0.55
+          );
+          ctx.closePath();
+          ctx.fill();
+
+          // Right bough cluster with drooping needle sub-tips
+          ctx.beginPath();
+          ctx.moveTo(localSwayX, yPos - boughThickness * 0.6);
+          ctx.quadraticCurveTo(
+            localSwayX + spanRight * 0.55,
+            yPos + droopRight * 0.15,
+            localSwayX + spanRight,
+            yPos + droopRight
+          );
+          ctx.quadraticCurveTo(
+            localSwayX + spanRight * 0.68,
+            yPos + droopRight * 0.85 + boughThickness * 0.45,
+            localSwayX + spanRight * 0.42,
+            yPos + droopRight * 0.52 + boughThickness * 0.6
+          );
+          ctx.quadraticCurveTo(
+            localSwayX + spanRight * 0.2,
+            yPos + boughThickness * 0.75,
+            localSwayX,
+            yPos + boughThickness * 0.55
+          );
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. PRE-BUILT SCENE TREES & SOARING BIRDS DATA
+      // =========================================================================
+      // Distant hazy treeline silhouettes along the middle ridge
+      const distantRidgeTrees = [];
+      for (let i = 0; i < 34; i++) {
+        const tx = -15 + i * 22.5 + (seededRandom(i * 4.2) - 0.5) * 10;
+        const baseRidgeY = 535 + Math.sin(tx * 0.008 + 0.5) * 18 + Math.cos(tx * 0.019) * 9;
+        distantRidgeTrees.push({
+          baseX: tx,
+          baseY: baseRidgeY + 18,
+          height: 36 + seededRandom(i * 9.1) * 48,
+          maxWidth: 11 + seededRandom(i * 5.7) * 11,
+          seed: 100 + i * 11,
+          tiers: 9,
+          trunkWidth: 2
+        });
+      }
+
+      // Midground forest trees framing the valley
+      const midForestTrees = [
+        { baseX: 28,  baseY: 690, height: 155, maxWidth: 34, seed: 201, tiers: 13, trunkWidth: 3.5 },
+        { baseX: 68,  baseY: 665, height: 175, maxWidth: 38, seed: 202, tiers: 14, trunkWidth: 3.5 },
+        { baseX: 112, baseY: 680, height: 145, maxWidth: 32, seed: 203, tiers: 12, trunkWidth: 3.0 },
+        { baseX: 168, baseY: 650, height: 165, maxWidth: 36, seed: 204, tiers: 13, trunkWidth: 3.5 },
+        { baseX: 222, baseY: 675, height: 130, maxWidth: 28, seed: 205, tiers: 11, trunkWidth: 2.8 },
+        { baseX: 282, baseY: 625, height: 118, maxWidth: 26, seed: 206, tiers: 11, trunkWidth: 2.5 },
+        { baseX: 418, baseY: 685, height: 142, maxWidth: 32, seed: 207, tiers: 12, trunkWidth: 3.0 },
+        { baseX: 472, baseY: 695, height: 165, maxWidth: 36, seed: 208, tiers: 13, trunkWidth: 3.5 },
+        { baseX: 575, baseY: 675, height: 175, maxWidth: 38, seed: 209, tiers: 14, trunkWidth: 3.5 },
+        { baseX: 642, baseY: 680, height: 225, maxWidth: 46, seed: 210, tiers: 16, trunkWidth: 4.5 },
+        { baseX: 698, baseY: 665, height: 195, maxWidth: 42, seed: 211, tiers: 15, trunkWidth: 4.0 }
+      ];
+
+      // Mid-foreground spruce on rocky outcrop (left-center)
+      const outcropTree = {
+        baseX: 268,
+        baseY: 795,
+        height: 112,
+        maxWidth: 27,
+        seed: 305,
+        tiers: 12,
+        trunkWidth: 3.0
+      };
+
+      // Hero dark navy-slate foreground pine trees (matching the iconic composition)
+      const heroForegroundTrees = [
+        // Tall slender pine on the left foreground ridge
+        {
+          baseX: 136,
+          baseY: 965,
+          height: 395,
+          maxWidth: 66,
+          color: '#132331',
+          seed: 401,
+          tiers: 19,
+          trunkWidth: 6.5,
+          swayFreq: 0.42,
+          swayPhase: 0.2
+        },
+        // Secondary shorter pine behind left hero pine
+        {
+          baseX: 84,
+          baseY: 945,
+          height: 230,
+          maxWidth: 44,
+          color: '#192D3E',
+          seed: 402,
+          tiers: 15,
+          trunkWidth: 4.5,
+          swayFreq: 0.46,
+          swayPhase: 1.1
+        },
+        // Tall slender pine on the right foreground ridge
+        {
+          baseX: 516,
+          baseY: 925,
+          height: 415,
+          maxWidth: 70,
+          color: '#11202D',
+          seed: 403,
+          tiers: 20,
+          trunkWidth: 6.8,
+          swayFreq: 0.39,
+          swayPhase: 1.8
+        },
+        // Far-right hillside pine entering from right edge
+        {
+          baseX: 708,
+          baseY: 995,
+          height: 325,
+          maxWidth: 64,
+          color: '#0F1C28',
+          seed: 404,
+          tiers: 17,
+          trunkWidth: 6.0,
+          swayFreq: 0.44,
+          swayPhase: 2.6
+        }
+      ];
+
+      // Flock of minimalist V-shaped birds gliding across the sky & moon
+      const birdFlock = [
+        { baseX: 318, baseY: 406, driftX: 95,  driftY: -26, span: 15, flapFreq: 2.3, phase: 0.2, tilt: -0.18 },
+        { baseX: 386, baseY: 361, driftX: 112, driftY: -32, span: 12, flapFreq: 2.6, phase: 1.4, tilt: -0.12 },
+        { baseX: 425, baseY: 385, driftX: 104, driftY: -22, span: 14, flapFreq: 2.1, phase: 2.7, tilt: -0.25 },
+        { baseX: 464, baseY: 342, driftX: 118, driftY: -35, span: 13, flapFreq: 2.5, phase: 0.9, tilt: -0.14 },
+        { baseX: 492, baseY: 374, driftX: 108, driftY: -28, span: 11, flapFreq: 2.8, phase: 3.5, tilt: -0.10 },
+        { baseX: 486, baseY: 298, driftX: 124, driftY: -38, span: 12, flapFreq: 2.4, phase: 1.9, tilt: -0.15 },
+        { baseX: 602, baseY: 280, driftX: 130, driftY: -30, span: 12, flapFreq: 2.2, phase: 4.1, tilt: -0.12 },
+        // Secondary gentle wave entering from left upper sky mid-way through
+        { baseX: -65, baseY: 335, driftX: 290, driftY: -45, span: 13, flapFreq: 2.4, phase: 0.6, tilt: -0.16 },
+        { baseX: -105, baseY: 358, driftX: 280, driftY: -40, span: 11, flapFreq: 2.7, phase: 2.1, tilt: -0.14 },
+        { baseX: -135, baseY: 320, driftX: 295, driftY: -48, span: 10, flapFreq: 2.5, phase: 3.3, tilt: -0.12 }
+      ];
+
+      // =========================================================================
+      // 5. LAYERED ATMOSPHERIC RENDERING HELPERS
+      // =========================================================================
+      /**
+       * Draws a soft horizontal mist band with gentle vertical wave undulation
+       */
+      function drawMistBand(ctx, centerY, height, alpha, driftX) {
+        const grad = ctx.createLinearGradient(0, centerY - height * 0.5, 0, centerY + height * 0.5);
+        grad.addColorStop(0.0, 'rgba(206, 223, 237, 0)');
+        grad.addColorStop(0.45, `rgba(206, 223, 237, ${alpha.toFixed(3)})`);
+        grad.addColorStop(0.75, `rgba(194, 214, 231, ${(alpha * 0.75).toFixed(3)})`);
+        grad.addColorStop(1.0, 'rgba(194, 214, 231, 0)');
+
+        ctx.save();
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(-20, centerY + height * 0.5);
+        for (let x = -20; x <= LOGICAL_WIDTH + 20; x += 24) {
+          const wave = Math.sin((x + driftX) * 0.0085) * 9 + Math.cos((x - driftX * 0.6) * 0.017) * 4;
+          ctx.lineTo(x, centerY - height * 0.5 + wave);
+        }
+        ctx.lineTo(LOGICAL_WIDTH + 20, centerY + height * 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      /**
+       * Draws the winding pale reflective river ribbons through the valley floor
+       */
+      function drawWindingRiver(ctx, elapsedSeconds, t) {
+        const riverColor = lerpColor('#E4EFF7', '#D6E5F1', t);
+        const shimmerAlpha = 0.22 + Math.sin(elapsedSeconds * 0.85) * 0.06;
+
+        ctx.save();
+        ctx.fillStyle = riverColor;
+
+        // Upper distant river reflection glint (left-center)
+        ctx.beginPath();
+        ctx.moveTo(254, 522);
+        ctx.quadraticCurveTo(280, 519, 304, 523);
+        ctx.quadraticCurveTo(298, 529, 260, 528);
+        ctx.closePath();
+        ctx.fill();
+
+        // Main S-curving river channel winding through the valley
+        ctx.beginPath();
+        ctx.moveTo(356, 524);
+        ctx.bezierCurveTo(415, 524, 488, 530, 502, 538);
+        ctx.bezierCurveTo(512, 545, 442, 554, 412, 562);
+        ctx.bezierCurveTo(385, 569, 440, 577, 452, 583);
+        ctx.lineTo(410, 588);
+        ctx.bezierCurveTo(395, 581, 336, 573, 338, 564);
+        ctx.bezierCurveTo(340, 554, 418, 547, 416, 539);
+        ctx.bezierCurveTo(414, 533, 368, 530, 356, 524);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lower-right broad river bend emerging from behind the rocky bluff
+        ctx.beginPath();
+        ctx.moveTo(525, 594);
+        ctx.bezierCurveTo(615, 590, 685, 584, 725, 582);
+        ctx.lineTo(725, 622);
+        ctx.bezierCurveTo(670, 625, 610, 624, 562, 626);
+        ctx.bezierCurveTo(540, 616, 532, 604, 525, 594);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle horizontal water shimmer lines across the river surface
+        ctx.strokeStyle = `rgba(255, 255, 255, ${shimmerAlpha.toFixed(3)})`;
+        ctx.lineWidth = 1.4;
+        const ripples = [
+          { x: 382, y: 533, w: 46, phase: 0.0 },
+          { x: 365, y: 565, w: 54, phase: 1.5 },
+          { x: 585, y: 602, w: 68, phase: 2.4 },
+          { x: 615, y: 614, w: 58, phase: 0.9 }
+        ];
+        for (let i = 0; i < ripples.length; i++) {
+          const r = ripples[i];
+          const shift = Math.sin(elapsedSeconds * 0.7 + r.phase) * 6;
+          ctx.beginPath();
+          ctx.moveTo(r.x + shift, r.y);
+          ctx.lineTo(r.x + r.w + shift, r.y);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a single minimalist V-shaped soaring bird
+       */
+      function drawBird(ctx, x, y, span, flapPhase, tilt, color) {
+        const wingY = Math.sin(flapPhase) * span * 0.42;
+        const innerLift = span * 0.24;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(tilt);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.0;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        ctx.beginPath();
+        // Left wing tip -> inner arch -> body center -> inner arch -> right wing tip
+        ctx.moveTo(-span, -wingY);
+        ctx.quadraticCurveTo(-span * 0.48, -innerLift - wingY * 0.35, 0, 0);
+        ctx.quadraticCurveTo(span * 0.48, -innerLift - wingY * 0.35, span, -wingY);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. MAIN FRAME RENDERER (720 x 1280)
+      // =========================================================================
+      function formatTime(seconds) {
+        const clamped = clamp(Math.floor(seconds + 0.0001), 0, 60);
+        const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const secs = String(clamped % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      function renderFrame(elapsedSeconds) {
+        const t = clamp(elapsedSeconds / TOTAL_DURATION, 0, 1);
+
+        // -----------------------------------------------------------------------
+        // LAYER 1: PALE MISTY SLATE-BLUE SKY GRADIENT
+        // -----------------------------------------------------------------------
+        const skyTop = lerpColor('#C2D4E4', '#B5CAE0', t);
+        const skyMid = lerpColor('#CBDCEB', '#C2D5E6', t);
+        const skyHorizon = lerpColor('#D8E5F0', '#CEDEEB', t);
+
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, 560);
+        skyGrad.addColorStop(0.0, skyTop);
+        skyGrad.addColorStop(0.55, skyMid);
+        skyGrad.addColorStop(1.0, skyHorizon);
+
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // -----------------------------------------------------------------------
+        // LAYER 2: LARGE PALE MOON / SUN ORB BEHIND DISTANT PEAKS
+        //          Slowly rises & drifts gently across the 60-second sequence
+        // -----------------------------------------------------------------------
+        const orbX = lerp(358, 372, t);
+        const orbY = lerp(452, 404, t);
+        const orbRadius = 118;
+
+        // Soft atmospheric halo around the pale orb
+        const haloGrad = ctx.createRadialGradient(orbX, orbY, orbRadius * 0.85, orbX, orbY, orbRadius * 1.65);
+        haloGrad.addColorStop(0, 'rgba(234, 242, 248, 0.32)');
+        haloGrad.addColorStop(0.6, 'rgba(234, 242, 248, 0.10)');
+        haloGrad.addColorStop(1, 'rgba(234, 242, 248, 0)');
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbRadius * 1.65, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main pale moonlit disc (#EAF2F8)
+        ctx.fillStyle = '#EAF2F8';
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle lunar/atmospheric surface texture blotches inside the disc
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, orbRadius, 0, Math.PI * 2);
+        ctx.clip();
+
+        ctx.fillStyle = 'rgba(194, 212, 228, 0.22)';
+        ctx.beginPath();
+        ctx.arc(orbX - 36, orbY - 28, 34, 0, Math.PI * 2);
+        ctx.arc(orbX + 42, orbY + 18, 42, 0, Math.PI * 2);
+        ctx.arc(orbX - 12, orbY + 46, 28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // -----------------------------------------------------------------------
+        // LAYER 3: SOARING V-SHAPED BIRDS IN UPPER SKY & ACROSS THE ORB
+        // -----------------------------------------------------------------------
+        const birdColor = '#466A8A';
+        for (let i = 0; i < birdFlock.length; i++) {
+          const b = birdFlock[i];
+          const bx = b.baseX + b.driftX * t;
+          const by = b.baseY + b.driftY * t + Math.sin(elapsedSeconds * 0.55 + b.phase) * 4.5;
+          const flap = elapsedSeconds * b.flapFreq + b.phase;
+          if (bx > -40 && bx < LOGICAL_WIDTH + 40) {
+            drawBird(ctx, bx, by, b.span, flap, b.tilt, birdColor);
+          }
+        }
+
+        // -----------------------------------------------------------------------
+        // LAYER 4: FAR DISTANT HAZY MOUNTAIN RIDGE (#7BA0C0)
+        //          Rising steeply on the right, framing the central peak below orb
+        // -----------------------------------------------------------------------
+        const farRidgeColor = lerpColor('#7BA0C0', '#7298B9', t);
+        ctx.fillStyle = farRidgeColor;
+        ctx.beginPath();
+        ctx.moveTo(-10, 620);
+        ctx.lineTo(-10, 428);
+        ctx.lineTo(42, 452);
+        ctx.lineTo(118, 434);
+        ctx.lineTo(176, 455);
+        ctx.lineTo(234, 468);
+        ctx.lineTo(312, 445);
+        ctx.lineTo(368, 426); // Central peak silhouetted against the pale orb
+        ctx.lineTo(445, 454);
+        ctx.lineTo(525, 432);
+        ctx.lineTo(608, 396);
+        ctx.lineTo(656, 366);
+        ctx.lineTo(730, 334); // High right mountain slope
+        ctx.lineTo(730, 620);
+        ctx.closePath();
+        ctx.fill();
+
+        // Gentle drifting mist behind the second ridge
+        drawMistBand(ctx, 488, 64, 0.34, elapsedSeconds * 6.5);
+
+        // -----------------------------------------------------------------------
+        // LAYER 5: SECOND LAYERED MOUNTAIN SLOPE & VALLEY BASIN (#6991B3)
+        // -----------------------------------------------------------------------
+        const secondRidgeColor = lerpColor('#6991B3', '#6189AC', t);
+        ctx.fillStyle = secondRidgeColor;
+        ctx.beginPath();
+        ctx.moveTo(-10, 660);
+        ctx.lineTo(-10, 492);
+        ctx.quadraticCurveTo(95, 482, 185, 502);
+        ctx.quadraticCurveTo(285, 522, 395, 514);
+        ctx.quadraticCurveTo(535, 504, 645, 466);
+        ctx.lineTo(730, 444);
+        ctx.lineTo(730, 660);
+        ctx.closePath();
+        ctx.fill();
+
+        // -----------------------------------------------------------------------
+        // LAYER 6: WINDING PALE RIVER VALLEY & REFLECTIONS (#DCE8F2)
+        // -----------------------------------------------------------------------
+        drawWindingRiver(ctx, elapsedSeconds, t);
+
+        // -----------------------------------------------------------------------
+        // LAYER 7: DISTANT TREELINE SILHOUETTE & MIDGROUND FORESTED HILLS (#4E7699)
+        // -----------------------------------------------------------------------
+        const midHillColor = lerpColor('#4E7699', '#476E91', t);
+
+        // Distant conifer silhouettes along the upper valley shelf
+        for (let i = 0; i < distantRidgeTrees.length; i++) {
+          const dt = distantRidgeTrees[i];
+          const gentleSway = Math.sin(elapsedSeconds * 0.45 + i * 0.6) * 0.15;
+          drawPineTree(ctx, {
+            ...dt,
+            color: midHillColor,
+            swayAngle: gentleSway
+          });
+        }
+
+        // Midground rolling valley hills & rocky river bluffs (#4E7699)
+        ctx.fillStyle = midHillColor;
+        ctx.beginPath();
+        ctx.moveTo(-10, 790);
+        ctx.lineTo(-10, 565);
+        ctx.lineTo(68, 558);
+        ctx.lineTo(145, 566);
+        ctx.lineTo(240, 548);
+        ctx.lineTo(325, 558);
+        // Rocky bluff jutting out over the river bend (center-right)
+        ctx.lineTo(445, 544);
+        ctx.lineTo(518, 540);
+        ctx.lineTo(548, 562);
+        ctx.lineTo(530, 594);
+        ctx.lineTo(575, 622);
+        ctx.lineTo(665, 616);
+        ctx.lineTo(730, 614);
+        ctx.lineTo(730, 790);
+        ctx.closePath();
+        ctx.fill();
+
+        // Soft valley mist drifting slowly between the midground hills
+        drawMistBand(ctx, 628, 76, 0.25, -elapsedSeconds * 8.0 + 120);
+
+        // -----------------------------------------------------------------------
+        // LAYER 8: DEEPER MID-FOREGROUND FORESTED RIDGE & TREES (#355978)
+        // -----------------------------------------------------------------------
+        const deepMidColor = lerpColor('#355978', '#2F516F', t);
+
+        for (let i = 0; i < midForestTrees.length; i++) {
+          const mt = midForestTrees[i];
+          const sway = Math.sin(elapsedSeconds * 0.48 + i * 0.9) * 0.22;
+          drawPineTree(ctx, {
+            ...mt,
+            color: deepMidColor,
+            swayAngle: sway
+          });
+        }
+
+        // Undulating forested ridge base (#355978)
+        ctx.fillStyle = deepMidColor;
+        ctx.beginPath();
+        ctx.moveTo(-10, 920);
+        ctx.lineTo(-10, 668);
+        ctx.quadraticCurveTo(95, 650, 210, 672);
+        ctx.quadraticCurveTo(335, 692, 465, 668);
+        ctx.quadraticCurveTo(605, 646, 730, 664);
+        ctx.lineTo(730, 920);
+        ctx.closePath();
+        ctx.fill();
+
+        // -----------------------------------------------------------------------
+        // LAYER 9: ROCKY OUTCROP BLUFF & SPRUCE TREE (#233E56)
+        // -----------------------------------------------------------------------
+        const outcropColor = lerpColor('#233E56', '#1F384E', t);
+
+        // Spruce perched on the left-center rocky ledge
+        drawPineTree(ctx, {
+          ...outcropTree,
+          color: outcropColor,
+          swayAngle: Math.sin(elapsedSeconds * 0.5 + 0.7) * 0.26
+        });
+
+        // Angular rocky crag & terraced cliff face
+        ctx.fillStyle = outcropColor;
+        ctx.beginPath();
+        ctx.moveTo(-10, 1020);
+        ctx.lineTo(-10, 818);
+        ctx.lineTo(75, 792);
+        ctx.lineTo(148, 796);
+        ctx.lineTo(215, 764);
+        ctx.lineTo(318, 760);
+        ctx.lineTo(342, 778);
+        ctx.lineTo(324, 804);
+        ctx.lineTo(385, 818);
+        ctx.lineTo(475, 836);
+        ctx.lineTo(590, 795);
+        ctx.lineTo(730, 755);
+        ctx.lineTo(730, 1020);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle low-lying ravine mist before the dark foreground
+        drawMistBand(ctx, 845, 68, 0.16, elapsedSeconds * 5.2 + 40);
+
+        // -----------------------------------------------------------------------
+        // LAYER 10: HERO FOREGROUND PINE TREES & DEEP NAVY-SLATE HILLS
+        //           (#182B3C & #0F1C28)
+        // -----------------------------------------------------------------------
+        // Render the 4 tall foreground pine silhouettes with gentle wind sway
+        for (let i = 0; i < heroForegroundTrees.length; i++) {
+          const ht = heroForegroundTrees[i];
+          const windSway = Math.sin(elapsedSeconds * ht.swayFreq + ht.swayPhase) * 0.34
+                         + Math.sin(elapsedSeconds * 0.95 + ht.swayPhase) * 0.10;
+          drawPineTree(ctx, {
+            ...ht,
+            swayAngle: windSway
+          });
+        }
+
+        // Mid-dark foreground rocky hillside (#182B3C)
+        ctx.fillStyle = '#182B3C';
+        ctx.beginPath();
+        ctx.moveTo(-10, LOGICAL_HEIGHT + 10);
+        ctx.lineTo(-10, 912);
+        ctx.quadraticCurveTo(85, 872, 185, 892);
+        ctx.quadraticCurveTo(275, 910, 345, 955);
+        ctx.quadraticCurveTo(435, 912, 535, 868);
+        ctx.quadraticCurveTo(635, 822, 730, 775);
+        ctx.lineTo(730, LOGICAL_HEIGHT + 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Deepest foreground dark ravine ridge & silhouettes (#0F1C28)
+        ctx.fillStyle = '#0F1C28';
+        ctx.beginPath();
+        ctx.moveTo(-10, LOGICAL_HEIGHT + 10);
+        ctx.lineTo(-10, 1035);
+        ctx.quadraticCurveTo(95, 1025, 198, 1068);
+        ctx.quadraticCurveTo(295, 1108, 352, 1138); // Deep central V-notch
+        ctx.quadraticCurveTo(425, 1072, 545, 1018);
+        ctx.quadraticCurveTo(645, 972, 730, 938);
+        ctx.lineTo(730, LOGICAL_HEIGHT + 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Foreground weathered tree stump & wild grass tufts on bottom-left ridge
+        ctx.save();
+        ctx.fillStyle = '#0F1C28';
+        // Jagged broken stump silhouette
+        ctx.beginPath();
+        ctx.moveTo(32, 1055);
+        ctx.lineTo(44, 962);
+        ctx.lineTo(50, 982);
+        ctx.lineTo(56, 945);
+        ctx.lineTo(62, 986);
+        ctx.lineTo(69, 970);
+        ctx.lineTo(74, 1055);
+        ctx.closePath();
+        ctx.fill();
+
+        // Slender foreground reeds/grass blades swaying gently
+        const reedSway = Math.sin(elapsedSeconds * 0.8) * 3.5;
+        ctx.strokeStyle = '#0F1C28';
+        ctx.lineWidth = 3.2;
+        ctx.lineCap = 'round';
+        const reeds = [
+          { x: 146, y: 1060, h: 48, lean: -8 },
+          { x: 155, y: 1064, h: 62, lean: 4 },
+          { x: 164, y: 1068, h: 42, lean: 12 },
+          { x: 182, y: 1074, h: 35, lean: 9 }
+        ];
+        for (let i = 0; i < reeds.length; i++) {
+          const r = reeds[i];
+          ctx.beginPath();
+          ctx.moveTo(r.x, r.y);
+          ctx.quadraticCurveTo(r.x + r.lean * 0.5, r.y - r.h * 0.55, r.x + r.lean + reedSway, r.y - r.h);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // -----------------------------------------------------------------------
+        // LAYER 11: TOP FIXED PROGRESS BAR & MINIMAL TIMER HUD (`00:00 / 01:00`)
+        // -----------------------------------------------------------------------
+        const barHeight = 5;
+        // Translucent slate track along the very top edge
+        ctx.fillStyle = 'rgba(15, 28, 40, 0.24)';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, barHeight);
+
+        // Crisp progress fill from 0% to 100% over 60 seconds
+        ctx.fillStyle = 'rgba(26, 48, 68, 0.88)';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH * t, barHeight);
+
+        // Minimal, crisp running timer readout neatly below the top progress bar
+        const timerText = `${formatTime(elapsedSeconds)} / 01:00`;
+        ctx.save();
+        ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = 'rgba(22, 42, 60, 0.86)';
+        ctx.shadowColor = 'rgba(234, 242, 248, 0.65)';
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        ctx.fillText(timerText, LOGICAL_WIDTH - 20, barHeight + 14);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. LOCKED 24 FPS PLAYBACK LOOP (EXACT 60.0s / 1,440 FRAMES)
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+      let isFinished = false;
+
+      function restartSequence() {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        isFinished = false;
+        renderFrame(0);
+      }
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        if (!isFinished) {
+          const elapsedMs = now - startTime;
+          const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_INTERVAL));
+
+          if (currentFrame !== lastRenderedFrame) {
+            lastRenderedFrame = currentFrame;
+            const exactSeconds = currentFrame / FPS;
+            renderFrame(exactSeconds);
+
+            if (currentFrame >= TOTAL_FRAMES) {
+              isFinished = true;
+            }
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Allow clean replay from 00:00 if user clicks/taps after completion
+      canvas.addEventListener('click', () => {
+        if (isFinished) {
+          restartSequence();
+        }
+      });
+
+      // Start immediately on load at frame 0 (00:00 / 01:00)
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

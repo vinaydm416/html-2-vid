@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Minimalist Mountain & Golden Sun — 720×1280 Canvas Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas#scene {
+      display: block;
+      max-height: 100vh;
+      max-width: 100vw;
+      width: auto;
+      height: auto;
+      aspect-ratio: 9 / 16;
+      background-color: #F8F8F6;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('scene');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Exact 720p Vertical Specifications
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const DURATION_SEC = 60.0;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames
+
+      // Minimalist Color Palette
+      const PALETTE = {
+        skyDawnTop: '#F3F2EE',
+        skyMorningTop: '#FAFAF8',
+        skyBase: '#F8F8F6',
+        skyHorizonDawn: '#F7EFE1',
+        skyHorizonMorning: '#FBF5EA',
+        sunCore: '#F7AD2A',
+        sunAmber: '#F59E0B',
+        sunHighlight: '#FBBF24',
+        coronaInner: 'rgba(247, 173, 42, 0.16)',
+        coronaOuter: 'rgba(247, 173, 42, 0.0)',
+        ridgeFar: '#2D2D2D',
+        ridgeMid: '#1E1E1E',
+        mountainBlack: '#080808',
+        rimGold: '#FBBF24',
+        barTrack: 'rgba(8, 8, 8, 0.08)',
+        barFill: '#F7AD2A',
+        timerColor: 'rgba(30, 30, 30, 0.65)'
+      };
+
+      // High-altitude geometric cloud streaks & mist ribbons
+      const SKY_CLOUDS = [
+        { yBase: 268, height: 10, length: 210, speedCycles: 1.0, phase: 0.14, alpha: 0.55 },
+        { yBase: 342, height: 14, length: 285, speedCycles: 1.0, phase: 0.62, alpha: 0.48 },
+        { yBase: 414, height: 8,  length: 175, speedCycles: 2.0, phase: 0.35, alpha: 0.60 },
+        { yBase: 486, height: 12, length: 260, speedCycles: 1.0, phase: 0.84, alpha: 0.42 }
+      ];
+
+      // Valley fog & lower-slope mist ribbons
+      const VALLEY_MIST = [
+        { yBase: 618, height: 18, length: 420, speedCycles: 1.0, phase: 0.08, alpha: 0.24 },
+        { yBase: 654, height: 22, length: 480, speedCycles: 1.0, phase: 0.52, alpha: 0.20 },
+        { yBase: 688, height: 16, length: 390, speedCycles: 2.0, phase: 0.77, alpha: 0.16 }
+      ];
+
+      // Distant parallax ridge silhouettes
+      const RIDGE_FAR_PTS = [
+        [-60, 668], [80, 636], [190, 612], [285, 588], [348, 574],
+        [415, 592], [510, 616], [625, 638], [780, 662]
+      ];
+
+      const RIDGE_MID_PTS = [
+        [-60, 692], [65, 664], [175, 634], [262, 604], [326, 582],
+        [372, 576], [435, 598], [525, 628], [640, 654], [780, 682]
+      ];
+
+      // Primary sharp-peaked black foreground mountain silhouette (#080808)
+      const MOUNTAIN_RIDGE = [
+        [-40, 718],
+        [0, 698],
+        [68, 670],
+        [136, 643],
+        [192, 620],
+        [232, 602],
+        [268, 581],
+        [302, 559],
+        [324, 545],
+        [334, 548], // Subtle left summit notch
+        [356, 541], // Main sharp peak apex
+        [384, 563],
+        [404, 578],
+        [422, 584],
+        [446, 591],
+        [466, 601],
+        [492, 619],
+        [516, 636],
+        [534, 644],
+        [562, 650],
+        [604, 659],
+        [654, 672],
+        [720, 692],
+        [760, 704]
+      ];
+
+      // Deterministic soaring minimalist V-silhouette birds
+      const BIRDS = [
+        { span: 15, yBase: 368, phaseOffset: 0.04, speedCycles: 1.0, flapFreq: 3.1, ampY: 16, scale: 1.00 },
+        { span: 12, yBase: 384, phaseOffset: 0.09, speedCycles: 1.0, flapFreq: 3.4, ampY: 13, scale: 0.85 },
+        { span: 14, yBase: 352, phaseOffset: 0.13, speedCycles: 1.0, flapFreq: 2.9, ampY: 15, scale: 0.92 },
+        { span: 10, yBase: 402, phaseOffset: 0.17, speedCycles: 1.0, flapFreq: 3.6, ampY: 11, scale: 0.76 },
+        { span: 11, yBase: 334, phaseOffset: 0.56, speedCycles: 1.0, flapFreq: 3.2, ampY: 14, scale: 0.82 },
+        { span: 9,  yBase: 348, phaseOffset: 0.61, speedCycles: 1.0, flapFreq: 3.5, ampY: 12, scale: 0.70 }
+      ];
+
+      // Deterministic floating golden light motes rising in sunbeams
+      const LIGHT_MOTES = Array.from({ length: 28 }, (_, i) => {
+        const s1 = Math.sin(i * 12.9898) * 43758.5453;
+        const r1 = s1 - Math.floor(s1);
+        const s2 = Math.sin(i * 78.233) * 43758.5453;
+        const r2 = s2 - Math.floor(s2);
+        const s3 = Math.sin(i * 39.425) * 43758.5453;
+        const r3 = s3 - Math.floor(s3);
+        return {
+          xNorm: 0.16 + r1 * 0.68,
+          yStart: 580 + r2 * 110,
+          riseDist: 220 + r3 * 190,
+          radius: 1.3 + r1 * 2.1,
+          speedCycles: 1 + (i % 2),
+          phase: r2,
+          swayAmp: 10 + r3 * 18
+        };
+      });
+
+      // Helper: Format seconds into MM:SS
+      function formatTime(sec) {
+        const clamped = Math.max(0, Math.min(DURATION_SEC, Math.floor(sec)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const secs = String(clamped % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      // Smooth ease-in-out curve for organic ascent
+      function smoothStep(t) {
+        return t * t * (3 - 2 * t);
+      }
+
+      // Compute current sun position & radius for deterministic frame coordination
+      function getSunState(progress, phase, breath) {
+        const ascent = smoothStep(progress);
+        // Rises steadily from partially behind the peak (y=582) toward higher morning sky (y=364)
+        const x = WIDTH * 0.5 + Math.sin(phase) * 4.5;
+        const y = 582 - ascent * 218;
+        const radius = 158 + breath * 2.2;
+        return { x, y, radius, ascent };
+      }
+
+      // 1. Minimalist Sky with Dawn-to-Morning Luminance Shift
+      function drawSky(sun, progress, breath) {
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT * 0.72);
+        skyGrad.addColorStop(0, progress < 0.5 ? PALETTE.skyDawnTop : PALETTE.skyMorningTop);
+        skyGrad.addColorStop(0.55, PALETTE.skyBase);
+        skyGrad.addColorStop(1, progress < 0.5 ? PALETTE.skyHorizonDawn : PALETTE.skyHorizonMorning);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Soft warm luminance wash radiating from rising sun
+        const washRadius = 460 + breath * 30;
+        const washGrad = ctx.createRadialGradient(sun.x, sun.y, sun.radius * 0.6, sun.x, sun.y, washRadius);
+        washGrad.addColorStop(0, `rgba(247, 173, 42, ${(0.06 + sun.ascent * 0.035).toFixed(3)})`);
+        washGrad.addColorStop(0.6, 'rgba(247, 173, 42, 0.02)');
+        washGrad.addColorStop(1, 'rgba(247, 173, 42, 0)');
+        ctx.fillStyle = washGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      }
+
+      // 2. Rising Golden-Amber Sun, Expanding Atmospheric Glow Waves & Heat-Shimmer Rings
+      function drawSunAndCorona(sun, progress, breath) {
+        ctx.save();
+
+        // Expanding concentric solar glow waves (3 continuous outward ripples)
+        for (let w = 0; w < 3; w++) {
+          const waveCycle = (progress * 4 + w / 3) % 1;
+          const waveRadius = sun.radius * (1.02 + waveCycle * 0.68);
+          const waveAlpha = (1 - waveCycle) * (1 - waveCycle) * 0.14;
+
+          ctx.strokeStyle = `rgba(247, 173, 42, ${waveAlpha.toFixed(3)})`;
+          ctx.lineWidth = 2.0 * (1 - waveCycle * 0.6);
+          ctx.beginPath();
+          ctx.arc(sun.x, sun.y, waveRadius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Soft outer radial solar corona with micro-pulsing edge
+        const coronaRadius = sun.radius * (1.32 + breath * 0.05);
+        const coronaGrad = ctx.createRadialGradient(sun.x, sun.y, sun.radius * 0.95, sun.x, sun.y, coronaRadius);
+        coronaGrad.addColorStop(0, PALETTE.coronaInner);
+        coronaGrad.addColorStop(0.55, 'rgba(245, 158, 11, 0.055)');
+        coronaGrad.addColorStop(1, PALETTE.coronaOuter);
+
+        ctx.fillStyle = coronaGrad;
+        ctx.beginPath();
+        ctx.arc(sun.x, sun.y, coronaRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp golden-amber sun disc (#F7AD2A / #F59E0B)
+        const discGrad = ctx.createRadialGradient(
+          sun.x - sun.radius * 0.16,
+          sun.y - sun.radius * 0.20,
+          sun.radius * 0.08,
+          sun.x,
+          sun.y,
+          sun.radius
+        );
+        discGrad.addColorStop(0, PALETTE.sunHighlight);
+        discGrad.addColorStop(0.55, PALETTE.sunCore);
+        discGrad.addColorStop(1, PALETTE.sunAmber);
+
+        ctx.fillStyle = discGrad;
+        ctx.beginPath();
+        ctx.arc(sun.x, sun.y, sun.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle internal concentric solar heat-shimmer rings clipped inside the sun disc
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sun.x, sun.y, sun.radius - 1, 0, Math.PI * 2);
+        ctx.clip();
+
+        for (let r = 0; r < 2; r++) {
+          const shimmerCycle = (progress * 3 + r * 0.5) % 1;
+          const shimmerR = sun.radius * (0.25 + shimmerCycle * 0.75);
+          const shimmerAlpha = Math.sin(shimmerCycle * Math.PI) * 0.14;
+          ctx.strokeStyle = `rgba(255, 251, 235, ${shimmerAlpha.toFixed(3)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(sun.x, sun.y, shimmerR, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // 3. Minimalist Flat-Shaded Geometric Sky Cloud Streaks
+      function drawSkyClouds(progress, phase) {
+        ctx.save();
+        for (let i = 0; i < SKY_CLOUDS.length; i++) {
+          const c = SKY_CLOUDS[i];
+          const span = WIDTH + c.length * 2;
+          const u = (progress * c.speedCycles + c.phase) % 1;
+          const cx = -c.length + u * span;
+          const cy = c.yBase + Math.sin(phase * 2 + i * 1.7) * 3.0;
+
+          const grad = ctx.createLinearGradient(cx - c.length * 0.5, cy, cx + c.length * 0.5, cy);
+          grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+          grad.addColorStop(0.2, 'rgba(255, 255, 255, 0.85)');
+          grad.addColorStop(0.8, 'rgba(255, 255, 255, 0.85)');
+          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+          ctx.globalAlpha = c.alpha;
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.roundRect(cx - c.length * 0.5, cy - c.height * 0.5, c.length, c.height, c.height * 0.5);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 4. Soaring Minimalist Black V-Silhouette Birds
+      function drawBirds(progress, phase) {
+        ctx.save();
+        ctx.strokeStyle = PALETTE.mountainBlack;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        for (let i = 0; i < BIRDS.length; i++) {
+          const b = BIRDS[i];
+          const u = (progress * b.speedCycles + b.phaseOffset) % 1;
+          // Smooth flight across the 720px frame from left to right
+          const bx = -40 + u * (WIDTH + 80);
+          const by = b.yBase + Math.sin(phase * 2 + i * 1.2) * b.ampY - u * 24;
+
+          // Natural intermittent wing flap mixed with gliding
+          const flapWave = Math.sin(progress * Math.PI * 2 * b.flapFreq * 6 + i);
+          const glideMask = 0.45 + 0.55 * Math.max(0, Math.sin(progress * Math.PI * 6 + i * 2.1));
+          const wingY = flapWave * glideMask * (4.8 * b.scale);
+
+          ctx.lineWidth = 2.1 * b.scale;
+          ctx.beginPath();
+          // Left wing
+          ctx.moveTo(bx - b.span, by + wingY);
+          ctx.quadraticCurveTo(bx - b.span * 0.45, by - 3.2 * b.scale + wingY * 0.3, bx, by);
+          // Right wing
+          ctx.quadraticCurveTo(bx + b.span * 0.45, by - 3.2 * b.scale + wingY * 0.3, bx + b.span, by + wingY);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 5. Floating Golden Dust / Light Motes Rising in Sunbeams
+      function drawLightMotes(sun, progress, phase) {
+        ctx.save();
+        for (let i = 0; i < LIGHT_MOTES.length; i++) {
+          const m = LIGHT_MOTES[i];
+          const cycle = (progress * m.speedCycles + m.phase) % 1;
+          const mx = m.xNorm * WIDTH + Math.sin(phase * 3 + i * 1.9) * m.swayAmp;
+          const my = m.yStart - cycle * m.riseDist;
+
+          // Fade in gently above ridge and fade out softly in upper sky
+          const fadeEnv = Math.sin(cycle * Math.PI);
+          // Brighter when closer to the rising sun column
+          const distToSun = Math.hypot(mx - sun.x, my - sun.y);
+          const beamBoost = Math.max(0.25, 1 - distToSun / 440);
+          const alpha = fadeEnv * beamBoost * (0.28 + sun.ascent * 0.28);
+
+          ctx.fillStyle = `rgba(251, 191, 36, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(mx, my, m.radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 6. Layered Parallax Mountain Ridges, Valley Mist & Golden Peak Rim-Light
+      function drawMountainsAndMist(sun, progress, phase) {
+        // Distant Ridge Layer (#2D2D2D) with subtle parallax
+        const farShiftX = Math.sin(phase) * -3.0;
+        const farShiftY = sun.ascent * 4.0;
+        ctx.save();
+        ctx.fillStyle = PALETTE.ridgeFar;
+        ctx.globalAlpha = 0.22 + sun.ascent * 0.14;
+        ctx.beginPath();
+        ctx.moveTo(-60, HEIGHT);
+        for (let i = 0; i < RIDGE_FAR_PTS.length; i++) {
+          ctx.lineTo(RIDGE_FAR_PTS[i][0] + farShiftX, RIDGE_FAR_PTS[i][1] + farShiftY);
+        }
+        ctx.lineTo(WIDTH + 60, HEIGHT);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Mid-ground Ridge Layer (#1E1E1E)
+        const midShiftX = Math.sin(phase) * -4.5;
+        const midShiftY = sun.ascent * 6.5;
+        ctx.save();
+        ctx.fillStyle = PALETTE.ridgeMid;
+        ctx.globalAlpha = 0.34 + sun.ascent * 0.16;
+        ctx.beginPath();
+        ctx.moveTo(-60, HEIGHT);
+        for (let i = 0; i < RIDGE_MID_PTS.length; i++) {
+          ctx.lineTo(RIDGE_MID_PTS[i][0] + midShiftX, RIDGE_MID_PTS[i][1] + midShiftY);
+        }
+        ctx.lineTo(WIDTH + 60, HEIGHT);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        // Drifting Valley Fog Ribbons across lower slopes
+        ctx.save();
+        for (let i = 0; i < VALLEY_MIST.length; i++) {
+          const v = VALLEY_MIST[i];
+          const span = WIDTH + v.length * 1.8;
+          const u = (progress * v.speedCycles + v.phase) % 1;
+          const vx = -v.length + u * span;
+          const vy = v.yBase + Math.sin(phase * 2 + i) * 3.0;
+
+          const mistGrad = ctx.createLinearGradient(vx - v.length * 0.5, vy, vx + v.length * 0.5, vy);
+          mistGrad.addColorStop(0, 'rgba(248, 248, 246, 0)');
+          mistGrad.addColorStop(0.25, 'rgba(248, 248, 246, 0.9)');
+          mistGrad.addColorStop(0.75, 'rgba(248, 248, 246, 0.9)');
+          mistGrad.addColorStop(1, 'rgba(248, 248, 246, 0)');
+
+          ctx.globalAlpha = v.alpha * (0.6 + sun.ascent * 0.4);
+          ctx.fillStyle = mistGrad;
+          ctx.beginPath();
+          ctx.roundRect(vx - v.length * 0.5, vy - v.height * 0.5, v.length, v.height, v.height * 0.5);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Bold Crisp Foreground Black Mountain Silhouette (#080808)
+        const fgShiftX = Math.sin(phase) * -6.0;
+        const fgShiftY = sun.ascent * 9.0;
+
+        ctx.save();
+        ctx.fillStyle = PALETTE.mountainBlack;
+        ctx.beginPath();
+        ctx.moveTo(-60, HEIGHT + 40);
+        for (let i = 0; i < MOUNTAIN_RIDGE.length; i++) {
+          ctx.lineTo(MOUNTAIN_RIDGE[i][0] + fgShiftX, MOUNTAIN_RIDGE[i][1] + fgShiftY);
+        }
+        ctx.lineTo(WIDTH + 60, HEIGHT + 40);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle Warm Golden Rim-Light (#FBBF24) along the upper peak ridge as sun clears the summit
+        const rimStrength = Math.max(0, Math.min(1, (sun.ascent - 0.12) / 0.65));
+        if (rimStrength > 0.01) {
+          const rimGrad = ctx.createLinearGradient(140, 540, 580, 540);
+          rimGrad.addColorStop(0, 'rgba(251, 191, 36, 0)');
+          rimGrad.addColorStop(0.32, `rgba(251, 191, 36, ${(0.35 * rimStrength).toFixed(3)})`);
+          rimGrad.addColorStop(0.50, `rgba(251, 191, 36, ${(0.88 * rimStrength).toFixed(3)})`);
+          rimGrad.addColorStop(0.68, `rgba(251, 191, 36, ${(0.35 * rimStrength).toFixed(3)})`);
+          rimGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+
+          ctx.strokeStyle = rimGrad;
+          ctx.lineWidth = 2.2;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          for (let i = 3; i < MOUNTAIN_RIDGE.length - 3; i++) {
+            const rx = MOUNTAIN_RIDGE[i][0] + fgShiftX;
+            const ry = MOUNTAIN_RIDGE[i][1] + fgShiftY + 0.6;
+            if (i === 3) ctx.moveTo(rx, ry);
+            else ctx.lineTo(rx, ry);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 7. Fixed Top 4px Progress Bar & Minimalist Monospace Timer (00:00 / 01:00)
+      function drawTopOverlay(elapsedSec, progress) {
+        ctx.fillStyle = PALETTE.barTrack;
+        ctx.fillRect(0, 0, WIDTH, 4);
+
+        const fillWidth = Math.max(0, Math.min(WIDTH, WIDTH * progress));
+        if (fillWidth > 0) {
+          ctx.fillStyle = PALETTE.barFill;
+          ctx.fillRect(0, 0, fillWidth, 4);
+        }
+
+        const timerText = `${formatTime(elapsedSec)} / 01:00`;
+        ctx.save();
+        ctx.font = '500 15px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.timerColor;
+        ctx.fillText(timerText, WIDTH - 22, 26);
+        ctx.restore();
+      }
+
+      // Master Deterministic Frame Renderer (24 FPS / 1440 frames)
+      function renderFrame(frameIndex) {
+        const clampedFrame = Math.min(TOTAL_FRAMES, Math.max(0, frameIndex));
+        const elapsedSec = clampedFrame / FPS;
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        const phase = progress * Math.PI * 2;
+        const breath = 0.5 + 0.5 * Math.sin(phase * 6 - Math.PI * 0.5);
+        const sun = getSunState(progress, phase, breath);
+
+        // Layer 1: Off-white/cream sky with subtle dawn-to-morning shift
+        drawSky(sun, progress, breath);
+
+        // Layer 2: Rising golden-amber sun, corona glow waves & heat-shimmer rings
+        drawSunAndCorona(sun, progress, breath);
+
+        // Layer 3: Drifting minimalist geometric cloud streaks
+        drawSkyClouds(progress, phase);
+
+        // Layer 4: Soaring minimalist black V-silhouette birds
+        drawBirds(progress, phase);
+
+        // Layer 5: Floating golden light motes ascending in sunbeams
+        drawLightMotes(sun, progress, phase);
+
+        // Layer 6: Parallax mountain ridges, valley mist & golden peak rim-light
+        drawMountainsAndMist(sun, progress, phase);
+
+        // Layer 7: Top 4px progress bar & monospace timer (00:00 / 01:00)
+        drawTopOverlay(elapsedSec, progress);
+      }
+
+      // Deterministic 24 FPS Animation Loop
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsedMs = now - startTime;
+        const targetFrame = Math.min(
+          TOTAL_FRAMES,
+          Math.floor(elapsedMs / FRAME_INTERVAL)
+        );
+
+        if (targetFrame !== lastRenderedFrame) {
+          lastRenderedFrame = targetFrame;
+          renderFrame(targetFrame);
+        }
+
+        if (targetFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Clicking anywhere on the canvas restarts smoothly from frame 0 (00:00 / 01:00)
+      canvas.addEventListener('click', function () {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+
+      window.onload = function () {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      };
+    })();
+  </script>
+</body>
+</html>

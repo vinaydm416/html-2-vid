@@ -1,0 +1,1480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Parisian Rain Window — 60s Vertical Sequence</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0b0b0c;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #141414;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sceneCanvas"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOCKED CONFIGURATION (720x1280 @ 24 FPS, EXACT 60.0s = 1,440 FRAMES)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS; // 41.6667 ms
+      const TOTAL_DURATION = 60.0;
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION; // 1440 frames
+
+      const canvas = document.getElementById('sceneCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      canvas.width = LOGICAL_WIDTH;
+      canvas.height = LOGICAL_HEIGHT;
+
+      // =========================================================================
+      // 2. MATH & DETERMINISTIC RANDOM UTILITIES
+      // =========================================================================
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function seededRandom(seed) {
+        const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      function formatTime(seconds) {
+        const s = clamp(Math.floor(seconds + 0.0001), 0, 60);
+        const mins = String(Math.floor(s / 60)).padStart(2, '0');
+        const secs = String(s % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      // =========================================================================
+      // 3. SCENE GEOMETRY & PERSPECTIVE PROJECTION HELPERS
+      // =========================================================================
+      // Road corridor spine from upper-left avenue down into broad intersection
+      // x = center of road at given y
+      function getRoadSpineX(y) {
+        if (y < 410) {
+          // Upper-left diagonal avenue curving down toward y = 410
+          const u = clamp(y / 410, 0, 1);
+          return lerp(155, 365, Math.pow(u, 0.92));
+        }
+        // Main intersection broadening slightly toward bottom-left
+        const u = (y - 410) / 870;
+        return lerp(365, 290, u);
+      }
+
+      // =========================================================================
+      // 4. PRE-GENERATED RAIN STREAKS, SPLASH RIPPLES, CARS & PEDESTRIANS
+      // =========================================================================
+      // Falling rain streaks across the street and near window glass
+      const rainStreaks = [];
+      for (let i = 0; i < 165; i++) {
+        rainStreaks.push({
+          x0: seededRandom(i * 1.7 + 3) * (LOGICAL_WIDTH + 140) - 70,
+          y0: seededRandom(i * 2.3 + 9) * LOGICAL_HEIGHT,
+          speedY: 760 + seededRandom(i * 3.1) * 440,
+          driftX: -72 - seededRandom(i * 4.3) * 36,
+          len: 22 + seededRandom(i * 5.9) * 34,
+          alpha: 0.14 + seededRandom(i * 7.1) * 0.24,
+          width: seededRandom(i * 8.3) > 0.72 ? 1.5 : 0.95
+        });
+      }
+
+      // Pavement raindrop splash rings on wet asphalt
+      const splashRipples = [];
+      for (let i = 0; i < 42; i++) {
+        splashRipples.push({
+          x: 60 + seededRandom(i * 11.3) * 580,
+          y: 260 + seededRandom(i * 17.7) * 760,
+          phaseOffset: seededRandom(i * 23.1),
+          rate: 0.65 + seededRandom(i * 29.3) * 0.55,
+          maxRx: 7 + seededRandom(i * 31.7) * 7
+        });
+      }
+
+      // Subtle window-pane micro-droplets running slowly down the glass
+      const glassDrops = [];
+      for (let i = 0; i < 24; i++) {
+        glassDrops.push({
+          x: 40 + seededRandom(i * 19.1) * 640,
+          y0: seededRandom(i * 13.9) * 950,
+          speed: 8 + seededRandom(i * 27.3) * 14,
+          r: 1.3 + seededRandom(i * 33.1) * 1.4,
+          wobbleFreq: 1.5 + seededRandom(i * 37.7) * 2.0
+        });
+      }
+
+      // Gliding Parisian sedans along the upper-left avenue
+      // Each car loops smoothly along the upper avenue trajectory
+      const upperCars = [
+        { cycleDur: 24.0, phase: 0.14, dir: 1,  isWhite: false, laneOffset: -36 },
+        { cycleDur: 26.0, phase: 0.34, dir: 1,  isWhite: true,  laneOffset: -28 },
+        { cycleDur: 25.0, phase: 0.62, dir: 1,  isWhite: false, laneOffset: 24  },
+        { cycleDur: 27.0, phase: 0.85, dir: -1, isWhite: false, laneOffset: 38  }
+      ];
+
+      // Pedestrians walking smoothly along sidewalks & crosswalks
+      // Hero red-umbrella pedestrian starts near upper-center sidewalk and crosses
+      // the main zebra crosswalk cleanly over the 60s sequence (with seamless loop if needed)
+      const pedestrians = [
+        // HERO FOCAL PEDESTRIAN: Crisp crimson red umbrella crossing main zebra crosswalk
+        {
+          id: 'heroRed',
+          x1: 315, y1: 485,
+          x2: 435, y2: 755,
+          speedFactor: 1.0,
+          phaseOffset: 0.12,
+          scale: 1.04,
+          umbrella: 'red',
+          coatColor: '#111111',
+          hasBriefcase: false,
+          strideFreq: 1.55
+        },
+        // Businessman in dark coat crossing main crosswalk lower-right
+        {
+          id: 'crossRightMan',
+          x1: 560, y1: 810,
+          x2: 390, y2: 635,
+          speedFactor: 1.0,
+          phaseOffset: 0.25,
+          scale: 1.02,
+          umbrella: 'none',
+          coatColor: '#161616',
+          hasBriefcase: true,
+          strideFreq: 1.65
+        },
+        // Trio walking along bottom-right sidewalk
+        {
+          id: 'trio1',
+          x1: 630, y1: 990,
+          x2: 435, y2: 760,
+          speedFactor: 0.85,
+          phaseOffset: 0.28,
+          scale: 1.08,
+          umbrella: 'none',
+          coatColor: '#171717',
+          hasBriefcase: false,
+          strideFreq: 1.48
+        },
+        {
+          id: 'trio2',
+          x1: 590, y1: 1010,
+          x2: 400, y2: 785,
+          speedFactor: 0.85,
+          phaseOffset: 0.28,
+          scale: 1.06,
+          umbrella: 'none',
+          coatColor: '#6e6e6e',
+          hasBriefcase: false,
+          strideFreq: 1.52
+        },
+        {
+          id: 'trio3',
+          x1: 530, y1: 1030,
+          x2: 355, y2: 815,
+          speedFactor: 0.85,
+          phaseOffset: 0.28,
+          scale: 1.04,
+          umbrella: 'none',
+          coatColor: '#1c1c1c',
+          hasBriefcase: false,
+          strideFreq: 1.45
+        },
+        // Foreground left sidewalk pedestrian with dark umbrella
+        {
+          id: 'fgBlackUmbrella',
+          x1: 140, y1: 1120,
+          x2: 345, y2: 965,
+          speedFactor: 0.9,
+          phaseOffset: 0.35,
+          scale: 1.18,
+          umbrella: 'black',
+          coatColor: '#1c1c1c',
+          hasBriefcase: true,
+          strideFreq: 1.42
+        },
+        // Foreground left edge pedestrian with translucent silver-gray umbrella
+        {
+          id: 'fgGrayUmbrella',
+          x1: -20, y1: 1190,
+          x2: 185, y2: 1035,
+          speedFactor: 0.95,
+          phaseOffset: 0.22,
+          scale: 1.22,
+          umbrella: 'silver',
+          coatColor: '#222222',
+          hasBriefcase: false,
+          strideFreq: 1.50
+        },
+        // Gray coat pedestrian near lower-center bollard
+        {
+          id: 'fgGrayWalker',
+          x1: 310, y1: 1085,
+          x2: 445, y2: 970,
+          speedFactor: 0.8,
+          phaseOffset: 0.25,
+          scale: 1.12,
+          umbrella: 'none',
+          coatColor: '#666666',
+          hasBriefcase: false,
+          strideFreq: 1.44
+        },
+        // Upper crosswalk pedestrians (left-to-right & right-to-left)
+        {
+          id: 'upperCross1',
+          x1: 335, y1: 392,
+          x2: 530, y2: 335,
+          speedFactor: 1.0,
+          phaseOffset: 0.32,
+          scale: 0.78,
+          umbrella: 'none',
+          coatColor: '#181818',
+          hasBriefcase: false,
+          strideFreq: 1.62
+        },
+        {
+          id: 'upperCross2',
+          x1: 565, y1: 320,
+          x2: 375, y2: 375,
+          speedFactor: 1.0,
+          phaseOffset: 0.38,
+          scale: 0.76,
+          umbrella: 'none',
+          coatColor: '#202020',
+          hasBriefcase: false,
+          strideFreq: 1.58
+        },
+        // Mid-left curved corner sidewalk strollers
+        {
+          id: 'cornerWalker1',
+          x1: 215, y1: 585,
+          x2: 310, y2: 440,
+          speedFactor: 0.85,
+          phaseOffset: 0.18,
+          scale: 0.88,
+          umbrella: 'none',
+          coatColor: '#161616',
+          hasBriefcase: true,
+          strideFreq: 1.52
+        },
+        {
+          id: 'cornerWalker2',
+          x1: 285, y1: 565,
+          x2: 345, y2: 455,
+          speedFactor: 0.85,
+          phaseOffset: 0.22,
+          scale: 0.84,
+          umbrella: 'none',
+          coatColor: '#686868',
+          hasBriefcase: false,
+          strideFreq: 1.48
+        },
+        {
+          id: 'cornerWalker3',
+          x1: 115, y1: 650,
+          x2: 230, y2: 530,
+          speedFactor: 0.85,
+          phaseOffset: 0.30,
+          scale: 0.86,
+          umbrella: 'none',
+          coatColor: '#242424',
+          hasBriefcase: false,
+          strideFreq: 1.50
+        },
+        // Distant upper sidewalk pedestrians
+        {
+          id: 'farRightWalker',
+          x1: 615, y1: 355,
+          x2: 525, y2: 425,
+          speedFactor: 0.75,
+          phaseOffset: 0.25,
+          scale: 0.70,
+          umbrella: 'none',
+          coatColor: '#787878',
+          hasBriefcase: false,
+          strideFreq: 1.40
+        },
+        {
+          id: 'farAvenuePair1',
+          x1: 345, y1: 145,
+          x2: 455, y2: 245,
+          speedFactor: 0.7,
+          phaseOffset: 0.20,
+          scale: 0.56,
+          umbrella: 'none',
+          coatColor: '#282828',
+          hasBriefcase: false,
+          strideFreq: 1.45
+        },
+        {
+          id: 'farAvenuePair2',
+          x1: 365, y1: 138,
+          x2: 472, y2: 236,
+          speedFactor: 0.7,
+          phaseOffset: 0.20,
+          scale: 0.55,
+          umbrella: 'none',
+          coatColor: '#333333',
+          hasBriefcase: false,
+          strideFreq: 1.42
+        }
+      ];
+
+      // =========================================================================
+      // 5. ARCHITECTURAL & ENVIRONMENT RENDERING LAYERS
+      // =========================================================================
+      function drawWetStreetAndCrosswalks(ctx, elapsedSeconds) {
+        // Base wet asphalt tone
+        ctx.fillStyle = '#5a5a5a';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Rich multi-band wet asphalt sheen & vertical specular reflections
+        const roadGrad = ctx.createLinearGradient(80, 120, 620, 1080);
+        roadGrad.addColorStop(0.00, '#8d8d8d');
+        roadGrad.addColorStop(0.22, '#696969');
+        roadGrad.addColorStop(0.45, '#464646');
+        roadGrad.addColorStop(0.70, '#5e5e5e');
+        roadGrad.addColorStop(1.00, '#3a3a3a');
+        ctx.fillStyle = roadGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Bright specular sky-reflection patches across the wet intersection
+        ctx.save();
+        // Upper avenue wet reflection streak
+        const upperSheen = ctx.createLinearGradient(170, 40, 390, 390);
+        upperSheen.addColorStop(0, 'rgba(235, 235, 235, 0.42)');
+        upperSheen.addColorStop(0.5, 'rgba(210, 210, 210, 0.25)');
+        upperSheen.addColorStop(1, 'rgba(180, 180, 180, 0.05)');
+        ctx.fillStyle = upperSheen;
+        ctx.beginPath();
+        ctx.moveTo(155, 45);
+        ctx.lineTo(245, 45);
+        ctx.lineTo(425, 390);
+        ctx.lineTo(295, 390);
+        ctx.closePath();
+        ctx.fill();
+
+        // Main intersection bright wet reflection pool (right of center)
+        const mainPool = ctx.createLinearGradient(410, 410, 560, 880);
+        mainPool.addColorStop(0.0, 'rgba(232, 232, 232, 0.36)');
+        mainPool.addColorStop(0.45, 'rgba(215, 215, 215, 0.48)');
+        mainPool.addColorStop(0.85, 'rgba(185, 185, 185, 0.22)');
+        mainPool.addColorStop(1.0, 'rgba(120, 120, 120, 0.0)');
+        ctx.fillStyle = mainPool;
+        ctx.beginPath();
+        ctx.moveTo(395, 410);
+        ctx.lineTo(590, 370);
+        ctx.lineTo(665, 690);
+        ctx.lineTo(510, 870);
+        ctx.lineTo(430, 620);
+        ctx.closePath();
+        ctx.fill();
+
+        // Left-side wet reflection pool near foreground sidewalk
+        const leftPool = ctx.createLinearGradient(40, 660, 240, 1020);
+        leftPool.addColorStop(0.0, 'rgba(200, 200, 200, 0.14)');
+        leftPool.addColorStop(0.5, 'rgba(224, 224, 224, 0.34)');
+        leftPool.addColorStop(1.0, 'rgba(160, 160, 160, 0.08)');
+        ctx.fillStyle = leftPool;
+        ctx.beginPath();
+        ctx.moveTo(45, 680);
+        ctx.lineTo(175, 650);
+        ctx.lineTo(255, 935);
+        ctx.lineTo(75, 1015);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle shimmering water ripple bands across wet reflections
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+        for (let i = 0; i < 14; i++) {
+          const ry = 440 + i * 32;
+          const rx = 445 + Math.sin(elapsedSeconds * 0.6 + i * 1.1) * 14;
+          const rw = 85 + (i % 3) * 28;
+          ctx.fillRect(rx, ry, rw, 2.5);
+        }
+        ctx.restore();
+
+        // Dashed lane markings along upper avenue
+        ctx.save();
+        ctx.strokeStyle = 'rgba(245, 245, 245, 0.65)';
+        ctx.lineWidth = 3.2;
+        ctx.setLineDash([22, 24]);
+        ctx.beginPath();
+        ctx.moveTo(192, 62);
+        ctx.lineTo(355, 345);
+        ctx.stroke();
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // UPPER ZEBRA CROSSWALK (across upper intersection)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.fillStyle = '#f2f2f2';
+        const upperStripes = 8;
+        for (let i = 0; i < upperStripes; i++) {
+          const u = i / (upperStripes - 1);
+          const cx = lerp(338, 535, u);
+          const cy = lerp(395, 346, u);
+          ctx.beginPath();
+          ctx.moveTo(cx - 12, cy - 26);
+          ctx.lineTo(cx + 4, cy - 30);
+          ctx.lineTo(cx + 22, cy + 28);
+          ctx.lineTo(cx + 6, cy + 32);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // MAIN HERO ZEBRA CROSSWALK (diagonal across central intersection)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        const mainStripes = 10;
+        for (let i = 0; i < mainStripes; i++) {
+          const u = i / (mainStripes - 1);
+          // From upper-left corner (248, 578) down-right to (488, 845)
+          const sx = lerp(245, 482, u);
+          const sy = lerp(572, 842, u);
+
+          // Stripe runs diagonally down-left to up-right
+          const dx = 122;
+          const dy = -48;
+          const wX = 11;
+          const wY = 13;
+
+          ctx.fillStyle = '#f5f5f5';
+          ctx.beginPath();
+          ctx.moveTo(sx - dx - wX, sy - dy - wY);
+          ctx.lineTo(sx + dx - wX, sy + dy - wY);
+          ctx.lineTo(sx + dx + wX, sy + dy + wY);
+          ctx.lineTo(sx - dx + wX, sy - dy + wY);
+          ctx.closePath();
+          ctx.fill();
+
+          // Subtle wet sheen variation across the white paint
+          ctx.fillStyle = 'rgba(90, 90, 90, 0.14)';
+          ctx.beginPath();
+          ctx.moveTo(sx + 18 - wX, sy - 7 - wY);
+          ctx.lineTo(sx + 56 - wX, sy - 22 - wY);
+          ctx.lineTo(sx + 56 + wX, sy - 22 + wY);
+          ctx.lineTo(sx + 18 + wX, sy - 7 + wY);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Bike-lane stencil symbol near upper-center island curb
+        ctx.save();
+        ctx.translate(382, 466);
+        ctx.rotate(-0.22);
+        ctx.strokeStyle = 'rgba(245, 245, 245, 0.85)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(-11, 4, 7.5, 0, Math.PI * 2);
+        ctx.moveTo(18.5, 4);
+        ctx.arc(11, 4, 7.5, 0, Math.PI * 2);
+        ctx.moveTo(-11, 4);
+        ctx.lineTo(0, -5);
+        ctx.lineTo(11, 4);
+        ctx.moveTo(0, -5);
+        ctx.lineTo(-3, -12);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawSidewalksAndBuildings(ctx) {
+        // ---------------------------------------------------------------------
+        // 1. SIDEWALKS & CURBS
+        // ---------------------------------------------------------------------
+        // Left & Mid-Left curved sidewalk peninsula
+        ctx.save();
+        ctx.fillStyle = '#efefef';
+        ctx.beginPath();
+        ctx.moveTo(-10, 290);
+        ctx.lineTo(220, 230);
+        ctx.lineTo(255, 315);
+        ctx.quadraticCurveTo(345, 395, 338, 465);
+        ctx.quadraticCurveTo(332, 520, 225, 560);
+        ctx.lineTo(-10, 650);
+        ctx.closePath();
+        ctx.fill();
+
+        // Curb drop shadow / bevel for mid-left sidewalk
+        ctx.strokeStyle = '#333333';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(255, 315);
+        ctx.quadraticCurveTo(345, 395, 338, 465);
+        ctx.quadraticCurveTo(332, 520, 225, 560);
+        ctx.lineTo(-10, 650);
+        ctx.stroke();
+
+        // Bottom-left foreground sidewalk
+        ctx.fillStyle = '#ededed';
+        ctx.beginPath();
+        ctx.moveTo(-10, 1085);
+        ctx.lineTo(285, 945);
+        ctx.quadraticCurveTo(365, 910, 440, 955);
+        ctx.lineTo(660, 815);
+        ctx.lineTo(730, 865);
+        ctx.lineTo(730, 1180);
+        ctx.lineTo(-10, 1285);
+        ctx.closePath();
+        ctx.fill();
+
+        // Foreground sidewalk curb edge
+        ctx.strokeStyle = '#2d2d2d';
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(-10, 1085);
+        ctx.lineTo(285, 945);
+        ctx.quadraticCurveTo(365, 910, 440, 955);
+        ctx.lineTo(660, 815);
+        ctx.stroke();
+
+        // Upper-right curved Haussmann building sidewalk
+        ctx.fillStyle = '#f2f2f2';
+        ctx.beginPath();
+        ctx.moveTo(235, 0);
+        ctx.lineTo(730, 0);
+        ctx.lineTo(730, 390);
+        ctx.lineTo(615, 415);
+        ctx.quadraticCurveTo(545, 425, 515, 360);
+        ctx.lineTo(395, 165);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#2b2b2b';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(730, 390);
+        ctx.lineTo(615, 415);
+        ctx.quadraticCurveTo(545, 425, 515, 360);
+        ctx.lineTo(395, 165);
+        ctx.stroke();
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // 2. LEFT HAUSSMANN APARTMENT BUILDING FACADE (High-contrast B&W)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        // Main crisp cream-white limestone facade
+        ctx.fillStyle = '#f7f7f7';
+        ctx.beginPath();
+        ctx.moveTo(-10, 0);
+        ctx.lineTo(185, 0);
+        ctx.lineTo(240, 315);
+        ctx.lineTo(155, 535);
+        ctx.lineTo(-10, 600);
+        ctx.closePath();
+        ctx.fill();
+
+        // Side shadow wall receding along upper avenue
+        ctx.fillStyle = '#cfcfcf';
+        ctx.beginPath();
+        ctx.moveTo(185, 0);
+        ctx.lineTo(240, 315);
+        ctx.lineTo(205, 330);
+        ctx.lineTo(152, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Horizontal stone cornice moldings
+        ctx.strokeStyle = '#1b1b1b';
+        ctx.lineWidth = 3;
+        const leftCornices = [
+          [0, 68, 178, 35],
+          [0, 215, 196, 175],
+          [0, 385, 216, 330]
+        ];
+        leftCornices.forEach(([x1, y1, x2, y2]) => {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        });
+
+        // Tall French windows with crisp black panes & white mullions
+        function drawFrenchWindow(x, y, w, h, skewY) {
+          ctx.save();
+          ctx.fillStyle = '#151515';
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + w, y + skewY);
+          ctx.lineTo(x + w, y + h + skewY);
+          ctx.lineTo(x, y + h);
+          ctx.closePath();
+          ctx.fill();
+
+          // White inner window frame & crossbars
+          ctx.strokeStyle = '#f4f4f4';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(x + w * 0.5, y + skewY * 0.5);
+          ctx.lineTo(x + w * 0.5, y + h + skewY * 0.5);
+          ctx.moveTo(x, y + h * 0.35);
+          ctx.lineTo(x + w, y + h * 0.35 + skewY);
+          ctx.moveTo(x, y + h * 0.68);
+          ctx.lineTo(x + w, y + h * 0.68 + skewY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Upper & middle row windows on left building
+        drawFrenchWindow(12, 95, 36, 92, -6);
+        drawFrenchWindow(72, 82, 42, 96, -8);
+        drawFrenchWindow(135, 68, 34, 92, -7);
+
+        drawFrenchWindow(22, 248, 38, 102, -7);
+        drawFrenchWindow(86, 232, 44, 105, -8);
+        drawFrenchWindow(148, 218, 34, 98, -7);
+
+        // Ornate wrought-iron balcony railing across second floor
+        ctx.strokeStyle = '#141414';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(0, 178);
+        ctx.lineTo(188, 138);
+        ctx.moveTo(0, 204);
+        ctx.lineTo(192, 162);
+        ctx.stroke();
+
+        ctx.lineWidth = 1.3;
+        for (let bx = 6; bx < 185; bx += 11) {
+          const topY = lerp(178, 138, bx / 188);
+          const botY = lerp(204, 162, bx / 192);
+          ctx.beginPath();
+          ctx.moveTo(bx, topY);
+          ctx.lineTo(bx, botY);
+          ctx.stroke();
+        }
+
+        // Ground-floor dark cafe storefront & crisp white awning on left building
+        ctx.fillStyle = '#141414';
+        ctx.beginPath();
+        ctx.moveTo(0, 405);
+        ctx.lineTo(185, 360);
+        ctx.lineTo(155, 535);
+        ctx.lineTo(0, 595);
+        ctx.closePath();
+        ctx.fill();
+
+        // White angled shop awning
+        ctx.fillStyle = '#f9f9f9';
+        ctx.beginPath();
+        ctx.moveTo(22, 408);
+        ctx.lineTo(126, 382);
+        ctx.lineTo(148, 412);
+        ctx.lineTo(42, 442);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#161616';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // ---------------------------------------------------------------------
+        // 3. UPPER-RIGHT HAUSSMANN BUILDING FACADE & STOREFRONTS
+        // ---------------------------------------------------------------------
+        ctx.fillStyle = '#f5f5f5';
+        ctx.beginPath();
+        ctx.moveTo(310, 0);
+        ctx.lineTo(730, 0);
+        ctx.lineTo(730, 340);
+        ctx.lineTo(622, 365);
+        ctx.lineTo(355, 130);
+        ctx.closePath();
+        ctx.fill();
+
+        // Facade shaded side panel
+        ctx.fillStyle = '#dedede';
+        ctx.beginPath();
+        ctx.moveTo(622, 0);
+        ctx.lineTo(730, 0);
+        ctx.lineTo(730, 340);
+        ctx.lineTo(622, 365);
+        ctx.closePath();
+        ctx.fill();
+
+        // Horizontal cornices along right building
+        ctx.strokeStyle = '#1a1a1a';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(345, 22);
+        ctx.lineTo(622, 178);
+        ctx.lineTo(730, 152);
+        ctx.moveTo(368, 92);
+        ctx.lineTo(622, 245);
+        ctx.lineTo(730, 220);
+        ctx.stroke();
+
+        // Right building upper windows
+        for (let i = 0; i < 6; i++) {
+          const wx = 382 + i * 38;
+          const wy = 14 + i * 22;
+          drawFrenchWindow(wx, wy, 20, 48, 11);
+        }
+        // Corner & right-wing windows
+        drawFrenchWindow(642, 182, 24, 54, -5);
+        drawFrenchWindow(684, 172, 24, 54, -5);
+
+        // Ground-floor dark boutique storefronts along right building
+        ctx.fillStyle = '#121212';
+        ctx.beginPath();
+        ctx.moveTo(385, 110);
+        ctx.lineTo(622, 255);
+        ctx.lineTo(730, 232);
+        ctx.lineTo(730, 340);
+        ctx.lineTo(622, 365);
+        ctx.lineTo(385, 175);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp white cafe awning on right storefront
+        ctx.fillStyle = '#fafafa';
+        ctx.beginPath();
+        ctx.moveTo(395, 108);
+        ctx.lineTo(475, 158);
+        ctx.lineTo(454, 176);
+        ctx.lineTo(376, 124);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#151515';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Classic Parisian street plaque on corner
+        ctx.fillStyle = '#111111';
+        ctx.fillRect(634, 242, 24, 13);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(636, 244, 20, 9);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. STREET FURNITURE: CLASSIC PARISIAN LAMPS, TRAFFIC SIGNAL & BOLLARDS
+      // =========================================================================
+      function drawStreetLamp(ctx, x, y, scale) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Wet reflection on pavement below lamp
+        ctx.fillStyle = 'rgba(20, 20, 20, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(0, 24, 4, 24, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cast-iron fluted post
+        ctx.fillStyle = '#141414';
+        ctx.beginPath();
+        ctx.moveTo(-4, 0);
+        ctx.lineTo(4, 0);
+        ctx.lineTo(2, -78);
+        ctx.lineTo(-2, -78);
+        ctx.closePath();
+        ctx.fill();
+
+        // Ornate lantern cage at top
+        ctx.beginPath();
+        ctx.moveTo(-8, -78);
+        ctx.lineTo(8, -78);
+        ctx.lineTo(11, -94);
+        ctx.lineTo(-11, -94);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lantern cap & finial
+        ctx.beginPath();
+        ctx.moveTo(-13, -94);
+        ctx.lineTo(0, -104);
+        ctx.lineTo(13, -94);
+        ctx.closePath();
+        ctx.fill();
+
+        // Soft glowing glass pane inside lantern
+        ctx.fillStyle = '#eaeaea';
+        ctx.beginPath();
+        ctx.moveTo(-6, -81);
+        ctx.lineTo(6, -81);
+        ctx.lineTo(8, -92);
+        ctx.lineTo(-8, -92);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawTrafficLight(ctx, x, y, scale, elapsedSeconds) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Post shadow on wet sidewalk
+        ctx.fillStyle = 'rgba(18, 18, 18, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(-3, 0);
+        ctx.lineTo(3, 0);
+        ctx.lineTo(-14, 46);
+        ctx.lineTo(-20, 46);
+        ctx.closePath();
+        ctx.fill();
+
+        // Vertical pole
+        ctx.fillStyle = '#111111';
+        ctx.fillRect(-3.5, -135, 7, 135);
+
+        // Signal housing box
+        ctx.beginPath();
+        ctx.roundRect(-13, -142, 26, 56, 5);
+        ctx.fill();
+
+        // Visor hoods on right side
+        for (let i = 0; i < 3; i++) {
+          const ly = -132 + i * 17;
+          ctx.beginPath();
+          ctx.moveTo(12, ly - 5);
+          ctx.lineTo(22, ly - 2);
+          ctx.lineTo(15, ly + 4);
+          ctx.closePath();
+          ctx.fill();
+
+          // Subtle monochrome signal lens glow
+          const isLit = (i === 0);
+          ctx.fillStyle = isLit ? '#dcdcdc' : '#3a3a3a';
+          ctx.beginPath();
+          ctx.arc(4, ly, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#111111';
+        }
+
+        ctx.restore();
+      }
+
+      function drawBollard(ctx, x, y, scale) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+
+        // Wet reflection
+        ctx.fillStyle = 'rgba(20, 20, 20, 0.28)';
+        ctx.fillRect(-2.5, 0, 5, 18);
+
+        // Post
+        ctx.fillStyle = '#141414';
+        ctx.fillRect(-3, -34, 6, 34);
+        ctx.beginPath();
+        ctx.arc(0, -34, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. MOVING VEHICLES & PEDESTRIANS (WITH WET ASPHALT REFLECTIONS)
+      // =========================================================================
+      function drawCar(ctx, car, elapsedSeconds) {
+        const u = ((elapsedSeconds / car.cycleDur) + car.phase) % 1;
+        const progress = car.dir === 1 ? u : (1 - u);
+
+        // Path from top-left avenue (y = 20) down to intersection entry (y = 335)
+        const y = lerp(22, 330, progress);
+        const spineX = getRoadSpineX(y);
+        const perspectiveScale = lerp(0.54, 0.94, progress);
+        const x = spineX + car.laneOffset * perspectiveScale;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(perspectiveScale, perspectiveScale);
+        // Align car heading along diagonal avenue (~32 deg)
+        ctx.rotate(car.dir === 1 ? 0.56 : 0.56 + Math.PI);
+
+        // Wet asphalt reflection underneath car
+        ctx.fillStyle = 'rgba(15, 15, 15, 0.30)';
+        ctx.beginPath();
+        ctx.ellipse(4, 14, 42, 18, 0.15, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Car body silhouette (high-contrast monochrome white or glossy black sedan)
+        ctx.fillStyle = car.isWhite ? '#f5f5f5' : '#121212';
+        ctx.strokeStyle = '#111111';
+        ctx.lineWidth = 2;
+
+        ctx.beginPath();
+        ctx.roundRect(-42, -16, 84, 32, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        // Cabin / windshield & rear glass
+        ctx.fillStyle = car.isWhite ? '#1b1b1b' : '#4a4a4a';
+        ctx.beginPath();
+        ctx.roundRect(-22, -12, 46, 24, 7);
+        ctx.fill();
+
+        // Roof panel
+        ctx.fillStyle = car.isWhite ? '#ffffff' : '#191919';
+        ctx.beginPath();
+        ctx.roundRect(-12, -10, 26, 20, 4);
+        ctx.fill();
+
+        // Specular rain glint along hood & roof
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.fillRect(22, -9, 14, 3);
+        ctx.fillRect(-8, -7, 18, 2.5);
+
+        ctx.restore();
+      }
+
+      function drawPedestrian(ctx, ped, elapsedSeconds) {
+        // Continuous smooth traversal along path (wraps seamlessly with soft fade at extremes)
+        const travelDur = 58.0 / ped.speedFactor;
+        const rawT = ((elapsedSeconds / travelDur) + ped.phaseOffset) % 1;
+
+        const x = lerp(ped.x1, ped.x2, rawT);
+        const y = lerp(ped.y1, ped.y2, rawT);
+
+        // Soft edge fade when wrapping outside visible edges
+        let alpha = 1.0;
+        if (rawT < 0.05) alpha = rawT / 0.05;
+        else if (rawT > 0.95) alpha = (1.0 - rawT) / 0.05;
+
+        const dx = ped.x2 - ped.x1;
+        const dy = ped.y2 - ped.y1;
+        const movingLeft = dx < -8;
+
+        // Walking stride cycle
+        const walkPhase = elapsedSeconds * ped.strideFreq * Math.PI * 2;
+        const stride = Math.sin(walkPhase);
+        const bob = Math.abs(Math.cos(walkPhase)) * 2.2;
+
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(x, y);
+        ctx.scale(ped.scale, ped.scale);
+
+        // 1. Wet pavement reflection (inverted soft silhouette below feet)
+        ctx.save();
+        ctx.scale(1, -0.58);
+        ctx.translate(0, -4);
+        ctx.fillStyle = ped.umbrella === 'red'
+          ? 'rgba(25, 25, 25, 0.34)'
+          : 'rgba(20, 20, 20, 0.26)';
+        ctx.beginPath();
+        ctx.ellipse(0, 26, 13, 24, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle crimson reflection shimmer on wet asphalt beneath the red umbrella!
+        if (ped.umbrella === 'red') {
+          ctx.fillStyle = 'rgba(217, 35, 35, 0.22)';
+          ctx.beginPath();
+          ctx.ellipse(0, 44, 24, 14, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 2. Pedestrian legs in mid-stride
+        ctx.strokeStyle = '#111111';
+        ctx.lineWidth = 4.6;
+        ctx.lineCap = 'round';
+
+        const legSwing = stride * 7.5;
+        // Back leg
+        ctx.beginPath();
+        ctx.moveTo(-2, -16 - bob);
+        ctx.lineTo(-2 - legSwing, 0);
+        ctx.stroke();
+
+        // Front leg
+        ctx.beginPath();
+        ctx.moveTo(2, -16 - bob);
+        ctx.lineTo(2 + legSwing, 0);
+        ctx.stroke();
+
+        // 3. Tailored trench coat / winter overcoat torso
+        ctx.fillStyle = ped.coatColor;
+        ctx.beginPath();
+        ctx.moveTo(-8, -42 - bob);
+        ctx.quadraticCurveTo(0, -45 - bob, 8, -42 - bob);
+        ctx.lineTo(10, -14 - bob);
+        ctx.lineTo(-10, -14 - bob);
+        ctx.closePath();
+        ctx.fill();
+
+        // Briefcase if carried
+        if (ped.hasBriefcase) {
+          const bx = movingLeft ? -11 : 11;
+          ctx.fillStyle = '#141414';
+          ctx.fillRect(bx - 5, -18 - bob, 10, 8);
+        }
+
+        // 4. Head (if not occluded by umbrella)
+        if (ped.umbrella === 'none') {
+          ctx.fillStyle = '#141414';
+          ctx.beginPath();
+          ctx.arc(0, -49 - bob, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Umbrella shaft
+          ctx.strokeStyle = '#111111';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(1, -34 - bob);
+          ctx.lineTo(0, -64 - bob);
+          ctx.stroke();
+
+          // Umbrella canopy (faceted octagonal dome)
+          const uY = -56 - bob;
+          const uRx = 31;
+          const uRy = 14;
+
+          let canopyFill = '#161616';
+          let canopyHighlight = '#383838';
+          let ribStroke = '#0a0a0a';
+
+          if (ped.umbrella === 'red') {
+            canopyFill = '#D92323';
+            canopyHighlight = '#EE3B3B';
+            ribStroke = '#8F1111';
+          } else if (ped.umbrella === 'silver') {
+            canopyFill = '#9c9c9c';
+            canopyHighlight = '#bcbcbc';
+            ribStroke = '#666666';
+          }
+
+          // Canopy outer silhouette
+          ctx.fillStyle = canopyFill;
+          ctx.beginPath();
+          ctx.moveTo(-uRx, uY + 5);
+          ctx.lineTo(-uRx * 0.68, uY - uRy * 0.65);
+          ctx.lineTo(0, uY - uRy);
+          ctx.lineTo(uRx * 0.68, uY - uRy * 0.65);
+          ctx.lineTo(uRx, uY + 5);
+          ctx.lineTo(uRx * 0.48, uY + 9);
+          ctx.lineTo(0, uY + 6);
+          ctx.lineTo(-uRx * 0.48, uY + 9);
+          ctx.closePath();
+          ctx.fill();
+
+          // Subtle faceted panel highlight on left/top of umbrella
+          ctx.fillStyle = canopyHighlight;
+          ctx.beginPath();
+          ctx.moveTo(-uRx, uY + 5);
+          ctx.lineTo(-uRx * 0.68, uY - uRy * 0.65);
+          ctx.lineTo(0, uY - uRy);
+          ctx.lineTo(-uRx * 0.35, uY + 7);
+          ctx.closePath();
+          ctx.fill();
+
+          // Umbrella ribs & ferrule tip
+          ctx.strokeStyle = ribStroke;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(0, uY - uRy);
+          ctx.lineTo(-uRx * 0.48, uY + 9);
+          ctx.moveTo(0, uY - uRy);
+          ctx.lineTo(uRx * 0.48, uY + 9);
+          ctx.moveTo(0, uY - uRy);
+          ctx.lineTo(0, uY + 6);
+          ctx.stroke();
+
+          // Top finial tip
+          ctx.fillStyle = ribStroke;
+          ctx.fillRect(-1.2, uY - uRy - 4, 2.4, 4);
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. RAIN STREAKS, SPLASH RIPPLES & FOREGROUND CAFE WINDOW + COFFEE MUG
+      // =========================================================================
+      function drawRainAndRipples(ctx, elapsedSeconds) {
+        // 1. Pavement splash ripples on wet asphalt
+        ctx.save();
+        for (let i = 0; i < splashRipples.length; i++) {
+          const r = splashRipples[i];
+          const life = (elapsedSeconds * r.rate + r.phaseOffset) % 1;
+          const rx = life * r.maxRx;
+          const ry = rx * 0.42;
+          const alpha = (1 - life) * 0.38;
+
+          ctx.strokeStyle = `rgba(245, 245, 245, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.ellipse(r.x, r.y, rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 2. Crisp diagonal falling rain streaks
+        ctx.save();
+        ctx.lineCap = 'round';
+        for (let i = 0; i < rainStreaks.length; i++) {
+          const s = rainStreaks[i];
+          const y = (s.y0 + elapsedSeconds * s.speedY) % (LOGICAL_HEIGHT + 80) - 40;
+          const x = ((s.x0 + elapsedSeconds * s.driftX) % (LOGICAL_WIDTH + 140) + (LOGICAL_WIDTH + 140)) % (LOGICAL_WIDTH + 140) - 70;
+          const dx = (s.driftX / s.speedY) * s.len;
+
+          ctx.strokeStyle = `rgba(242, 242, 242, ${s.alpha.toFixed(3)})`;
+          ctx.lineWidth = s.width;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + dx, y + s.len);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawForegroundWindowAndCoffeeMug(ctx, elapsedSeconds) {
+        // Subtle window-glass condensation droplets sliding slowly down
+        ctx.save();
+        for (let i = 0; i < glassDrops.length; i++) {
+          const d = glassDrops[i];
+          const gy = (d.y0 + elapsedSeconds * d.speed) % 980;
+          const gx = d.x + Math.sin(elapsedSeconds * d.wobbleFreq + i) * 1.5;
+
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+          ctx.beginPath();
+          ctx.arc(gx, gy, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // BOLD BLACK DIAGONAL CAFE WINDOW MULLIONS (Framing the entire view)
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.fillStyle = '#0d0d0d';
+
+        // Left vertical-angled window frame post
+        ctx.beginPath();
+        ctx.moveTo(64, 0);
+        ctx.lineTo(86, 0);
+        ctx.lineTo(222, 1140);
+        ctx.lineTo(196, 1140);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right vertical-angled window frame post
+        ctx.beginPath();
+        ctx.moveTo(682, 0);
+        ctx.lineTo(712, 0);
+        ctx.lineTo(602, 910);
+        ctx.lineTo(576, 910);
+        ctx.closePath();
+        ctx.fill();
+
+        // Upper diagonal horizontal transom bar
+        ctx.beginPath();
+        ctx.moveTo(0, 385);
+        ctx.lineTo(720, 232);
+        ctx.lineTo(720, 258);
+        ctx.lineTo(0, 412);
+        ctx.closePath();
+        ctx.fill();
+
+        // Lower angled window sill frame beam
+        ctx.beginPath();
+        ctx.moveTo(0, 1152);
+        ctx.lineTo(720, 868);
+        ctx.lineTo(720, 898);
+        ctx.lineTo(0, 1185);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle inner highlight bevel along the black window frame
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(86, 0);
+        ctx.lineTo(222, 1140);
+        ctx.moveTo(0, 412);
+        ctx.lineTo(720, 258);
+        ctx.stroke();
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // BRIGHT WHITE INTERIOR WINDOWSILL & DARK FOREGROUND DESK EDGE
+        // ---------------------------------------------------------------------
+        ctx.save();
+        // Crisp white illuminated windowsill surface
+        ctx.fillStyle = '#f8f8f8';
+        ctx.beginPath();
+        ctx.moveTo(0, 1185);
+        ctx.lineTo(720, 898);
+        ctx.lineTo(720, 1085);
+        ctx.lineTo(240, 1280);
+        ctx.lineTo(0, 1280);
+        ctx.closePath();
+        ctx.fill();
+
+        // Deep black interior table/ledge lip at very bottom-right
+        ctx.fillStyle = '#0d0d0d';
+        ctx.beginPath();
+        ctx.moveTo(225, 1280);
+        ctx.lineTo(720, 1072);
+        ctx.lineTo(720, 1280);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle white rim arc on the dark foreground coaster/plate edge
+        ctx.strokeStyle = '#f0f0f0';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(685, 1245, 92, Math.PI * 1.05, Math.PI * 1.48);
+        ctx.stroke();
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // MINIMALIST BLACK COFFEE MUG & RISING STEAM ON WINDOWSILL
+        // ---------------------------------------------------------------------
+        const mugX = 482;
+        const mugY = 1095;
+
+        ctx.save();
+        // Sharp dark cast shadow on the white windowsill beneath/behind mug
+        ctx.fillStyle = '#111111';
+        ctx.beginPath();
+        ctx.moveTo(mugX - 36, mugY + 5);
+        ctx.lineTo(mugX + 34, mugY + 5);
+        ctx.lineTo(mugX + 52, mugY + 58);
+        ctx.quadraticCurveTo(mugX - 4, mugY + 86, mugX - 48, mugY + 54);
+        ctx.closePath();
+        ctx.fill();
+
+        // Mug handle on right
+        ctx.strokeStyle = '#0f0f0f';
+        ctx.lineWidth = 9.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(mugX + 41, mugY - 42, 22, -Math.PI * 0.46, Math.PI * 0.46);
+        ctx.stroke();
+
+        // Tapered cylindrical mug body
+        ctx.fillStyle = '#0f0f0f';
+        ctx.beginPath();
+        ctx.moveTo(mugX - 48, mugY - 94);
+        ctx.lineTo(mugX + 48, mugY - 94);
+        ctx.lineTo(mugX + 35, mugY + 4);
+        ctx.quadraticCurveTo(mugX, mugY + 14, mugX - 35, mugY + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp white ceramic rim & interior wall
+        ctx.fillStyle = '#f8f8f8';
+        ctx.beginPath();
+        ctx.ellipse(mugX, mugY - 94, 48, 17, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#0f0f0f';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.ellipse(mugX, mugY - 94, 48, 17, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner ceramic cup wall shading
+        ctx.fillStyle = '#e2e2e2';
+        ctx.beginPath();
+        ctx.ellipse(mugX, mugY - 93, 41, 13.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dark rich black coffee surface inside mug
+        ctx.fillStyle = '#121212';
+        ctx.beginPath();
+        ctx.ellipse(mugX, mugY - 88, 37, 11.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle coffee surface meniscus glint
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(mugX, mugY - 88, 31, Math.PI * 1.15, Math.PI * 1.75);
+        ctx.stroke();
+
+        // Gentle curling wisps of hot steam rising slowly from the coffee mug
+        for (let w = 0; w < 3; w++) {
+          const wispCycle = (elapsedSeconds * 0.22 + w * 0.33) % 1;
+          const riseY = wispCycle * 115;
+          const fadeAlpha = Math.sin(wispCycle * Math.PI) * 0.24;
+          const baseOffsetX = (w - 1) * 16;
+
+          ctx.strokeStyle = `rgba(255, 255, 255, ${fadeAlpha.toFixed(3)})`;
+          ctx.lineWidth = 2.6 - wispCycle * 1.1;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          for (let step = 0; step <= 12; step++) {
+            const st = step / 12;
+            const sy = (mugY - 95) - riseY - st * 48;
+            const sx = mugX + baseOffsetX + Math.sin(st * 4.5 + elapsedSeconds * 1.4 + w * 2.1) * (6 + st * 7);
+            if (step === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. TOP FIXED PROGRESS BAR & RUNNING TIMER HUD (`00:00 / 01:00`)
+      // =========================================================================
+      function drawTopProgressAndTimer(ctx, elapsedSeconds, t) {
+        const barHeight = 5;
+
+        // Translucent dark track across the very top edge
+        ctx.fillStyle = 'rgba(15, 15, 15, 0.30)';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, barHeight);
+
+        // Crisp progress fill from 0% to 100% over 60s
+        ctx.fillStyle = '#D92323';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH * t, barHeight);
+
+        // Clean running timer readout (`00:00 / 01:00`) positioned top-right below bar
+        const timerLabel = `${formatTime(elapsedSeconds)} / 01:00`;
+        ctx.save();
+        ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#141414';
+        ctx.shadowColor = 'rgba(255, 255, 255, 0.85)';
+        ctx.shadowBlur = 4;
+        ctx.shadowOffsetY = 1;
+        ctx.fillText(timerLabel, LOGICAL_WIDTH - 20, barHeight + 14);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 10. MASTER FRAME COMPOSITOR (720 x 1280)
+      // =========================================================================
+      function renderFrame(elapsedSeconds) {
+        const t = clamp(elapsedSeconds / TOTAL_DURATION, 0, 1);
+
+        // 1. Wet asphalt & white zebra crosswalks
+        drawWetStreetAndCrosswalks(ctx, elapsedSeconds);
+
+        // 2. Sidewalks & high-contrast Haussmann stone facades
+        drawSidewalksAndBuildings(ctx);
+
+        // 3. Upper avenue cars gliding smoothly
+        for (let i = 0; i < upperCars.length; i++) {
+          drawCar(ctx, upperCars[i], elapsedSeconds);
+        }
+
+        // 4. Street lamps & bollards behind/around pedestrians
+        drawStreetLamp(ctx, 464, 156, 0.62);
+        drawStreetLamp(ctx, 315, 360, 0.92);
+        drawBollard(ctx, 192, 578, 0.86);
+
+        // 5. Depth-sorted pedestrians (sorted by Y so foreground overlaps background naturally)
+        const sortedPeds = pedestrians
+          .map((p) => {
+            const travelDur = 58.0 / p.speedFactor;
+            const rawT = ((elapsedSeconds / travelDur) + p.phaseOffset) % 1;
+            const curY = lerp(p.y1, p.y2, rawT);
+            return { ped: p, curY };
+          })
+          .sort((a, b) => a.curY - b.curY);
+
+        for (let i = 0; i < sortedPeds.length; i++) {
+          drawPedestrian(ctx, sortedPeds[i].ped, elapsedSeconds);
+        }
+
+        // 6. Foreground sidewalk bollards & traffic signal post
+        drawBollard(ctx, 312, 956, 1.05);
+        drawTrafficLight(ctx, 616, 845, 1.05, elapsedSeconds);
+
+        // 7. Falling rain streaks & wet pavement splash ripples
+        drawRainAndRipples(ctx, elapsedSeconds);
+
+        // 8. Bold black foreground window mullions, white windowsill & coffee mug with steam
+        drawForegroundWindowAndCoffeeMug(ctx, elapsedSeconds);
+
+        // 9. Fixed top progress bar & `00:00 / 01:00` elapsed timer
+        drawTopProgressAndTimer(ctx, elapsedSeconds, t);
+      }
+
+      // =========================================================================
+      // 11. LOCKED 24 FPS FRAME-STEP LOOP (EXACT 60.0s / 1,440 FRAMES)
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+      let isFinished = false;
+
+      function restartSequence() {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        isFinished = false;
+        renderFrame(0);
+      }
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        if (!isFinished) {
+          const elapsedMs = now - startTime;
+          const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_INTERVAL));
+
+          if (currentFrame !== lastRenderedFrame) {
+            lastRenderedFrame = currentFrame;
+            const exactSeconds = currentFrame / FPS;
+            renderFrame(exactSeconds);
+
+            if (currentFrame >= TOTAL_FRAMES) {
+              isFinished = true;
+            }
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Tap/click canvas after 01:00 completion to replay cleanly from 00:00
+      canvas.addEventListener('click', () => {
+        if (isFinished) {
+          restartSequence();
+        }
+      });
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

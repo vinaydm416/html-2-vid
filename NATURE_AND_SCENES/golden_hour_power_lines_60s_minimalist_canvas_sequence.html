@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Golden Hour Power Lines — 60s Minimalist Canvas Sequence</title>
+  <style>
+    /* Pure black viewport with zero scrollbars, margins, or extra UI elements */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Centered 9:16 vertical canvas scaled cleanly to fit any viewport */
+    canvas#scene {
+      display: block;
+      aspect-ratio: 9 / 16;
+      max-width: 100vw;
+      max-height: 100vh;
+      width: auto;
+      height: auto;
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.85);
+      background-color: #f6a400;
+    }
+  </style>
+</head>
+<body>
+  <!-- Single 720x1280 (9:16) HTML5 Canvas -->
+  <canvas id="scene" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const canvas = document.getElementById('scene');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Logical video specifications
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_DURATION = 1000 / FPS; // ~41.6667 ms per frame
+      const TOTAL_DURATION = 60.0;       // Exactly 60 seconds
+
+      // Ensure crisp internal backing resolution
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+
+      // Deterministic pseudo-random helper for organic foliage and textures
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      // Pre-generate painterly silhouette foliage clusters along the bottom edge
+      // Matching the reference image: low horizon brush on left/center, rising mound on right
+      const foliageClusters = [];
+      (function buildFoliage() {
+        const rand = seededRandom(42091);
+
+        // Base horizon canopy across the bottom (y ~ 1215 to 1280)
+        for (let i = 0; i < 85; i++) {
+          const x = (i / 84) * 760 - 20 + (rand() - 0.5) * 18;
+          // Slight natural dips and rises in distant tree line
+          const ridge =
+            Math.sin(x * 0.011) * 14 +
+            Math.cos(x * 0.027) * 9 -
+            (x > 460 ? (x - 460) * 0.72 : 0);
+          const baseY = 1222 + ridge + (rand() - 0.5) * 16;
+
+          foliageClusters.push({
+            x,
+            y: baseY,
+            rx: 22 + rand() * 34,
+            ry: 18 + rand() * 28,
+            shade: rand() < 0.25 ? '#1c1d1f' : '#080809',
+            phase: rand() * Math.PI * 2,
+            swayAmp: 0.8 + rand() * 1.4
+          });
+        }
+
+        // Prominent foreground tree mass rising on the bottom-right (x: 495..740, y: 1000..1280)
+        for (let i = 0; i < 155; i++) {
+          const t = rand(); // 0 = upper tip of tree, 1 = dense lower base
+          const minX = 505 + (1 - t) * 145;
+          const x = minX + rand() * (755 - minX);
+          const y = 1015 + t * 275 + (rand() - 0.5) * 26;
+
+          // Painterly soft grey-charcoal and deep black leaf dabs matching reference
+          const toneRoll = rand();
+          let shade = '#070708';
+          if (toneRoll > 0.74) {
+            shade = '#45484c'; // Soft painterly highlight dab
+          } else if (toneRoll > 0.52) {
+            shade = '#26282b'; // Mid-charcoal foliage dab
+          } else if (toneRoll > 0.34) {
+            shade = '#141517';
+          }
+
+          foliageClusters.push({
+            x,
+            y,
+            rx: 12 + rand() * 24,
+            ry: 10 + rand() * 20,
+            shade,
+            phase: rand() * Math.PI * 2,
+            swayAmp: 1.1 + rand() * 2.0
+          });
+        }
+      })();
+
+      // Initialize the 6 minimalist V/M-shaped silhouette birds matching the reference composition
+      // Positioned in the upper-right sky near the sun, drifting smoothly and continuously over 60s
+      const birds = [
+        { baseX: 382, baseY: 486, scale: 1.00, flapFreq: 2.35, phase: 0.2, driftX: 4.4, driftY: -0.95, tilt: -0.18 },
+        { baseX: 474, baseY: 382, scale: 0.92, flapFreq: 2.55, phase: 1.5, driftX: 4.1, driftY: -0.85, tilt: -0.14 },
+        { baseX: 564, baseY: 404, scale: 1.12, flapFreq: 2.15, phase: 2.7, driftX: 4.7, driftY: -1.05, tilt: -0.22 },
+        { baseX: 538, baseY: 506, scale: 0.88, flapFreq: 2.65, phase: 3.9, driftX: 4.0, driftY: -0.80, tilt: -0.12 },
+        { baseX: 612, baseY: 294, scale: 0.96, flapFreq: 2.40, phase: 5.1, driftX: 4.3, driftY: -0.90, tilt: -0.20 },
+        { baseX: 676, baseY: 454, scale: 1.06, flapFreq: 2.25, phase: 0.9, driftX: 4.5, driftY: -0.98, tilt: -0.16 }
+      ];
+
+      // Helper: Interpolate RGB colors cleanly
+      function lerpColor(c1, c2, t) {
+        const clamped = Math.max(0, Math.min(1, t));
+        const r = Math.round(c1[0] + (c2[0] - c1[0]) * clamped);
+        const g = Math.round(c1[1] + (c2[1] - c1[1]) * clamped);
+        const b = Math.round(c1[2] + (c2[2] - c1[2]) * clamped);
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      // Draw warm golden sunset gradient sky that deepens subtly over 60 seconds
+      function drawSky(tSec) {
+        const progress = tSec / TOTAL_DURATION; // 0 -> 1 over 60s
+
+        // Top zenith amber shifting subtly deeper over the minute
+        const topColor = lerpColor([246, 168, 0], [235, 134, 6], progress);
+        // Mid-upper warm gold
+        const midUpperColor = lerpColor([249, 178, 12], [244, 152, 14], progress);
+        // Lower horizon warm orange-gold
+        const bottomColor = lerpColor([251, 188, 34], [242, 138, 18], progress);
+
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+        skyGrad.addColorStop(0.0, topColor);
+        skyGrad.addColorStop(0.45, midUpperColor);
+        skyGrad.addColorStop(1.0, bottomColor);
+
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+      }
+
+      // Draw large cream-white sun/moon disc in upper-left sky with gentle 60s descent & soft glow
+      function drawSun(tSec) {
+        const progress = tSec / TOTAL_DURATION;
+        const sunX = 272 - progress * 8;
+        const sunY = 382 + progress * 38; // Slowly descends over 60 seconds
+        const sunRadius = 77;
+
+        // Subtle warm atmospheric halo around the disc
+        const glowGrad = ctx.createRadialGradient(
+          sunX,
+          sunY,
+          sunRadius * 0.85,
+          sunX,
+          sunY,
+          sunRadius * 2.15
+        );
+        glowGrad.addColorStop(0, 'rgba(255, 250, 232, 0.24)');
+        glowGrad.addColorStop(0.55, 'rgba(255, 235, 175, 0.08)');
+        glowGrad.addColorStop(1, 'rgba(255, 220, 140, 0)');
+
+        ctx.fillStyle = glowGrad;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunRadius * 2.15, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp cream-white sun/moon disc (#FAF4E1)
+        ctx.fillStyle = '#FAF4E1';
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, sunRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw single stylized silhouette bird matching the bold brush-stroke V/M silhouette in the reference
+      function drawBird(bird, tSec) {
+        // Continuous smooth wrap across sky so flock remains alive with zero cuts over 60s
+        const spanW = WIDTH + 180;
+        const rawX = bird.baseX + tSec * bird.driftX;
+        const wrappedX = ((rawX + 90) % spanW) - 90;
+
+        // Gentle vertical glide + subtle sinusoidal thermal bobbing
+        const cycleOffset = Math.floor((rawX + 90) / spanW);
+        const rawY =
+          bird.baseY +
+          ((tSec * bird.driftY) % 70) +
+          Math.sin(tSec * 0.65 + bird.phase) * 7 +
+          (cycleOffset % 2 === 0 ? 0 : 18);
+
+        // Wing flap cycle
+        const flap = Math.sin(tSec * Math.PI * 2 * bird.flapFreq + bird.phase);
+        const wingTipLift = flap * 11; // positive = wings raised up, negative = downstroke
+
+        ctx.save();
+        ctx.translate(wrappedX, rawY);
+        ctx.rotate(bird.tilt + Math.cos(tSec * 0.8 + bird.phase) * 0.04);
+        ctx.scale(bird.scale, bird.scale);
+
+        ctx.fillStyle = '#09090a';
+        ctx.strokeStyle = '#09090a';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Left wing (foreshortened slightly for 3/4 perspective matching reference)
+        ctx.beginPath();
+        ctx.moveTo(0, 3);
+        ctx.quadraticCurveTo(-8, -3 - wingTipLift * 0.45, -17, -4 - wingTipLift * 0.85);
+        ctx.quadraticCurveTo(-9, 2 - wingTipLift * 0.35, 0, 7);
+        ctx.closePath();
+        ctx.fill();
+
+        // Right wing (broader sweeping stroke matching reference birds)
+        ctx.beginPath();
+        ctx.moveTo(0, 3);
+        ctx.quadraticCurveTo(7, -6 - wingTipLift * 0.55, 13, -15 - wingTipLift);
+        ctx.quadraticCurveTo(16, -14 - wingTipLift * 0.9, 14, -9 - wingTipLift * 0.7);
+        ctx.quadraticCurveTo(9, 1 - wingTipLift * 0.25, 1, 8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Small central body drop
+        ctx.beginPath();
+        ctx.ellipse(0, 5.5, 3.2, 4.2, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Draw quadratic catenary wire between two points with dynamic breeze sag
+      function drawWire(x1, y1, x2, y2, sag, lineWidth, swayOffset) {
+        const midX = (x1 + x2) * 0.5 + swayOffset * 0.35;
+        const midY = (y1 + y2) * 0.5 + sag + swayOffset;
+
+        ctx.lineWidth = lineWidth;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.quadraticCurveTo(midX, midY, x2, y2);
+        ctx.stroke();
+      }
+
+      // Draw silhouetted utility poles, transformer box with cooling fins, insulators, and swaying wires
+      function drawPowerInfrastructure(tSec) {
+        // Gentle natural wind oscillation
+        const breeze1 = Math.sin(tSec * 1.15) * 3.2 + Math.sin(tSec * 2.3) * 0.9;
+        const breeze2 = Math.cos(tSec * 0.95 + 0.8) * 3.8 + Math.sin(tSec * 1.9) * 1.0;
+
+        ctx.strokeStyle = '#060607';
+        ctx.fillStyle = '#060607';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Key coordinates matching reference layout
+        const leftPoleX = 146;
+        const leftPoleTopY = 862;
+        const rightPoleX = 489;
+        const rightPoleTopY = 638;
+
+        // --- 1. CATENARY POWER LINES (Behind poles & insulators) ---
+        // Left edge -> Left Pole upper & lower crossbars
+        drawWire(-15, 922, leftPoleX - 42, 916, 26, 3.2, breeze1 * 0.7);
+        drawWire(-15, 945, leftPoleX - 48, 946, 30, 3.0, breeze2 * 0.75);
+        drawWire(-15, 976, leftPoleX - 10, 962, 24, 2.8, breeze1 * 0.65);
+
+        // Left edge -> Left Pole mid-trunk sagging distribution wires
+        drawWire(-15, 1068, leftPoleX - 8, 1042, 34, 3.2, breeze2 * 0.85);
+        drawWire(-15, 1086, leftPoleX - 8, 1050, 38, 2.9, breeze1 * 0.9);
+
+        // Left Pole -> Right Pole high-voltage catenary wires (4 sweeping cables)
+        drawWire(leftPoleX - 28, 915, rightPoleX - 54, 672, 62, 3.4, breeze1);
+        drawWire(leftPoleX + 32, 916, rightPoleX + 46, 672, 68, 3.2, breeze2);
+        drawWire(leftPoleX - 36, 944, rightPoleX - 48, 722, 64, 3.2, breeze1 * 1.05);
+        drawWire(leftPoleX + 38, 945, rightPoleX + 44, 722, 70, 3.0, breeze2 * 0.95);
+
+        // Left Pole -> Right Pole lower sagging distribution lines
+        drawWire(leftPoleX + 8, 1044, rightPoleX - 18, 1034, 54, 3.3, breeze2 * 1.1);
+        drawWire(leftPoleX + 8, 1054, rightPoleX - 18, 1044, 58, 3.0, breeze1 * 1.05);
+
+        // Right Pole -> Right Edge upper & middle catenary lines
+        drawWire(rightPoleX + 44, 672, WIDTH + 20, 745, 42, 3.3, breeze1 * 0.85);
+        drawWire(rightPoleX - 48, 672, WIDTH + 20, 772, 48, 3.1, breeze2 * 0.9);
+        drawWire(rightPoleX + 42, 722, WIDTH + 20, 818, 46, 3.2, breeze1 * 0.95);
+        drawWire(rightPoleX - 42, 722, WIDTH + 20, 842, 50, 2.9, breeze2 * 0.85);
+
+        // Right Pole -> Right Edge lower sagging lines
+        drawWire(rightPoleX + 12, 1034, WIDTH + 20, 1026, 48, 3.2, breeze1 * 0.9);
+        drawWire(rightPoleX + 12, 1044, WIDTH + 20, 1038, 52, 2.9, breeze2 * 0.95);
+
+        // --- 2. LEFT UTILITY POLE ---
+        // Main vertical wooden pole shaft
+        ctx.fillStyle = '#050506';
+        ctx.beginPath();
+        ctx.roundRect(leftPoleX - 14, leftPoleTopY, 28, HEIGHT - leftPoleTopY + 10, [6, 6, 0, 0]);
+        ctx.fill();
+
+        // Subtle warm edge highlight on left side of pole from sunset light
+        ctx.fillStyle = 'rgba(255, 195, 75, 0.14)';
+        ctx.fillRect(leftPoleX - 12, leftPoleTopY + 6, 3, HEIGHT - leftPoleTopY);
+
+        ctx.fillStyle = '#050506';
+        // Upper crossbar
+        ctx.beginPath();
+        ctx.roundRect(leftPoleX - 54, 912, 108, 12, 5);
+        ctx.fill();
+
+        // Lower crossbar
+        ctx.beginPath();
+        ctx.roundRect(leftPoleX - 56, 941, 112, 12, 5);
+        ctx.fill();
+
+        // Ceramic pin insulators on left pole crossbars
+        const leftInsulators = [
+          [leftPoleX - 42, 905],
+          [leftPoleX + 34, 905],
+          [leftPoleX - 46, 934],
+          [leftPoleX + 40, 934]
+        ];
+        leftInsulators.forEach(([ix, iy]) => {
+          ctx.beginPath();
+          ctx.roundRect(ix - 4, iy, 8, 9, 3);
+          ctx.fill();
+        });
+
+        // --- 3. RIGHT UTILITY POLE & TRANSFORMER ---
+        // Main taller vertical pole shaft
+        ctx.beginPath();
+        ctx.roundRect(rightPoleX - 18, rightPoleTopY, 36, HEIGHT - rightPoleTopY + 10, [7, 7, 0, 0]);
+        ctx.fill();
+
+        // Subtle warm rim highlight on left edge of right pole
+        ctx.fillStyle = 'rgba(255, 200, 85, 0.16)';
+        ctx.fillRect(rightPoleX - 15, rightPoleTopY + 8, 3.5, HEIGHT - rightPoleTopY);
+
+        ctx.fillStyle = '#050506';
+        // Top crossbar
+        ctx.beginPath();
+        ctx.roundRect(rightPoleX - 66, 668, 132, 15, 6);
+        ctx.fill();
+
+        // Second crossbar
+        ctx.beginPath();
+        ctx.roundRect(rightPoleX - 64, 718, 128, 15, 6);
+        ctx.fill();
+
+        // Ceramic insulators on right pole crossbars
+        const rightInsulators = [
+          [rightPoleX - 52, 658],
+          [rightPoleX + 46, 658],
+          [rightPoleX - 48, 708],
+          [rightPoleX + 44, 708]
+        ];
+        rightInsulators.forEach(([ix, iy]) => {
+          ctx.beginPath();
+          ctx.roundRect(ix - 5, iy, 10, 12, 4);
+          ctx.fill();
+        });
+
+        // Pole-mounted cylindrical/rectangular electrical transformer box
+        const tx = rightPoleX - 60;
+        const ty = 816;
+        const tw = 120;
+        const th = 122;
+
+        // Top overhanging lid of transformer
+        ctx.beginPath();
+        ctx.roundRect(tx - 5, ty, tw + 10, 14, 5);
+        ctx.fill();
+
+        // Transformer main tank body
+        ctx.beginPath();
+        ctx.roundRect(tx, ty + 10, tw, th - 16, 4);
+        ctx.fill();
+
+        // Bottom mounting lip
+        ctx.beginPath();
+        ctx.roundRect(tx - 4, ty + th - 10, tw + 8, 10, 4);
+        ctx.fill();
+
+        // Transformer top porcelain bushings / terminals
+        ctx.beginPath();
+        ctx.roundRect(tx + 12, ty - 14, 9, 15, 3);
+        ctx.roundRect(tx + 26, ty - 11, 8, 12, 3);
+        ctx.roundRect(tx + tw - 24, ty - 13, 9, 14, 3);
+        ctx.fill();
+
+        // Vertical cooling fins relief on transformer face (subtle charcoal highlights so fins read cleanly)
+        ctx.fillStyle = '#1b1c1e';
+        const finCount = 13;
+        const finStartX = tx + 10;
+        const finSpacing = (tw - 20) / (finCount - 1);
+        for (let f = 0; f < finCount; f++) {
+          const fx = finStartX + f * finSpacing;
+          ctx.fillRect(fx - 1.5, ty + 18, 3, th - 32);
+        }
+
+        // Subtle jumper wires looping beneath transformer box
+        ctx.strokeStyle = '#050506';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(tx + 14, ty + th);
+        ctx.quadraticCurveTo(tx + 40, ty + th + 20, rightPoleX - 14, ty + th + 12);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(tx + tw - 16, ty + th);
+        ctx.quadraticCurveTo(tx + tw - 38, ty + th + 18, rightPoleX + 14, ty + th + 10);
+        ctx.stroke();
+
+        // Small pole bracket steps/clamps lower down on right pole (around y=1025..1068)
+        ctx.strokeStyle = '#050506';
+        ctx.lineWidth = 3.5;
+        ctx.strokeRect(rightPoleX - 24, 1024, 12, 14);
+        ctx.strokeRect(rightPoleX - 24, 1054, 12, 14);
+      }
+
+      // Draw painterly silhouetted tree foliage along bottom & bottom-right with subtle wind rustle
+      function drawFoliage(tSec) {
+        // Solid base silhouette grounding the bottom edge
+        ctx.fillStyle = '#060607';
+        ctx.fillRect(0, 1252, WIDTH, 30);
+
+        for (let i = 0; i < foliageClusters.length; i++) {
+          const c = foliageClusters[i];
+          const rustleX = Math.sin(tSec * 1.4 + c.phase) * c.swayAmp;
+          const rustleY = Math.cos(tSec * 1.1 + c.phase) * (c.swayAmp * 0.45);
+
+          ctx.fillStyle = c.shade;
+          ctx.beginPath();
+          ctx.ellipse(c.x + rustleX, c.y + rustleY, c.rx, c.ry, 0.25, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Format seconds into strict MM:SS string (e.g., 00:00 -> 01:00)
+      function formatTimeMMSS(totalSeconds) {
+        const clamped = Math.max(0, Math.min(60, Math.floor(totalSeconds + 0.0001)));
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        const mm = String(mins).padStart(2, '0');
+        const ss = String(secs).padStart(2, '0');
+        return `${mm}:${ss}`;
+      }
+
+      // Draw minimal fixed top progress bar & running elapsed timer (`00:00 / 01:00`)
+      function drawTopHUD(tSec) {
+        const progress = Math.max(0, Math.min(1, tSec / TOTAL_DURATION));
+        const barHeight = 6;
+
+        // Fixed top full-width subtle dark track
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+        ctx.fillRect(0, 0, WIDTH, barHeight);
+
+        // Crisp cream-white progress fill
+        ctx.fillStyle = '#FFFDF7';
+        ctx.fillRect(0, 0, WIDTH * progress, barHeight);
+
+        // Minimal running timer directly beneath the top bar (`00:00 / 01:00`)
+        const timerText = `${formatTimeMMSS(tSec)} / 01:00`;
+
+        ctx.save();
+        ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+
+        // Soft contrast shadow for clean legibility against the golden sky
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+        ctx.shadowBlur = 6;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 1;
+
+        ctx.fillStyle = '#FFFDF7';
+        ctx.fillText(timerText, WIDTH - 20, barHeight + 14);
+        ctx.restore();
+      }
+
+      // Render a single frame at exact elapsed time `tSec` (0.00 to 60.00)
+      function renderFrame(tSec) {
+        drawSky(tSec);
+        drawSun(tSec);
+
+        for (let i = 0; i < birds.length; i++) {
+          drawBird(birds[i], tSec);
+        }
+
+        drawPowerInfrastructure(tSec);
+        drawFoliage(tSec);
+        drawTopHUD(tSec);
+      }
+
+      // Strict 24 FPS deterministic animation loop over the 60-second sequence
+      let startTimestamp = null;
+      let lastRenderedFrameIndex = -1;
+      const TOTAL_FRAMES = Math.round(TOTAL_DURATION * FPS); // 1440 frames
+
+      function tick(now) {
+        if (startTimestamp === null) {
+          startTimestamp = now;
+        }
+
+        const elapsedMs = now - startTimestamp;
+        const rawFrameIndex = Math.floor(elapsedMs / FRAME_DURATION);
+
+        if (rawFrameIndex !== lastRenderedFrameIndex) {
+          lastRenderedFrameIndex = rawFrameIndex;
+
+          // Hold cleanly on exact 01:00 / 01:00 once 60.0s (frame 1440) is reached
+          const clampedFrame = Math.min(rawFrameIndex, TOTAL_FRAMES);
+          const tSec = clampedFrame / FPS;
+
+          renderFrame(tSec);
+
+          if (rawFrameIndex >= TOTAL_FRAMES) {
+            return; // Sequence complete at exactly 60.00s (01:00 / 01:00)
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Render frame 0 immediately on load, then start 24 FPS playback
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

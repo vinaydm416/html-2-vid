@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Egyptian Pyramids & Camel Caravans — 60s Vertical Sequence</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #000000;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sceneCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOCKED CONFIGURATION (720x1280 @ 24 FPS, EXACT 60.0s = 1,440 FRAMES)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS; // ~41.6667 ms
+      const TOTAL_DURATION = 60.0;
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION; // 1,440 frames
+
+      const canvas = document.getElementById('sceneCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      canvas.width = LOGICAL_WIDTH;
+      canvas.height = LOGICAL_HEIGHT;
+
+      // =========================================================================
+      // 2. MATH, COLOR & DETERMINISTIC RANDOM UTILITIES
+      // =========================================================================
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function hexToRgb(hex) {
+        const clean = hex.replace('#', '');
+        const num = parseInt(clean, 16);
+        return {
+          r: (num >> 16) & 255,
+          g: (num >> 8) & 255,
+          b: num & 255
+        };
+      }
+
+      function lerpColor(hexA, hexB, t) {
+        const c1 = hexToRgb(hexA);
+        const c2 = hexToRgb(hexB);
+        const r = Math.round(lerp(c1.r, c2.r, t));
+        const g = Math.round(lerp(c1.g, c2.g, t));
+        const b = Math.round(lerp(c1.b, c2.b, t));
+        return `rgb(${r}, ${g}, ${b})`;
+      }
+
+      function seededRandom(seed) {
+        const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      function formatTime(seconds) {
+        const clamped = clamp(Math.floor(seconds + 0.0001), 0, 60);
+        const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const secs = String(clamped % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      // =========================================================================
+      // 3. ATMOSPHERIC SKY & HIGH-ALTITUDE WISPS (UPPER ~65%, y = 0 to 945)
+      // =========================================================================
+      const skyWisps = [
+        { x0: -140, y: 185, w: 220, h: 10, speed: 3.4, alpha: 0.09 },
+        { x0: 360,  y: 270, w: 270, h: 12, speed: 2.8, alpha: 0.08 },
+        { x0: 110,  y: 410, w: 310, h: 14, speed: 3.8, alpha: 0.07 },
+        { x0: 470,  y: 525, w: 240, h: 11, speed: 2.5, alpha: 0.08 },
+        { x0: -60,  y: 645, w: 290, h: 13, speed: 3.1, alpha: 0.06 }
+      ];
+
+      function drawCeruleanSky(ctx, elapsedSeconds, t) {
+        // Gentle 60-second solar warmth progression across the cerulean sky
+        const warmthWave = 0.5 - 0.5 * Math.cos(t * Math.PI * 2);
+        const zenithColor = lerpColor('#76BEDE', '#7EC4E2', warmthWave);
+        const midSkyColor = lerpColor('#7DC3E1', '#85C9E5', warmthWave);
+        const horizonColor = lerpColor('#89CCE7', '#94D3EC', warmthWave);
+
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, 955);
+        skyGrad.addColorStop(0.00, zenithColor);
+        skyGrad.addColorStop(0.58, midSkyColor);
+        skyGrad.addColorStop(1.00, horizonColor);
+
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, 960);
+
+        // Ultra-subtle high-altitude atmospheric wisps drifting gently eastward
+        ctx.save();
+        for (let i = 0; i < skyWisps.length; i++) {
+          const w = skyWisps[i];
+          const span = LOGICAL_WIDTH + w.w * 2;
+          const wx = ((w.x0 + elapsedSeconds * w.speed) % span + span) % span - w.w;
+          const wy = w.y + Math.sin(elapsedSeconds * 0.14 + i * 1.6) * 3.5;
+
+          const wispGrad = ctx.createLinearGradient(wx, wy, wx + w.w, wy);
+          wispGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0)');
+          wispGrad.addColorStop(0.5, `rgba(255, 255, 255, ${w.alpha})`);
+          wispGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+
+          ctx.fillStyle = wispGrad;
+          ctx.beginPath();
+          ctx.ellipse(wx + w.w * 0.5, wy, w.w * 0.5, w.h * 0.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. DISTANT GIZA PYRAMIDS & STEPPED MASTABA RUINS (y = 810 to y = 945)
+      // =========================================================================
+      /**
+       * Draws a flat-vector Giza pyramid with sunlit left face, deep burnt-umber
+       * shaded right face, and optional sunlit limestone peak cap.
+       */
+      function drawPyramid(ctx, config) {
+        const {
+          apexX,
+          apexY,
+          leftBaseX,
+          rightBaseX,
+          ridgeBaseX,
+          baseY,
+          sunlitColor = '#C67E26',
+          shadedColor = '#9E5D14',
+          hasLimestoneCap = false
+        } = config;
+
+        ctx.save();
+
+        // Sunlit left triangular face
+        ctx.fillStyle = sunlitColor;
+        ctx.beginPath();
+        ctx.moveTo(apexX, apexY);
+        ctx.lineTo(leftBaseX, baseY);
+        ctx.lineTo(ridgeBaseX, baseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Shaded burnt-umber right triangular face
+        ctx.fillStyle = shadedColor;
+        ctx.beginPath();
+        ctx.moveTo(apexX, apexY);
+        ctx.lineTo(ridgeBaseX, baseY);
+        ctx.lineTo(rightBaseX, baseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Iconic sunlit limestone casing cap at the apex of the Great Pyramid
+        if (hasLimestoneCap) {
+          const capRatio = 0.25;
+          const capLeftX = lerp(apexX, leftBaseX, capRatio);
+          const capLeftY = lerp(apexY, baseY, capRatio);
+          const capRidgeX = lerp(apexX, ridgeBaseX, capRatio * 1.04);
+          const capRidgeY = lerp(apexY, baseY, capRatio * 1.04);
+          const capRightX = lerp(apexX, rightBaseX, capRatio * 0.96);
+          const capRightY = lerp(apexY, baseY, capRatio * 0.96);
+
+          // Left sunlit cap facet
+          ctx.fillStyle = '#E8A33E';
+          ctx.beginPath();
+          ctx.moveTo(apexX, apexY);
+          ctx.lineTo(capLeftX, capLeftY);
+          ctx.quadraticCurveTo(
+            lerp(capLeftX, capRidgeX, 0.5),
+            capLeftY - 3,
+            capRidgeX,
+            capRidgeY
+          );
+          ctx.closePath();
+          ctx.fill();
+
+          // Right warm-ochre cap facet with scalloped weathered limestone edge
+          ctx.fillStyle = '#D98C2B';
+          ctx.beginPath();
+          ctx.moveTo(apexX, apexY);
+          ctx.lineTo(capRidgeX, capRidgeY);
+          ctx.quadraticCurveTo(
+            lerp(capRidgeX, capRightX, 0.35),
+            capRightY + 4,
+            lerp(capRidgeX, capRightX, 0.68),
+            capRightY - 2
+          );
+          ctx.lineTo(capRightX, capRightY);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      /**
+       * Draws a stepped mastaba / sandstone temple ruin with shaded left stepped
+       * side wall, sunlit front sandstone wall, and crisp dark-brown masonry joints.
+       */
+      function drawSteppedMastaba(ctx, config) {
+        const {
+          x,
+          baseY,
+          width,
+          height,
+          stepSideWidth,
+          masonryLines
+        } = config;
+
+        const topY = baseY - height;
+        const midY1 = baseY - height * 0.66;
+        const midY2 = baseY - height * 0.34;
+
+        ctx.save();
+
+        // 1. Shaded left stepped side profile (#9E5D14)
+        ctx.fillStyle = '#9E5D14';
+        ctx.beginPath();
+        ctx.moveTo(x, baseY);
+        ctx.lineTo(x + stepSideWidth * 0.32, midY2);
+        ctx.lineTo(x + stepSideWidth * 0.50, midY2);
+        ctx.lineTo(x + stepSideWidth * 0.68, midY1);
+        ctx.lineTo(x + stepSideWidth * 0.85, midY1);
+        ctx.lineTo(x + stepSideWidth, topY);
+        ctx.lineTo(x + stepSideWidth + 14, topY);
+        ctx.lineTo(x + 28, baseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // 2. Sunlit warm sandstone front face (#D88A2E)
+        ctx.fillStyle = '#D88A2E';
+        ctx.beginPath();
+        ctx.moveTo(x + 22, baseY);
+        ctx.lineTo(x + stepSideWidth + 6, topY);
+        ctx.lineTo(x + width - stepSideWidth * 0.85, topY);
+        ctx.lineTo(x + width - stepSideWidth * 0.62, midY1);
+        ctx.lineTo(x + width - stepSideWidth * 0.45, midY1);
+        ctx.lineTo(x + width - stepSideWidth * 0.25, midY2);
+        ctx.lineTo(x + width - stepSideWidth * 0.12, midY2);
+        ctx.lineTo(x + width, baseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Crisp dark-brown (#5C3409) horizontal & vertical masonry block lines
+        ctx.strokeStyle = '#5C3409';
+        ctx.lineWidth = 1.6;
+        ctx.lineCap = 'square';
+
+        for (let i = 0; i < masonryLines.length; i++) {
+          const ml = masonryLines[i];
+          const ly = baseY - ml.dy;
+          const lx1 = x + ml.xStart;
+          const lx2 = x + ml.xEnd;
+
+          ctx.beginPath();
+          ctx.moveTo(lx1, ly);
+          ctx.lineTo(lx2, ly);
+          ctx.stroke();
+
+          // Vertical stone block joints along the horizontal course
+          for (let j = 0; j < ml.joints.length; j++) {
+            const jx = x + ml.joints[j];
+            ctx.beginPath();
+            ctx.moveTo(jx, ly);
+            ctx.lineTo(jx, ly + ml.jointH);
+            ctx.stroke();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      function drawGizaMonuments(ctx) {
+        const horizonBaseY = 935;
+
+        // 1. Far-right secondary pyramid
+        drawPyramid(ctx, {
+          apexX: 552,
+          apexY: 856,
+          leftBaseX: 465,
+          rightBaseX: 696,
+          ridgeBaseX: 518,
+          baseY: horizonBaseY + 12,
+          sunlitColor: '#C67E26',
+          shadedColor: '#9E5D14',
+          hasLimestoneCap: false
+        });
+
+        // 2. Central Great Pyramid with sunlit limestone cap
+        drawPyramid(ctx, {
+          apexX: 416,
+          apexY: 794,
+          leftBaseX: 256,
+          rightBaseX: 634,
+          ridgeBaseX: 356,
+          baseY: horizonBaseY + 14,
+          sunlitColor: '#C67E26',
+          shadedColor: '#9E5D14',
+          hasLimestoneCap: true
+        });
+
+        // 3. Left large pyramid (Khafre)
+        drawPyramid(ctx, {
+          apexX: 298,
+          apexY: 816,
+          leftBaseX: 118,
+          rightBaseX: 505,
+          ridgeBaseX: 215,
+          baseY: horizonBaseY + 14,
+          sunlitColor: '#C67E26',
+          shadedColor: '#9E5D14',
+          hasLimestoneCap: false
+        });
+
+        // 4. Small satellite pyramid in front of the Great Pyramid
+        drawPyramid(ctx, {
+          apexX: 454,
+          apexY: 882,
+          leftBaseX: 382,
+          rightBaseX: 534,
+          ridgeBaseX: 422,
+          baseY: horizonBaseY + 14,
+          sunlitColor: '#D4872A',
+          shadedColor: '#A86316',
+          hasLimestoneCap: false
+        });
+
+        // 5. Left-foreground stepped mastaba ruin
+        drawSteppedMastaba(ctx, {
+          x: 24,
+          baseY: 964,
+          width: 174,
+          height: 66,
+          stepSideWidth: 58,
+          masonryLines: [
+            { dy: 48, xStart: 68, xEnd: 118, jointH: 9, joints: [78, 96, 110] },
+            { dy: 34, xStart: 58, xEnd: 132, jointH: 10, joints: [72, 92, 114] },
+            { dy: 18, xStart: 42, xEnd: 158, jointH: 11, joints: [58, 82, 108, 134, 148] }
+          ]
+        });
+
+        // 6. Center-left stepped mastaba ruin
+        drawSteppedMastaba(ctx, {
+          x: 204,
+          baseY: 958,
+          width: 176,
+          height: 62,
+          stepSideWidth: 56,
+          masonryLines: [
+            { dy: 44, xStart: 74, xEnd: 124, jointH: 9, joints: [86, 104, 118] },
+            { dy: 28, xStart: 62, xEnd: 142, jointH: 10, joints: [76, 98, 120] },
+            { dy: 13, xStart: 46, xEnd: 162, jointH: 10, joints: [64, 88, 112, 138] }
+          ]
+        });
+      }
+
+      // =========================================================================
+      // 5. LAYERED GOLDEN DESERT DUNES & HORIZON HEAT SHIMMER (y = 940 to 1280)
+      // =========================================================================
+      // Dune crest height evaluators so camel hooves stay planted cleanly on the sand
+      function getMidDuneY(x) {
+        // Gentle undulating ridge around y = 1045
+        const u = x / LOGICAL_WIDTH;
+        return 1042 + Math.sin(u * Math.PI * 1.35 + 0.4) * 14 - Math.cos(u * Math.PI * 0.9) * 6;
+      }
+
+      function getForegroundDuneY(x) {
+        // Sweeping foreground dune ridge around y = 1138
+        const u = x / LOGICAL_WIDTH;
+        return 1138 - Math.sin(u * Math.PI * 1.15 - 0.2) * 16 + Math.cos(u * Math.PI * 1.6) * 5;
+      }
+
+      function drawDesertDunes(ctx, elapsedSeconds) {
+        ctx.save();
+
+        // 1. Distant horizon sand plain (#F2B84B)
+        ctx.fillStyle = '#F2B84B';
+        ctx.fillRect(0, 938, LOGICAL_WIDTH, 342);
+
+        // Subtle heat-haze shimmer ribbon along the distant desert horizon
+        const hazeShift = Math.sin(elapsedSeconds * 0.65) * 18;
+        const hazeGrad = ctx.createLinearGradient(0, 936, 0, 962);
+        hazeGrad.addColorStop(0.0, 'rgba(255, 245, 208, 0.46)');
+        hazeGrad.addColorStop(0.5, 'rgba(255, 236, 180, 0.22)');
+        hazeGrad.addColorStop(1.0, 'rgba(242, 184, 75, 0)');
+        ctx.fillStyle = hazeGrad;
+        ctx.fillRect(-20 + hazeShift, 936, LOGICAL_WIDTH + 40, 26);
+
+        // 2. Upper-mid dune shadow fold (#E5A336)
+        ctx.fillStyle = '#E5A336';
+        ctx.beginPath();
+        ctx.moveTo(-10, 976);
+        ctx.bezierCurveTo(185, 956, 395, 992, 730, 968);
+        ctx.lineTo(730, 1085);
+        ctx.lineTo(-10, 1085);
+        ctx.closePath();
+        ctx.fill();
+
+        // 3. Mid-distance dune crest ridge (#F7C45A) supporting the 0.62x caravan
+        ctx.fillStyle = '#F7C45A';
+        ctx.beginPath();
+        ctx.moveTo(-10, getMidDuneY(-10));
+        for (let x = 0; x <= LOGICAL_WIDTH + 20; x += 24) {
+          ctx.lineTo(x, getMidDuneY(x));
+        }
+        ctx.lineTo(LOGICAL_WIDTH + 10, 1185);
+        ctx.lineTo(-10, 1185);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm ochre shadow sweep beneath the mid-distance dune ridge (#E5A336)
+        ctx.fillStyle = '#E5A336';
+        ctx.beginPath();
+        ctx.moveTo(-10, 1072);
+        ctx.bezierCurveTo(220, 1054, 480, 1098, 730, 1078);
+        ctx.lineTo(730, 1210);
+        ctx.lineTo(-10, 1210);
+        ctx.closePath();
+        ctx.fill();
+
+        // 4. Foreground sunlit dune crest (#F7C45A) supporting the 1.0x caravan
+        ctx.fillStyle = '#F7C45A';
+        ctx.beginPath();
+        ctx.moveTo(-10, getForegroundDuneY(-10));
+        for (let x = 0; x <= LOGICAL_WIDTH + 20; x += 24) {
+          ctx.lineTo(x, getForegroundDuneY(x));
+        }
+        ctx.lineTo(LOGICAL_WIDTH + 10, LOGICAL_HEIGHT + 10);
+        ctx.lineTo(-10, LOGICAL_HEIGHT + 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // 5. Lower foreground warm ochre dune slope (#E8A73B -> #F2B84B)
+        ctx.fillStyle = '#E8A73B';
+        ctx.beginPath();
+        ctx.moveTo(-10, 1215);
+        ctx.bezierCurveTo(230, 1236, 470, 1184, 730, 1212);
+        ctx.lineTo(730, LOGICAL_HEIGHT + 10);
+        ctx.lineTo(-10, LOGICAL_HEIGHT + 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sunlit foreground sand swell at very bottom-left
+        ctx.fillStyle = '#F4BE52';
+        ctx.beginPath();
+        ctx.moveTo(-10, 1244);
+        ctx.bezierCurveTo(185, 1226, 385, 1262, 620, 1282);
+        ctx.lineTo(-10, 1282);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. ARTICULATED DROMEDARY CAMEL, RIDER, CATENARY ROPES & DUST PUFFS
+      // =========================================================================
+      const CAMEL_DARK = '#4B280A';
+      const SADDLE_RUST = '#78340E';
+
+      /**
+       * Renders a single articulated dromedary camel silhouette facing RIGHT (+X)
+       * anchored with hooves at y = 0, x = 0.
+       * When flipped horizontally (`scale(-1, 1)`), it faces LEFT cleanly.
+       */
+      function drawDromedaryCamel(ctx, options) {
+        const {
+          stridePhase,
+          hasRider = false,
+          hasCargo = true,
+          seed = 0
+        } = options;
+
+        const p = ((stridePhase % 1) + 1) % 1;
+        const twoPi = Math.PI * 2;
+
+        // Subtle double-beat vertical body & hump sway
+        const bodyBob = Math.sin(p * twoPi * 2) * 1.4;
+        const neckNod = Math.sin(p * twoPi * 2 - 0.6) * 0.055;
+        const tailSway = Math.sin(p * twoPi - 0.4) * 0.14;
+
+        ctx.save();
+        ctx.fillStyle = CAMEL_DARK;
+        ctx.strokeStyle = CAMEL_DARK;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // ---------------------------------------------------------------------
+        // A. FOUR ARTICULATED CAMEL LEGS (Ipsilateral/pacing gait typical of camels)
+        // ---------------------------------------------------------------------
+        function drawCamelLeg(hipX, hipY, legPhase, isFront, isFar) {
+          const lp = ((legPhase % 1) + 1) % 1;
+          const stanceRatio = 0.58;
+          let footOffsetX = 0;
+          let liftY = 0;
+          let kneeBend = 0;
+
+          if (lp < stanceRatio) {
+            const u = lp / stanceRatio;
+            footOffsetX = lerp(12, -12, u);
+            liftY = 0;
+            kneeBend = isFront ? 1.5 : -2.5;
+          } else {
+            const u = (lp - stanceRatio) / (1 - stanceRatio);
+            const su = u * u * (3 - 2 * u);
+            footOffsetX = lerp(-12, 12, su);
+            liftY = Math.sin(u * Math.PI) * 7.5;
+            kneeBend = isFront
+              ? Math.sin(u * Math.PI) * 6.5
+              : -Math.sin(u * Math.PI) * 5.5;
+          }
+
+          const footX = hipX + footOffsetX + (isFront ? 2 : -3);
+          const footY = -liftY + (isFar ? -1.0 : 0.5);
+
+          // Upper thigh/shoulder tapering to slender knee/hock
+          const kneeX = lerp(hipX, footX, 0.52) + kneeBend;
+          const kneeY = lerp(hipY, footY, 0.52) - 1;
+
+          // Upper leg segment
+          ctx.lineWidth = isFront ? 3.8 : 4.6;
+          ctx.beginPath();
+          ctx.moveTo(hipX, hipY);
+          ctx.lineTo(kneeX, kneeY);
+          ctx.stroke();
+
+          // Lower cannon bone
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(kneeX, kneeY);
+          ctx.lineTo(footX, footY - 1.5);
+          ctx.stroke();
+
+          // Broad padded camel foot
+          ctx.beginPath();
+          ctx.ellipse(footX + 1.2, footY - 0.8, 3.4, 1.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const torsoY = -36 + bodyBob;
+
+        // Far-side legs (Left Hind & Left Front)
+        drawCamelLeg(-15, torsoY + 6, p + 0.50, false, true);
+        drawCamelLeg(14,  torsoY + 6, p + 0.58, true, true);
+
+        // ---------------------------------------------------------------------
+        // B. TORSO, SINGLE DROMEDARY HUMP, TAIL & SADDLE/CARGO PACKS
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.translate(0, torsoY);
+
+        // Tail hanging from rump with gentle sway
+        ctx.save();
+        ctx.translate(-21, -2);
+        ctx.rotate(tailSway);
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(-4, 8, -2, 16);
+        ctx.stroke();
+        ctx.restore();
+
+        // Main dromedary torso & hump silhouette
+        ctx.beginPath();
+        // Rear rump
+        ctx.moveTo(-21, 0);
+        ctx.bezierCurveTo(-22, -7, -16, -10, -11, -11);
+        // Single rounded dromedary hump peak
+        ctx.bezierCurveTo(-6, -22, 5, -22, 10, -11);
+        // Dip into base of neck / withers
+        ctx.bezierCurveTo(14, -9, 17, -7, 19, -3);
+        // Deep chest & tucked belly
+        ctx.bezierCurveTo(21, 5, 16, 10, 9, 10);
+        ctx.bezierCurveTo(1, 10, -8, 8, -15, 7);
+        ctx.bezierCurveTo(-19, 6, -21, 3, -21, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Decorative rust-brown saddle blanket & cargo packs on hump
+        if (hasCargo || hasRider) {
+          ctx.fillStyle = SADDLE_RUST;
+          ctx.beginPath();
+          ctx.moveTo(-12, -10);
+          ctx.quadraticCurveTo(-1, -23, 11, -10);
+          ctx.lineTo(9, -3);
+          ctx.quadraticCurveTo(-1, -6, -10, -3);
+          ctx.closePath();
+          ctx.fill();
+
+          if (hasCargo && !hasRider) {
+            // Twin bundled desert trade packs atop the hump
+            ctx.beginPath();
+            ctx.arc(-4.5, -18.5, 4.2, 0, Math.PI * 2);
+            ctx.arc(3.5, -18.5, 4.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Seated desert traveler silhouette when `hasRider` is true
+        if (hasRider) {
+          const riderSway = Math.sin(p * twoPi * 2 - 0.3) * 0.04;
+          ctx.save();
+          ctx.translate(-1, -17);
+          ctx.rotate(riderSway);
+          ctx.fillStyle = CAMEL_DARK;
+
+          // Rider torso & robe
+          ctx.beginPath();
+          ctx.moveTo(-4, 2);
+          ctx.lineTo(-3.5, -11);
+          ctx.quadraticCurveTo(0, -13, 3.5, -11);
+          ctx.lineTo(4.5, 2);
+          ctx.closePath();
+          ctx.fill();
+
+          // Rider leg bent forward along saddle
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(1, 0);
+          ctx.lineTo(6, 5);
+          ctx.lineTo(4, 11);
+          ctx.stroke();
+
+          // Rider arm extending forward holding reins
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(2, -9);
+          ctx.lineTo(8, -6);
+          ctx.stroke();
+
+          // Rider head & wrapped desert turban/headscarf
+          ctx.beginPath();
+          ctx.arc(0.5, -15.5, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Reins looping gently from rider's hand to camel's neck/bridle
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          ctx.moveTo(8, -6);
+          ctx.quadraticCurveTo(18, -2, 29, -11);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // ---------------------------------------------------------------------
+        // C. SWEEPING U-SHAPED NECK & CAMEL HEAD WITH GENTLE NOD
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.translate(16, -2);
+        ctx.rotate(neckNod);
+        ctx.fillStyle = CAMEL_DARK;
+
+        // Thick curved U-neck rising gracefully upward
+        ctx.beginPath();
+        ctx.moveTo(-2, 7);
+        ctx.bezierCurveTo(11, 9, 17, 1, 18, -14);
+        ctx.lineTo(12, -15);
+        ctx.bezierCurveTo(11, -4, 6, 0, -2, -2);
+        ctx.closePath();
+        ctx.fill();
+
+        // Camel head, brow ridge, nose & lower jaw
+        ctx.beginPath();
+        ctx.moveTo(11, -14);
+        // Small rounded ear
+        ctx.lineTo(10.5, -18);
+        ctx.lineTo(13, -16);
+        // Forehead & Roman nose bridge
+        ctx.quadraticCurveTo(18, -17, 23.5, -14.5);
+        // Soft upper & lower lip
+        ctx.quadraticCurveTo(24.5, -12, 22, -10.5);
+        ctx.lineTo(16, -10.5);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore(); // End neck & head
+        ctx.restore(); // End torso
+
+        // Near-side legs (Right Hind & Right Front)
+        drawCamelLeg(-13, torsoY + 6, p + 0.00, false, false);
+        drawCamelLeg(16,  torsoY + 6, p + 0.08, true, false);
+
+        ctx.restore();
+      }
+
+      /**
+       * Renders a 4-camel tethered caravan marching continuously across a dune ridge,
+       * complete with catenary lead ropes between camels and drifting cream dust puffs.
+       */
+      function drawCamelCaravan(ctx, config, elapsedSeconds) {
+        const {
+          direction,       // 1 = Left-to-Right, -1 = Right-to-Left
+          scale,
+          speedPxPerSec,
+          initialLeadX,
+          spacing,
+          strideFreq,
+          getGroundY,
+          riders           // Boolean array of length 4 from front camel [0] to rear [3]
+        } = config;
+
+        // Seamless continuous wrapping across the 720px frame with generous off-screen buffer
+        const caravanLength = spacing * 3 + 120 * scale;
+        const wrapSpan = LOGICAL_WIDTH + caravanLength + 180;
+
+        let leadX;
+        if (direction === 1) {
+          // Moving Left -> Right
+          const raw = initialLeadX + elapsedSeconds * speedPxPerSec;
+          leadX = ((raw + 140) % wrapSpan + wrapSpan) % wrapSpan - 140;
+        } else {
+          // Moving Right -> Left
+          const raw = initialLeadX - elapsedSeconds * speedPxPerSec;
+          leadX = ((raw + 140) % wrapSpan + wrapSpan) % wrapSpan - 140;
+        }
+
+        // Compute world anchor position and ground tangent for each of the 4 camels
+        const camelNodes = [];
+        for (let i = 0; i < 4; i++) {
+          const cx = leadX - direction * (i * spacing);
+          const cy = getGroundY(cx);
+          const slope = Math.atan2(
+            getGroundY(cx + direction * 14) - getGroundY(cx - direction * 14),
+            28
+          );
+          const stridePhase = elapsedSeconds * strideFreq + i * 0.23;
+
+          camelNodes.push({ x: cx, y: cy, slope, stridePhase, index: i });
+        }
+
+        // 1. Trailing pale cream dust puffs behind the rear camel's hooves (#FBE8B8)
+        const rearCamel = camelNodes[3];
+        ctx.save();
+        for (let d = 0; d < 5; d++) {
+          const puffCycle = (elapsedSeconds * 0.55 + d * 0.20) % 1;
+          const distBack = (12 + puffCycle * 46) * scale;
+          const px = rearCamel.x - direction * distBack;
+          const py = getGroundY(px) - (2 + Math.sin(puffCycle * Math.PI) * 6) * scale;
+          const pr = (5 + puffCycle * 11) * scale;
+          const alpha = Math.sin(puffCycle * Math.PI) * 0.68;
+
+          ctx.fillStyle = `rgba(251, 232, 184, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(px, py, pr * 1.45, pr * 0.72, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 2. Catenary lead ropes connecting each camel's bridle to the camel ahead
+        ctx.save();
+        ctx.strokeStyle = CAMEL_DARK;
+        ctx.lineWidth = Math.max(1.1, 1.5 * scale);
+        for (let i = 0; i < 3; i++) {
+          const front = camelNodes[i];
+          const back = camelNodes[i + 1];
+
+          // Tail/saddle tie point on front camel -> muzzle/bridle point on following camel
+          const p1x = front.x - direction * (21 * scale);
+          const p1y = front.y - (37 * scale);
+          const p2x = back.x + direction * (35 * scale);
+          const p2y = back.y - (49 * scale);
+
+          const midX = (p1x + p2x) * 0.5;
+          const ropeSway = Math.sin(elapsedSeconds * strideFreq * Math.PI * 2 + i) * (1.8 * scale);
+          const midY = Math.max(p1y, p2y) + (8 * scale) + ropeSway;
+
+          ctx.beginPath();
+          ctx.moveTo(p1x, p1y);
+          ctx.quadraticCurveTo(midX, midY, p2x, p2y);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 3. Render each of the 4 articulated dromedary camels along the dune contour
+        for (let i = 3; i >= 0; i--) {
+          const node = camelNodes[i];
+          ctx.save();
+          ctx.translate(node.x, node.y + 1.5 * scale);
+          ctx.scale(direction * scale, scale);
+          ctx.rotate(node.slope * 0.65);
+
+          drawDromedaryCamel(ctx, {
+            stridePhase: node.stridePhase,
+            hasRider: riders[i],
+            hasCargo: !riders[i],
+            seed: i
+          });
+
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 7. FIXED TOP PROGRESS BAR (4px) & MINIMAL MONOSPACE TIMER (`00:00 / 01:00`)
+      // =========================================================================
+      function drawTopHud(ctx, elapsedSeconds, t) {
+        const barHeight = 4;
+
+        // Subtle dark translucent track along the very top edge
+        ctx.fillStyle = 'rgba(75, 40, 10, 0.22)';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, barHeight);
+
+        // Warm sunlit sand/gold progress fill proportional to elapsed / 60s
+        ctx.fillStyle = '#F7C45A';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH * t, barHeight);
+
+        // Clean minimal monospace timer (`00:00 / 01:00`) in upper-right margin
+        const timerText = `${formatTime(elapsedSeconds)} / 01:00`;
+        ctx.save();
+        ctx.font = '600 18px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#4B280A';
+        ctx.fillText(timerText, LOGICAL_WIDTH - 22, barHeight + 16);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. MASTER 720x1280 COMPOSITOR
+      // =========================================================================
+      // Caravan configurations matching reference placement at t = 0
+      const midCaravanConfig = {
+        direction: -1,         // Marching steadily Right -> Left
+        scale: 0.62,
+        speedPxPerSec: 12.5,   // Seamless continuous march across 60s
+        initialLeadX: 462,     // Positioned near right-center ridge at t = 0
+        spacing: 54,
+        strideFreq: 0.72,
+        getGroundY: getMidDuneY,
+        riders: [true, false, true, true] // Riders on 1st, 3rd, and 4th camels
+      };
+
+      const foregroundCaravanConfig = {
+        direction: 1,          // Marching steadily Left -> Right
+        scale: 1.0,
+        speedPxPerSec: 16.5,   // Seamless continuous march across 60s
+        initialLeadX: 376,     // Positioned across foreground dune crest at t = 0
+        spacing: 88,
+        strideFreq: 0.66,
+        getGroundY: getForegroundDuneY,
+        riders: [true, false, false, false] // Rider leading on the front camel
+      };
+
+      function renderFrame(elapsedSeconds) {
+        const t = clamp(elapsedSeconds / TOTAL_DURATION, 0, 1);
+
+        // 1. Expansive flat-vector cerulean sky & subtle drifting wisps
+        drawCeruleanSky(ctx, elapsedSeconds, t);
+
+        // 2. Distant Giza pyramids (with limestone cap) & stepped mastaba ruins
+        drawGizaMonuments(ctx);
+
+        // 3. Layered golden desert dunes & horizon heat shimmer
+        drawDesertDunes(ctx, elapsedSeconds);
+
+        // 4. Mid-distance camel caravan (4 camels walking Right -> Left at y ~ 1045)
+        drawCamelCaravan(ctx, midCaravanConfig, elapsedSeconds);
+
+        // 5. Foreground camel caravan (4 camels walking Left -> Right at y ~ 1135)
+        drawCamelCaravan(ctx, foregroundCaravanConfig, elapsedSeconds);
+
+        // 6. Fixed top 4px progress bar & `00:00 / 01:00` running timer
+        drawTopHud(ctx, elapsedSeconds, t);
+      }
+
+      // =========================================================================
+      // 9. DETERMINISTIC 24 FPS FRAME-STEP LOOP (EXACT 60.0s / 1,440 FRAMES)
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+      let isFinished = false;
+
+      function restartSequence() {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        isFinished = false;
+        renderFrame(0);
+      }
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        if (!isFinished) {
+          const elapsedMs = now - startTime;
+          const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_INTERVAL));
+
+          if (currentFrame !== lastRenderedFrame) {
+            lastRenderedFrame = currentFrame;
+            const exactSeconds = currentFrame / FPS;
+            renderFrame(exactSeconds);
+
+            if (currentFrame >= TOTAL_FRAMES) {
+              isFinished = true;
+            }
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Tap/click canvas after 01:00 completion to replay cleanly from 00:00
+      canvas.addEventListener('click', () => {
+        if (isFinished) {
+          restartSequence();
+        }
+      });
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

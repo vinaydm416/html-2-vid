@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dolphins Layered Teal Waves — 720×1280 Canvas Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas#scene {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #8CC7E6;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.85);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('scene');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Exact 720p Vertical Specifications
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS;
+      const DURATION_SEC = 60.0;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames
+
+      // Minimalist Vector Palette matched directly to reference image 1000029076.jpg
+      const PALETTE = {
+        skyTop: '#8CC7E6',
+        skyMid: '#9FD3ED',
+        skyHorizon: '#B5E1F7',
+        waveBackCrest: '#6BB5DB',
+        waveSeafoam: '#B3E2E5',
+        waveTurquoise: '#4CC2C4',
+        waveMidTeal: '#2799AD',
+        oceanDeep: '#0D7594',
+        oceanAbyss: '#0A6783',
+        dolphinHero: '#238EA3',
+        dolphinSide: '#4BA8C2',
+        dolphinUnderwater: '#147E9E',
+        bubbleFill: 'rgba(65, 178, 198, 0.22)',
+        splashDrop: '#B3E2E5'
+      };
+
+      // Format elapsed seconds as MM:SS
+      function formatTime(sec) {
+        const clamped = Math.max(0, Math.min(DURATION_SEC, Math.floor(sec)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const secs = String(clamped % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      // Smooth periodic wave height helper for seamless 60-second looping
+      // Frequencies are integer multiples of (2 * PI / 60) so t=0 and t=60 match identically
+      const TWO_PI = Math.PI * 2;
+      const OMEGA_BASE = TWO_PI / DURATION_SEC;
+
+      function waveHeight(x, tSec, cfg) {
+        const phase1 = x * cfg.k1 + tSec * OMEGA_BASE * cfg.cycles1 + cfg.offset1;
+        const phase2 = x * cfg.k2 - tSec * OMEGA_BASE * cfg.cycles2 + cfg.offset2;
+        return cfg.baseY + Math.sin(phase1) * cfg.amp1 + Math.sin(phase2) * cfg.amp2;
+      }
+
+      // Draw a filled ocean wave ribbon from y = waveHeight(x) down to bottomY
+      function drawWaveBand(tSec, cfg, color, bottomY = HEIGHT) {
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(0, bottomY);
+
+        const step = 6;
+        for (let x = 0; x <= WIDTH; x += step) {
+          const y = waveHeight(x, tSec, cfg);
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(WIDTH, waveHeight(WIDTH, tSec, cfg));
+        ctx.lineTo(WIDTH, bottomY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Wave layer configurations matching the distinct layered ribbons of 1000029076.jpg
+      const WAVE_BACK_BLUE = {
+        baseY: 706,
+        k1: 0.0145, amp1: 12, cycles1: 12, offset1: 0.4,
+        k2: 0.0310, amp2: 5,  cycles2: 18, offset2: 1.9
+      };
+
+      const WAVE_SEAFOAM = {
+        baseY: 716,
+        k1: 0.0175, amp1: 11, cycles1: 14, offset1: 1.2,
+        k2: 0.0290, amp2: 4.5, cycles2: 20, offset2: 0.3
+      };
+
+      const WAVE_TURQUOISE = {
+        baseY: 734,
+        k1: 0.0160, amp1: 12, cycles1: 15, offset1: 2.7,
+        k2: 0.0340, amp2: 4,  cycles2: 22, offset2: 1.1
+      };
+
+      const WAVE_DEEP_OCEAN = {
+        baseY: 758,
+        k1: 0.0185, amp1: 9.5, cycles1: 16, offset1: 4.1,
+        k2: 0.0270, amp2: 3.5, cycles2: 19, offset2: 2.5
+      };
+
+      // =========================================================================
+      // VECTOR DOLPHIN SILHOUETTE RENDERER WITH DYNAMIC SPINE FLEX & TAIL ARTICULATION
+      // =========================================================================
+      // Local coordinate system:
+      //   Origin (0, 0) = center of torso
+      //   +X = snout/head direction (facing right by default; flipX = -1 faces left)
+      //   -Y = dorsal/upward direction
+      //   flex = spine arch curvature (positive = arched back like a leap, negative = counter-flex)
+      //   tailBeat = subtle fluke oscillation
+      function drawVectorDolphin(opts) {
+        const {
+          x,
+          y,
+          scale = 1.0,
+          angle = 0,
+          flipX = 1,
+          color = PALETTE.dolphinHero,
+          alpha = 1.0,
+          flex = 0.28,
+          tailBeat = 0.0
+        } = opts;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.scale(scale * flipX, scale);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = color;
+
+        // Articulated body offsets driven by spine arch (flex) and tail stroke (tailBeat)
+        const archLift = -flex * 26;
+        const headDrop = flex * 15;
+        const tailDrop = flex * 22 + tailBeat * 9;
+        const flukeTipDrop = tailDrop + flex * 12 + tailBeat * 13;
+
+        ctx.beginPath();
+
+        // 1. Snout / Rostrum tip (rightmost point)
+        const snoutX = 112;
+        const snoutY = 12 + headDrop;
+        ctx.moveTo(snoutX, snoutY);
+
+        // Upper beak curve into rounded melon forehead
+        ctx.bezierCurveTo(
+          106, 6 + headDrop,
+          96, 5 + headDrop,
+          90, 2 + headDrop * 0.85
+        );
+        ctx.bezierCurveTo(
+          80, -14 + headDrop * 0.45,
+          56, -24 + archLift * 0.55,
+          24, -25 + archLift * 0.9
+        );
+
+        // 2. Curved swept-back Dorsal Fin at top of arched back
+        ctx.lineTo(12, -25 + archLift);
+        ctx.bezierCurveTo(
+          4, -40 + archLift,
+          -6, -50 + archLift,
+          -13, -49 + archLift
+        );
+        ctx.bezierCurveTo(
+          -15, -42 + archLift,
+          -11, -32 + archLift,
+          -8, -23 + archLift * 0.95
+        );
+
+        // 3. Back slope tapering smoothly into the caudal peduncle (tail stock)
+        ctx.bezierCurveTo(
+          -34, -18 + archLift * 0.65,
+          -64, -7 + tailDrop * 0.55,
+          -92, 6 + tailDrop
+        );
+
+        // 4. Upper Tail Fluke blade
+        ctx.bezierCurveTo(
+          -104, -3 + tailDrop,
+          -116, -13 + flukeTipDrop * 0.85,
+          -124, -15 + flukeTipDrop * 0.85
+        );
+        ctx.bezierCurveTo(
+          -120, -4 + tailDrop,
+          -114, 5 + tailDrop,
+          -111, 10 + tailDrop
+        );
+
+        // 5. Lower Tail Fluke blade
+        ctx.bezierCurveTo(
+          -115, 16 + tailDrop,
+          -121, 25 + flukeTipDrop,
+          -125, 34 + flukeTipDrop
+        );
+        ctx.bezierCurveTo(
+          -114, 30 + tailDrop,
+          -102, 22 + tailDrop,
+          -92, 16 + tailDrop
+        );
+
+        // 6. Ventral tail stock & belly curve forward to pectoral fin root
+        ctx.bezierCurveTo(
+          -64, 12 + tailDrop * 0.5,
+          -34, 13 + archLift * 0.35,
+          -6, 16 + archLift * 0.25
+        );
+
+        // 7. Swept Pectoral Fin extending downward/backward beneath chest
+        ctx.bezierCurveTo(
+          -14, 27 + archLift * 0.2,
+          -24, 36 + archLift * 0.2,
+          -30, 39 + archLift * 0.2
+        );
+        ctx.bezierCurveTo(
+          -20, 41 + archLift * 0.2,
+          -4, 33 + archLift * 0.2,
+          8, 18 + archLift * 0.25
+        );
+
+        // 8. Smooth throat & lower jaw closing cleanly back to the rostrum tip
+        ctx.bezierCurveTo(
+          38, 22 + headDrop * 0.35,
+          72, 22 + headDrop * 0.75,
+          93, 16 + headDrop * 0.92
+        );
+        ctx.bezierCurveTo(
+          101, 16 + headDrop,
+          108, 15 + headDrop,
+          snoutX, snoutY
+        );
+
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MINIMALIST WATER DROPLETS & SURFACE SPLASH ARCS AT ENTRY/EXIT POINTS
+      // =========================================================================
+      function drawSplashDroplets(cx, cy, intensity, color) {
+        if (intensity <= 0.01) return;
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.globalAlpha = Math.min(0.85, intensity * 0.9);
+
+        const drops = [
+          { dx: -22, dy: -16, r: 3.2 },
+          { dx: -10, dy: -26, r: 2.4 },
+          { dx: 8,   dy: -24, r: 2.8 },
+          { dx: 22,  dy: -14, r: 3.0 },
+          { dx: 0,   dy: -32, r: 2.0 }
+        ];
+
+        for (let i = 0; i < drops.length; i++) {
+          const d = drops[i];
+          const spread = 0.5 + intensity * 0.75;
+          const lift = Math.sin(intensity * Math.PI) * 14;
+          ctx.beginPath();
+          ctx.arc(
+            cx + d.dx * spread,
+            cy + d.dy * spread - lift,
+            d.r * (0.6 + 0.4 * Math.sin(intensity * Math.PI)),
+            0,
+            TWO_PI
+          );
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // CONTINUOUS 60-SECOND LEAPING TRAJECTORY SOLVER
+      // =========================================================================
+      // Computes exact smooth position, tangent pitch angle, and spine arch for
+      // a dolphin executing N periodic parabolic leaps across the 60s timeline.
+      function computeLeapState(tSec, cfg) {
+        const cycleDuration = DURATION_SEC / cfg.leapsPerMinute;
+        const rawPhase = ((tSec + cfg.phaseOffsetSec) % cycleDuration) / cycleDuration;
+
+        // Smooth continuous horizontal glide + slight surge during airborne arc
+        const u = rawPhase; // 0 -> 1 each leap cycle
+        const x = cfg.startX + (cfg.endX - cfg.startX) * u;
+
+        // Parabolic vertical trajectory:
+        // At u = 0.5 -> peak height (waterY - apexHeight)
+        // Below water at u near 0 and u near 1 so wave layers naturally mask entry & exit
+        const norm = (u - 0.5) * 2; // -1 at start, 0 at peak, +1 at end
+        const archFactor = 1 - norm * norm; // 1 at peak, 0 at baseline, negative underwater
+
+        const y = cfg.waterY - archFactor * cfg.apexHeight + cfg.submergeBias * (norm * norm);
+
+        // Derivative dy/du and dx/du for natural tangent pitch alignment
+        const dxdu = cfg.endX - cfg.startX;
+        const dydu = 4 * norm * cfg.apexHeight + 2 * norm * cfg.submergeBias;
+        const angle = Math.atan2(dydu, Math.abs(dxdu)) * cfg.pitchScale;
+
+        // Spine flex follows curvature of the leap (strongest arch near apex)
+        const flex = cfg.baseFlex + archFactor * cfg.dynamicFlex;
+        const tailBeat = Math.sin(tSec * OMEGA_BASE * cfg.tailCycles + cfg.phaseOffsetSec) * 0.55;
+
+        // Splash intensity right as dolphin crosses water surface (u ~ 0.16 exit, u ~ 0.84 entry)
+        const exitDist = Math.abs(u - 0.17);
+        const entryDist = Math.abs(u - 0.83);
+        const exitSplash = exitDist < 0.08 ? 1 - exitDist / 0.08 : 0;
+        const entrySplash = entryDist < 0.08 ? 1 - entryDist / 0.08 : 0;
+
+        return {
+          x,
+          y,
+          angle,
+          flex,
+          tailBeat,
+          exitSplash,
+          entrySplash,
+          exitX: cfg.startX + (cfg.endX - cfg.startX) * 0.17,
+          entryX: cfg.startX + (cfg.endX - cfg.startX) * 0.83
+        };
+      }
+
+      // 3 Surface Leaping Dolphin Profiles matching composition of 1000029076.jpg
+      const HERO_DOLPHIN_CFG = {
+        leapsPerMinute: 6,       // 10s per graceful leap (6 exact cycles in 60s)
+        phaseOffsetSec: 5.0,     // Starts right near the iconic apex pose at t=0
+        startX: 335,
+        endX: 605,
+        waterY: 734,
+        apexHeight: 118,
+        submergeBias: 72,
+        pitchScale: 0.78,
+        baseFlex: 0.14,
+        dynamicFlex: 0.34,
+        tailCycles: 24
+      };
+
+      const LEFT_DOLPHIN_CFG = {
+        leapsPerMinute: 5,       // 12s per leap (5 exact cycles in 60s)
+        phaseOffsetSec: 6.1,     // Iconic left-side arc matching reference frame
+        startX: 25,
+        endX: 225,
+        waterY: 722,
+        apexHeight: 74,
+        submergeBias: 54,
+        pitchScale: 0.72,
+        baseFlex: 0.12,
+        dynamicFlex: 0.28,
+        tailCycles: 22
+      };
+
+      const RIGHT_DOLPHIN_CFG = {
+        leapsPerMinute: 5,       // 12s per leap (5 exact cycles in 60s)
+        phaseOffsetSec: 5.8,     // Low gliding arc on right wave crest
+        startX: 525,
+        endX: 735,
+        waterY: 728,
+        apexHeight: 62,
+        submergeBias: 48,
+        pitchScale: 0.68,
+        baseFlex: 0.10,
+        dynamicFlex: 0.25,
+        tailCycles: 20
+      };
+
+      // =========================================================================
+      // SKY & SUBTLE ATMOSPHERIC DEPTH
+      // =========================================================================
+      function drawSky(tSec) {
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, 740);
+        skyGrad.addColorStop(0.0, PALETTE.skyTop);
+        skyGrad.addColorStop(0.62, PALETTE.skyMid);
+        skyGrad.addColorStop(1.0, PALETTE.skyHorizon);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, WIDTH, 760);
+
+        // Very subtle high-altitude atmospheric luminance shift over 60s
+        const breath = 0.5 + 0.5 * Math.sin(tSec * OMEGA_BASE * 2);
+        const sunGlow = ctx.createRadialGradient(
+          WIDTH * 0.52, 540, 40,
+          WIDTH * 0.52, 540, 520
+        );
+        sunGlow.addColorStop(0, `rgba(218, 242, 255, ${(0.12 + breath * 0.06).toFixed(3)})`);
+        sunGlow.addColorStop(1, 'rgba(218, 242, 255, 0)');
+        ctx.fillStyle = sunGlow;
+        ctx.fillRect(0, 0, WIDTH, 750);
+      }
+
+      // =========================================================================
+      // UNDERWATER REALM: SUBTLE LIGHT SHAFTS, SILHOUETTES & RISING BUBBLES
+      // =========================================================================
+      function drawUnderwaterRealm(tSec) {
+        // 1. Faint soft underwater sunbeams filtering down from surface waves
+        ctx.save();
+        for (let i = 0; i < 4; i++) {
+          const drift = Math.sin(tSec * OMEGA_BASE * 2 + i * 1.6) * 26;
+          const topX = 140 + i * 155 + drift;
+          const botX = topX - 55 + drift * 0.6;
+          const rayGrad = ctx.createLinearGradient(topX, 755, botX, 1240);
+          rayGrad.addColorStop(0, 'rgba(76, 194, 196, 0.085)');
+          rayGrad.addColorStop(0.65, 'rgba(20, 126, 158, 0.035)');
+          rayGrad.addColorStop(1, 'rgba(13, 117, 148, 0)');
+
+          ctx.fillStyle = rayGrad;
+          ctx.beginPath();
+          ctx.moveTo(topX - 28, 755);
+          ctx.lineTo(topX + 28, 755);
+          ctx.lineTo(botX + 82, 1240);
+          ctx.lineTo(botX - 82, 1240);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 2. Underwater Dolphin #1 (Upper-right deep silhouette swimming down-left, matching reference)
+        const uw1Phase = (tSec * OMEGA_BASE * 2) + 0.35;
+        const uw1X = 505 + Math.cos(uw1Phase) * 62;
+        const uw1Y = 975 + Math.sin(uw1Phase * 2) * 22;
+        const uw1Pitch = -0.34 + Math.cos(uw1Phase * 2) * 0.14;
+        const uw1Flex = 0.24 + Math.sin(tSec * OMEGA_BASE * 8) * 0.08;
+        const uw1Tail = Math.sin(tSec * OMEGA_BASE * 16) * 0.55;
+
+        drawVectorDolphin({
+          x: uw1X,
+          y: uw1Y,
+          scale: 0.92,
+          angle: uw1Pitch,
+          flipX: -1, // Facing down-left just like reference image
+          color: PALETTE.dolphinUnderwater,
+          alpha: 0.44,
+          flex: uw1Flex,
+          tailBeat: uw1Tail
+        });
+
+        // 3. Underwater Dolphin #2 (Lower-left deep silhouette swimming down-right, matching reference)
+        const uw2Phase = (tSec * OMEGA_BASE * 2) + 1.85;
+        const uw2X = 248 + Math.sin(uw2Phase) * 68;
+        const uw2Y = 1118 + Math.cos(uw2Phase * 2) * 20;
+        const uw2Pitch = 0.42 - Math.sin(uw2Phase * 2) * 0.14;
+        const uw2Flex = 0.26 + Math.cos(tSec * OMEGA_BASE * 8 + 1.1) * 0.08;
+        const uw2Tail = Math.cos(tSec * OMEGA_BASE * 16) * 0.55;
+
+        drawVectorDolphin({
+          x: uw2X,
+          y: uw2Y,
+          scale: 0.96,
+          angle: uw2Pitch,
+          flipX: 1, // Facing down-right just like reference image
+          color: PALETTE.dolphinUnderwater,
+          alpha: 0.40,
+          flex: uw2Flex,
+          tailBeat: uw2Tail
+        });
+
+        // 4. Rising Translucent Bubble Clusters drifting upward from underwater dolphins
+        const bubbleClusters = [
+          // Cluster near upper-right underwater dolphin
+          { anchorX: uw1X - 96, anchorY: uw1Y + 26, r: 8.5, speedCycles: 5, phase: 0.12, sway: 7 },
+          { anchorX: uw1X - 114, anchorY: uw1Y + 4, r: 6.2, speedCycles: 6, phase: 0.44, sway: 6 },
+          { anchorX: uw1X - 102, anchorY: uw1Y - 18, r: 4.5, speedCycles: 7, phase: 0.76, sway: 5 },
+          { anchorX: uw1X - 84, anchorY: uw1Y + 44, r: 5.0, speedCycles: 5, phase: 0.58, sway: 6 },
+
+          // Cluster near lower-left underwater dolphin snout
+          { anchorX: uw2X + 106, anchorY: uw2Y + 48, r: 6.4, speedCycles: 5, phase: 0.25, sway: 6 },
+          { anchorX: uw2X + 122, anchorY: uw2Y + 36, r: 4.6, speedCycles: 6, phase: 0.62, sway: 5 },
+          { anchorX: uw2X + 96, anchorY: uw2Y + 64, r: 5.2, speedCycles: 5, phase: 0.85, sway: 6 },
+
+          // Ambient gentle mid-depth rising bubbles
+          { anchorX: 145, anchorY: 1020, r: 5.5, speedCycles: 4, phase: 0.30, sway: 9 },
+          { anchorX: 162, anchorY: 995,  r: 3.8, speedCycles: 4, phase: 0.36, sway: 8 },
+          { anchorX: 590, anchorY: 1140, r: 6.0, speedCycles: 4, phase: 0.70, sway: 9 },
+          { anchorX: 605, anchorY: 1110, r: 4.0, speedCycles: 4, phase: 0.77, sway: 8 }
+        ];
+
+        ctx.save();
+        for (let i = 0; i < bubbleClusters.length; i++) {
+          const b = bubbleClusters[i];
+          const progress = ((tSec / DURATION_SEC) * b.speedCycles + b.phase) % 1.0;
+          const riseDist = 165;
+          const bx = b.anchorX + Math.sin(progress * TWO_PI * 2 + i) * b.sway;
+          const by = b.anchorY - progress * riseDist;
+
+          // Only draw below surface waves with smooth fade-in and fade-out
+          if (by > 768) {
+            const fade = Math.sin(progress * Math.PI);
+            ctx.fillStyle = `rgba(54, 168, 190, ${(fade * 0.28).toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(bx, by, b.r * (0.85 + 0.15 * fade), 0, TWO_PI);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // TOP HUD: FIXED PROGRESS BAR (y=0) & RUNNING TIMER (00:00 / 01:00)
+      // =========================================================================
+      function drawTopHUD(elapsedSec, progress) {
+        // 1. Minimal full-width progress bar fixed along the top edge (y=0, h=6)
+        ctx.fillStyle = 'rgba(13, 117, 148, 0.16)';
+        ctx.fillRect(0, 0, WIDTH, 6);
+
+        const fillW = Math.max(0, Math.min(WIDTH, WIDTH * progress));
+        if (fillW > 0) {
+          const barGrad = ctx.createLinearGradient(0, 0, WIDTH, 0);
+          barGrad.addColorStop(0, '#FFFFFF');
+          barGrad.addColorStop(0.6, '#E6F7FF');
+          barGrad.addColorStop(1, '#B3E2E5');
+          ctx.fillStyle = barGrad;
+          ctx.fillRect(0, 0, fillW, 6);
+        }
+
+        // 2. Minimal running elapsed time / duration timer ("00:00 / 01:00") at top-right
+        const timerText = `${formatTime(elapsedSec)} / 01:00`;
+        ctx.save();
+        ctx.font = '600 20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(13, 102, 130, 0.88)';
+        ctx.fillText(timerText, 698, 26);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // MASTER FRAME RENDERER (LOCKED TO 24 FPS / 1440 FRAMES)
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const clampedFrame = Math.min(TOTAL_FRAMES, Math.max(0, frameIndex));
+        const tSec = clampedFrame / FPS;
+        const progress = clampedFrame / TOTAL_FRAMES;
+
+        // 1. Soft Cerulean-to-Horizon Sky Gradient
+        drawSky(tSec);
+
+        // 2. Distant Background Cresting Wave Ribbon (#6BB5DB)
+        drawWaveBand(tSec, WAVE_BACK_BLUE, PALETTE.waveBackCrest, 780);
+
+        // 3. Left & Right Mid-Ground Leaping Dolphins (tucked cleanly between wave layers)
+        const leftState = computeLeapState(tSec, LEFT_DOLPHIN_CFG);
+        drawVectorDolphin({
+          x: leftState.x,
+          y: leftState.y,
+          scale: 0.72,
+          angle: leftState.angle,
+          flipX: 1,
+          color: PALETTE.dolphinSide,
+          alpha: 1.0,
+          flex: leftState.flex,
+          tailBeat: leftState.tailBeat
+        });
+
+        const rightState = computeLeapState(tSec, RIGHT_DOLPHIN_CFG);
+        drawVectorDolphin({
+          x: rightState.x,
+          y: rightState.y,
+          scale: 0.70,
+          angle: rightState.angle,
+          flipX: 1,
+          color: PALETTE.dolphinSide,
+          alpha: 1.0,
+          flex: rightState.flex,
+          tailBeat: rightState.tailBeat
+        });
+
+        // 4. Pale Seafoam Wave Ribbon (#B3E2E5) overlapping the mid-ground dolphins
+        drawWaveBand(tSec, WAVE_SEAFOAM, PALETTE.waveSeafoam, 790);
+
+        // 5. Center Hero Leaping Dolphin (#238EA3) arching high across the foreground
+        const heroState = computeLeapState(tSec, HERO_DOLPHIN_CFG);
+        drawVectorDolphin({
+          x: heroState.x,
+          y: heroState.y,
+          scale: 1.02,
+          angle: heroState.angle,
+          flipX: 1,
+          color: PALETTE.dolphinHero,
+          alpha: 1.0,
+          flex: heroState.flex,
+          tailBeat: heroState.tailBeat
+        });
+
+        // Subtle water droplets where hero dolphin emerges and re-enters waves
+        drawSplashDroplets(
+          heroState.exitX,
+          waveHeight(heroState.exitX, tSec, WAVE_TURQUOISE) - 4,
+          heroState.exitSplash,
+          PALETTE.splashDrop
+        );
+        drawSplashDroplets(
+          heroState.entryX,
+          waveHeight(heroState.entryX, tSec, WAVE_TURQUOISE) - 4,
+          heroState.entrySplash,
+          PALETTE.splashDrop
+        );
+
+        // 6. Bright Turquoise Foreground Wave Ribbon (#4CC2C4) masking hero dolphin's entry/exit
+        drawWaveBand(tSec, WAVE_TURQUOISE, PALETTE.waveTurquoise, 810);
+
+        // 7. Deep Ocean Teal Body (#0D7594) filling the lower canvas to y = 1280
+        drawWaveBand(tSec, WAVE_DEEP_OCEAN, PALETTE.oceanDeep, HEIGHT);
+
+        // 8. Underwater Realm (faint light shafts, 2 gliding dolphin silhouettes, rising bubbles)
+        drawUnderwaterRealm(tSec);
+
+        // 9. Minimal Fixed Top Progress Bar & Running Timer (00:00 / 01:00)
+        drawTopHUD(tSec, progress);
+      }
+
+      // Deterministic 24 FPS Playback Loop
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        const elapsedMs = now - startTime;
+        const targetFrame = Math.min(
+          TOTAL_FRAMES,
+          Math.floor(elapsedMs / FRAME_INTERVAL)
+        );
+
+        if (targetFrame !== lastRenderedFrame) {
+          lastRenderedFrame = targetFrame;
+          renderFrame(targetFrame);
+        }
+
+        if (targetFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Clicking anywhere on the canvas restarts cleanly from 00:00
+      canvas.addEventListener('click', function () {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+
+      window.onload = function () {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      };
+    })();
+  </script>
+</body>
+</html>
