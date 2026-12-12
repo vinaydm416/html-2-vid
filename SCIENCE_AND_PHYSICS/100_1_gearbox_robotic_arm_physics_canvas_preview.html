@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>100:1 Gearbox & Robotic Arm — 720×1280 Canvas Preview</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0B0D10;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    canvas#scene {
+      display: block;
+      max-height: 100vh;
+      max-width: 100vw;
+      width: auto;
+      height: auto;
+      aspect-ratio: 9 / 16;
+      background-color: #F3F2EE;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('scene');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // =========================================================================
+      // 1. DETERMINISTIC 720p VERTICAL VIDEO CONSTANTS (24 FPS, 60s = 1440 FRAMES)
+      // =========================================================================
+      const WIDTH = 720;
+      const HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS; // 41.666667 ms
+      const DURATION_SEC = 60.0;
+      const TOTAL_FRAMES = FPS * DURATION_SEC; // 1440 frames
+
+      // Engineering Palette (matching reference 1000029046.jpg)
+      const C = {
+        bg: '#F3F2EE',
+        watermark: '#E6E4DD',
+        gridTick: 'rgba(35, 39, 43, 0.08)',
+        ink: '#111317',
+        charcoal: '#23272B',
+        slateDark: '#4C535A',
+        slateMid: '#6E767E',
+        slateLight: '#8C949C',
+        slateHighlight: '#AEB6BE',
+        gold: '#F5B316',
+        goldBright: '#FFD147',
+        goldGlow: 'rgba(245, 179, 22, 0.28)',
+        cyanEnergy: '#0EA5E9',
+        white: '#FFFFFF',
+        track: 'rgba(17, 19, 23, 0.10)'
+      };
+
+      // Math & Easing Helpers
+      const clamp01 = (v) => Math.max(0, Math.min(1, v));
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const invLerp = (a, b, v) => clamp01((v - a) / (b - a));
+      const smoothstep = (e0, e1, x) => {
+        const t = invLerp(e0, e1, x);
+        return t * t * (3 - 2 * t);
+      };
+      const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+      const easeInOutCubic = (t) => {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const easeOutBack = (t) => {
+        const x = clamp01(t);
+        const c1 = 1.70158;
+        const c3 = c1 + 1;
+        return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+      };
+
+      function formatTime(sec) {
+        const clamped = Math.max(0, Math.min(DURATION_SEC, Math.floor(sec)));
+        const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+        const secs = String(clamped % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      // =========================================================================
+      // 2. PROCEDURAL GEAR PATH & DRAFTING BACKGROUND
+      // =========================================================================
+      function traceGearPath(cx, cy, outerR, rootR, holeR, teeth, phase) {
+        ctx.beginPath();
+        const step = (Math.PI * 2) / teeth;
+        for (let i = 0; i < teeth; i++) {
+          const a0 = phase + i * step;
+          const a1 = a0 + step * 0.16;
+          const a2 = a0 + step * 0.30;
+          const a3 = a0 + step * 0.56;
+          const a4 = a0 + step * 0.70;
+
+          const p0x = cx + Math.cos(a0) * rootR;
+          const p0y = cy + Math.sin(a0) * rootR;
+          if (i === 0) ctx.moveTo(p0x, p0y);
+          else ctx.lineTo(p0x, p0y);
+
+          ctx.lineTo(cx + Math.cos(a1) * rootR, cy + Math.sin(a1) * rootR);
+          ctx.lineTo(cx + Math.cos(a2) * outerR, cy + Math.sin(a2) * outerR);
+          ctx.lineTo(cx + Math.cos(a3) * outerR, cy + Math.sin(a3) * outerR);
+          ctx.lineTo(cx + Math.cos(a4) * rootR, cy + Math.sin(a4) * rootR);
+        }
+        ctx.closePath();
+        if (holeR > 0) {
+          ctx.moveTo(cx + holeR, cy);
+          ctx.arc(cx, cy, holeR, 0, Math.PI * 2, true);
+        }
+      }
+
+      function drawBackground(tSec) {
+        ctx.fillStyle = C.bg;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Subtle engineering blueprint grid ticks
+        ctx.strokeStyle = C.gridTick;
+        ctx.lineWidth = 1;
+        const gridStep = 48;
+        ctx.beginPath();
+        for (let x = 48; x < WIDTH; x += gridStep) {
+          for (let y = 48; y < HEIGHT; y += gridStep) {
+            ctx.moveTo(x - 4, y);
+            ctx.lineTo(x + 4, y);
+            ctx.moveTo(x, y - 4);
+            ctx.lineTo(x, y + 4);
+          }
+        }
+        ctx.stroke();
+
+        // Top-right & Bottom-left slow rotating giant drafting gears (matching reference)
+        ctx.save();
+        ctx.strokeStyle = C.watermark;
+        ctx.lineWidth = 2.5;
+
+        // Top-Right Giant Drafting Gear
+        traceGearPath(675, 225, 275, 246, 110, 32, tSec * 0.08);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(675, 225, 215, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Bottom-Left Giant Drafting Gear
+        traceGearPath(65, 1085, 290, 260, 120, 34, -tSec * 0.07);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(65, 1085, 225, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 3. FIXED TOP PROGRESS BAR & TIMER + CLEAN ENGINEERING HEADER
+      // =========================================================================
+      function drawTopBarAndTimer(elapsedSec, progress) {
+        // 4px Track
+        ctx.fillStyle = C.track;
+        ctx.fillRect(0, 0, WIDTH, 4);
+
+        // 4px Industrial Gold Progress Fill
+        const w = WIDTH * clamp01(progress);
+        if (w > 0) {
+          ctx.fillStyle = C.gold;
+          ctx.fillRect(0, 0, w, 4);
+        }
+
+        // Top-Right Monospace Timer ("00:00 / 01:00")
+        ctx.save();
+        ctx.font = '700 19px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = C.charcoal;
+        ctx.fillText(`${formatTime(elapsedSec)} / 01:00`, WIDTH - 24, 18);
+        ctx.restore();
+      }
+
+      function drawHeader(tSec, pulseBoost) {
+        const enter1 = easeOutCubic(invLerp(0.0, 0.8, tSec));
+        const sweep2 = easeOutCubic(invLerp(0.35, 1.35, tSec));
+
+        ctx.save();
+        const xLeft = 36;
+        const yLine1 = 152;
+        const yLine2 = 224;
+
+        // Line 1: "100 : 1 GEARBOX"
+        ctx.globalAlpha = enter1;
+        ctx.font = '900 54px "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = C.ink;
+        ctx.fillText('100 : 1 GEARBOX', xLeft - (1 - enter1) * 24, yLine1);
+
+        // Line 2 Highlight Bar: Solid Industrial Gold (#F5B316) sweeping in smoothly
+        const boxW = 588;
+        const boxH = 66;
+        const curBoxW = boxW * sweep2;
+        if (curBoxW > 2) {
+          ctx.save();
+          // Subtle glow during physics peak
+          if (pulseBoost > 0.01) {
+            ctx.shadowColor = 'rgba(245, 179, 22, 0.45)';
+            ctx.shadowBlur = 18 * pulseBoost;
+          }
+          ctx.fillStyle = C.gold;
+          ctx.beginPath();
+          ctx.roundRect(xLeft - 8, yLine2 - boxH * 0.5 - 2, curBoxW, boxH, 6);
+          ctx.fill();
+          ctx.restore();
+
+          // Clipped Bold Text "10,000× LIGHTER"
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(xLeft - 8, yLine2 - boxH * 0.5 - 4, curBoxW, boxH + 8);
+          ctx.clip();
+          ctx.font = '900 54px "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.fillStyle = C.ink;
+          ctx.fillText('10,000× LIGHTER', xLeft, yLine2);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. ISOMETRIC PEDESTAL, COLUMN & STRUCTURAL STRESS VECTORS
+      // =========================================================================
+      function drawPedestalAndColumn(tSec, armAngle, loadStress) {
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.2;
+
+        // Ground shadow beneath isometric baseplate
+        ctx.fillStyle = 'rgba(17, 19, 23, 0.12)';
+        ctx.beginPath();
+        ctx.moveTo(76, 868);
+        ctx.lineTo(176, 926);
+        ctx.lineTo(418, 892);
+        ctx.lineTo(318, 838);
+        ctx.closePath();
+        ctx.fill();
+
+        // 1. Isometric Base Flange Plate (matches reference silhouette)
+        // Top surface
+        ctx.fillStyle = C.slateLight;
+        ctx.beginPath();
+        ctx.moveTo(80, 845);
+        ctx.lineTo(275, 818);
+        ctx.lineTo(410, 864);
+        ctx.lineTo(176, 898);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front-left bevel edge
+        ctx.fillStyle = C.slateMid;
+        ctx.beginPath();
+        ctx.moveTo(80, 845);
+        ctx.lineTo(176, 898);
+        ctx.lineTo(176, 916);
+        ctx.lineTo(80, 862);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front-right bevel edge
+        ctx.fillStyle = C.slateDark;
+        ctx.beginPath();
+        ctx.moveTo(176, 898);
+        ctx.lineTo(410, 864);
+        ctx.lineTo(410, 882);
+        ctx.lineTo(176, 916);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Corner Anchor Bolts on Baseplate
+        const bolts = [
+          [116, 852],
+          [184, 884],
+          [372, 862]
+        ];
+        for (const [bx, by] of bolts) {
+          ctx.fillStyle = C.charcoal;
+          ctx.beginPath();
+          ctx.ellipse(bx, by, 7, 3.8, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // 2. Heavy Rectangular Pedestal Block
+        // Left face
+        ctx.fillStyle = C.slateDark;
+        ctx.beginPath();
+        ctx.moveTo(136, 766);
+        ctx.lineTo(192, 796);
+        ctx.lineTo(192, 876);
+        ctx.lineTo(136, 844);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front-right face
+        ctx.fillStyle = C.slateMid;
+        ctx.beginPath();
+        ctx.moveTo(192, 796);
+        ctx.lineTo(350, 774);
+        ctx.lineTo(350, 852);
+        ctx.lineTo(192, 876);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Top face
+        ctx.fillStyle = C.slateLight;
+        ctx.beginPath();
+        ctx.moveTo(136, 766);
+        ctx.lineTo(294, 745);
+        ctx.lineTo(350, 774);
+        ctx.lineTo(192, 796);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 3. Lower Cylindrical Joint Collar
+        // Back extruded cylinder body
+        ctx.fillStyle = C.slateMid;
+        ctx.beginPath();
+        ctx.moveTo(198, 706);
+        ctx.lineTo(246, 696);
+        ctx.arc(262, 736, 42, -Math.PI * 0.65, Math.PI * 0.35);
+        ctx.lineTo(214, 776);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front circular cap
+        ctx.fillStyle = C.slateLight;
+        ctx.beginPath();
+        ctx.arc(262, 736, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Inner bearing ring detail
+        ctx.strokeStyle = C.slateDark;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(262, 736, 26, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.2;
+
+        // 4. Vertical Square Structural Column
+        // Left face
+        ctx.fillStyle = C.slateDark;
+        ctx.beginPath();
+        ctx.moveTo(196, 548);
+        ctx.lineTo(226, 558);
+        ctx.lineTo(226, 718);
+        ctx.lineTo(196, 704);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front face
+        ctx.fillStyle = C.slateLight;
+        ctx.beginPath();
+        ctx.moveTo(226, 558);
+        ctx.lineTo(286, 554);
+        ctx.lineTo(286, 714);
+        ctx.lineTo(226, 718);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Animated Structural Stress / Load-Transfer Flow Lines down the column
+        const pulsePhase = (tSec * 1.4) % 1;
+        ctx.save();
+        ctx.strokeStyle = C.gold;
+        ctx.lineWidth = 2.6;
+        ctx.globalAlpha = 0.45 + 0.45 * loadStress;
+        for (let k = 0; k < 3; k++) {
+          const u = (pulsePhase + k * 0.33) % 1;
+          const sy = lerp(566, 704, u);
+          ctx.beginPath();
+          ctx.moveTo(246, sy);
+          ctx.lineTo(246, sy + 16);
+          ctx.moveTo(266, sy + 4);
+          ctx.lineTo(266, sy + 20);
+          ctx.stroke();
+
+          // Downward arrowhead tip
+          ctx.fillStyle = C.gold;
+          ctx.beginPath();
+          ctx.moveTo(246, sy + 21);
+          ctx.lineTo(242, sy + 14);
+          ctx.lineTo(250, sy + 14);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // 5. Top Mounting Saddle Plate under Gearbox
+        // Left face
+        ctx.fillStyle = C.slateDark;
+        ctx.beginPath();
+        ctx.moveTo(164, 526);
+        ctx.lineTo(196, 546);
+        ctx.lineTo(196, 566);
+        ctx.lineTo(164, 546);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front face
+        ctx.fillStyle = C.slateMid;
+        ctx.beginPath();
+        ctx.moveTo(196, 546);
+        ctx.lineTo(324, 536);
+        ctx.lineTo(324, 556);
+        ctx.lineTo(196, 566);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Top face
+        ctx.fillStyle = C.slateLight;
+        ctx.beginPath();
+        ctx.moveTo(164, 526);
+        ctx.lineTo(292, 516);
+        ctx.lineTo(324, 536);
+        ctx.lineTo(196, 546);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. LIVE WORKING 100:1 GEARBOX, HIGH-SPEED MOTOR & X-RAY PLANETARY CUTAWAY
+      // =========================================================================
+      function drawGearboxAndMotor(tSec, motorAngle, outputAngle, armAngle, xrayAlpha, torqueFlow) {
+        const cx = 248;
+        const cy = 468;
+
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        // -----------------------------------------------------------------------
+        // A. REAR HIGH-SPEED SERVOMOTOR (Spins 100x faster than output arm!)
+        // -----------------------------------------------------------------------
+        ctx.save();
+        ctx.translate(cx - 88, cy - 14);
+        ctx.rotate(-0.18);
+
+        // Top electrical terminal box on motor (matches reference)
+        ctx.fillStyle = C.ink;
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-24, -66, 36, 16, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        // Gold high-voltage power lead pulsing into motor terminal
+        const powerPulse = 0.5 + 0.5 * Math.sin(tSec * 14);
+        ctx.strokeStyle = C.gold;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-48, -84);
+        ctx.quadraticCurveTo(-22, -84, -12, -66);
+        ctx.stroke();
+
+        // Pulsing energy node at terminal
+        ctx.fillStyle = C.goldBright;
+        ctx.beginPath();
+        ctx.arc(-12, -66, 4 + powerPulse * 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main cylindrical black servomotor housing
+        ctx.fillStyle = C.charcoal;
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.ellipse(-34, 0, 18, 48, 0, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.lineTo(24, -48);
+        ctx.lineTo(24, 48);
+        ctx.lineTo(-34, 48);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Animated Spinning Cooling Ribs / Rotor Stripes (100x speed visual motion!)
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(-34, 0, 17, 46, 0, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.lineTo(20, -46);
+        ctx.lineTo(20, 46);
+        ctx.closePath();
+        ctx.clip();
+
+        const ribCount = 8;
+        for (let r = 0; r < ribCount; r++) {
+          const phase = ((motorAngle * 0.35) + (r / ribCount) * Math.PI * 2) % (Math.PI * 2);
+          const ry = Math.sin(phase) * 44;
+          const depth = Math.cos(phase);
+          if (depth > -0.2) {
+            ctx.strokeStyle = depth > 0.4 ? C.slateLight : C.slateDark;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(-48, ry);
+            ctx.lineTo(18, ry);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // Rotational Speed Arc & Cooling Airflow Streamlines around motor
+        ctx.strokeStyle = C.gold;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(-38, 0, 58, Math.PI * 0.72, Math.PI * 1.28);
+        ctx.stroke();
+
+        // Rotating speed marker dot on arc
+        const dotAng = Math.PI + Math.sin(motorAngle * 0.5) * 0.42;
+        ctx.fillStyle = C.goldBright;
+        ctx.beginPath();
+        ctx.arc(-38 + Math.cos(dotAng) * 58, Math.sin(dotAng) * 58, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle cooling airflow streaks
+        ctx.strokeStyle = 'rgba(110, 118, 126, 0.45)';
+        ctx.lineWidth = 1.8;
+        for (let f = -1; f <= 1; f++) {
+          const flowU = ((tSec * 2.2) + (f + 1) * 0.33) % 1;
+          const fx = lerp(-76, -46, flowU);
+          const fy = f * 24;
+          ctx.beginPath();
+          ctx.moveTo(fx, fy);
+          ctx.lineTo(fx + 14, fy);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // -----------------------------------------------------------------------
+        // B. GEARBOX DRUM HOUSING (2.5D Extruded Cylinder matching reference)
+        // -----------------------------------------------------------------------
+        // Rear stepped flange
+        ctx.fillStyle = C.slateDark;
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(cx - 34, cy - 6, 62, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Main drum barrel connecting rear to front face
+        ctx.fillStyle = C.slateMid;
+        ctx.beginPath();
+        ctx.moveTo(cx - 22, cy - 72);
+        ctx.lineTo(cx + 12, cy - 68);
+        ctx.arc(cx + 12, cy, 68, -Math.PI * 0.5, Math.PI * 0.5);
+        ctx.lineTo(cx - 22, cy + 68);
+        ctx.arc(cx - 22, cy - 2, 70, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front circular bolted flange face
+        ctx.fillStyle = C.slateLight;
+        ctx.beginPath();
+        ctx.arc(cx + 12, cy, 68, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // -----------------------------------------------------------------------
+        // C. LIVE X-RAY / CUTAWAY INTERNAL PLANETARY + HARMONIC 100:1 GEARS
+        // -----------------------------------------------------------------------
+        if (xrayAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = xrayAlpha;
+
+          // Dark machined internal gearbox cavity
+          ctx.fillStyle = '#181B20';
+          ctx.beginPath();
+          ctx.arc(cx + 12, cy, 61, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Internal Ring Gear Teeth (stationary internal spline)
+          ctx.strokeStyle = C.slateMid;
+          ctx.lineWidth = 2;
+          traceGearPath(cx + 12, cy, 59, 54, 0, 36, 0);
+          ctx.stroke();
+
+          // 3 Orbiting Planet Gears (revolving around sun gear)
+          const carrierAngle = outputAngle * 4.5; // intermediate carrier stage
+          const planetOrbitR = 32;
+          for (let p = 0; p < 3; p++) {
+            const pAng = carrierAngle + (p * Math.PI * 2) / 3;
+            const px = cx + 12 + Math.cos(pAng) * planetOrbitR;
+            const py = cy + Math.sin(pAng) * planetOrbitR;
+            const planetSpin = -motorAngle * 0.28 + pAng;
+
+            ctx.fillStyle = C.slateLight;
+            ctx.strokeStyle = C.ink;
+            ctx.lineWidth = 1.6;
+            traceGearPath(px, py, 19, 15, 5, 12, planetSpin);
+            ctx.fill();
+            ctx.stroke();
+
+            // Gold bearing pin center
+            ctx.fillStyle = C.gold;
+            ctx.beginPath();
+            ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Central High-Speed Sun Gear (driven directly by motor shaft at 100x speed!)
+          ctx.fillStyle = C.gold;
+          ctx.strokeStyle = C.ink;
+          ctx.lineWidth = 1.8;
+          traceGearPath(cx + 12, cy, 17, 13, 5, 10, motorAngle);
+          ctx.fill();
+          ctx.stroke();
+
+          // Meshing Tooth Energy Spark Highlights & Torque Amplification Rings
+          const ringPulse = (tSec * 2.5) % 1;
+          ctx.strokeStyle = C.goldBright;
+          ctx.lineWidth = 2;
+          ctx.globalAlpha = xrayAlpha * (1 - ringPulse) * 0.85;
+          ctx.beginPath();
+          ctx.arc(cx + 12, cy, lerp(16, 58, ringPulse), 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Outer glass cutaway rim highlight
+          ctx.globalAlpha = xrayAlpha;
+          ctx.strokeStyle = C.gold;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(cx + 12, cy, 62, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.restore();
+        }
+
+        // Solid Outer Cap & Perimeter Bolts (fades partially during X-ray cutaway)
+        ctx.save();
+        ctx.globalAlpha = 1 - xrayAlpha * 0.82;
+
+        // Inner raised output hub cap
+        ctx.fillStyle = C.slateMid;
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(cx + 16, cy, 44, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // 8 Perimeter Bolts rotating slowly with output stage
+        const boltRingR = 56;
+        for (let b = 0; b < 8; b++) {
+          const bAng = outputAngle + (b * Math.PI * 2) / 8;
+          const bx = cx + 12 + Math.cos(bAng) * boltRingR;
+          const by = cy + Math.sin(bAng) * boltRingR;
+          ctx.fillStyle = C.ink;
+          ctx.beginPath();
+          ctx.arc(bx, by, 4.4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Animated Torque Multiplication Arc outside Gearbox when active
+        if (torqueFlow > 0.05) {
+          ctx.save();
+          ctx.globalAlpha = torqueFlow * 0.9;
+          ctx.strokeStyle = C.gold;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(cx + 12, cy, 82, -0.65, 0.55);
+          ctx.stroke();
+
+          // Arrowhead showing high output torque direction
+          const tipAng = armAngle >= 0 ? 0.55 : -0.65;
+          const tx = cx + 12 + Math.cos(tipAng) * 82;
+          const ty = cy + Math.sin(tipAng) * 82;
+          ctx.fillStyle = C.gold;
+          ctx.beginPath();
+          ctx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. HORIZONTAL BOOM ARM, GOLD SUSPENSION PIN & PENDULUM "LOAD" CUBE
+      // =========================================================================
+      function drawArmAndLoad(tSec, armAngle, armVel, swayAngle, bounceY, physicsAlpha) {
+        const pivotX = 264;
+        const pivotY = 468;
+        const armLength = 316;
+
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        // Rotate horizontal boom arm around gearbox output axis
+        ctx.save();
+        ctx.translate(pivotX, pivotY);
+        ctx.rotate(armAngle);
+
+        // Boom Arm 3D Extruded Beam (matches reference grey beam)
+        // Top bevel highlight
+        ctx.fillStyle = C.slateHighlight;
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(0, -14);
+        ctx.lineTo(armLength, -18);
+        ctx.lineTo(armLength + 10, -12);
+        ctx.lineTo(10, -8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front side face of boom arm
+        ctx.fillStyle = C.slateLight;
+        ctx.beginPath();
+        ctx.moveTo(0, -14);
+        ctx.lineTo(armLength, -18);
+        ctx.lineTo(armLength, 8);
+        ctx.lineTo(0, 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Bottom shadow strip
+        ctx.fillStyle = C.slateDark;
+        ctx.beginPath();
+        ctx.moveTo(0, 14);
+        ctx.lineTo(armLength, 8);
+        ctx.lineTo(armLength + 8, 12);
+        ctx.lineTo(8, 18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Tip Pulley / Joint Cap at end of boom arm
+        ctx.fillStyle = C.ink;
+        ctx.beginPath();
+        ctx.arc(armLength + 4, -4, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Subtle gold pivot pin dot
+        ctx.fillStyle = C.gold;
+        ctx.beginPath();
+        ctx.arc(armLength + 4, -4, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore(); // undo arm rotation to compute exact world tip coordinates
+
+        // World coordinates of boom tip
+        const tipLocalX = armLength + 4;
+        const tipLocalY = -4;
+        const tipX = pivotX + tipLocalX * Math.cos(armAngle) - tipLocalY * Math.sin(armAngle);
+        const tipY = pivotY + tipLocalX * Math.sin(armAngle) + tipLocalY * Math.cos(armAngle);
+
+        // Suspended Load Assembly (sways like a damped pendulum + vertical spring bounce)
+        ctx.save();
+        ctx.translate(tipX, tipY);
+        ctx.rotate(swayAngle);
+
+        const cableLen = 34 + bounceY;
+
+        // Vertical Steel Suspension Rod
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, 10);
+        ctx.lineTo(0, cableLen);
+        ctx.stroke();
+
+        // Tension highlight pulse along suspension rod
+        ctx.strokeStyle = C.gold;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 14);
+        ctx.lineTo(0, cableLen - 2);
+        ctx.stroke();
+
+        // Gold Mounting Bracket on top of LOAD cube (exact match to reference!)
+        const bracketY = cableLen;
+        ctx.fillStyle = C.gold;
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-24, bracketY + 2);
+        ctx.lineTo(0, bracketY - 3);
+        ctx.lineTo(24, bracketY + 2);
+        ctx.lineTo(24, bracketY + 12);
+        ctx.lineTo(0, bracketY + 16);
+        ctx.lineTo(-24, bracketY + 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Isometric 3D Black "LOAD" Cube
+        const cubeTopY = bracketY + 12;
+        const cubeH = 66;
+        const halfW = 64;
+
+        // Top dark bevel
+        ctx.fillStyle = '#2C3036';
+        ctx.strokeStyle = C.ink;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-halfW, cubeTopY);
+        ctx.lineTo(0, cubeTopY - 8);
+        ctx.lineTo(halfW, cubeTopY);
+        ctx.lineTo(-10, cubeTopY + 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Left face of cube
+        ctx.fillStyle = '#141619';
+        ctx.beginPath();
+        ctx.moveTo(-halfW, cubeTopY);
+        ctx.lineTo(-10, cubeTopY + 8);
+        ctx.lineTo(-10, cubeTopY + 8 + cubeH);
+        ctx.lineTo(-halfW, cubeTopY + cubeH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Front-right main face of cube
+        ctx.fillStyle = '#1A1D22';
+        ctx.beginPath();
+        ctx.moveTo(-10, cubeTopY + 8);
+        ctx.lineTo(halfW, cubeTopY);
+        ctx.lineTo(halfW, cubeTopY + cubeH);
+        ctx.lineTo(-10, cubeTopY + 8 + cubeH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Crisp white "LOAD" label on front-right face
+        ctx.save();
+        ctx.translate(27, cubeTopY + 4 + cubeH * 0.52);
+        ctx.transform(1, -0.11, 0, 1, 0, 0); // subtle isometric shear matching cube face
+        ctx.font = '800 16px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = C.white;
+        ctx.fillText('LOAD', 0, 0);
+        ctx.restore();
+
+        // Reflected Inertia / Gravity Force Vectors on LOAD Cube (when physics overlay active)
+        if (physicsAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = physicsAlpha;
+
+          // Downward Gravity Force Vector (100 kg Payload)
+          const arrowStartY = cubeTopY + cubeH + 14;
+          const pulseLen = 38 + Math.sin(tSec * 6) * 5;
+          ctx.strokeStyle = C.charcoal;
+          ctx.fillStyle = C.charcoal;
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(14, arrowStartY);
+          ctx.lineTo(14, arrowStartY + pulseLen);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(14, arrowStartY + pulseLen + 8);
+          ctx.lineTo(7, arrowStartY + pulseLen - 3);
+          ctx.lineTo(21, arrowStartY + pulseLen - 3);
+          ctx.closePath();
+          ctx.fill();
+
+          // Clean floating engineering tag ("100 kg LOAD")
+          ctx.font = '800 17px "JetBrains Mono", ui-monospace, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = C.ink;
+          ctx.fillText('100 kg PAYLOAD', 14, arrowStartY + pulseLen + 26);
+          ctx.restore();
+        }
+
+        ctx.restore(); // load group
+        ctx.restore(); // root
+      }
+
+      // =========================================================================
+      // 7. LIVE REFLECTED INERTIA & RATIO TELEMETRY OVERLAYS (CLEAN & MINIMAL)
+      // =========================================================================
+      function drawPhysicsTelemetry(tSec, motorAngle, outputAngle, xrayAlpha, physicsAlpha) {
+        // 1. Live Ratio Callout Bridge between Motor (100×) and Gearbox Output (1×)
+        const bridgeAlpha = easeOutCubic(invLerp(1.5, 3.0, tSec));
+        if (bridgeAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = bridgeAlpha;
+
+          // Motor Side Speed Tag ("100× RPM")
+          ctx.font = '800 18px "JetBrains Mono", ui-monospace, monospace';
+          ctx.textAlign = 'left';
+          ctx.fillStyle = C.charcoal;
+          ctx.fillText('MOTOR: 100× SPEED', 52, 344);
+
+          // Animated golden pulse line from motor to gearbox
+          const u = (tSec * 1.8) % 1;
+          ctx.strokeStyle = C.gold;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(118, 356);
+          ctx.lineTo(146, 396);
+          ctx.stroke();
+
+          ctx.fillStyle = C.gold;
+          ctx.beginPath();
+          ctx.arc(lerp(118, 146, u), lerp(356, 396, u), 4, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Gearbox Stage Label (switches smoothly between "100:1 STAGE" and "X-RAY PLANETARY")
+          ctx.textAlign = 'left';
+          ctx.fillStyle = xrayAlpha > 0.4 ? C.gold : C.slateDark;
+          if (xrayAlpha > 0.4) {
+            ctx.fillStyle = C.ink;
+            ctx.fillText('CUTAWAY: PLANETARY 100:1', 316, 344);
+          } else {
+            ctx.fillStyle = C.slateDark;
+            ctx.fillText('OUTPUT: 1× HIGH TORQUE', 316, 344);
+          }
+
+          ctx.restore();
+        }
+
+        // 2. Reflected Inertia Equation & Comparison Visualization (J_motor = J_load / N²)
+        if (physicsAlpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = physicsAlpha;
+
+          const panelY = 975;
+
+          // Subtle architectural divider ticks (no heavy box)
+          ctx.strokeStyle = 'rgba(17, 19, 23, 0.16)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(72, panelY - 26);
+          ctx.lineTo(648, panelY - 26);
+          ctx.stroke();
+
+          // Formula line: J_reflected = J_load ÷ 100²
+          ctx.font = '800 22px "JetBrains Mono", ui-monospace, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = C.ink;
+          ctx.fillText('J_motor = J_load ÷ N² (100² = 10,000)', WIDTH * 0.5, panelY + 4);
+
+          // Live Visual Inertia Comparison Bars (100 kg Load vs 10 g Felt by Motor)
+          const barLeft = 110;
+          const barMaxW = 500;
+
+          // Top Bar: Actual Load Inertia (100%)
+          ctx.font = '700 16px "JetBrains Mono", ui-monospace, monospace';
+          ctx.textAlign = 'left';
+          ctx.fillStyle = C.slateDark;
+          ctx.fillText('ACTUAL ARM INERTIA (100 kg)', barLeft, panelY + 38);
+
+          ctx.fillStyle = C.charcoal;
+          ctx.beginPath();
+          ctx.roundRect(barLeft, panelY + 46, barMaxW, 12, 6);
+          ctx.fill();
+
+          // Bottom Bar: Reflected Inertia at Motor (1 / 10,000th -> golden featherweight sliver)
+          ctx.fillStyle = C.ink;
+          ctx.fillText('MOTOR FELT INERTIA (÷ 10,000 = 10 g)', barLeft, panelY + 80);
+
+          ctx.fillStyle = 'rgba(17, 19, 23, 0.09)';
+          ctx.beginPath();
+          ctx.roundRect(barLeft, panelY + 88, barMaxW, 12, 6);
+          ctx.fill();
+
+          // Animated golden pulse sliver on reflected bar
+          const pulseW = 14 + Math.sin(tSec * 8) * 3;
+          ctx.fillStyle = C.gold;
+          ctx.beginPath();
+          ctx.roundRect(barLeft, panelY + 88, pulseW, 12, 6);
+          ctx.fill();
+
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // 8. BOTTOM CHARCOAL CALLOUT BADGE (matching "ARM FEEL TEN" badge style)
+      // =========================================================================
+      function drawBottomCalloutBadge(tSec) {
+        const pop = easeOutBack(invLerp(0.8, 1.6, tSec));
+        if (pop <= 0.01) return;
+
+        // Smoothly morphs badge copy across the 60s explanation without hard cuts
+        let goldWord = 'ARM';
+        let greyWord = 'FEELS 10,000× LIGHTER';
+        if (tSec >= 14 && tSec < 32) {
+          goldWord = '100:1';
+          greyWord = 'PLANETARY REDUCTION';
+        } else if (tSec >= 32 && tSec < 48) {
+          goldWord = 'J ÷ N²';
+          greyWord = 'REFLECTED INERTIA';
+        }
+
+        // Cross-fade alpha around transition boundaries (14s, 32s, 48s)
+        const fade14 = 1 - Math.exp(-Math.pow((tSec - 14) / 0.45, 2)) * 0.7;
+        const fade32 = 1 - Math.exp(-Math.pow((tSec - 32) / 0.45, 2)) * 0.7;
+        const fade48 = 1 - Math.exp(-Math.pow((tSec - 48) / 0.45, 2)) * 0.7;
+        const textAlpha = Math.min(fade14, fade32, fade48);
+
+        ctx.save();
+        ctx.translate(WIDTH * 0.5, 1152);
+        ctx.scale(pop, pop);
+
+        const badgeW = 540;
+        const badgeH = 68;
+
+        // Solid Charcoal Pill Container (#111317) matching reference bottom badge
+        ctx.fillStyle = C.ink;
+        ctx.beginPath();
+        ctx.roundRect(-badgeW * 0.5, -badgeH * 0.5, badgeW, badgeH, 8);
+        ctx.fill();
+
+        // Crisp Gold + Slate-Silver Typography
+        ctx.globalAlpha = textAlpha;
+        ctx.font = '800 30px "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textBaseline = 'middle';
+
+        const fullStr = `${goldWord}  ${greyWord}`;
+        const totalW = ctx.measureText(fullStr).width;
+        const goldW = ctx.measureText(goldWord).width;
+        const startX = -totalW * 0.5;
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = C.gold;
+        ctx.fillText(goldWord, startX, 0);
+
+        // Signature gold underline beneath first keyword (matches "ARM" underline in reference)
+        ctx.fillRect(startX, 18, goldW, 3.5);
+
+        ctx.fillStyle = C.slateLight;
+        ctx.fillText(`  ${greyWord}`, startX + goldW, 0);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. MASTER FRAME RENDERER (24 FPS DETERMINISTIC KINEMATICS)
+      // =========================================================================
+      function renderFrame(frameIndex) {
+        const frame = Math.max(0, Math.min(TOTAL_FRAMES, frameIndex));
+        const tSec = frame / FPS;
+        const globalProgress = frame / TOTAL_FRAMES;
+
+        // Continuous Robotic Arm Lifting Trajectory across 60s:
+        // Combines slow heavy lifting cycles with smooth deceleration & micro-oscillation
+        const liftCycle =
+          -0.06
+          - 0.24 * (0.5 - 0.5 * Math.cos(tSec * (Math.PI * 2) / 12))
+          + 0.04 * Math.sin(tSec * (Math.PI * 2) / 4);
+
+        // Angular velocity (rad/s) derived analytically for realistic pendulum & motor coupling
+        const armVel =
+          -0.24 * 0.5 * ((Math.PI * 2) / 12) * Math.sin(tSec * (Math.PI * 2) / 12)
+          + 0.04 * ((Math.PI * 2) / 4) * Math.cos(tSec * (Math.PI * 2) / 4);
+
+        // Exact 100:1 Gear Ratio Coupling:
+        // Output shaft turns through cumulative travel; motor rotor spins 100x faster!
+        const outputCumulative = tSec * 0.35 - liftCycle * 2.2;
+        const motorAngle = outputCumulative * 100.0;
+
+        // Damped Pendulum Sway & Vertical Pin Bounce on the suspended LOAD cube
+        const swayAngle =
+          -armVel * 0.65
+          + Math.sin(tSec * 4.2) * 0.045 * (0.4 + 0.6 * Math.abs(armVel) * 4);
+        const bounceY = Math.sin(tSec * 8.4) * (1.2 + Math.abs(armVel) * 14);
+
+        // Smooth X-Ray Cutaway Windows (00:12 - 00:34 and 00:46 - 00:56)
+        const xrayWindow1 = smoothstep(11.5, 13.5, tSec) * (1 - smoothstep(32.5, 34.5, tSec));
+        const xrayWindow2 = smoothstep(45.5, 47.5, tSec) * (1 - smoothstep(55.5, 57.5, tSec));
+        const xrayAlpha = Math.max(xrayWindow1, xrayWindow2);
+
+        // Smooth Reflected Inertia Physics Overlay Window (00:26 - 00:58)
+        const physicsAlpha = smoothstep(25.5, 27.5, tSec) * (1 - smoothstep(57.5, 59.5, tSec));
+
+        // 1. Background & Rotating Blueprint Gears
+        drawBackground(tSec);
+
+        // 2. Top Header ("100 : 1 GEARBOX" / "10,000× LIGHTER")
+        drawHeader(tSec, physicsAlpha);
+
+        // 3. Isometric Pedestal, Column & Live Load-Transfer Stress Lines
+        const loadStress = clamp01(0.35 + Math.abs(armVel) * 3.5);
+        drawPedestalAndColumn(tSec, liftCycle, loadStress);
+
+        // 4. Live Working 100:1 Gearbox, High-Speed Motor & Cutaway Planetary Gears
+        drawGearboxAndMotor(tSec, motorAngle, outputCumulative, liftCycle, xrayAlpha, loadStress);
+
+        // 5. Horizontal Boom Arm & Pendulum "LOAD" Cube
+        drawArmAndLoad(tSec, liftCycle, armVel, swayAngle, bounceY, physicsAlpha);
+
+        // 6. Live Mechanical Ratio & Reflected Inertia Telemetry
+        drawPhysicsTelemetry(tSec, motorAngle, outputCumulative, xrayAlpha, physicsAlpha);
+
+        // 7. Bottom Charcoal & Gold Callout Badge
+        drawBottomCalloutBadge(tSec);
+
+        // 8. Fixed Top 4px Progress Bar & Running Timer (00:00 / 01:00)
+        drawTopBarAndTimer(tSec, globalProgress);
+      }
+
+      // =========================================================================
+      // 10. DETERMINISTIC 24 FPS PLAYBACK ENGINE & CLICK-TO-RESTART
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+        const elapsedMs = now - startTime;
+        const targetFrame = Math.min(
+          TOTAL_FRAMES,
+          Math.floor(elapsedMs / FRAME_INTERVAL)
+        );
+
+        if (targetFrame !== lastRenderedFrame) {
+          lastRenderedFrame = targetFrame;
+          renderFrame(targetFrame);
+        }
+
+        if (targetFrame < TOTAL_FRAMES) {
+          requestAnimationFrame(tick);
+        }
+      }
+
+      // Click anywhere on canvas restarts cleanly from frame 0 (00:00)
+      canvas.addEventListener('click', function () {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+
+      window.onload = function () {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      };
+    })();
+  </script>
+</body>
+</html>

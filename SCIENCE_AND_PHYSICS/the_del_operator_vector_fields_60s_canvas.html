@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>The Del Operator — 60s Vertical Sequence</title>
+  <style>
+    /* Full-bleed obsidian viewport with zero external controls, buttons, or chrome */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #090B0E;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    /* Exact 9:16 (720x1280) vertical aspect ratio fitted cleanly inside any viewport */
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #0D0F12;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sceneCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOCKED TIMING & RESOLUTION CONSTANTS (720x1280 @ 24 FPS, 60.0s EXACT)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS; // ~41.6667 ms per frame
+      const TOTAL_DURATION = 60.0;       // Exact 60 seconds (01:00)
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION; // 1,440 frames (0 .. 1440)
+
+      const canvas = document.getElementById('sceneCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      canvas.width = LOGICAL_WIDTH;
+      canvas.height = LOGICAL_HEIGHT;
+
+      // =========================================================================
+      // 2. COLOR TOKENS & MATH HELPERS
+      // =========================================================================
+      const PALETTE = {
+        bgObsidian: '#0D0F12',
+        bgRadialCenter: '#161A20',
+        fgPrimary: '#F3F5F8',
+        fgSecondary: '#A7B0BA',
+        fgMuted: '#76818E',
+        accentCoral: '#E05A47',
+        accentCoralBright: '#F2715E',
+        accentTeal: '#4A8B85',
+        accentTealBright: '#64ACA5'
+      };
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeInOutSine(t) {
+        const u = clamp(t, 0, 1);
+        return -(Math.cos(Math.PI * u) - 1) / 2;
+      }
+
+      function seededRandom(seed) {
+        const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      function formatClock(seconds) {
+        const s = clamp(Math.floor(seconds + 0.0001), 0, 60);
+        const mins = String(Math.floor(s / 60)).padStart(2, '0');
+        const secs = String(s % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      function formatSignedScalar(val) {
+        const sign = val >= 0 ? '+' : '-';
+        return `${sign}${Math.abs(val).toFixed(2)}`;
+      }
+
+      // =========================================================================
+      // 3. SHARED ARROWHEAD & VECTOR DRAWING UTILITIES
+      // =========================================================================
+      function drawArrowHead(ctx, x, y, angleRad, size, color) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angleRad);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(size, 0);
+        ctx.lineTo(-size * 0.72, -size * 0.56);
+        ctx.lineTo(-size * 0.42, 0);
+        ctx.lineTo(-size * 0.72, size * 0.56);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4. HEADER & DEL OPERATOR EQUATION (TOP SAFE REGION, y = 0..330)
+      // =========================================================================
+      function drawTopProgressAndHeader(ctx, elapsedSeconds, t) {
+        // 1. Ultra-thin 3.5px progress bar fixed at absolute top edge (0% -> 100%)
+        const barHeight = 3.5;
+        ctx.fillStyle = 'rgba(243, 245, 248, 0.12)';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, barHeight);
+
+        ctx.fillStyle = PALETTE.accentCoral;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH * t, barHeight);
+
+        // 2. Minimal borderless topic title ("The Del Operator") & clock ("00:00 / 01:00")
+        const headerY = 26;
+        ctx.save();
+        ctx.textBaseline = 'top';
+
+        ctx.font = '600 18px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('The Del Operator', 32, headerY);
+
+        ctx.font = '500 16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.fgSecondary;
+        ctx.fillText(`${formatClock(elapsedSeconds)} / 01:00`, LOGICAL_WIDTH - 32, headerY + 1);
+        ctx.restore();
+
+        // 3. Centered mathematical Del Operator definition block (y ~ 115..275)
+        const delBreath = Math.sin(elapsedSeconds * 0.42) * 0.025;
+        ctx.save();
+        ctx.translate(LOGICAL_WIDTH * 0.5, 194);
+        ctx.scale(1 + delBreath * 0.35, 1 + delBreath * 0.35);
+
+        // Title above formula: "The Del Operator"
+        ctx.font = '600 32px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('The Del Operator', 0, -68);
+
+        // Formula: ∇ = ( ∂/∂x , ∂/∂y , ∂/∂z )
+        ctx.font = '500 34px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('∇  =', -228, 12);
+
+        // Left parenthesis
+        ctx.font = '300 68px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PALETTE.fgSecondary;
+        ctx.fillText('(', -182, 10);
+
+        // Three partial derivative fractions: ∂/∂x, ∂/∂y, ∂/∂z
+        const vars = ['x', 'y', 'z'];
+        const colCenters = [-115, 12, 138];
+        for (let i = 0; i < 3; i++) {
+          const cx = colCenters[i];
+          const pulse = 0.82 + 0.18 * Math.sin(elapsedSeconds * 0.9 - i * 1.1);
+
+          // Numerator ∂
+          ctx.font = '500 26px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PALETTE.fgPrimary;
+          ctx.fillText('∂', cx, -13);
+
+          // Fraction bar
+          ctx.strokeStyle = `rgba(243, 245, 248, ${pulse.toFixed(2)})`;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(cx - 26, 12);
+          ctx.lineTo(cx + 26, 12);
+          ctx.stroke();
+
+          // Denominator ∂x / ∂y / ∂z
+          ctx.font = '500 25px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+          ctx.fillStyle = PALETTE.fgSecondary;
+          ctx.fillText(`∂${vars[i]}`, cx, 36);
+
+          // Commas between terms
+          if (i < 2) {
+            ctx.font = '500 32px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+            ctx.fillStyle = PALETTE.fgSecondary;
+            ctx.fillText(',', cx + 62, 22);
+          }
+        }
+
+        // Right parenthesis
+        ctx.font = '300 68px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.fillStyle = PALETTE.fgSecondary;
+        ctx.fillText(')', 206, 10);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. QUADRANT 1 (UPPER-LEFT): GRADIENT (∇f)
+      //    3D undulating scalar elevation mesh + glowing sample point + red
+      //    steepest-ascent arrow dynamically climbing & orienting along slope.
+      // =========================================================================
+      function evalGradientSurface(u, v, timeSec) {
+        // u, v in [-1, 1]
+        const waveShift = timeSec * 0.55;
+        const peak1 = 0.62 * Math.exp(-((u + 0.34) * (u + 0.34) * 5.5 + (v + 0.12) * (v + 0.12) * 5.5));
+        const peak2 = 0.72 * Math.exp(-((u - 0.26) * (u - 0.26) * 5.0 + (v - 0.18) * (v - 0.18) * 5.0));
+        const ripple = 0.14 * Math.sin(u * 3.4 + waveShift) * Math.cos(v * 3.2 - waveShift * 0.7);
+        return peak1 + peak2 + ripple - 0.12;
+      }
+
+      function projectIso3D(u, v, z, centerX, centerY, scaleX, scaleY, scaleZ) {
+        // Isometric-like projection with u right-up, v right-down, z upward (-y)
+        const px = centerX + (u - v * 0.72) * scaleX;
+        const py = centerY + (u * 0.34 + v * 0.56) * scaleY - z * scaleZ;
+        return { x: px, y: py };
+      }
+
+      function drawGradientQuadrant(ctx, elapsedSeconds) {
+        const quadCenterX = 182;
+        const labelTopY = 342;
+        const meshCenterY = 532;
+        const scaleX = 112;
+        const scaleY = 78;
+        const scaleZ = 78;
+
+        ctx.save();
+
+        // Section Heading: "Gradient"
+        ctx.font = '500 24px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('Gradient', quadCenterX, labelTopY);
+
+        // Compute 18x18 surface grid points
+        const cols = 18;
+        const rows = 18;
+        const grid = [];
+        for (let r = 0; r <= rows; r++) {
+          const v = (r / rows) * 2 - 1;
+          const rowPts = [];
+          for (let c = 0; c <= cols; c++) {
+            const u = (c / cols) * 2 - 1;
+            const z = evalGradientSurface(u, v, elapsedSeconds);
+            const pt = projectIso3D(u, v, z, quadCenterX, meshCenterY, scaleX, scaleY, scaleZ);
+            rowPts.push({ u, v, z, x: pt.x, y: pt.y });
+          }
+          grid.push(rowPts);
+        }
+
+        // Subtle dark slate elevation fill per quad cell + crisp silver wireframe
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const p00 = grid[r][c];
+            const p10 = grid[r][c + 1];
+            const p11 = grid[r + 1][c + 1];
+            const p01 = grid[r + 1][c];
+
+            const avgZ = (p00.z + p10.z + p11.z + p01.z) * 0.25;
+            const elevationNorm = clamp((avgZ + 0.25) / 0.95, 0, 1);
+
+            ctx.fillStyle = `rgba(${Math.round(lerp(24, 62, elevationNorm))}, ${Math.round(lerp(29, 76, elevationNorm))}, ${Math.round(lerp(36, 86, elevationNorm))}, 0.72)`;
+            ctx.beginPath();
+            ctx.moveTo(p00.x, p00.y);
+            ctx.lineTo(p10.x, p10.y);
+            ctx.lineTo(p11.x, p11.y);
+            ctx.lineTo(p01.x, p01.y);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(215, 223, 232, 0.34)';
+            ctx.lineWidth = 1.0;
+            ctx.stroke();
+          }
+        }
+
+        // Orbiting/climbing sample point along a smooth ascent trajectory on the surface
+        const orbitAngle = elapsedSeconds * 0.42;
+        const sampleU = Math.cos(orbitAngle) * 0.46 + 0.06;
+        const sampleV = Math.sin(orbitAngle * 0.85) * 0.44 + 0.04;
+        const sampleZ = evalGradientSurface(sampleU, sampleV, elapsedSeconds);
+        const pOrigin = projectIso3D(sampleU, sampleV, sampleZ, quadCenterX, meshCenterY, scaleX, scaleY, scaleZ);
+
+        // Numerical partial derivatives ∂f/∂u and ∂f/∂v for steepest ascent direction
+        const eps = 0.025;
+        const dFdU = (evalGradientSurface(sampleU + eps, sampleV, elapsedSeconds) - evalGradientSurface(sampleU - eps, sampleV, elapsedSeconds)) / (2 * eps);
+        const dFdV = (evalGradientSurface(sampleU, sampleV + eps, elapsedSeconds) - evalGradientSurface(sampleU, sampleV - eps, elapsedSeconds)) / (2 * eps);
+
+        const gradMag = Math.max(0.18, Math.hypot(dFdU, dFdV));
+        const stepU = (dFdU / gradMag) * 0.42;
+        const stepV = (dFdV / gradMag) * 0.42;
+        const targetU = clamp(sampleU + stepU, -0.95, 0.95);
+        const targetV = clamp(sampleV + stepV, -0.95, 0.95);
+        const targetZ = evalGradientSurface(targetU, targetV, elapsedSeconds) + 0.34;
+        const pTip = projectIso3D(targetU, targetV, targetZ, quadCenterX, meshCenterY, scaleX, scaleY, scaleZ);
+
+        // Red steepest-ascent vector arrow climbing along the gradient
+        ctx.strokeStyle = PALETTE.accentCoral;
+        ctx.lineWidth = 3.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(pOrigin.x, pOrigin.y);
+        ctx.lineTo(pTip.x, pTip.y);
+        ctx.stroke();
+
+        const arrowAngle = Math.atan2(pTip.y - pOrigin.y, pTip.x - pOrigin.x);
+        drawArrowHead(ctx, pTip.x, pTip.y, arrowAngle, 12, PALETTE.accentCoralBright);
+
+        // Glowing sample point marker on the surface
+        const glowPulse = 0.75 + 0.25 * Math.sin(elapsedSeconds * 2.4);
+        ctx.fillStyle = `rgba(243, 245, 248, ${(0.25 * glowPulse).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(pOrigin.x, pOrigin.y, 11 * glowPulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.beginPath();
+        ctx.arc(pOrigin.x, pOrigin.y, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = PALETTE.bgObsidian;
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Notation label beneath mesh: ∇f
+        ctx.font = '500 28px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('∇f', quadCenterX, 668);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. QUADRANT 2 (UPPER-RIGHT): DIVERGENCE (∇·F)
+      //    Radiating particle field pulsing smoothly outward/inward around a
+      //    central source/sink with directional vectors & live scalar readout.
+      // =========================================================================
+      const divergenceParticles = [];
+      for (let i = 0; i < 140; i++) {
+        const r1 = seededRandom(i * 3.7 + 1.3);
+        const r2 = seededRandom(i * 7.1 + 2.9);
+        const r3 = seededRandom(i * 11.3 + 4.1);
+        const angle = r1 * Math.PI * 2;
+        const radialNorm = Math.sqrt(r2); // Uniform area distribution inside disc
+        divergenceParticles.push({
+          angle,
+          radialNorm,
+          size: 1.5 + r3 * 2.6,
+          speedOffset: 0.75 + r2 * 0.55,
+          phase: r1 * Math.PI * 2
+        });
+      }
+
+      function drawDivergenceQuadrant(ctx, elapsedSeconds) {
+        const quadCenterX = 538;
+        const labelTopY = 342;
+        const fieldCenterY = 516;
+        const maxRadius = 128;
+
+        ctx.save();
+
+        // Section Heading: "Divergence"
+        ctx.font = '500 24px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('Divergence', quadCenterX, labelTopY);
+
+        // Smooth 60-second source/sink expansion & contraction wave
+        // Oscillates smoothly between outward expansion (+0.85) and inward contraction (-0.65)
+        const divWave = Math.sin(elapsedSeconds * 0.24) * 0.72 + Math.cos(elapsedSeconds * 0.11) * 0.18;
+        const flowSign = divWave >= 0 ? 1 : -1;
+
+        // Subtle radial field guide ring
+        ctx.strokeStyle = 'rgba(167, 176, 186, 0.12)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(quadCenterX, fieldCenterY, maxRadius * 0.96, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Central source/sink core glow
+        const coreGlowRadius = 14 + Math.abs(divWave) * 10;
+        const coreGrad = ctx.createRadialGradient(
+          quadCenterX, fieldCenterY, 1,
+          quadCenterX, fieldCenterY, coreGlowRadius * 2.2
+        );
+        if (flowSign >= 0) {
+          coreGrad.addColorStop(0.0, 'rgba(224, 90, 71, 0.55)');
+          coreGrad.addColorStop(0.5, 'rgba(224, 90, 71, 0.16)');
+          coreGrad.addColorStop(1.0, 'rgba(224, 90, 71, 0)');
+        } else {
+          coreGrad.addColorStop(0.0, 'rgba(100, 172, 165, 0.50)');
+          coreGrad.addColorStop(0.5, 'rgba(100, 172, 165, 0.15)');
+          coreGrad.addColorStop(1.0, 'rgba(74, 139, 133, 0)');
+        }
+        ctx.fillStyle = coreGrad;
+        ctx.beginPath();
+        ctx.arc(quadCenterX, fieldCenterY, coreGlowRadius * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Radiating / converging particle cloud + subtle directional arrows
+        for (let i = 0; i < divergenceParticles.length; i++) {
+          const p = divergenceParticles[i];
+          const flowCycle = ((p.radialNorm + elapsedSeconds * 0.085 * p.speedOffset * divWave) % 1 + 1) % 1;
+          const rDist = (0.10 + flowCycle * 0.86) * maxRadius;
+          const swirl = Math.sin(elapsedSeconds * 0.4 + p.phase) * 0.05;
+          const ang = p.angle + swirl;
+
+          const px = quadCenterX + Math.cos(ang) * rDist;
+          const py = fieldCenterY + Math.sin(ang) * rDist;
+
+          const edgeFade = smoothstep(0.04, 0.16, flowCycle) * (1 - smoothstep(0.84, 0.99, flowCycle));
+          const alpha = clamp(edgeFade * 0.92, 0.08, 0.95);
+
+          ctx.fillStyle = `rgba(243, 245, 248, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, p.size, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Every 10th particle renders a crisp radial vector tail & arrowhead
+          if (i % 10 === 0 && flowCycle > 0.18 && flowCycle < 0.85) {
+            const vecLen = 14 + Math.abs(divWave) * 7;
+            const dirAngle = flowSign >= 0 ? ang : ang + Math.PI;
+            const tx = px + Math.cos(dirAngle) * vecLen;
+            const ty = py + Math.sin(dirAngle) * vecLen;
+            const vecColor = flowSign >= 0 ? PALETTE.accentCoral : PALETTE.accentTealBright;
+
+            ctx.strokeStyle = vecColor;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(px, py);
+            ctx.lineTo(tx, ty);
+            ctx.stroke();
+
+            drawArrowHead(ctx, tx, ty, dirAngle, 6.2, vecColor);
+          }
+        }
+
+        // Live scalar divergence readout beneath field: ∇·F = +0.58 (dynamic across 60s)
+        const readoutY = 668;
+        ctx.font = '500 25px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('∇·F =', quadCenterX + 8, readoutY);
+
+        ctx.textAlign = 'left';
+        ctx.font = '600 25px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = divWave >= 0 ? PALETTE.accentCoral : PALETTE.accentTealBright;
+        ctx.fillText(formatSignedScalar(divWave), quadCenterX + 16, readoutY + 1);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. QUADRANT 3 (LOWER-LEFT): CURL (∇×F)
+      //    Concentric tilted circulation loops with orbiting directional arrowheads
+      //    around a central vertical rotation axis & local curl paddle indicator.
+      // =========================================================================
+      function drawCurlQuadrant(ctx, elapsedSeconds) {
+        const quadCenterX = 182;
+        const labelTopY = 768;
+        const loopCenterY = 958;
+        const axisTopY = 816;
+        const axisBotY = 1096;
+
+        ctx.save();
+
+        // Section Heading: "Curl"
+        ctx.font = '500 24px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('Curl', quadCenterX, labelTopY);
+
+        // Gentle perspective tilt breathing across 60 seconds
+        const tiltScaleY = 0.34 + Math.sin(elapsedSeconds * 0.35) * 0.03;
+
+        // Concentric tilted circulation loops at multiple vertical heights
+        const loopRings = [
+          { rx: 118, yOff: -48, speed: 0.42, phase: 0.0, arrows: 4 },
+          { rx: 112, yOff: -12, speed: 0.46, phase: 1.1, arrows: 4 },
+          { rx: 104, yOff:  24, speed: 0.50, phase: 2.2, arrows: 4 },
+          { rx: 94,  yOff:  58, speed: 0.44, phase: 3.3, arrows: 3 }
+        ];
+
+        for (let i = 0; i < loopRings.length; i++) {
+          const ring = loopRings[i];
+          const cy = loopCenterY + ring.yOff;
+          const ry = ring.rx * tiltScaleY;
+
+          // Circulation ellipse path
+          ctx.strokeStyle = 'rgba(218, 226, 236, 0.36)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.ellipse(quadCenterX, cy, ring.rx, ry, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Orbiting directional arrowheads along the circulation loop
+          for (let a = 0; a < ring.arrows; a++) {
+            const theta = elapsedSeconds * ring.speed + ring.phase + (a / ring.arrows) * Math.PI * 2;
+            const ax = quadCenterX + Math.cos(theta) * ring.rx;
+            const ay = cy + Math.sin(theta) * ry;
+
+            // Tangent vector of ellipse: (-rx*sin(theta), ry*cos(theta))
+            const tx = -ring.rx * Math.sin(theta);
+            const ty = ry * Math.cos(theta);
+            const tangentAngle = Math.atan2(ty, tx);
+
+            const depthAlpha = 0.55 + 0.45 * Math.sin(theta);
+            ctx.globalAlpha = clamp(depthAlpha, 0.35, 1.0);
+            drawArrowHead(ctx, ax, ay, tangentAngle, 8.5, PALETTE.fgPrimary);
+            ctx.globalAlpha = 1.0;
+          }
+        }
+
+        // Local curl rotation indicator (small spinning paddle/vane off-axis)
+        const vaneAngle = elapsedSeconds * 1.45;
+        const vaneX = quadCenterX + 36;
+        const vaneY = loopCenterY + 14;
+        ctx.save();
+        ctx.translate(vaneX, vaneY);
+        ctx.rotate(vaneAngle);
+        ctx.strokeStyle = PALETTE.accentTealBright;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-16, 0);
+        ctx.lineTo(16, 0);
+        ctx.moveTo(0, -14);
+        ctx.lineTo(0, 14);
+        ctx.stroke();
+        ctx.restore();
+
+        // Central vertical curl rotation axis & upward red curl vector arrow
+        ctx.strokeStyle = PALETTE.accentCoral;
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.moveTo(quadCenterX, axisBotY);
+        ctx.lineTo(quadCenterX, axisTopY + 12);
+        ctx.stroke();
+
+        drawArrowHead(ctx, quadCenterX, axisTopY + 10, -Math.PI * 0.5, 12, PALETTE.accentCoralBright);
+
+        // Notation label beneath curl diagram: ∇×F
+        ctx.font = '500 28px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('∇×F', quadCenterX, 1138);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. QUADRANT 4 (LOWER-RIGHT): LAPLACIAN (∇²f)
+      //    3D curved scalar surface with smooth elevation waves, cool teal-to-coral
+      //    curvature shading, highlighted local curvature cell & live readout.
+      // =========================================================================
+      function evalLaplacianSurface(u, v, timeSec) {
+        // Smooth radial dome & saddle/wave curvature whose Laplacian ∇²f evolves smoothly
+        const r2 = u * u + v * v;
+        const wave = Math.sin(timeSec * 0.42);
+        const dome = 0.68 * Math.exp(-r2 * 2.15) * (0.85 + 0.22 * wave);
+        const rim = 0.14 * Math.cos(u * 2.6 + timeSec * 0.35) * Math.cos(v * 2.6 - timeSec * 0.3);
+        return dome + rim - 0.10;
+      }
+
+      function evalLaplacianValue(timeSec) {
+        // Smoothly evolving scalar Laplacian readout around +0.72
+        return 0.72 + Math.sin(timeSec * 0.42) * 0.24 + Math.cos(timeSec * 0.19) * 0.08;
+      }
+
+      function drawLaplacianQuadrant(ctx, elapsedSeconds) {
+        const quadCenterX = 538;
+        const labelTopY = 768;
+        const meshCenterY = 982;
+        const scaleX = 114;
+        const scaleY = 76;
+        const scaleZ = 82;
+
+        ctx.save();
+
+        // Section Heading: "Laplacian"
+        ctx.font = '500 24px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('Laplacian', quadCenterX, labelTopY);
+
+        const cols = 18;
+        const rows = 18;
+        const grid = [];
+
+        for (let r = 0; r <= rows; r++) {
+          const v = (r / rows) * 2 - 1;
+          const rowPts = [];
+          for (let c = 0; c <= cols; c++) {
+            const u = (c / cols) * 2 - 1;
+            const z = evalLaplacianSurface(u, v, elapsedSeconds);
+            const pt = projectIso3D(u, v, z, quadCenterX, meshCenterY, scaleX, scaleY, scaleZ);
+            rowPts.push({ u, v, z, x: pt.x, y: pt.y });
+          }
+          grid.push(rowPts);
+        }
+
+        // Shade surface cells from cool teal (#4A8B85) on outer/concave slopes to warm
+        // coral (#E05A47) near the convex central peak where curvature is positive
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const p00 = grid[r][c];
+            const p10 = grid[r][c + 1];
+            const p11 = grid[r + 1][c + 1];
+            const p01 = grid[r + 1][c];
+
+            const avgU = (p00.u + p10.u + p11.u + p01.u) * 0.25;
+            const avgV = (p00.v + p10.v + p11.v + p01.v) * 0.25;
+            const avgZ = (p00.z + p10.z + p11.z + p01.z) * 0.25;
+
+            const radialDist = Math.sqrt(avgU * avgU + avgV * avgV);
+            const peakBlend = clamp((avgZ + 0.05) / 0.72, 0, 1) * (1 - clamp(radialDist * 0.65, 0, 0.85));
+
+            // Teal base (#4A8B85 -> rgb(74,139,133)) blending toward coral (#E05A47 -> rgb(224,90,71))
+            const cr = Math.round(lerp(66, 224, peakBlend));
+            const cg = Math.round(lerp(128, 90, peakBlend));
+            const cb = Math.round(lerp(124, 71, peakBlend));
+
+            ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, 0.62)`;
+            ctx.beginPath();
+            ctx.moveTo(p00.x, p00.y);
+            ctx.lineTo(p10.x, p10.y);
+            ctx.lineTo(p11.x, p11.y);
+            ctx.lineTo(p01.x, p01.y);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(220, 232, 238, 0.28)';
+            ctx.lineWidth = 0.95;
+            ctx.stroke();
+          }
+        }
+
+        // Highlighted local curvature ring & glowing point on the lower-right slope
+        const spotAngle = elapsedSeconds * 0.35 + 0.65;
+        const spotU = 0.26 + Math.cos(spotAngle) * 0.14;
+        const spotV = 0.34 + Math.sin(spotAngle) * 0.12;
+        const spotZ = evalLaplacianSurface(spotU, spotV, elapsedSeconds);
+        const spotPt = projectIso3D(spotU, spotV, spotZ, quadCenterX, meshCenterY, scaleX, scaleY, scaleZ);
+
+        ctx.save();
+        ctx.translate(spotPt.x, spotPt.y);
+        ctx.rotate(-0.22);
+        ctx.strokeStyle = 'rgba(243, 245, 248, 0.82)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 26, 11, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = PALETTE.accentCoralBright;
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Live scalar Laplacian readout beneath surface: ∇²f = +0.72
+        const lapVal = evalLaplacianValue(elapsedSeconds);
+        const readoutY = 1138;
+        ctx.font = '500 25px "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.fgPrimary;
+        ctx.fillText('∇²f =', quadCenterX + 8, readoutY);
+
+        ctx.textAlign = 'left';
+        ctx.font = '600 25px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = PALETTE.accentCoral;
+        ctx.fillText(formatSignedScalar(lapVal), quadCenterX + 16, readoutY + 1);
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. MASTER FRAME COMPOSITOR (720 x 1280)
+      // =========================================================================
+      function renderFrame(elapsedSeconds) {
+        const t = clamp(elapsedSeconds / TOTAL_DURATION, 0, 1);
+
+        // 1. Deep obsidian background with subtle radial depth (#0D0F12)
+        const bgGrad = ctx.createRadialGradient(
+          LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.44, 60,
+          LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.5, 780
+        );
+        bgGrad.addColorStop(0.0, PALETTE.bgRadialCenter);
+        bgGrad.addColorStop(0.65, PALETTE.bgObsidian);
+        bgGrad.addColorStop(1.0, '#090B0E');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle micro-motion camera breathe (1.000 -> 1.012) across the 60s sequence
+        const microZoom = 1.0 + Math.sin(t * Math.PI) * 0.012;
+        ctx.save();
+        ctx.translate(LOGICAL_WIDTH * 0.5, LOGICAL_HEIGHT * 0.54);
+        ctx.scale(microZoom, microZoom);
+        ctx.translate(-LOGICAL_WIDTH * 0.5, -LOGICAL_HEIGHT * 0.54);
+
+        // 2. Four vector calculus field diagrams in balanced borderless layout
+        drawGradientQuadrant(ctx, elapsedSeconds);
+        drawDivergenceQuadrant(ctx, elapsedSeconds);
+        drawCurlQuadrant(ctx, elapsedSeconds);
+        drawLaplacianQuadrant(ctx, elapsedSeconds);
+
+        ctx.restore();
+
+        // 3. Top fixed progress bar, title ("The Del Operator"), and timer ("00:00 / 01:00")
+        drawTopProgressAndHeader(ctx, elapsedSeconds, t);
+      }
+
+      // =========================================================================
+      // 10. DETERMINISTIC 24 FPS FRAME-STEP LOOP (EXACT 60.0s / 1,440 FRAMES)
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+      let isFinished = false;
+
+      function restartSequence() {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        isFinished = false;
+        renderFrame(0);
+      }
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        if (!isFinished) {
+          const elapsedMs = now - startTime;
+          const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_INTERVAL));
+
+          if (currentFrame !== lastRenderedFrame) {
+            lastRenderedFrame = currentFrame;
+            const exactSeconds = currentFrame / FPS;
+            renderFrame(exactSeconds);
+
+            if (currentFrame >= TOTAL_FRAMES) {
+              isFinished = true;
+            }
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Tap/click canvas after 01:00 completion to replay cleanly from 00:00
+      canvas.addEventListener('click', () => {
+        if (isFinished) {
+          restartSequence();
+        }
+      });
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>

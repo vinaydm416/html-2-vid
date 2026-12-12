@@ -1,0 +1,1927 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>How a Cyclone Vacuum Works — 60s Technical Cross-Section</title>
+  <style>
+    /* Full-bleed dark viewport framing with zero external HTML controls or scrollbars */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background-color: #0B0D10;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    /* Crisp 9:16 (720x1280) responsive canvas fit */
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 9 / 16));
+      height: min(100vh, calc(100vw * 16 / 9));
+      aspect-ratio: 9 / 16;
+      background-color: #F7F6F1;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sceneCanvas" width="720" height="1280"></canvas>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOCKED TIMING & RESOLUTION CONSTANTS (720x1280 @ 24 FPS, 60.0s EXACT)
+      // =========================================================================
+      const LOGICAL_WIDTH = 720;
+      const LOGICAL_HEIGHT = 1280;
+      const FPS = 24;
+      const FRAME_INTERVAL = 1000 / FPS; // ~41.6667 ms per frame
+      const TOTAL_DURATION = 60.0;       // Exact 60 seconds
+      const TOTAL_FRAMES = FPS * TOTAL_DURATION; // 1,440 frames
+
+      const canvas = document.getElementById('sceneCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      canvas.width = LOGICAL_WIDTH;
+      canvas.height = LOGICAL_HEIGHT;
+
+      // =========================================================================
+      // 2. TECHNICAL DRAFTING COLOR PALETTE & MATH HELPERS
+      // =========================================================================
+      const COLORS = {
+        paper: '#F7F6F1',
+        paperTint: '#EFECE3',
+        ink: '#22252A',
+        inkSoft: '#5A606A',
+        inkMuted: '#888E98',
+        ruleLight: '#DCD8CE',
+        ecoBlue: '#2D6CDF',
+        boostRed: '#D64545',
+        waterBlue: '#4A90E2',
+        waterFill: 'rgba(74, 144, 226, 0.36)',
+        batteryTeal: '#4A90A4',
+        copperCoil: '#C86D3B',
+        impellerSteel: '#5E6673',
+        dustCoarse: '#7A5638',
+        dustFine: '#B59472',
+        carpetBase: '#A8896C',
+        carpetDark: '#7C624A'
+      };
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function seededRandom(seed) {
+        const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+        return x - Math.floor(x);
+      }
+
+      function formatClock(seconds) {
+        const s = clamp(Math.floor(seconds + 0.0001), 0, 60);
+        const mins = String(Math.floor(s / 60)).padStart(2, '0');
+        const secs = String(s % 60).padStart(2, '0');
+        return `${mins}:${secs}`;
+      }
+
+      // =========================================================================
+      // 3. DETERMINISTIC TELEMETRY & PHYSICS MODEL ACROSS ALL 60.0 SECONDS
+      // =========================================================================
+      /**
+       * Evaluates instantaneous motor power, RPM, pressures, and manometer height
+       * at any elapsed time `tSec` in [0, 60]:
+       *  - 00:00 - 00:05 : STARTUP ramp from atmospheric 101.3 kPa -> Eco Mode
+       *  - 00:05 - 00:25 : ECO MODE (~90,000 rpm, bin p = 92.3 kPa, h = 92 cm)
+       *  - 00:25 - 00:45 : BOOST MODE (~120,000 rpm, bin p = 85.4 kPa, h = 158 cm)
+       *  - 00:45 - 01:00 : ECO RECOVERY (~90,000 rpm, bin p = 92.3 kPa, h = 92 cm)
+       */
+      function getTelemetryAt(tSec) {
+        const t = clamp(tSec, 0, TOTAL_DURATION);
+
+        // Smooth S-curve transitions between operating regimes
+        const startupRamp = smoothstep(0.4, 4.8, t);
+        const boostUp = smoothstep(24.0, 27.2, t);
+        const boostDown = 1.0 - smoothstep(44.2, 47.5, t);
+        const boostFactor = boostUp * boostDown; // 0 in Eco, 1 in Boost
+
+        // Micro-oscillation from turbulent airflow (~0.18 kPa ripple)
+        const turbulence =
+          startupRamp *
+          (Math.sin(t * 3.7) * 0.14 + Math.cos(t * 7.1) * 0.07);
+
+        // Bin pressure: 101.3 kPa (off) -> 92.3 kPa (Eco) -> 85.4 kPa (Boost)
+        const ecoBinP = 92.3;
+        const boostBinP = 85.4;
+        const targetBinP = lerp(ecoBinP, boostBinP, boostFactor);
+        const binPressure = lerp(101.3, targetBinP, startupRamp) + turbulence;
+
+        // Pressure drop deltaP = 101.3 - binPressure
+        const deltaP = Math.max(0, 101.3 - binPressure);
+
+        // Water column differential h (cm): 1 kPa ≈ 10.2 cm of water
+        // At 92.3 kPa -> deltaP = 9.0 kPa -> h = 92 cm
+        // At 85.4 kPa -> deltaP = 15.9 kPa -> h = 162 cm (~158-162 cm)
+        const waterHeightCm = deltaP * 10.22;
+
+        // Pre-motor / post-cyclone pressure (slightly deeper vacuum before impeller)
+        const preMotorPressure =
+          lerp(101.3, lerp(88.9, 80.6, boostFactor), startupRamp) + turbulence * 1.1;
+
+        // Nozzle lip suction pressure (96.8 kPa in Eco, 93.4 kPa in Boost)
+        const nozzlePressure =
+          lerp(101.3, lerp(96.8, 93.4, boostFactor), startupRamp) + turbulence * 0.5;
+
+        // Exhaust pressure slightly above ambient (101.9 kPa Eco, 102.6 kPa Boost)
+        const exhaustPressure =
+          lerp(101.3, lerp(101.9, 102.6, boostFactor), startupRamp) - turbulence * 0.3;
+
+        // Motor RPM (0 -> 90,000 Eco -> 120,000 Boost)
+        const rpm = lerp(0, lerp(90000, 120000, boostFactor), startupRamp);
+
+        // Brush bar RPM (0 -> 3,500 Eco -> 4,400 Boost)
+        const brushRpm = lerp(0, lerp(3500, 4400, boostFactor), startupRamp);
+
+        // Continuous integrated phase variables (so angular velocity accelerates smoothly)
+        // Analytic integral of startupRamp + boostFactor ensures zero phase jumps!
+        const integratedPower =
+          t * 0.68 +
+          boostFactor * 0.32 * Math.min(20, Math.max(0, t - 24));
+
+        // Dust bed accumulation level (grows steadily from 0.12 to 0.88 over 60s)
+        const dustFillRatio = lerp(0.14, 0.86, smoothstep(1.0, 59.5, t));
+
+        const isBoost = boostFactor > 0.5;
+        const modeLabel = t < 2.0 ? 'STARTUP' : isBoost ? 'BOOST' : 'ECO';
+
+        return {
+          t,
+          startupRamp,
+          boostFactor,
+          isBoost,
+          modeLabel,
+          binPressure,
+          preMotorPressure,
+          nozzlePressure,
+          exhaustPressure,
+          waterHeightCm,
+          rpm,
+          brushRpm,
+          integratedPower,
+          dustFillRatio
+        };
+      }
+
+      // =========================================================================
+      // 4. PRE-POPULATED PARTICLE POOLS (VORTEX DUST, CLEAN AIR, CARPET FIBERS)
+      // =========================================================================
+      // Helical vortex dust grains spiraling around the mesh shroud inside clear bin
+      const vortexParticles = [];
+      for (let i = 0; i < 68; i++) {
+        const isCoarse = i % 3 !== 0;
+        vortexParticles.push({
+          phase0: seededRandom(i * 3.1 + 0.7) * Math.PI * 2,
+          heightNorm0: seededRandom(i * 5.9 + 1.3),
+          orbitFrac: isCoarse
+            ? 0.74 + seededRandom(i * 7.3) * 0.23 // Thrown outward near clear bin wall
+            : 0.44 + seededRandom(i * 9.7) * 0.28, // Mid-vortex fine dust
+          isCoarse,
+          radius: isCoarse
+            ? 2.1 + seededRandom(i * 11.1) * 1.9
+            : 1.1 + seededRandom(i * 13.3) * 1.1,
+          speedMult: 0.82 + seededRandom(i * 17.7) * 0.42
+        });
+      }
+
+      // Intake wand rising dust particles
+      const wandParticles = [];
+      for (let i = 0; i < 34; i++) {
+        const isCoarse = i % 2 === 0;
+        wandParticles.push({
+          u0: seededRandom(i * 4.3 + 2.1),
+          lane: (seededRandom(i * 8.9 + 0.5) - 0.5) * 0.74,
+          isCoarse,
+          size: isCoarse ? 2.0 + seededRandom(i * 12.1) * 1.6 : 1.1 + seededRandom(i * 15.7),
+          speedMult: 0.85 + seededRandom(i * 19.3) * 0.35
+        });
+      }
+
+      // Clean air streamlines passing through mesh -> cyclone cones -> impeller -> HEPA
+      const cleanAirStreaks = [];
+      for (let i = 0; i < 24; i++) {
+        cleanAirStreaks.push({
+          u0: seededRandom(i * 6.1 + 3.3),
+          side: i % 2 === 0 ? -1 : 1,
+          lane: 0.25 + seededRandom(i * 10.7) * 0.65,
+          speedMult: 0.9 + seededRandom(i * 14.9) * 0.25
+        });
+      }
+
+      // Carpet fibers along the bottom-left floor head close-up
+      const carpetFibers = [];
+      const fiberCount = 64;
+      for (let i = 0; i < fiberCount; i++) {
+        carpetFibers.push({
+          x: 24 + (i / (fiberCount - 1)) * 284,
+          height: 15 + seededRandom(i * 3.9) * 5,
+          baseLean: (seededRandom(i * 7.7) - 0.5) * 3.5,
+          phase: seededRandom(i * 11.9) * Math.PI * 2
+        });
+      }
+
+      // Floor-head agitated dust particles
+      const floorDustParticles = [];
+      for (let i = 0; i < 42; i++) {
+        floorDustParticles.push({
+          u0: seededRandom(i * 2.9 + 1.1),
+          zone: i < 16 ? 'leftAmbient' : i < 30 ? 'brushSweep' : 'suctionThroat',
+          isCoarse: i % 2 === 0,
+          size: 1.3 + seededRandom(i * 13.1) * 1.8,
+          offset: seededRandom(i * 17.3)
+        });
+      }
+
+      // Pre-compute historical curve points for the rolling pressure & manometer graph
+      const graphSamples = [];
+      const totalGraphSteps = 240; // 4 samples per second across 60s
+      for (let i = 0; i <= totalGraphSteps; i++) {
+        const st = (i / totalGraphSteps) * TOTAL_DURATION;
+        graphSamples.push(getTelemetryAt(st));
+      }
+
+      // =========================================================================
+      // 5. TECHNICAL DRAFTING PRIMITIVES & CALLOUT HELPERS
+      // =========================================================================
+      function drawHatchRect(ctx, x, y, w, h, spacing, angleRad, color, lineWidth) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.clip();
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth || 1.0;
+        const diag = Math.hypot(w, h);
+        const cx = x + w * 0.5;
+        const cy = y + h * 0.5;
+
+        ctx.translate(cx, cy);
+        ctx.rotate(angleRad);
+        ctx.beginPath();
+        for (let d = -diag; d <= diag; d += spacing) {
+          ctx.moveTo(d, -diag);
+          ctx.lineTo(d, diag);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawArrow(ctx, x1, y1, x2, y2, color, lineWidth, headSize) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len < 1) return;
+        const ang = Math.atan2(dy, dx);
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = lineWidth || 1.6;
+        ctx.lineCap = 'round';
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        const hs = headSize || 6.5;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - Math.cos(ang - 0.45) * hs, y2 - Math.sin(ang - 0.45) * hs);
+        ctx.lineTo(x2 - Math.cos(ang + 0.45) * hs, y2 - Math.sin(ang + 0.45) * hs);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawCalloutLabel(ctx, text, x, y, align, color, fontSpec) {
+        ctx.save();
+        ctx.font = fontSpec || '500 11.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.textAlign = align || 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = color || COLORS.ink;
+        ctx.fillText(text, x, y);
+        ctx.restore();
+      }
+
+      function drawLeaderLine(ctx, points, color) {
+        ctx.save();
+        ctx.strokeStyle = color || COLORS.inkSoft;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        for (let i = 0; i < points.length; i++) {
+          if (i === 0) ctx.moveTo(points[i][0], points[i][1]);
+          else ctx.lineTo(points[i][0], points[i][1]);
+        }
+        ctx.stroke();
+
+        // Small dot anchor at target end
+        const last = points[points.length - 1];
+        ctx.fillStyle = color || COLORS.inkSoft;
+        ctx.beginPath();
+        ctx.arc(last[0], last[1], 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. TOP PROGRESS BAR & EDITORIAL HEADER (y = 0 .. 110)
+      // =========================================================================
+      function drawHeaderAndProgressBar(ctx, tel, progressRatio) {
+        // 1. Ultra-thin 4px progress bar fixed at absolute top edge (y=0, width=720)
+        const barH = 4;
+        ctx.fillStyle = '#E2DFD7';
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, barH);
+
+        ctx.fillStyle = COLORS.ecoBlue;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH * progressRatio, barH);
+
+        // 2. Clean top header area inside canvas
+        ctx.save();
+        // Editorial serif title at top-left
+        ctx.font = '600 22px Georgia, "Times New Roman", serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = '#1E2024';
+        ctx.fillText('How a Cyclone Vacuum Works', 24, 18);
+
+        // Subtle technical subtitle line
+        ctx.font = '500 11.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.fillStyle = COLORS.inkSoft;
+        const rpmText = `${Math.round(tel.rpm / 1000).toLocaleString()},000 rpm`;
+        ctx.fillText(
+          `cordless cyclone cutaway  ·  motor ${rpmText}  ·  ${tel.modeLabel} mode`,
+          24,
+          47
+        );
+
+        // Synchronized elapsed / total timer (`00:00 / 01:00`) at top-right
+        ctx.font = '600 16px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = COLORS.inkSoft;
+        ctx.fillText(`${formatClock(tel.t)} / 01:00`, LOGICAL_WIDTH - 24, 21);
+
+        // Live mode badge indicator (minimal borderless text pill)
+        const modeColor = tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue;
+        ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = modeColor;
+        ctx.fillText(`● ${tel.modeLabel}`, LOGICAL_WIDTH - 24, 47);
+
+        // Subtle horizontal drafting divider rule
+        ctx.strokeStyle = COLORS.ruleLight;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(24, 70);
+        ctx.lineTo(LOGICAL_WIDTH - 24, 70);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 7. LEFT SECTION: LIVE U-TUBE WATER MANOMETER (x = 18 .. 135, y = 135 .. 740)
+      // =========================================================================
+      function drawUTubeManometer(ctx, tel) {
+        const leftTubeX = 36;
+        const rightTubeX = 88;
+        const tubeInnerW = 14;
+        const tubeTopY = 230;
+        const tubeBotY = 685;
+        const tubeCenterX = (leftTubeX + rightTubeX) * 0.5;
+        const bendRadius = (rightTubeX - leftTubeX) * 0.5;
+
+        // Equilibrium (0 cm) water level when bin pressure == 101.3 kPa
+        const zeroLevelY = 475;
+        // Scale: 1.12 px per cm of water height difference `h`
+        // Half of `h` goes down on the left (open to 101.3 kPa), half goes up on right (suction)
+        const halfShiftPx = tel.waterHeightCm * 0.56;
+        const ripple = Math.sin(tel.t * 4.8) * 1.4 * tel.startupRamp;
+
+        const leftWaterY = zeroLevelY + halfShiftPx + ripple;
+        const rightWaterY = zeroLevelY - halfShiftPx - ripple;
+
+        ctx.save();
+
+        // 1. Capillary pressure tap connecting manometer right leg to vacuum bin
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(rightTubeX, tubeTopY);
+        ctx.lineTo(rightTubeX, 178);
+        ctx.lineTo(255, 178);
+        ctx.lineTo(255, 455);
+        ctx.lineTo(278, 455);
+        ctx.stroke();
+
+        // Subtle animated suction pulses traveling along the capillary line
+        if (tel.startupRamp > 0.05) {
+          ctx.fillStyle = tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue;
+          for (let p = 0; p < 3; p++) {
+            const u = ((tel.t * 0.55 + p * 0.33) % 1);
+            const px = lerp(252, rightTubeX + 6, u);
+            ctx.beginPath();
+            ctx.arc(px, 178, 2.0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Open atmospheric top lip on left tube (101.3 kPa)
+        drawCalloutLabel(ctx, 'open to air', leftTubeX, 192, 'center', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+        drawCalloutLabel(ctx, '101.3 kPa', leftTubeX, 206, 'center', COLORS.ink, '600 11px ui-monospace, monospace');
+        drawArrow(ctx, leftTubeX, 213, leftTubeX, 228, COLORS.ecoBlue, 1.3, 4.5);
+
+        drawCalloutLabel(ctx, 'to clear bin', 152, 168, 'center', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // 2. Translucent blue water column fill inside the U-tube
+        ctx.fillStyle = COLORS.waterFill;
+        ctx.beginPath();
+        // Left vertical water column
+        ctx.moveTo(leftTubeX - tubeInnerW * 0.5, leftWaterY);
+        ctx.lineTo(leftTubeX + tubeInnerW * 0.5, leftWaterY);
+        ctx.lineTo(leftTubeX + tubeInnerW * 0.5, tubeBotY);
+        // Inner U-bend arc
+        ctx.arc(tubeCenterX, tubeBotY, bendRadius - tubeInnerW * 0.5, Math.PI, 0, true);
+        // Right vertical water column up to rightWaterY
+        ctx.lineTo(rightTubeX - tubeInnerW * 0.5, rightWaterY);
+        ctx.lineTo(rightTubeX + tubeInnerW * 0.5, rightWaterY);
+        ctx.lineTo(rightTubeX + tubeInnerW * 0.5, tubeBotY);
+        // Outer U-bend arc
+        ctx.arc(tubeCenterX, tubeBotY, bendRadius + tubeInnerW * 0.5, 0, Math.PI, false);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp water meniscus lines on both columns
+        ctx.strokeStyle = COLORS.waterBlue;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(leftTubeX - tubeInnerW * 0.5, leftWaterY);
+        ctx.quadraticCurveTo(leftTubeX, leftWaterY + 2.5, leftTubeX + tubeInnerW * 0.5, leftWaterY);
+        ctx.moveTo(rightTubeX - tubeInnerW * 0.5, rightWaterY);
+        ctx.quadraticCurveTo(rightTubeX, rightWaterY + 2.5, rightTubeX + tubeInnerW * 0.5, rightWaterY);
+        ctx.stroke();
+
+        // 3. Glass U-tube outer and inner walls
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.6;
+        // Outer wall
+        ctx.beginPath();
+        ctx.moveTo(leftTubeX - tubeInnerW * 0.5, tubeTopY);
+        ctx.lineTo(leftTubeX - tubeInnerW * 0.5, tubeBotY);
+        ctx.arc(tubeCenterX, tubeBotY, bendRadius + tubeInnerW * 0.5, Math.PI, 0, true);
+        ctx.lineTo(rightTubeX + tubeInnerW * 0.5, tubeTopY);
+        ctx.stroke();
+
+        // Inner wall
+        ctx.beginPath();
+        ctx.moveTo(leftTubeX + tubeInnerW * 0.5, tubeTopY);
+        ctx.lineTo(leftTubeX + tubeInnerW * 0.5, tubeBotY);
+        ctx.arc(tubeCenterX, tubeBotY, bendRadius - tubeInnerW * 0.5, Math.PI, 0, true);
+        ctx.lineTo(rightTubeX - tubeInnerW * 0.5, tubeTopY);
+        ctx.stroke();
+
+        // 4. Center graduated scale ruler (cm) between the two glass legs
+        const rulerX = tubeCenterX;
+        ctx.strokeStyle = COLORS.inkSoft;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(rulerX, 275);
+        ctx.lineTo(rulerX, 655);
+        ctx.stroke();
+
+        ctx.font = '500 9.5px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = COLORS.inkSoft;
+        for (let cm = -140; cm <= 140; cm += 20) {
+          const tickY = zeroLevelY - cm * 1.12;
+          if (tickY < 278 || tickY > 652) continue;
+          const isMajor = cm % 40 === 0;
+          const tickHalf = isMajor ? 5 : 2.5;
+          ctx.beginPath();
+          ctx.moveTo(rulerX - tickHalf, tickY);
+          ctx.lineTo(rulerX + tickHalf, tickY);
+          ctx.stroke();
+
+          if (isMajor && cm !== 0) {
+            ctx.fillText(String(Math.abs(cm)), rulerX, tickY - 7);
+          }
+        }
+        ctx.fillText('0', rulerX, zeroLevelY - 7);
+
+        // 5. Dynamic differential height bracket `h = XX cm`
+        const bracketX = rightTubeX + 16;
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([2.5, 2.5]);
+        ctx.beginPath();
+        ctx.moveTo(rightTubeX + 8, rightWaterY);
+        ctx.lineTo(bracketX + 6, rightWaterY);
+        ctx.moveTo(leftTubeX + 8, leftWaterY);
+        ctx.lineTo(bracketX + 6, leftWaterY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (halfShiftPx > 8) {
+          drawArrow(ctx, bracketX, zeroLevelY, bracketX, rightWaterY + 2, COLORS.ink, 1.1, 4.5);
+          drawArrow(ctx, bracketX, zeroLevelY, bracketX, leftWaterY - 2, COLORS.ink, 1.1, 4.5);
+        }
+
+        const midBracketY = (leftWaterY + rightWaterY) * 0.5;
+        drawCalloutLabel(
+          ctx,
+          `h = ${Math.round(tel.waterHeightCm)} cm`,
+          bracketX + 8,
+          midBracketY - 6,
+          'left',
+          tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue,
+          '700 11.5px ui-monospace, monospace'
+        );
+        drawCalloutLabel(ctx, 'of water', bracketX + 8, midBracketY + 8, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // Bottom caption
+        drawCalloutLabel(ctx, 'water U-tube', tubeCenterX, 728, 'center', COLORS.ink, '600 11px "Inter", sans-serif');
+        drawCalloutLabel(ctx, 'manometer', tubeCenterX, 741, 'center', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. CENTER-RIGHT SECTION: MAIN CORDLESS CYCLONE VACUUM CUTAWAY
+      // =========================================================================
+      function drawCycloneVacuumCutaway(ctx, tel) {
+        const axisX = 374; // Central vertical symmetry axis of motor + cyclone + bin
+
+        ctx.save();
+
+        // Section Header Label
+        drawCalloutLabel(ctx, 'A  main cyclone body, cut in half', 250, 96, 'left', COLORS.ink, '600 12px "Inter", sans-serif');
+
+        // ---------------------------------------------------------------------
+        // A. ERGONOMIC HANDLE, TRIGGER SWITCH & 7-CELL LITHIUM BATTERY PACK
+        // ---------------------------------------------------------------------
+        // Pistol-grip handle frame looping on the upper right
+        ctx.fillStyle = '#EAE7DE';
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        ctx.moveTo(426, 134);
+        ctx.lineTo(526, 134);
+        ctx.quadraticCurveTo(548, 134, 550, 156);
+        ctx.lineTo(558, 304);
+        ctx.lineTo(524, 304);
+        ctx.lineTo(516, 168);
+        ctx.lineTo(426, 168);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Top mode selector button (depressed slightly during Boost mode)
+        const btnDepress = tel.boostFactor * 2.5;
+        ctx.fillStyle = tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue;
+        ctx.fillRect(462, 126 + btnDepress, 26, 8 - btnDepress);
+        ctx.strokeRect(462, 126 + btnDepress, 26, 8 - btnDepress);
+        drawCalloutLabel(ctx, 'mode button', 475, 113, 'center', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // Red trigger switch squeezed inward when vacuum is running
+        const triggerPull = tel.startupRamp * 6.5;
+        ctx.fillStyle = COLORS.boostRed;
+        ctx.beginPath();
+        ctx.moveTo(516, 204);
+        ctx.lineTo(503 + triggerPull, 212);
+        ctx.lineTo(506 + triggerPull, 238);
+        ctx.lineTo(516, 244);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        drawCalloutLabel(ctx, 'trigger', 494, 224, 'right', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // Battery housing box (7 cyan-teal 18650 lithium-ion cells)
+        const batX = 486;
+        const batY = 304;
+        const batW = 94;
+        const batH = 128;
+        ctx.fillStyle = '#E5E2D9';
+        ctx.fillRect(batX, batY, batW, batH);
+        ctx.strokeRect(batX, batY, batW, batH);
+
+        // 7 circular lithium-ion cells arranged in 2 staggered columns (4 left, 3 right)
+        const cellPositions = [
+          [batX + 24, batY + 20],
+          [batX + 24, batY + 48],
+          [batX + 24, batY + 76],
+          [batX + 24, batY + 104],
+          [batX + 54, batY + 34],
+          [batX + 54, batY + 62],
+          [batX + 54, batY + 90]
+        ];
+
+        for (let c = 0; c < cellPositions.length; c++) {
+          const [cx, cy] = cellPositions[c];
+          const cellPulse = 0.72 + 0.28 * Math.sin(tel.t * (tel.isBoost ? 7.5 : 4.2) - c * 0.7) * tel.startupRamp;
+
+          // Outer cell casing
+          ctx.fillStyle = COLORS.batteryTeal;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 11.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+
+          // Inner active energy core ring
+          ctx.fillStyle = `rgba(176, 232, 245, ${cellPulse.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Small BMS protection PCB inside battery pack
+        ctx.fillStyle = '#2E5A44';
+        ctx.fillRect(batX + 72, batY + 76, 12, 38);
+        ctx.strokeRect(batX + 72, batY + 76, 12, 38);
+
+        // Animated current flow wire from battery -> controller board -> motor coils
+        ctx.save();
+        ctx.strokeStyle = tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(532, batY);
+        ctx.lineTo(532, 152);
+        ctx.lineTo(436, 152);
+        ctx.lineTo(436, 206);
+        ctx.stroke();
+
+        // Moving electrical current dots along the wire when running
+        if (tel.startupRamp > 0.05) {
+          const currentSpeed = tel.isBoost ? 1.4 : 0.75;
+          for (let e = 0; e < 4; e++) {
+            const u = (tel.t * currentSpeed + e * 0.25) % 1;
+            let ex, ey;
+            if (u < 0.55) {
+              const s = u / 0.55;
+              ex = 532;
+              ey = lerp(batY, 152, s);
+            } else if (u < 0.85) {
+              const s = (u - 0.55) / 0.30;
+              ex = lerp(532, 436, s);
+              ey = 152;
+            } else {
+              const s = (u - 0.85) / 0.15;
+              ex = 436;
+              ey = lerp(152, 206, s);
+            }
+            ctx.fillStyle = tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue;
+            ctx.beginPath();
+            ctx.arc(ex, ey, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+
+        // Battery callout labels
+        drawCalloutLabel(ctx, 'battery', 588, 354, 'left', COLORS.ink, '600 11px "Inter", sans-serif');
+        drawCalloutLabel(ctx, '7 cells, 25.2 V', 588, 368, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // ---------------------------------------------------------------------
+        // B. UPPER MOTOR HOUSING, PLEATED HEPA FILTER, COILS, MAGNET & IMPELLER
+        // ---------------------------------------------------------------------
+        // Upper motor chamber background
+        ctx.fillStyle = '#EFECE4';
+        ctx.fillRect(322, 134, 104, 186);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(322, 134, 104, 186);
+
+        // Pleated HEPA Exhaust Filters on Left and Right upper walls
+        function drawHepaPleats(x, y, w, h, count) {
+          ctx.fillStyle = '#FAF9F5';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(x, y, w, h);
+          const step = h / count;
+          ctx.beginPath();
+          for (let i = 1; i < count; i++) {
+            const py = y + i * step;
+            ctx.moveTo(x, py);
+            ctx.lineTo(x + w, py + (i % 2 === 0 ? 2 : -2));
+          }
+          ctx.stroke();
+        }
+        drawHepaPleats(308, 136, 14, 72, 14);
+        drawHepaPleats(426, 136, 14, 72, 14);
+
+        // Animated clean air exhaust plumes exiting outward from HEPA vents
+        if (tel.startupRamp > 0.05) {
+          const exhaustSpeed = tel.isBoost ? 1.25 : 0.7;
+          for (let side of [-1, 1]) {
+            const baseX = side === -1 ? 306 : 442;
+            for (let k = 0; k < 4; k++) {
+              const u = (tel.t * exhaustSpeed + k * 0.25) % 1;
+              const py = 148 + k * 14;
+              const px = baseX + side * (4 + u * 22);
+              const alpha = Math.sin(u * Math.PI) * 0.72 * tel.startupRamp;
+              ctx.strokeStyle = `rgba(45, 108, 223, ${alpha.toFixed(2)})`;
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.moveTo(px, py);
+              ctx.lineTo(px + side * 8, py - 2);
+              ctx.stroke();
+            }
+          }
+        }
+
+        // Stator copper windings (left & right blocks)
+        drawHatchRect(ctx, 336, 182, 18, 52, 4, 0.35, COLORS.copperCoil, 1.5);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(336, 182, 18, 52);
+
+        drawHatchRect(ctx, 394, 182, 18, 52, 4, -0.35, COLORS.copperCoil, 1.5);
+        ctx.strokeRect(394, 182, 18, 52);
+
+        // Controller PCB on right side of motor housing
+        ctx.fillStyle = '#2B3A42';
+        ctx.fillRect(428, 214, 8, 56);
+        ctx.strokeRect(428, 214, 8, 56);
+        drawCalloutLabel(ctx, 'controller', 444, 240, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+        drawCalloutLabel(ctx, 'board', 444, 252, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // Central Motor Drive Shaft
+        ctx.fillStyle = '#8C94A0';
+        ctx.fillRect(axisX - 4, 174, 8, 128);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.3;
+        ctx.strokeRect(axisX - 4, 174, 8, 128);
+
+        // Spinning 2-Pole Permanent Magnet Rotor (animated N/S polarity oscillation)
+        const rotorPhase = tel.integratedPower * 26.0;
+        const poleCos = Math.cos(rotorPhase);
+        const rotorW = 34;
+        const rotorH = 38;
+        const rotorX = axisX - rotorW * 0.5;
+        const rotorY = 188;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(rotorX, rotorY, rotorW, rotorH);
+        ctx.clip();
+
+        // Split N (coral-red) and S (slate-blue) halves shifting horizontally as rotor spins
+        const splitX = axisX + poleCos * (rotorW * 0.45);
+        ctx.fillStyle = poleCos >= 0 ? '#D96B6B' : '#6A89B8';
+        ctx.fillRect(rotorX, rotorY, splitX - rotorX, rotorH);
+        ctx.fillStyle = poleCos >= 0 ? '#6A89B8' : '#D96B6B';
+        ctx.fillRect(splitX, rotorY, rotorX + rotorW - splitX, rotorH);
+        ctx.restore();
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(rotorX, rotorY, rotorW, rotorH);
+
+        // Polarity letter indicator ('N' or 'S')
+        drawCalloutLabel(
+          ctx,
+          poleCos >= 0 ? 'N' : 'S',
+          axisX,
+          rotorY + rotorH * 0.5,
+          'center',
+          '#FFFFFF',
+          '700 11px ui-monospace, monospace'
+        );
+
+        // High-Speed Spinning Centrifugal Impeller Blades (Ø 30 mm)
+        const impellerY = 294;
+        const impellerRx = 34;
+        ctx.save();
+        // Impeller shroud cone
+        ctx.fillStyle = '#D8D4CA';
+        ctx.beginPath();
+        ctx.moveTo(axisX - 38, impellerY + 14);
+        ctx.lineTo(axisX - 24, impellerY - 12);
+        ctx.lineTo(axisX + 24, impellerY - 12);
+        ctx.lineTo(axisX + 38, impellerY + 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Animated rotating impeller blades
+        const numBlades = 7;
+        for (let b = 0; b < numBlades; b++) {
+          const theta = rotorPhase * 1.45 + (b / numBlades) * Math.PI * 2;
+          const bx = axisX + Math.sin(theta) * (impellerRx * 0.85);
+          const depth = Math.cos(theta);
+          if (depth > -0.35) {
+            ctx.strokeStyle = depth > 0 ? COLORS.ink : COLORS.inkMuted;
+            ctx.lineWidth = depth > 0 ? 2.2 : 1.3;
+            ctx.beginPath();
+            ctx.moveTo(axisX, impellerY - 6);
+            ctx.quadraticCurveTo(
+              lerp(axisX, bx, 0.55) + depth * 6,
+              impellerY + 2,
+              bx,
+              impellerY + 12
+            );
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // Motor & HEPA callouts on left side
+        drawCalloutLabel(ctx, 'exhaust', 298, 146, 'right', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+        drawCalloutLabel(ctx, 'HEPA filter', 298, 174, 'right', COLORS.ink, '600 11px "Inter", sans-serif');
+        drawLeaderLine(ctx, [[301, 174], [314, 174]]);
+
+        drawCalloutLabel(ctx, 'coils and', 298, 204, 'right', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+        drawCalloutLabel(ctx, '2-pole magnet', 298, 217, 'right', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+        drawLeaderLine(ctx, [[301, 210], [342, 210]]);
+
+        drawCalloutLabel(ctx, 'impeller', 298, 266, 'right', COLORS.ink, '600 11px "Inter", sans-serif');
+        drawCalloutLabel(ctx, 'Ø 30 mm', 298, 279, 'right', COLORS.inkSoft, '500 10px ui-monospace, monospace');
+        drawLeaderLine(ctx, [[301, 274], [352, 290]]);
+
+        // ---------------------------------------------------------------------
+        // C. PRE-MOTOR FOAM FILTER & 12 CONICAL CYCLONE SEPARATORS
+        // ---------------------------------------------------------------------
+        // Horizontal pre-motor foam filter disc (y = 324..336)
+        drawHatchRect(ctx, 292, 324, 164, 12, 4, 0.78, COLORS.inkMuted, 1.0);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(292, 324, 164, 12);
+        drawCalloutLabel(ctx, 'filter', 284, 330, 'right', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // Cyclone cone tier housing (y = 336..444)
+        const cycTopY = 336;
+        const cycBotY = 444;
+        ctx.fillStyle = '#ECE9E0';
+        ctx.fillRect(284, cycTopY, 180, cycBotY - cycTopY);
+        ctx.strokeRect(284, cycTopY, 180, cycBotY - cycTopY);
+
+        // Angled conical cyclone tubes separating fine dust
+        const cones = [
+          { topL: 294, topR: 326, botL: 332, botR: 344, shade: '#DCD8CE' },
+          { topL: 422, topR: 454, botL: 404, botR: 416, shade: '#DCD8CE' },
+          { topL: 326, topR: 364, botL: 350, botR: 364, shade: '#F7F6F1' },
+          { topL: 384, topR: 422, botL: 384, botR: 398, shade: '#F7F6F1' }
+        ];
+        for (let i = 0; i < cones.length; i++) {
+          const cn = cones[i];
+          ctx.fillStyle = cn.shade;
+          ctx.beginPath();
+          ctx.moveTo(cn.topL, cycTopY + 6);
+          ctx.lineTo(cn.topR, cycTopY + 6);
+          ctx.lineTo(cn.botR, cycBotY - 6);
+          ctx.lineTo(cn.botL, cycBotY - 6);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = COLORS.ink;
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+        }
+
+        drawCalloutLabel(ctx, '12 cyclone', 276, 384, 'right', COLORS.ink, '600 11px "Inter", sans-serif');
+        drawCalloutLabel(ctx, 'cones', 276, 397, 'right', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+        drawLeaderLine(ctx, [[279, 390], [312, 390]]);
+
+        // ---------------------------------------------------------------------
+        // D. TRANSPARENT DUST BIN, PERFORATED MESH SHROUD & INTAKE WAND
+        // ---------------------------------------------------------------------
+        const binX = 284;
+        const binY = 444;
+        const binW = 180;
+        const binH = 226;
+        const binBotY = binY + binH; // 670
+
+        // Clear bin interior backdrop
+        ctx.fillStyle = '#F2F0E8';
+        ctx.fillRect(binX, binY, binW, binH);
+
+        // Intake suction wand curving smoothly from bottom (y=755) into left upper bin inlet (y=462..498)
+        const wandWidth = 38;
+        ctx.save();
+        ctx.fillStyle = '#EAE7DE';
+        ctx.beginPath();
+        ctx.moveTo(208, 758);
+        ctx.lineTo(208, 515);
+        ctx.quadraticCurveTo(208, 462, 260, 462);
+        ctx.lineTo(binX, 462);
+        ctx.lineTo(binX, 498);
+        ctx.lineTo(264, 498);
+        ctx.quadraticCurveTo(246, 498, 246, 518);
+        ctx.lineTo(246, 758);
+        ctx.closePath();
+        ctx.fill();
+
+        // Wand walls
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        ctx.moveTo(208, 758);
+        ctx.lineTo(208, 515);
+        ctx.quadraticCurveTo(208, 462, 260, 462);
+        ctx.lineTo(binX, 462);
+        ctx.moveTo(binX, 498);
+        ctx.lineTo(264, 498);
+        ctx.quadraticCurveTo(246, 498, 246, 518);
+        ctx.lineTo(246, 758);
+        ctx.stroke();
+        ctx.restore();
+
+        drawCalloutLabel(ctx, 'inlet', 202, 474, 'right', COLORS.ink, '600 11px "Inter", sans-serif');
+        drawLeaderLine(ctx, [[205, 474], [232, 478]]);
+        drawCalloutLabel(ctx, 'wand', 200, 624, 'right', COLORS.inkSoft, '500 11px "Inter", sans-serif');
+
+        // Animated airflow arrows & rushing dust grains inside the intake wand
+        if (tel.startupRamp > 0.04) {
+          const wandSpeed = lerp(0.28, 0.68, tel.boostFactor) * tel.startupRamp;
+
+          // Subtle blue airflow arrows climbing wand
+          for (let a = 0; a < 3; a++) {
+            const u = (tel.t * wandSpeed * 0.85 + a * 0.33) % 1;
+            let ax, ay, ang;
+            if (u < 0.72) {
+              const s = u / 0.72;
+              ax = 227;
+              ay = lerp(742, 515, s);
+              ang = -Math.PI * 0.5;
+            } else {
+              const s = (u - 0.72) / 0.28;
+              const theta = lerp(Math.PI, Math.PI * 1.5, s);
+              ax = 262 + Math.cos(theta) * 35;
+              ay = 515 + Math.sin(theta) * 35;
+              ang = theta + Math.PI * 0.5;
+            }
+            drawArrow(
+              ctx,
+              ax - Math.cos(ang) * 7,
+              ay - Math.sin(ang) * 7,
+              ax + Math.cos(ang) * 7,
+              ay + Math.sin(ang) * 7,
+              'rgba(45, 108, 223, 0.55)',
+              1.3,
+              4.5
+            );
+          }
+
+          // Coarse & fine dust particles rushing up the wand into the tangential inlet
+          for (let i = 0; i < wandParticles.length; i++) {
+            const wp = wandParticles[i];
+            const u = (wp.u0 + tel.t * wandSpeed * wp.speedMult) % 1;
+            const laneOff = wp.lane * (wandWidth * 0.72);
+            let px, py;
+            if (u < 0.72) {
+              const s = u / 0.72;
+              px = 227 + laneOff;
+              py = lerp(750, 515, s);
+            } else {
+              const s = (u - 0.72) / 0.28;
+              const theta = lerp(Math.PI, Math.PI * 1.5, s);
+              const r = 35 - laneOff;
+              px = 262 + Math.cos(theta) * r;
+              py = 515 + Math.sin(theta) * r;
+            }
+
+            ctx.fillStyle = wp.isCoarse ? COLORS.dustCoarse : COLORS.dustFine;
+            ctx.beginPath();
+            ctx.arc(px, py, wp.size, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Perforated central cylindrical mesh shroud inside the clear bin
+        const shroudW = 86;
+        const shroudX = axisX - shroudW * 0.5;
+        const shroudTopY = binY + 14;
+        const shroudBotY = binY + 162;
+
+        ctx.fillStyle = '#E4E0D6';
+        ctx.fillRect(shroudX, shroudTopY, shroudW, shroudBotY - shroudTopY);
+
+        // Fine crosshatch perforation grid on mesh shroud
+        drawHatchRect(ctx, shroudX, shroudTopY, shroudW, shroudBotY - shroudTopY, 5.5, 0.78, 'rgba(34, 37, 42, 0.22)', 0.8);
+        drawHatchRect(ctx, shroudX, shroudTopY, shroudW, shroudBotY - shroudTopY, 5.5, -0.78, 'rgba(34, 37, 42, 0.22)', 0.8);
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(shroudX, shroudTopY, shroudW, shroudBotY - shroudTopY);
+
+        // Flared rubber skirt / baffle at bottom of mesh shroud
+        ctx.fillStyle = '#D2CEC4';
+        ctx.beginPath();
+        ctx.moveTo(shroudX, shroudBotY);
+        ctx.lineTo(shroudX + shroudW, shroudBotY);
+        ctx.lineTo(shroudX + shroudW + 18, shroudBotY + 14);
+        ctx.lineTo(shroudX - 18, shroudBotY + 14);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // ---------------------------------------------------------------------
+        // E. GROWING ACCUMULATED DUST BED AT BOTTOM OF CLEAR BIN
+        // ---------------------------------------------------------------------
+        const maxPileHeight = 36;
+        const curPileH = lerp(6, maxPileHeight, tel.dustFillRatio);
+        const pileBaseY = binBotY - 1;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(binX + 1, binY + 1, binW - 2, binH - 2);
+        ctx.clip();
+
+        // Coarse brown outer dust mound
+        ctx.fillStyle = COLORS.dustCoarse;
+        ctx.beginPath();
+        ctx.moveTo(binX, pileBaseY);
+        ctx.lineTo(binX, pileBaseY - curPileH * 0.78);
+        ctx.quadraticCurveTo(binX + 42, pileBaseY - curPileH * 1.12, axisX, pileBaseY - curPileH * 0.85);
+        ctx.quadraticCurveTo(binX + binW - 42, pileBaseY - curPileH * 1.15, binX + binW, pileBaseY - curPileH * 0.76);
+        ctx.lineTo(binX + binW, pileBaseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Fine tan dust mound settled in center beneath skirt
+        ctx.fillStyle = COLORS.dustFine;
+        ctx.beginPath();
+        ctx.moveTo(axisX - 54, pileBaseY);
+        ctx.quadraticCurveTo(axisX, pileBaseY - curPileH * 1.25, axisX + 54, pileBaseY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Subtle granular speckles inside the settled dust pile
+        ctx.fillStyle = '#583C24';
+        for (let g = 0; g < 38; g++) {
+          const gx = binX + 8 + seededRandom(g * 5.3) * (binW - 16);
+          const gy = pileBaseY - 2 - seededRandom(g * 9.1) * (curPileH * 0.75);
+          ctx.beginPath();
+          ctx.arc(gx, gy, 1.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // F. HELICAL VORTEX STREAMLINES & CENTRIFUGAL SWIRLING DUST PARTICLES
+        // ---------------------------------------------------------------------
+        const swirlSpeed = lerp(2.2, 4.8, tel.boostFactor) * tel.startupRamp;
+        const binHalfW = binW * 0.5 - 6;
+
+        // 1. Helical vortex ribbon lines wrapping around the mesh shroud
+        ctx.save();
+        for (let h = 0; h < 3; h++) {
+          const phaseOff = (h / 3) * Math.PI * 2 + tel.integratedPower * 7.5;
+          ctx.strokeStyle = tel.isBoost
+            ? 'rgba(214, 69, 69, 0.24)'
+            : 'rgba(45, 108, 223, 0.24)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          const steps = 42;
+          for (let s = 0; s <= steps; s++) {
+            const u = s / steps;
+            const vy = lerp(binY + 18, binBotY - curPileH - 6, u);
+            const ang = u * Math.PI * 5.0 + phaseOff;
+            const vx = axisX + Math.sin(ang) * (binHalfW * 0.88);
+            if (s === 0) ctx.moveTo(vx, vy);
+            else ctx.lineTo(vx, vy);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 2. Swirling centrifugal dust grains orbiting around the shroud & descending
+        for (let i = 0; i < vortexParticles.length; i++) {
+          const vp = vortexParticles[i];
+          const theta = vp.phase0 + tel.t * swirlSpeed * vp.speedMult;
+          const depth = Math.cos(theta); // >0 in front of shroud, <0 behind shroud
+          const descFrac = (vp.heightNorm0 + tel.t * 0.14 * vp.speedMult * tel.startupRamp) % 1;
+          const py = lerp(binY + 18, binBotY - curPileH - 3, descFrac);
+          const orbitRx = vp.orbitFrac * binHalfW;
+          const px = axisX + Math.sin(theta) * orbitRx;
+
+          // Occlude particles behind the opaque central mesh shroud
+          const behindShroud = depth < 0 && Math.abs(px - axisX) < shroudW * 0.48 && py < shroudBotY + 12;
+          if (behindShroud) continue;
+
+          ctx.fillStyle = vp.isCoarse ? COLORS.dustCoarse : COLORS.dustFine;
+          ctx.globalAlpha = depth >= 0 ? 0.92 : 0.48;
+          ctx.beginPath();
+          ctx.arc(px, py, vp.radius * (0.9 + depth * 0.15), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1.0;
+
+        // 3. Clean air streams passing through mesh shroud -> cyclone cones -> impeller
+        if (tel.startupRamp > 0.05) {
+          const cleanSpeed = lerp(0.45, 0.95, tel.boostFactor) * tel.startupRamp;
+          for (let i = 0; i < cleanAirStreaks.length; i++) {
+            const cs = cleanAirStreaks[i];
+            const u = (cs.u0 + tel.t * cleanSpeed * cs.speedMult) % 1;
+            const startY = lerp(shroudBotY - 12, shroudTopY + 16, cs.lane);
+            const curY = lerp(startY, impellerY + 10, u);
+            const spread = lerp(26, 12, u);
+            const curX = axisX + cs.side * spread * (1 - u * 0.35);
+
+            ctx.strokeStyle = 'rgba(45, 108, 223, 0.48)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(curX, curY + 7);
+            ctx.lineTo(curX, curY);
+            ctx.stroke();
+          }
+        }
+
+        // Clear bin outer structural walls & bottom hinged release flap
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(binX, binY, binW, binH);
+
+        // Hinged bin release latch & bottom seal
+        ctx.fillStyle = COLORS.boostRed;
+        ctx.fillRect(binX - 7, binBotY - 14, 7, 16);
+        ctx.strokeRect(binX - 7, binBotY - 14, 7, 16);
+        ctx.fillRect(binX + binW, binBotY - 14, 7, 16);
+        ctx.strokeRect(binX + binW, binBotY - 14, 7, 16);
+
+        // Dimension line below bin: Ø 113 mm
+        ctx.strokeStyle = COLORS.inkSoft;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(binX, binBotY + 12);
+        ctx.lineTo(binX + binW, binBotY + 12);
+        ctx.moveTo(binX, binBotY + 8);
+        ctx.lineTo(binX, binBotY + 16);
+        ctx.moveTo(binX + binW, binBotY + 8);
+        ctx.lineTo(binX + binW, binBotY + 16);
+        ctx.stroke();
+        drawCalloutLabel(ctx, 'Ø 113 mm', axisX, binBotY + 23, 'center', COLORS.inkSoft, '500 10.5px ui-monospace, monospace');
+
+        // Right-side clear bin callout labels
+        drawCalloutLabel(ctx, 'clear bin', 478, 492, 'left', COLORS.ink, '600 11px "Inter", sans-serif');
+        drawLeaderLine(ctx, [[475, 492], [462, 492]]);
+
+        drawCalloutLabel(ctx, 'mesh shroud', 478, 534, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+        drawLeaderLine(ctx, [[475, 534], [414, 534]]);
+
+        drawCalloutLabel(ctx, 'coarse dust', 478, 622, 'left', COLORS.dustCoarse, '600 10.5px "Inter", sans-serif');
+        drawLeaderLine(ctx, [[475, 622], [446, 636]]);
+
+        drawCalloutLabel(ctx, 'fine dust', 478, 650, 'left', COLORS.dustFine, '600 10.5px "Inter", sans-serif');
+        drawLeaderLine(ctx, [[475, 650], [398, 658]]);
+
+        drawCalloutLabel(ctx, 'bin flap', 478, 672, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // ---------------------------------------------------------------------
+        // G. LIVE DYNAMIC PRESSURE READOUTS ON CUTAWAY (MINIMAL, NO HEAVY BOXES)
+        // ---------------------------------------------------------------------
+        const pAccent = tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue;
+
+        // 1. Exhaust pressure (101.9 kPa)
+        drawCalloutLabel(
+          ctx,
+          `${tel.exhaustPressure.toFixed(1)} kPa`,
+          452,
+          190,
+          'left',
+          COLORS.boostRed,
+          '700 11.5px ui-monospace, monospace'
+        );
+
+        // 2. Pre-motor / post-cyclone pressure (88.9 kPa -> 80.6 kPa)
+        drawCalloutLabel(
+          ctx,
+          `${tel.preMotorPressure.toFixed(1)} kPa`,
+          466,
+          330,
+          'left',
+          pAccent,
+          '700 11.5px ui-monospace, monospace'
+        );
+
+        // 3. Clear bin pressure (92.3 kPa -> 85.4 kPa) centered cleanly over shroud
+        ctx.save();
+        ctx.fillStyle = 'rgba(247, 246, 241, 0.86)';
+        ctx.fillRect(axisX - 38, 508, 76, 18);
+        drawCalloutLabel(
+          ctx,
+          `${tel.binPressure.toFixed(1)} kPa`,
+          axisX,
+          517,
+          'center',
+          pAccent,
+          '700 12px ui-monospace, monospace'
+        );
+        ctx.restore();
+
+        // ---------------------------------------------------------------------
+        // H. TOP-RIGHT MINI OVERVIEW DIAGRAM & IMPELLER TOP VIEW (B)
+        // ---------------------------------------------------------------------
+        // Stick vacuum miniature silhouette at top-right (x = 572..696, y = 96..218)
+        ctx.save();
+        ctx.strokeStyle = COLORS.ruleLight;
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(574, 96, 122, 114);
+
+        // Floor baseline
+        ctx.strokeStyle = COLORS.inkSoft;
+        ctx.beginPath();
+        ctx.moveTo(582, 198);
+        ctx.lineTo(688, 198);
+        ctx.stroke();
+
+        // Mini floor head + angled wand + motor body
+        ctx.fillStyle = '#D8D4CA';
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(588, 188, 22, 9);
+        ctx.strokeRect(588, 188, 22, 9);
+
+        ctx.beginPath();
+        ctx.moveTo(604, 188);
+        ctx.lineTo(656, 134);
+        ctx.lineTo(662, 140);
+        ctx.lineTo(610, 192);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Mini motor unit
+        ctx.save();
+        ctx.translate(664, 128);
+        ctx.rotate(-0.78);
+        ctx.fillStyle = tel.isBoost ? 'rgba(214, 69, 69, 0.25)' : 'rgba(45, 108, 223, 0.25)';
+        ctx.fillRect(-14, -10, 28, 20);
+        ctx.strokeRect(-14, -10, 28, 20);
+        ctx.restore();
+
+        // Live specs readout below mini overview
+        drawCalloutLabel(ctx, 'Cordless Cyclone', 635, 224, 'center', COLORS.ink, '700 12.5px Georgia, serif');
+        drawCalloutLabel(
+          ctx,
+          tel.isBoost ? 'ECO   [BOOST]' : '[ECO]   BOOST',
+          635,
+          244,
+          'center',
+          pAccent,
+          '700 10.5px ui-monospace, monospace'
+        );
+        drawCalloutLabel(
+          ctx,
+          `${Math.round(tel.rpm).toLocaleString()} rpm`,
+          635,
+          262,
+          'center',
+          COLORS.ink,
+          '600 11px ui-monospace, monospace'
+        );
+        drawCalloutLabel(ctx, '25.2 V · 7 cells', 635, 277, 'center', COLORS.inkSoft, '500 10px "Inter", sans-serif');
+        drawCalloutLabel(
+          ctx,
+          tel.isBoost ? '= 420 W' : '= 265 W',
+          635,
+          291,
+          'center',
+          pAccent,
+          '600 10.5px ui-monospace, monospace'
+        );
+        ctx.restore();
+
+        // Top-down Impeller Volute Diagram (B) at right-mid (x = 574..696, y = 475..590)
+        ctx.save();
+        const voluteCx = 644;
+        const voluteCy = 542;
+        drawCalloutLabel(ctx, 'B  impeller top view', 576, 482, 'left', COLORS.ink, '600 10.5px "Inter", sans-serif');
+
+        // Volute spiral casing
+        ctx.fillStyle = '#EAE7DE';
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(voluteCx, voluteCy, 32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Tangential outlet duct pointing left
+        ctx.fillRect(voluteCx - 54, voluteCy - 32, 54, 14);
+        ctx.strokeRect(voluteCx - 54, voluteCy - 32, 54, 14);
+
+        // Spinning radial impeller vanes inside volute
+        ctx.save();
+        ctx.translate(voluteCx, voluteCy);
+        ctx.rotate(-rotorPhase * 0.85);
+        ctx.strokeStyle = COLORS.impellerSteel;
+        ctx.lineWidth = 1.6;
+        for (let v = 0; v < 8; v++) {
+          const a = (v / 8) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 6, Math.sin(a) * 6);
+          ctx.quadraticCurveTo(
+            Math.cos(a + 0.35) * 16,
+            Math.sin(a + 0.35) * 16,
+            Math.cos(a + 0.55) * 26,
+            Math.sin(a + 0.55) * 26
+          );
+          ctx.stroke();
+        }
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Rotation direction arc arrow
+        ctx.strokeStyle = pAccent;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(voluteCx, voluteCy, 37, 0.2, 1.35);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. BOTTOM-LEFT SECTION: LIVE FLOOR HEAD & SPINNING BRUSH BAR CLOSE-UP
+      // =========================================================================
+      function drawFloorHeadCloseUp(ctx, tel) {
+        const baseY = 1192; // Carpet backing floor baseline
+        const brushCx = 132;
+        const brushCy = 1126;
+        const brushOuterR = 46;
+        const brushCoreR = 19;
+
+        ctx.save();
+
+        // Section Header Label
+        drawCalloutLabel(ctx, 'C  the floor head, close up', 24, 834, 'left', COLORS.ink, '600 12px "Inter", sans-serif');
+        drawCalloutLabel(ctx, 'ambient air pushes dust into low-pressure throat', 24, 849, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // ---------------------------------------------------------------------
+        // A. WOVEN CARPET BACKING & ANIMATED FLEXING CARPET FIBERS
+        // ---------------------------------------------------------------------
+        // Carpet base weave bar
+        ctx.fillStyle = COLORS.carpetBase;
+        ctx.fillRect(20, baseY, 294, 14);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(20, baseY, 294, 14);
+
+        // Individual carpet fibers that bend & flick dynamically as brush bristles sweep past
+        const brushAngle = -tel.integratedPower * 16.0;
+        for (let i = 0; i < carpetFibers.length; i++) {
+          const fb = carpetFibers[i];
+          const distToBrush = fb.x - brushCx;
+          // Deflection peaks directly under the spinning brush bar (dist ~ 0)
+          const contactInfluence = Math.exp(-(distToBrush * distToBrush) / (28 * 28));
+          const bristleFlick = Math.sin(brushAngle * 6.0 + fb.x * 0.22) * contactInfluence * 7.5 * tel.startupRamp;
+          const airPull = clamp(-distToBrush / 60, -1, 1) * contactInfluence * 5.0 * tel.startupRamp;
+
+          const tipX = fb.x + fb.baseLean + bristleFlick + airPull;
+          const tipY = baseY - fb.height + contactInfluence * 3.5 * tel.startupRamp;
+
+          ctx.strokeStyle = i % 2 === 0 ? COLORS.carpetDark : COLORS.carpetBase;
+          ctx.lineWidth = 2.0;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(fb.x, baseY);
+          ctx.quadraticCurveTo(fb.x + fb.baseLean * 0.4, baseY - fb.height * 0.5, tipX, tipY);
+          ctx.stroke();
+        }
+
+        // ---------------------------------------------------------------------
+        // B. FLOOR NOZZLE HOUSING CUTAWAY & SUCTION NECK
+        // ---------------------------------------------------------------------
+        // Rear wheel housing & swivel joint (right side of floor head)
+        ctx.fillStyle = '#DFDCD2';
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(192, 1068);
+        ctx.lineTo(278, 1068);
+        ctx.quadraticCurveTo(294, 1068, 294, 1084);
+        ctx.lineTo(294, 1176);
+        ctx.lineTo(192, 1176);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Rear support wheel
+        ctx.fillStyle = '#383D45';
+        ctx.beginPath();
+        ctx.arc(254, 1168, 22, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#C8C4BA';
+        ctx.beginPath();
+        ctx.arc(254, 1168, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Brush chamber cutaway arch hood
+        ctx.fillStyle = '#EFECE4';
+        ctx.beginPath();
+        ctx.moveTo(68, 1174);
+        ctx.lineTo(68, 1072);
+        ctx.quadraticCurveTo(68, 1054, 86, 1054);
+        ctx.lineTo(208, 1054);
+        ctx.lineTo(208, 976);
+        ctx.lineTo(246, 976);
+        ctx.lineTo(246, 1068);
+        ctx.lineTo(192, 1068);
+        ctx.lineTo(192, 1174);
+        ctx.lineTo(182, 1174);
+        ctx.lineTo(182, 1072);
+        ctx.lineTo(78, 1072);
+        ctx.lineTo(78, 1174);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Swivel neck label & upward wand connection
+        drawCalloutLabel(ctx, 'to the wand', 254, 1012, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+        drawArrow(ctx, 227, 1044, 227, 986, COLORS.ecoBlue, 1.5, 5.5);
+
+        // ---------------------------------------------------------------------
+        // C. HIGH-SPEED ROTATING BRUSH BAR & ALTERNATING BRISTLE TUFTS
+        // ---------------------------------------------------------------------
+        ctx.save();
+        ctx.translate(brushCx, brushCy);
+        ctx.rotate(brushAngle);
+
+        // Alternating stiff red nylon bristles & soft dark carbon-fiber bristles
+        const numTufts = 24;
+        for (let tIdx = 0; tIdx < numTufts; tIdx++) {
+          const ang = (tIdx / numTufts) * Math.PI * 2;
+          const isRedTuft = tIdx % 2 === 0;
+          ctx.strokeStyle = isRedTuft ? COLORS.boostRed : '#3B4048';
+          ctx.lineWidth = 2.6;
+          ctx.lineCap = 'round';
+
+          // Three fanned filaments per bristle tuft
+          for (let f = -1; f <= 1; f++) {
+            const subAng = ang + f * 0.045;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(subAng) * brushCoreR, Math.sin(subAng) * brushCoreR);
+            ctx.lineTo(Math.cos(subAng - 0.06) * brushOuterR, Math.sin(subAng - 0.06) * brushOuterR);
+            ctx.stroke();
+          }
+        }
+
+        // Brush roller core drum & 3 drive pins
+        ctx.fillStyle = '#D5D1C7';
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, brushCoreR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = COLORS.copperCoil;
+        for (let p = 0; p < 3; p++) {
+          const pa = (p / 3) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.arc(Math.cos(pa) * 9, Math.sin(pa) * 9, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = COLORS.ink;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        drawCalloutLabel(
+          ctx,
+          `brush bar, ${Math.round(tel.brushRpm).toLocaleString()} rpm`,
+          132,
+          1040,
+          'center',
+          COLORS.ink,
+          '600 10.5px "Inter", sans-serif'
+        );
+
+        // ---------------------------------------------------------------------
+        // D. AMBIENT 101.3 kPa AIR RUSHING UNDER NOZZLE LIP + LIFTED DUST GRAINS
+        // ---------------------------------------------------------------------
+        // Ambient pressure push arrow under front nozzle lip (left -> right)
+        drawCalloutLabel(ctx, '101.3 kPa', 42, 1138, 'center', COLORS.ink, '600 10.5px ui-monospace, monospace');
+        drawArrow(ctx, 22, 1162, 64, 1162, COLORS.boostRed, 2.0, 6.0);
+
+        // Low-pressure nozzle throat callout (96.8 kPa -> 93.4 kPa)
+        drawCalloutLabel(
+          ctx,
+          `${tel.nozzlePressure.toFixed(1)} kPa`,
+          144,
+          1084,
+          'center',
+          tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue,
+          '700 11px ui-monospace, monospace'
+        );
+
+        // Animated dust grains swept by brush bar and sucked up into the wand throat
+        if (tel.startupRamp > 0.04) {
+          const sweepSpeed = lerp(0.35, 0.78, tel.boostFactor) * tel.startupRamp;
+          for (let i = 0; i < floorDustParticles.length; i++) {
+            const fd = floorDustParticles[i];
+            const u = (fd.u0 + tel.t * sweepSpeed * (0.8 + fd.offset * 0.4)) % 1;
+            let px, py;
+
+            if (fd.zone === 'leftAmbient') {
+              // Ambient air pushing dust particles from left carpet under front lip
+              px = lerp(22, 86, u);
+              py = 1172 - Math.sin(u * Math.PI) * 8 + (fd.offset - 0.5) * 8;
+            } else if (fd.zone === 'brushSweep') {
+              // Swept clockwise over the rotating brush bar toward the suction neck
+              const theta = lerp(Math.PI * 0.72, -Math.PI * 0.15, u);
+              const r = 49 + (fd.offset - 0.5) * 10;
+              px = brushCx + Math.cos(theta) * r;
+              py = brushCy + Math.sin(theta) * r;
+            } else {
+              // Lifted vertically through the suction throat into the wand
+              px = lerp(188, 227, u) + (fd.offset - 0.5) * 18;
+              py = lerp(1078, 978, u);
+            }
+
+            ctx.fillStyle = fd.isCoarse ? COLORS.dustCoarse : COLORS.dustFine;
+            ctx.beginPath();
+            ctx.arc(px, py, fd.size, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Zoomed inset circle on upper-left showing pressure differential across nozzle lip
+        const insetCx = 56;
+        const insetCy = 936;
+        const insetR = 34;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(insetCx, insetCy, insetR, 0, Math.PI * 2);
+        ctx.fillStyle = '#EFECE4';
+        ctx.fill();
+        ctx.clip();
+
+        // Carpet fibers inside inset
+        ctx.fillStyle = COLORS.carpetBase;
+        ctx.fillRect(insetCx - insetR, insetCy + 14, insetR * 2, 22);
+        // Nozzle lip wall dividing outside 101.3 kPa (left) from inside 96.8 kPa (right)
+        ctx.fillStyle = '#D5D1C7';
+        ctx.fillRect(insetCx - 4, insetCy - insetR, 10, insetR + 6);
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(insetCx - 4, insetCy - insetR, 10, insetR + 6);
+
+        // Pulsing pressure push arrow under the lip gap
+        const arrowShift = Math.sin(tel.t * 6.0) * 2.5 * tel.startupRamp;
+        drawArrow(ctx, insetCx - 24 + arrowShift, insetCy + 10, insetCx + 22 + arrowShift, insetCy + 10, COLORS.boostRed, 2.0, 5.5);
+        ctx.restore();
+
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(insetCx, insetCy, insetR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Callouts beside inset circle
+        drawCalloutLabel(ctx, `${tel.nozzlePressure.toFixed(1)} kPa`, 98, 922, 'left', COLORS.ecoBlue, '700 11px ui-monospace, monospace');
+        drawCalloutLabel(ctx, 'resultant', 98, 936, 'left', COLORS.boostRed, '600 10.5px "Inter", sans-serif');
+        drawArrow(ctx, 148, 936, 174, 936, COLORS.boostRed, 1.8, 5.5);
+        drawCalloutLabel(ctx, '101.3 kPa', 56, 980, 'center', COLORS.inkSoft, '600 10px ui-monospace, monospace');
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 10. BOTTOM-RIGHT SECTION: LIVE ROLLING PRESSURE & MANOMETER GRAPH
+      // =========================================================================
+      function drawLiveTelemetryGraph(ctx, tel) {
+        const plotLeft = 386;
+        const plotRight = 668;
+        const plotTop = 905;
+        const plotBot = 1135;
+        const plotW = plotRight - plotLeft;
+        const plotH = plotBot - plotTop;
+
+        // Pressure Y-axis range: 82 kPa (bottom) to 103 kPa (top)
+        const pMin = 82.0;
+        const pMax = 103.0;
+        function pressureToY(p) {
+          const norm = clamp((p - pMin) / (pMax - pMin), 0, 1);
+          return lerp(plotBot, plotTop, norm);
+        }
+
+        ctx.save();
+
+        // Section Header Label
+        drawCalloutLabel(ctx, 'pressure in the bin', 356, 834, 'left', COLORS.ink, '600 12px "Inter", sans-serif');
+        drawCalloutLabel(ctx, 'and water column height over 60 s', 356, 849, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // Left Y-axis (p / kPa) and Right Y-axis (h / cm)
+        ctx.strokeStyle = COLORS.ink;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        // Left vertical axis
+        ctx.moveTo(plotLeft, plotTop - 12);
+        ctx.lineTo(plotLeft, plotBot);
+        // Bottom horizontal time axis
+        ctx.lineTo(plotRight + 10, plotBot);
+        // Right vertical axis
+        ctx.moveTo(plotRight, plotTop - 12);
+        ctx.lineTo(plotRight, plotBot);
+        ctx.stroke();
+
+        // Axis titles
+        drawCalloutLabel(ctx, 'p / kPa', plotLeft, plotTop - 22, 'center', COLORS.ink, '600 10.5px ui-monospace, monospace');
+        drawCalloutLabel(ctx, 'h / cm', plotRight, plotTop - 22, 'center', COLORS.inkSoft, '600 10.5px ui-monospace, monospace');
+        drawCalloutLabel(ctx, 't', plotRight + 16, plotBot, 'left', COLORS.ink, 'italic 600 11px Georgia, serif');
+
+        // Left Y-axis pressure ticks (100, 95, 90, 85 kPa)
+        ctx.font = '500 10px ui-monospace, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillStyle = COLORS.inkSoft;
+        for (let pTick = 85; pTick <= 100; pTick += 5) {
+          const ty = pressureToY(pTick);
+          ctx.beginPath();
+          ctx.moveTo(plotLeft - 4, ty);
+          ctx.lineTo(plotLeft, ty);
+          ctx.stroke();
+          ctx.fillText(String(pTick), plotLeft - 7, ty);
+        }
+
+        // Right Y-axis manometer water height ticks (0, 50, 100, 150 cm)
+        ctx.textAlign = 'left';
+        for (let hTick = 0; hTick <= 150; hTick += 50) {
+          const eqP = 101.3 - hTick / 10.22;
+          const ty = pressureToY(eqP);
+          ctx.beginPath();
+          ctx.moveTo(plotRight, ty);
+          ctx.lineTo(plotRight + 4, ty);
+          ctx.stroke();
+          ctx.fillText(String(hTick), plotRight + 7, ty);
+        }
+
+        // Dashed atmospheric reference line at 101.3 kPa (h = 0 cm)
+        const atmY = pressureToY(101.3);
+        ctx.strokeStyle = COLORS.inkMuted;
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(plotLeft, atmY);
+        ctx.lineTo(plotRight, atmY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        drawCalloutLabel(ctx, 'the air outside, 101.3 kPa', plotLeft + 8, atmY - 9, 'left', COLORS.inkSoft, '500 10px "Inter", sans-serif');
+
+        // Regime color bar along bottom time axis (Startup/Eco = Blue, Boost = Red)
+        const x25 = plotLeft + (25 / TOTAL_DURATION) * plotW;
+        const x45 = plotLeft + (45 / TOTAL_DURATION) * plotW;
+        ctx.fillStyle = COLORS.ecoBlue;
+        ctx.fillRect(plotLeft, plotBot + 2, x25 - plotLeft, 3.5);
+        ctx.fillStyle = COLORS.boostRed;
+        ctx.fillRect(x25, plotBot + 2, x45 - x25, 3.5);
+        ctx.fillStyle = COLORS.ecoBlue;
+        ctx.fillRect(x45, plotBot + 2, plotRight - x45, 3.5);
+
+        // Subtle future preview guide curve (faint dashed outline of full 60s trajectory)
+        ctx.strokeStyle = 'rgba(136, 142, 152, 0.28)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (let i = 0; i < graphSamples.length; i++) {
+          const gs = graphSamples[i];
+          const gx = plotLeft + (gs.t / TOTAL_DURATION) * plotW;
+          const gy = pressureToY(gs.binPressure);
+          if (i === 0) ctx.moveTo(gx, gy);
+          else ctx.lineTo(gx, gy);
+        }
+        ctx.stroke();
+
+        // Live active telemetry curve drawn deterministically from t=0 up to current `tel.t`
+        const maxSampleIdx = Math.floor((tel.t / TOTAL_DURATION) * totalGraphSteps);
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        for (let i = 1; i <= maxSampleIdx; i++) {
+          const prev = graphSamples[i - 1];
+          const curr = graphSamples[i];
+          const x1 = plotLeft + (prev.t / TOTAL_DURATION) * plotW;
+          const y1 = pressureToY(prev.binPressure);
+          const x2 = plotLeft + (curr.t / TOTAL_DURATION) * plotW;
+          const y2 = pressureToY(curr.binPressure);
+
+          ctx.strokeStyle = curr.isBoost ? COLORS.boostRed : COLORS.ecoBlue;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+
+        // Exact current live tracking point & vertical cursor
+        const curX = plotLeft + (tel.t / TOTAL_DURATION) * plotW;
+        const curY = pressureToY(tel.binPressure);
+        const curColor = tel.isBoost ? COLORS.boostRed : COLORS.ecoBlue;
+
+        ctx.strokeStyle = 'rgba(34, 37, 42, 0.22)';
+        ctx.lineWidth = 1.0;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(curX, plotTop);
+        ctx.lineTo(curX, plotBot);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Glowing live tracking dot
+        ctx.fillStyle = tel.isBoost ? 'rgba(214, 69, 69, 0.26)' : 'rgba(45, 108, 223, 0.26)';
+        ctx.beginPath();
+        ctx.arc(curX, curY, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = curColor;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(curX, curY, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Legend & Real-Time Numeric Telemetry Readout below graph
+        const legendY = 1164;
+        ctx.fillStyle = COLORS.boostRed;
+        ctx.fillRect(plotLeft, legendY - 3, 12, 5);
+        drawCalloutLabel(ctx, 'Boost', plotLeft + 17, legendY, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        ctx.fillStyle = COLORS.ecoBlue;
+        ctx.fillRect(plotLeft, legendY + 13, 12, 5);
+        drawCalloutLabel(ctx, 'Eco', plotLeft + 17, legendY + 16, 'left', COLORS.inkSoft, '500 10.5px "Inter", sans-serif');
+
+        // Live synchronized readout (`p = 92.3 kPa | h = 92 cm`)
+        drawCalloutLabel(
+          ctx,
+          `p = ${tel.binPressure.toFixed(1)} kPa`,
+          plotRight,
+          legendY,
+          'right',
+          curColor,
+          '700 12px ui-monospace, monospace'
+        );
+        drawCalloutLabel(
+          ctx,
+          `h = ${Math.round(tel.waterHeightCm)} cm`,
+          plotRight,
+          legendY + 16,
+          'right',
+          COLORS.ink,
+          '600 11.5px ui-monospace, monospace'
+        );
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 11. MASTER 720x1280 TECHNICAL COMPOSITOR
+      // =========================================================================
+      function renderFrame(elapsedSeconds) {
+        const progressRatio = clamp(elapsedSeconds / TOTAL_DURATION, 0, 1);
+        const tel = getTelemetryAt(elapsedSeconds);
+
+        // 1. Warm off-white technical drafting paper background (#F7F6F1)
+        ctx.fillStyle = COLORS.paper;
+        ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        // Subtle technical drafting grid crosshairs in background
+        ctx.save();
+        ctx.strokeStyle = 'rgba(34, 37, 42, 0.045)';
+        ctx.lineWidth = 1.0;
+        for (let gx = 60; gx < LOGICAL_WIDTH; gx += 60) {
+          for (let gy = 120; gy < LOGICAL_HEIGHT; gy += 60) {
+            ctx.beginPath();
+            ctx.moveTo(gx - 3, gy);
+            ctx.lineTo(gx + 3, gy);
+            ctx.moveTo(gx, gy - 3);
+            ctx.lineTo(gx, gy + 3);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // 2. Top fixed 4px progress bar, title & synchronized `00:00 / 01:00` timer
+        drawHeaderAndProgressBar(ctx, tel, progressRatio);
+
+        // 3. Left U-tube water manometer with live fluid height `h`
+        drawUTubeManometer(ctx, tel);
+
+        // 4. Center-right cordless cyclone vacuum cutaway (motor, coils, rotor, impeller, cones, bin, battery)
+        drawCycloneVacuumCutaway(ctx, tel);
+
+        // 5. Horizontal technical divider above lower analytical sections
+        ctx.save();
+        ctx.strokeStyle = COLORS.ruleLight;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(24, 812);
+        ctx.lineTo(LOGICAL_WIDTH - 24, 812);
+        ctx.stroke();
+        ctx.restore();
+
+        // 6. Bottom-left floor head & spinning brush bar close-up on carpet fibers
+        drawFloorHeadCloseUp(ctx, tel);
+
+        // 7. Bottom-right live rolling pressure & manometer telemetry graph
+        drawLiveTelemetryGraph(ctx, tel);
+
+        // 8. Clean technical footer note at bottom margin
+        ctx.save();
+        ctx.strokeStyle = COLORS.ruleLight;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(24, 1236);
+        ctx.lineTo(LOGICAL_WIDTH - 24, 1236);
+        ctx.stroke();
+
+        drawCalloutLabel(
+          ctx,
+          'section through axis  ·  centrifugal vortex separation  ·  1 kPa ≈ 10.2 cm of water',
+          LOGICAL_WIDTH * 0.5,
+          1254,
+          'center',
+          COLORS.inkMuted,
+          '500 10.5px "Inter", sans-serif'
+        );
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 12. DETERMINISTIC 24 FPS FRAME-STEP LOOP (EXACT 60.0s / 1,440 FRAMES)
+      // =========================================================================
+      let startTime = null;
+      let lastRenderedFrame = -1;
+      let isFinished = false;
+
+      function restartSequence() {
+        startTime = performance.now();
+        lastRenderedFrame = -1;
+        isFinished = false;
+        renderFrame(0);
+      }
+
+      function tick(now) {
+        if (startTime === null) {
+          startTime = now;
+        }
+
+        if (!isFinished) {
+          const elapsedMs = now - startTime;
+          const currentFrame = Math.min(TOTAL_FRAMES, Math.floor(elapsedMs / FRAME_INTERVAL));
+
+          if (currentFrame !== lastRenderedFrame) {
+            lastRenderedFrame = currentFrame;
+            const exactSeconds = currentFrame / FPS;
+            renderFrame(exactSeconds);
+
+            if (currentFrame >= TOTAL_FRAMES) {
+              isFinished = true;
+            }
+          }
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // Tap/click canvas after 01:00 completion to replay cleanly from 00:00
+      canvas.addEventListener('click', () => {
+        if (isFinished) {
+          restartSequence();
+        }
+      });
+
+      window.addEventListener('load', () => {
+        renderFrame(0);
+        requestAnimationFrame(tick);
+      });
+    })();
+  </script>
+</body>
+</html>
