@@ -1,12 +1,8 @@
-- <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer">index.html</a>
+- <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer">🎨 INDEX.HTML</a>
 
 ---
 
-- <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer">motion_graphics_guide_with_images.html</a>
-
----
-
-- <a href="https://github.com/vinaydm416/html-2-vid/blob/main/Motion%20Graphics%20Styles.md" target="_blank" rel="noopener noreferrer">Motion Graphics Styles.md</a>
+- <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer">📖 MOTION_GRAPHICS_GUIDE_WITH_IMAGES.HTML</a>
 
 ---
 
