@@ -14,12 +14,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Generate README.md and sync index.html
         run: |
           python3 - << 'EOF'
-          import os, re, json, html, urllib.parse
+          import os, re, json, html, subprocess, urllib.parse
           from collections import defaultdict
+          from datetime import datetime, timezone
 
           exclude = {'index.html', 'motion_graphics_guide_with_images.html'}
           groups = defaultdict(list)
@@ -68,6 +71,9 @@ jobs:
                   fb_idx += 1
 
           total_badge = f'![Total Templates]({make_badge("Total Templates", total, "purple")})'
+          categories_badge = f'![Total Categories]({make_badge("Total Categories", len(sections), "orange")})'
+          updated_str = datetime.now(timezone.utc).strftime('%Y-%m-%d')
+          updated_badge = f'![Last Updated]({make_badge("Last Updated", updated_str, "teal")})'
           gallery_badge = ext_link(
               'https://vinaydm416.github.io/html-2-vid/',
               f'<img src="{make_badge("Live Gallery", "Open", "brightgreen")}" alt="Live Gallery" />',
@@ -96,7 +102,7 @@ jobs:
               '',
               '# 🎬 HTML-2-VIDEOS Studio',
               '',
-              f'{total_badge} {gallery_badge} {guide_badge} {visits_badge}',
+              f'{total_badge} {categories_badge} {updated_badge} {gallery_badge} {guide_badge} {visits_badge}',
               '',
               snake_graph,
               '',
@@ -149,6 +155,44 @@ jobs:
                       lines.append(f'{idx}. {preview_link}')
                   lines.append('')
               lines.append('</details>')
+              lines.append('')
+
+          recent_files = []
+          seen_recent = set()
+          try:
+              git_out = subprocess.check_output(
+                  ['git', '-c', 'core.quotepath=false', 'log', '-n', '20', '--diff-filter=AR', '--name-only', '--pretty=format:', '--', '*.html'],
+                  text=True,
+                  encoding='utf-8',
+                  errors='replace',
+              )
+              for raw_line in git_out.splitlines():
+                  rel = raw_line.strip().replace('\\', '/')
+                  if not rel or rel in exclude or '/' not in rel or rel in seen_recent:
+                      continue
+                  if os.path.exists(rel):
+                      seen_recent.add(rel)
+                      recent_files.append(rel)
+                      if len(recent_files) >= 15:
+                          break
+          except Exception:
+              recent_files = []
+
+          if recent_files:
+              lines.append('---')
+              lines.append('')
+              lines.append('## 🆕 Recently Added')
+              lines.append('')
+              for idx, rel in enumerate(recent_files, 1):
+                  sec = rel.split('/')[0]
+                  icon = sec_meta.get(sec, ('📁', ''))[0]
+                  enc_path = '/'.join(urllib.parse.quote(p) for p in rel.split('/'))
+                  label = os.path.basename(rel)[:-5].replace('_', ' ')
+                  preview_link = ext_link(
+                      f'https://vinaydm416.github.io/html-2-vid/{enc_path}',
+                      f'▶ {html.escape(label)}',
+                  )
+                  lines.append(f'{idx}. {icon} **{sec}** — {preview_link}')
               lines.append('')
 
           with open('README.md', 'w', encoding='utf-8') as out:
