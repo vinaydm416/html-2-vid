@@ -12,7 +12,7 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-365-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
+![Total Templates](https://img.shields.io/badge/Total%20Templates-370-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
@@ -20,12 +20,12 @@
   <img alt="github contribution grid snake animation" src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
 </picture>
 
-**Total Templates: 365**
+**Total Templates: 370**
 
 ```text
-📦 html-2-vid (365 templates)
+📦 html-2-vid (370 templates)
 ├── 🌐 3D WEBSITES/ (20)
-├── 📁 AI_AND_TECH/ (58)
+├── 📁 AI_AND_TECH/ (63)
 ├── 📁 EDITORIAL_AND_DESIGN/ (21)
 ├── ✨ EXTRA/ (48)
 ├── 📁 FINANCE_AND_GEOPOLITICS/ (11)
@@ -44,7 +44,7 @@
 | Section | Link | Count |
 | :--- | :--- | :---: |
 | 🌐 **3D WEBSITES** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/3D%20WEBSITES" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![3D WEBSITES](https://img.shields.io/badge/3D%20WEBSITES-20-teal?style=flat-square) |
-| 📁 **AI_AND_TECH** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/AI_AND_TECH" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![AI_AND_TECH](https://img.shields.io/badge/AI__AND__TECH-58-cyan?style=flat-square) |
+| 📁 **AI_AND_TECH** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/AI_AND_TECH" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![AI_AND_TECH](https://img.shields.io/badge/AI__AND__TECH-63-cyan?style=flat-square) |
 | 📁 **EDITORIAL_AND_DESIGN** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/EDITORIAL_AND_DESIGN" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![EDITORIAL_AND_DESIGN](https://img.shields.io/badge/EDITORIAL__AND__DESIGN-21-yellowgreen?style=flat-square) |
 | ✨ **EXTRA** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/EXTRA" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![EXTRA](https://img.shields.io/badge/EXTRA-48-orange?style=flat-square) |
 | 📁 **FINANCE_AND_GEOPOLITICS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/FINANCE_AND_GEOPOLITICS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![FINANCE_AND_GEOPOLITICS](https://img.shields.io/badge/FINANCE__AND__GEOPOLITICS-11-ff69b4?style=flat-square) |
@@ -90,7 +90,7 @@
 ---
 
 <details>
-<summary><b>📁 AI_AND_TECH (58)</b></summary>
+<summary><b>📁 AI_AND_TECH (63)</b></summary>
 
 1. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/AI%20in%20Architecture%20%26%20Interiors%20Infographic%20Video%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ AI in Architecture &amp; Interiors Infographic Video (1)</a>
 2. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/AI%20in%20Architecture%20%26%20Interiors%20Infographic%20Video.html" target="_blank" rel="noopener noreferrer">▶ AI in Architecture &amp; Interiors Infographic Video</a>
@@ -128,28 +128,33 @@
 34. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/frontier_ai_encryption_real_findings_vs_live_reality%20%282%29.html" target="_blank" rel="noopener noreferrer">▶ frontier ai encryption real findings vs live reality (2)</a>
 35. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/frontier_ai_encryption_real_findings_vs_live_reality.html" target="_blank" rel="noopener noreferrer">▶ frontier ai encryption real findings vs live reality</a>
 36. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/gpu_cores_threads_60s_vertical_explainer.html" target="_blank" rel="noopener noreferrer">▶ gpu cores threads 60s vertical explainer</a>
-37. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/how_to_use_ai_in_architecture_interiors_motion_infographic.html" target="_blank" rel="noopener noreferrer">▶ how to use ai in architecture interiors motion infographic</a>
-38. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/liquid_cooled_ai_server_blade_3d_cad_cutaway_reel.html" target="_blank" rel="noopener noreferrer">▶ liquid cooled ai server blade 3d cad cutaway reel</a>
-39. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/llm_vs_slm_pros_cons_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ llm vs slm pros cons motion reel</a>
-40. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/luminous_navy_app_icon_motion.html" target="_blank" rel="noopener noreferrer">▶ luminous navy app icon motion</a>
-41. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_cpu_vs_gpu_60s_vertical_explainer.html" target="_blank" rel="noopener noreferrer">▶ nvidia cpu vs gpu 60s vertical explainer</a>
-42. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_cpu_vs_gpu_power_speed.html" target="_blank" rel="noopener noreferrer">▶ nvidia cpu vs gpu power speed</a>
-43. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_gpu_vs_cpu_power_60s_animated_explainer.html" target="_blank" rel="noopener noreferrer">▶ nvidia gpu vs cpu power 60s animated explainer</a>
-44. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_gpu_vs_cpu_power_60s_motion_preview.html" target="_blank" rel="noopener noreferrer">▶ nvidia gpu vs cpu power 60s motion preview</a>
-45. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_gpu_vs_cpu_power_speed_9_16_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ nvidia gpu vs cpu power speed 9 16 canvas preview</a>
-46. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/post_quantum_encryption_shift_reel.html" target="_blank" rel="noopener noreferrer">▶ post quantum encryption shift reel</a>
-47. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/post_quantum_security_shift_9_16_canvas_reel.html" target="_blank" rel="noopener noreferrer">▶ post quantum security shift 9 16 canvas reel</a>
-48. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/quantum_error_correction_kinetic_pop_caption_3d_reel.html" target="_blank" rel="noopener noreferrer">▶ quantum error correction kinetic pop caption 3d reel</a>
-49. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/smd_resistors_motion_graphics_explainer.html" target="_blank" rel="noopener noreferrer">▶ smd resistors motion graphics explainer</a>
-50. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/spatial_audio_engine_3d_isometric_saas_card_grid_reel.html" target="_blank" rel="noopener noreferrer">▶ spatial audio engine 3d isometric saas card grid reel</a>
-51. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/spatial_silicon_m4_architecture_apple_keynote_reel.html" target="_blank" rel="noopener noreferrer">▶ spatial silicon m4 architecture apple keynote reel</a>
-52. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/subsea_cables_the_hidden_spine_of_the_internet.html" target="_blank" rel="noopener noreferrer">▶ subsea cables the hidden spine of the internet</a>
-53. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/subsea_fiber_mesh_3d_globe_arcs_number_counter_reel.html" target="_blank" rel="noopener noreferrer">▶ subsea fiber mesh 3d globe arcs number counter reel</a>
-54. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/the_ai_water_footprint_youtube_editorial_broadsheet.html" target="_blank" rel="noopener noreferrer">▶ the ai water footprint youtube editorial broadsheet</a>
-55. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/token_bucket_rate_limiting_2d_visualization_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ token bucket rate limiting 2d visualization motion reel</a>
-56. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/top_ai_tools_by_web_traffic_late_2026_live_routing_visualization%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ top ai tools by web traffic late 2026 live routing visualization (1)</a>
-57. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/top_ai_tools_by_web_traffic_late_2026_live_routing_visualization.html" target="_blank" rel="noopener noreferrer">▶ top ai tools by web traffic late 2026 live routing visualization</a>
-58. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/zero_knowledge_proofs_soft_neumorphic_vector_diagram_reel.html" target="_blank" rel="noopener noreferrer">▶ zero knowledge proofs soft neumorphic vector diagram reel</a>
+37. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/graphene_bandgap_silicon_comparison.html" target="_blank" rel="noopener noreferrer">▶ graphene bandgap silicon comparison</a>
+38. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/graphene_batteries_motion_explainer.html" target="_blank" rel="noopener noreferrer">▶ graphene batteries motion explainer</a>
+39. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/graphene_microchips_motion_explainer.html" target="_blank" rel="noopener noreferrer">▶ graphene microchips motion explainer</a>
+40. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/graphene_microprocessor_5_pillars_motion_explainer.html" target="_blank" rel="noopener noreferrer">▶ graphene microprocessor 5 pillars motion explainer</a>
+41. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/how_to_use_ai_in_architecture_interiors_motion_infographic.html" target="_blank" rel="noopener noreferrer">▶ how to use ai in architecture interiors motion infographic</a>
+42. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/liquid_cooled_ai_server_blade_3d_cad_cutaway_reel.html" target="_blank" rel="noopener noreferrer">▶ liquid cooled ai server blade 3d cad cutaway reel</a>
+43. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/llm_vs_slm_pros_cons_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ llm vs slm pros cons motion reel</a>
+44. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/luminous_navy_app_icon_motion.html" target="_blank" rel="noopener noreferrer">▶ luminous navy app icon motion</a>
+45. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_cpu_vs_gpu_60s_vertical_explainer.html" target="_blank" rel="noopener noreferrer">▶ nvidia cpu vs gpu 60s vertical explainer</a>
+46. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_cpu_vs_gpu_power_speed.html" target="_blank" rel="noopener noreferrer">▶ nvidia cpu vs gpu power speed</a>
+47. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_gpu_vs_cpu_power_60s_animated_explainer.html" target="_blank" rel="noopener noreferrer">▶ nvidia gpu vs cpu power 60s animated explainer</a>
+48. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_gpu_vs_cpu_power_60s_motion_preview.html" target="_blank" rel="noopener noreferrer">▶ nvidia gpu vs cpu power 60s motion preview</a>
+49. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/nvidia_gpu_vs_cpu_power_speed_9_16_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ nvidia gpu vs cpu power speed 9 16 canvas preview</a>
+50. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/post_quantum_encryption_shift_reel.html" target="_blank" rel="noopener noreferrer">▶ post quantum encryption shift reel</a>
+51. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/post_quantum_security_shift_9_16_canvas_reel.html" target="_blank" rel="noopener noreferrer">▶ post quantum security shift 9 16 canvas reel</a>
+52. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/quantum_error_correction_kinetic_pop_caption_3d_reel.html" target="_blank" rel="noopener noreferrer">▶ quantum error correction kinetic pop caption 3d reel</a>
+53. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/serial_protocols_in_action_60s_vertical_canvas.html" target="_blank" rel="noopener noreferrer">▶ serial protocols in action 60s vertical canvas</a>
+54. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/smd_resistors_motion_graphics_explainer.html" target="_blank" rel="noopener noreferrer">▶ smd resistors motion graphics explainer</a>
+55. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/spatial_audio_engine_3d_isometric_saas_card_grid_reel.html" target="_blank" rel="noopener noreferrer">▶ spatial audio engine 3d isometric saas card grid reel</a>
+56. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/spatial_silicon_m4_architecture_apple_keynote_reel.html" target="_blank" rel="noopener noreferrer">▶ spatial silicon m4 architecture apple keynote reel</a>
+57. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/subsea_cables_the_hidden_spine_of_the_internet.html" target="_blank" rel="noopener noreferrer">▶ subsea cables the hidden spine of the internet</a>
+58. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/subsea_fiber_mesh_3d_globe_arcs_number_counter_reel.html" target="_blank" rel="noopener noreferrer">▶ subsea fiber mesh 3d globe arcs number counter reel</a>
+59. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/the_ai_water_footprint_youtube_editorial_broadsheet.html" target="_blank" rel="noopener noreferrer">▶ the ai water footprint youtube editorial broadsheet</a>
+60. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/token_bucket_rate_limiting_2d_visualization_motion_reel.html" target="_blank" rel="noopener noreferrer">▶ token bucket rate limiting 2d visualization motion reel</a>
+61. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/top_ai_tools_by_web_traffic_late_2026_live_routing_visualization%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ top ai tools by web traffic late 2026 live routing visualization (1)</a>
+62. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/top_ai_tools_by_web_traffic_late_2026_live_routing_visualization.html" target="_blank" rel="noopener noreferrer">▶ top ai tools by web traffic late 2026 live routing visualization</a>
+63. <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/zero_knowledge_proofs_soft_neumorphic_vector_diagram_reel.html" target="_blank" rel="noopener noreferrer">▶ zero knowledge proofs soft neumorphic vector diagram reel</a>
 
 </details>
 
