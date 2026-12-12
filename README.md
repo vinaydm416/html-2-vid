@@ -12,7 +12,7 @@
 
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-380-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
+![Total Templates](https://img.shields.io/badge/Total%20Templates-384-purple?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
@@ -20,10 +20,10 @@
   <img alt="github contribution grid snake animation" src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
 </picture>
 
-**Total Templates: 380**
+**Total Templates: 384**
 
 ```text
-📦 html-2-vid (380 templates)
+📦 html-2-vid (384 templates)
 ├── 🌐 3D WEBSITES/ (20)
 ├── 📁 AI_AND_TECH/ (63)
 ├── 📁 EDITORIAL_AND_DESIGN/ (21)
@@ -38,7 +38,7 @@
 ├── 📁 SCIENCE_AND_ENGINEERING/ (26)
 ├── 📁 SCIENCE_AND_PHYSICS/ (40)
 ├── 📁 SELF_HELP_AND_BOOKS/ (24)
-└── 📁 STORIES_AND_ART/ (14)
+└── 📁 STORIES_AND_ART/ (18)
 ```
 
 | Section | Link | Count |
@@ -57,7 +57,7 @@
 | 📁 **SCIENCE_AND_ENGINEERING** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/SCIENCE_AND_ENGINEERING" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![SCIENCE_AND_ENGINEERING](https://img.shields.io/badge/SCIENCE__AND__ENGINEERING-26-ff69b4?style=flat-square) |
 | 📁 **SCIENCE_AND_PHYSICS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/SCIENCE_AND_PHYSICS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![SCIENCE_AND_PHYSICS](https://img.shields.io/badge/SCIENCE__AND__PHYSICS-40-informational?style=flat-square) |
 | 📁 **SELF_HELP_AND_BOOKS** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/SELF_HELP_AND_BOOKS" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![SELF_HELP_AND_BOOKS](https://img.shields.io/badge/SELF__HELP__AND__BOOKS-24-success?style=flat-square) |
-| 📁 **STORIES_AND_ART** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/STORIES_AND_ART" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![STORIES_AND_ART](https://img.shields.io/badge/STORIES__AND__ART-14-important?style=flat-square) |
+| 📁 **STORIES_AND_ART** | <a href="https://github.com/vinaydm416/html-2-vid/tree/main/STORIES_AND_ART" target="_blank" rel="noopener noreferrer">Open Folder</a> | ![STORIES_AND_ART](https://img.shields.io/badge/STORIES__AND__ART-18-important?style=flat-square) |
 
 ---
 
@@ -555,7 +555,7 @@
 ---
 
 <details>
-<summary><b>📁 STORIES_AND_ART (14)</b></summary>
+<summary><b>📁 STORIES_AND_ART (18)</b></summary>
 
 1. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/Acrylic%20Marker%20Nature%20Sketch.html" target="_blank" rel="noopener noreferrer">▶ Acrylic Marker Nature Sketch</a>
 2. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/Adobe%20Illustrator%20Animated%20Canvas%20Preview.html" target="_blank" rel="noopener noreferrer">▶ Adobe Illustrator Animated Canvas Preview</a>
@@ -570,6 +570,10 @@
 11. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/The%20Crimson%20Duel%20%E2%80%94%2060s%20Animated%20Explainer.html" target="_blank" rel="noopener noreferrer">▶ The Crimson Duel — 60s Animated Explainer</a>
 12. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/The%20Lone%20Wolf%27s%20Call%20%E2%80%94%2060s%20Animated%20Explainer.html" target="_blank" rel="noopener noreferrer">▶ The Lone Wolf&#x27;s Call — 60s Animated Explainer</a>
 13. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/Vermilion%20Sticker%20Explainer%20%E2%80%94%20How%20Smart%20Pixels%20Work.html" target="_blank" rel="noopener noreferrer">▶ Vermilion Sticker Explainer — How Smart Pixels Work</a>
-14. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/monochromatic_folded_paper_editorial_paper_boats_on_water.html" target="_blank" rel="noopener noreferrer">▶ monochromatic folded paper editorial paper boats on water</a>
+14. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/levitating_organic_blue_blob.html" target="_blank" rel="noopener noreferrer">▶ levitating organic blue blob</a>
+15. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/monochromatic_folded_paper_editorial_paper_boats_on_water.html" target="_blank" rel="noopener noreferrer">▶ monochromatic folded paper editorial paper boats on water</a>
+16. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/noir_rainy_street_animation.html" target="_blank" rel="noopener noreferrer">▶ noir rainy street animation</a>
+17. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/sharingan_evolution_7_stage_60s_preview%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ sharingan evolution 7 stage 60s preview (1)</a>
+18. <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/sunset_cowboy_60s_vertical_canvas.html" target="_blank" rel="noopener noreferrer">▶ sunset cowboy 60s vertical canvas</a>
 
 </details>
