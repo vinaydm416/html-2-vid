@@ -26,15 +26,15 @@
 📦 html-2-vid (342 templates)
 ├── 🌐 3D WEBSITES/ (20)
 ├── 🤖 AI_AND_TECH/ (71)
-├── 📁 EDITORIAL_AND_DESIGN/ (21)
-├── 📁 FINANCE_AND_GEOPOLITICS/ (11)
-├── 📁 MATH_AND_APTITUDE/ (31)
-├── 📁 NATURE_AND_SCENES/ (36)
+├── 🎨 EDITORIAL_AND_DESIGN/ (21)
+├── 💼 FINANCE_AND_GEOPOLITICS/ (11)
+├── 🧮 MATH_AND_APTITUDE/ (31)
+├── 🌿 NATURE_AND_SCENES/ (36)
 ├── 📁 PRODUCTIVITY_AND_BOOKS/ (8)
-├── 📁 PSYCHOLOGY/ (9)
-├── 📁 SCIENCE_AND_ENGINEERING/ (45)
-├── 📁 SCIENCE_AND_PHYSICS/ (44)
-├── 📁 SELF_HELP_AND_BOOKS/ (25)
+├── 🧠 PSYCHOLOGY/ (9)
+├── 🚀 SCIENCE_AND_ENGINEERING/ (45)
+├── ⚛️ SCIENCE_AND_PHYSICS/ (44)
+├── 📚 SELF_HELP_AND_BOOKS/ (25)
 └── 🎭 STORIES_AND_ART/ (21)
 ```
 
@@ -157,10 +157,10 @@
 
 ---
 
-### 📁 EDITORIAL_AND_DESIGN (21)
+### 🎨 EDITORIAL_AND_DESIGN (21)
 
 <details>
-<summary>📁 <strong>Browse EDITORIAL_AND_DESIGN</strong> (21 templates)</summary>
+<summary>🎨 <strong>Browse EDITORIAL_AND_DESIGN</strong> (21 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -190,10 +190,10 @@
 
 ---
 
-### 📁 FINANCE_AND_GEOPOLITICS (11)
+### 💼 FINANCE_AND_GEOPOLITICS (11)
 
 <details>
-<summary>📁 <strong>Browse FINANCE_AND_GEOPOLITICS</strong> (11 templates)</summary>
+<summary>💼 <strong>Browse FINANCE_AND_GEOPOLITICS</strong> (11 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -213,10 +213,10 @@
 
 ---
 
-### 📁 MATH_AND_APTITUDE (31)
+### 🧮 MATH_AND_APTITUDE (31)
 
 <details>
-<summary>📁 <strong>Browse MATH_AND_APTITUDE</strong> (31 templates)</summary>
+<summary>🧮 <strong>Browse MATH_AND_APTITUDE</strong> (31 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -256,10 +256,10 @@
 
 ---
 
-### 📁 NATURE_AND_SCENES (36)
+### 🌿 NATURE_AND_SCENES (36)
 
 <details>
-<summary>📁 <strong>Browse NATURE_AND_SCENES</strong> (36 templates)</summary>
+<summary>🌿 <strong>Browse NATURE_AND_SCENES</strong> (36 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -324,10 +324,10 @@
 
 ---
 
-### 📁 PSYCHOLOGY (9)
+### 🧠 PSYCHOLOGY (9)
 
 <details>
-<summary>📁 <strong>Browse PSYCHOLOGY</strong> (9 templates)</summary>
+<summary>🧠 <strong>Browse PSYCHOLOGY</strong> (9 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -345,10 +345,10 @@
 
 ---
 
-### 📁 SCIENCE_AND_ENGINEERING (45)
+### 🚀 SCIENCE_AND_ENGINEERING (45)
 
 <details>
-<summary>📁 <strong>Browse SCIENCE_AND_ENGINEERING</strong> (45 templates)</summary>
+<summary>🚀 <strong>Browse SCIENCE_AND_ENGINEERING</strong> (45 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -402,10 +402,10 @@
 
 ---
 
-### 📁 SCIENCE_AND_PHYSICS (44)
+### ⚛️ SCIENCE_AND_PHYSICS (44)
 
 <details>
-<summary>📁 <strong>Browse SCIENCE_AND_PHYSICS</strong> (44 templates)</summary>
+<summary>⚛️ <strong>Browse SCIENCE_AND_PHYSICS</strong> (44 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -458,10 +458,10 @@
 
 ---
 
-### 📁 SELF_HELP_AND_BOOKS (25)
+### 📚 SELF_HELP_AND_BOOKS (25)
 
 <details>
-<summary>📁 <strong>Browse SELF_HELP_AND_BOOKS</strong> (25 templates)</summary>
+<summary>📚 <strong>Browse SELF_HELP_AND_BOOKS</strong> (25 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -534,17 +534,17 @@
 2. 🤖 **AI_AND_TECH** — <a href="https://vinaydm416.github.io/html-2-vid/AI_AND_TECH/tactile_coral_paper_relief_pixel_mascot_reel%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ tactile coral paper relief pixel mascot reel (1)</a>
 3. 🎭 **STORIES_AND_ART** — <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/slate_city_rooftop_chase.html" target="_blank" rel="noopener noreferrer">▶ slate city rooftop chase</a>
 4. 🎭 **STORIES_AND_ART** — <a href="https://vinaydm416.github.io/html-2-vid/STORIES_AND_ART/triangular_primitives_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ triangular primitives motion graphic</a>
-5. 📁 **PSYCHOLOGY** — <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/pareto_s_law_60s_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ pareto s law 60s canvas preview</a>
-6. 📁 **PSYCHOLOGY** — <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/the_many_shapes_of_grief_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ the many shapes of grief 60s visual preview</a>
-7. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/four_atmospheric_worlds_60s_visual_preview%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ four atmospheric worlds 60s visual preview (1)</a>
-8. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/four_atmospheric_worlds_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ four atmospheric worlds 60s visual preview</a>
-9. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_balcony_silhouettes_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ golden hour balcony silhouettes 60s 24fps motion graphic</a>
-10. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_rice_paddy_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ golden hour rice paddy 60s visual preview</a>
-11. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/lighthouse_night_beacon.html" target="_blank" rel="noopener noreferrer">▶ lighthouse night beacon</a>
-12. 📁 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/ocean_blue_lavender_night_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ ocean blue lavender night 60s visual preview</a>
-13. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_a_seed_grows_into_a_fruit_bearing_tree_9_16_vector_explainer.html" target="_blank" rel="noopener noreferrer">▶ how a seed grows into a fruit bearing tree 9 16 vector explainer</a>
-14. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_light_refraction_works_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ how light refraction works 60s 24fps motion graphic</a>
-15. 📁 **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_photosynthesis_works_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ how photosynthesis works 60s visual preview</a>
+5. 🧠 **PSYCHOLOGY** — <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/pareto_s_law_60s_canvas_preview.html" target="_blank" rel="noopener noreferrer">▶ pareto s law 60s canvas preview</a>
+6. 🧠 **PSYCHOLOGY** — <a href="https://vinaydm416.github.io/html-2-vid/PSYCHOLOGY/the_many_shapes_of_grief_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ the many shapes of grief 60s visual preview</a>
+7. 🌿 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/four_atmospheric_worlds_60s_visual_preview%20%281%29.html" target="_blank" rel="noopener noreferrer">▶ four atmospheric worlds 60s visual preview (1)</a>
+8. 🌿 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/four_atmospheric_worlds_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ four atmospheric worlds 60s visual preview</a>
+9. 🌿 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_balcony_silhouettes_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ golden hour balcony silhouettes 60s 24fps motion graphic</a>
+10. 🌿 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/golden_hour_rice_paddy_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ golden hour rice paddy 60s visual preview</a>
+11. 🌿 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/lighthouse_night_beacon.html" target="_blank" rel="noopener noreferrer">▶ lighthouse night beacon</a>
+12. 🌿 **NATURE_AND_SCENES** — <a href="https://vinaydm416.github.io/html-2-vid/NATURE_AND_SCENES/ocean_blue_lavender_night_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ ocean blue lavender night 60s visual preview</a>
+13. ⚛️ **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_a_seed_grows_into_a_fruit_bearing_tree_9_16_vector_explainer.html" target="_blank" rel="noopener noreferrer">▶ how a seed grows into a fruit bearing tree 9 16 vector explainer</a>
+14. ⚛️ **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_light_refraction_works_60s_24fps_motion_graphic.html" target="_blank" rel="noopener noreferrer">▶ how light refraction works 60s 24fps motion graphic</a>
+15. ⚛️ **SCIENCE_AND_PHYSICS** — <a href="https://vinaydm416.github.io/html-2-vid/SCIENCE_AND_PHYSICS/how_photosynthesis_works_60s_visual_preview.html" target="_blank" rel="noopener noreferrer">▶ how photosynthesis works 60s visual preview</a>
 
 ---
 
