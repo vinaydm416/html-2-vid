@@ -1,13 +1,16 @@
-name: Organize Folders into Subfolders
+name: Organize Folders Domain-Wise
 
 on:
   push:
+    branches: [ main ]
     paths:
       - '.github/workflows/organize-folders.yml'
+      - '.github/scripts/domain_classifier.py'
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   organize:
@@ -15,43 +18,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Sort files into subfolders
-        run: |
-          python3 - << 'EOF'
-          import os, subprocess
-
-          def classify(name):
-              n = name.lower()
-              if any(k in n for k in ['ai_', 'ai ', 'llm', 'slm', 'claude', 'gpt', 'token', 'neural', 'brain', 'edge_ai', 'sandbox', 'encryption', 'quantum', 'zero_knowledge', 'github', 'youtube', 'dns', 'server', 'fiber', 'subsea', 'data_center', 'spatial_audio', 'silicon_m4', 'rust']):
-                  return 'AI_AND_TECH'
-              if any(k in n for k in ['habit', 'deep_work', 'rich_dad', 'pomodoro', 'one_thing', 'procrastinat', 'awaken_the_giant', '8+8+8', 'discipline', 'success', 'genius', 'metacognition', 'think_you_become', 'believe_everything', 'too_many_interests', '21_90']):
-                  return 'SELF_HELP_AND_BOOKS'
-              if any(k in n for k in ['ocean', 'antarctica', 'volcan', 'nebula', 'solar', 'space', 'orbital', 'james_webb', 'satellite', 'lithium', 'geothermal', 'bioluminesc', 'carbon', 'neuron', 'synaptic', 'protein', 'xenobot', 'butterfly', 'minerals', 'battery', 'batteries', 'silicon_anodes', 'cyclogenesis', 'subduction', 'water', 'biophilic', 'reef', 'airplane', 'rocket', 'gyroscope', 'kinematics', 'momentum', 'antikythera', 'maglev', 'turbojet', 'nutrition']):
-                  return 'SCIENCE_AND_ENGINEERING'
-              if any(k in n for k in ['debt', 'yield', 'escrow', 'chokepoint', 'maritime', 'oil', 'shadow_fleet', 'paperclip', 'cold_chain', 'port_yard', 'transit']):
-                  return 'FINANCE_AND_GEOPOLITICS'
-              if any(k in n for k in ['editorial', 'broadsheet', 'newsprint', 'newspaper', 'swiss', 'bauhaus', 'monocle', 'economist', 'archive', 'storybook', 'whiteboard', 'feynman', 'painting', 'stoic', 'chasm', 'vanishing', 'creativity']):
-                  return 'EDITORIAL_AND_DESIGN'
-              return 'MOTION_REELS'
-
-          for root_folder in ['EXTRA', 'Motion Graphics 50']:
-              if not os.path.isdir(root_folder):
-                  continue
-              for f in os.listdir(root_folder):
-                  full = os.path.join(root_folder, f)
-                  if os.path.isfile(full) and f.endswith('.html'):
-                      sub = classify(f)
-                      dest_dir = os.path.join(root_folder, sub)
-                      os.makedirs(dest_dir, exist_ok=True)
-                      subprocess.run(['git', 'mv', full, os.path.join(dest_dir, f)], check=True)
-          EOF
+      - name: Sort, merge, and deduplicate repository folders
+        id: organize
+        run: python3 .github/scripts/domain_classifier.py --mode organize
 
       - name: Commit organized folders
+        if: steps.organize.outputs.changed == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Organize EXTRA and Motion Graphics 50 into subfolders"
+            git commit -m "Organize HTML files domain-wise and remove exact duplicates"
+            git pull --rebase origin main
             git push
           fi
+
+      - name: Trigger README update
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run update-readme.yml --ref main
