@@ -1,12 +1,24 @@
 # 🎬 HTML-2-VIDEOS Studio
 
-![Total Templates](https://img.shields.io/badge/Total%20Templates-382-purple?style=for-the-badge) ![Total Categories](https://img.shields.io/badge/Total%20Categories-13-orange?style=for-the-badge) ![Last Updated](https://img.shields.io/badge/Last%20Updated-2026--12--12-teal?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
+---
+
+## 📊 Overview
+
+![Total Templates](https://img.shields.io/badge/Total%20Templates-382-purple?style=for-the-badge) ![Total Categories](https://img.shields.io/badge/Total%20Categories-13-orange?style=for-the-badge) ![Last Updated](https://img.shields.io/badge/Last%20Updated-2026--12--13-teal?style=for-the-badge) <a href="https://vinaydm416.github.io/html-2-vid/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Live%20Gallery-Open-brightgreen?style=for-the-badge" alt="Live Gallery" /></a> <a href="https://vinaydm416.github.io/html-2-vid/motion_graphics_guide_with_images.html" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Style%20Guide-Open-blue?style=for-the-badge" alt="Style Guide" /></a> ![Repo Visits](https://komarev.com/ghpvc/?username=vinaydm416&label=Repo%20Visits&color=0e75b6&style=for-the-badge)
+
+---
+
+## 🐍 Contribution Activity
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake.svg" />
   <img alt="github contribution grid snake animation" src="https://raw.githubusercontent.com/vinaydm416/html-2-vid/output/github-contribution-grid-snake-dark.svg" />
 </picture>
+
+---
+
+## 🌳 Directory Tree
 
 **Total Templates: 382**
 
@@ -27,8 +39,14 @@
 └── 🎭 STORIES_AND_ART/ (21)
 ```
 
+---
+
+## 📂 Folders
+
+### 🌐 3D WEBSITES (20)
+
 <details>
-<summary>🌐 <strong>3D WEBSITES</strong> (20)</summary>
+<summary>🌐 <strong>Browse 3D WEBSITES</strong> (20 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -57,8 +75,10 @@
 
 ---
 
+### 🤖 AI_AND_TECH (69)
+
 <details>
-<summary>🤖 <strong>AI_AND_TECH</strong> (69)</summary>
+<summary>🤖 <strong>Browse AI_AND_TECH</strong> (69 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -136,8 +156,10 @@
 
 ---
 
+### 📁 EDITORIAL_AND_DESIGN (22)
+
 <details>
-<summary>📁 <strong>EDITORIAL_AND_DESIGN</strong> (22)</summary>
+<summary>📁 <strong>Browse EDITORIAL_AND_DESIGN</strong> (22 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -168,8 +190,10 @@
 
 ---
 
+### 📁 FINANCE_AND_GEOPOLITICS (11)
+
 <details>
-<summary>📁 <strong>FINANCE_AND_GEOPOLITICS</strong> (11)</summary>
+<summary>📁 <strong>Browse FINANCE_AND_GEOPOLITICS</strong> (11 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -189,8 +213,10 @@
 
 ---
 
+### 📁 MATH_AND_APTITUDE (31)
+
 <details>
-<summary>📁 <strong>MATH_AND_APTITUDE</strong> (31)</summary>
+<summary>📁 <strong>Browse MATH_AND_APTITUDE</strong> (31 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -230,8 +256,10 @@
 
 ---
 
+### 📁 MOTION_REELS (41)
+
 <details>
-<summary>📁 <strong>MOTION_REELS</strong> (41)</summary>
+<summary>📁 <strong>Browse MOTION_REELS</strong> (41 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -281,8 +309,10 @@
 
 ---
 
+### 📁 NATURE_AND_SCENES (36)
+
 <details>
-<summary>📁 <strong>NATURE_AND_SCENES</strong> (36)</summary>
+<summary>📁 <strong>Browse NATURE_AND_SCENES</strong> (36 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -327,8 +357,10 @@
 
 ---
 
+### 📁 PRODUCTIVITY_AND_BOOKS (8)
+
 <details>
-<summary>📁 <strong>PRODUCTIVITY_AND_BOOKS</strong> (8)</summary>
+<summary>📁 <strong>Browse PRODUCTIVITY_AND_BOOKS</strong> (8 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -345,8 +377,10 @@
 
 ---
 
+### 📁 PSYCHOLOGY (9)
+
 <details>
-<summary>📁 <strong>PSYCHOLOGY</strong> (9)</summary>
+<summary>📁 <strong>Browse PSYCHOLOGY</strong> (9 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -364,8 +398,10 @@
 
 ---
 
+### 📁 SCIENCE_AND_ENGINEERING (45)
+
 <details>
-<summary>📁 <strong>SCIENCE_AND_ENGINEERING</strong> (45)</summary>
+<summary>📁 <strong>Browse SCIENCE_AND_ENGINEERING</strong> (45 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -419,8 +455,10 @@
 
 ---
 
+### 📁 SCIENCE_AND_PHYSICS (44)
+
 <details>
-<summary>📁 <strong>SCIENCE_AND_PHYSICS</strong> (44)</summary>
+<summary>📁 <strong>Browse SCIENCE_AND_PHYSICS</strong> (44 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -473,8 +511,10 @@
 
 ---
 
+### 📁 SELF_HELP_AND_BOOKS (25)
+
 <details>
-<summary>📁 <strong>SELF_HELP_AND_BOOKS</strong> (25)</summary>
+<summary>📁 <strong>Browse SELF_HELP_AND_BOOKS</strong> (25 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
@@ -508,8 +548,10 @@
 
 ---
 
+### 🎭 STORIES_AND_ART (21)
+
 <details>
-<summary>🎭 <strong>STORIES_AND_ART</strong> (21)</summary>
+<summary>🎭 <strong>Browse STORIES_AND_ART</strong> (21 templates)</summary>
 
 | # | Preview | Template | Actions |
 | --- | :---: | --- | :---: |
