@@ -8,77 +8,32 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   sort:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Sort root HTML files into domain folders
+        id: sort
+        run: python3 .github/scripts/domain_classifier.py --mode root
+
+      - name: Commit sorted HTML uploads
+        if: steps.sort.outputs.changed == 'true'
         run: |
-          python - << 'EOF'
-          import os, re, subprocess
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Auto-sort root HTML uploads into domain folders"
+            git pull --rebase origin main
+            git push
+          fi
 
-          skip = {'index.html', 'motion_graphics_guide_with_images.html'}
-          skip_dirs = {'.git', '.github', 'assets'}
-          rules = [
-              ('3D WEBSITES', ['3d', 'three', 'webgl', 'observatory', 'universe', 'constellation', 'explorer']),
-              ('AI_AND_TECH', ['ai', 'llm', 'gpt', 'claude', 'nvidia', 'gpu', 'cpu', 'ram', 'pc', 'linux', 'json', 'markdown', 'jpeg', 'png', 'fiber', 'smd', 'protocol', 'amba', 'graphene', 'token', 'dns', 'github', 'data_center', 'pixel']),
-              ('MATH_AND_APTITUDE', ['math', 'algebra', 'trig', 'fraction', 'percent', 'multiplication', 'division', 'bodmas', 'profit', 'age', 'clock', 'train', 'boat', 'puzzle', 'reasoning', 'blood_relation', 'permutation']),
-              ('PSYCHOLOGY', ['psychology', 'grief', 'pareto', 'procrastination', 'earworm', 'phantom', 'mirror', 'phone', 'cognitive']),
-              ('SCIENCE_AND_PHYSICS', ['physics', 'science', 'chemistry', 'biology', 'quantum', 'gravity', 'rocket', 'jet', 'turbine', 'grid', 'crispr', 'cell', 'medicine', 'refraction', 'photosynthesis', 'plasma', 'inductor', 'resistor', 'battery', 'vacuum', 'gearbox', 'del_operator', 'maxwell', 'transform', 'seed']),
-              ('NATURE_AND_SCENES', ['nature', 'forest', 'sunset', 'sunrise', 'skyline', 'desert', 'ocean', 'wave', 'mountain', 'valley', 'rain', 'lighthouse', 'dolphin', 'jungle', 'candle', 'botanical', 'origami', 'moon', 'midnight', 'golden_hour', 'emerald', 'cosmic']),
-              ('STORIES_AND_ART', ['story', 'duel', 'wolf', 'jatayu', 'ravana', 'stickman', 'sketch', 'illustrator', 'blob', 'puffball', 'rooftop', 'noir', 'cowboy', 'sharingan', 'triangular']),
-          ]
-
-          dup_re = re.compile(r'^(.+) \(\d+\)\.html$')
-          existing_files = set()
-          for root, dirs, files in os.walk('.'):
-              dirs[:] = [d for d in dirs if d not in skip_dirs]
-              for fn in files:
-                  if fn.endswith('.html'):
-                      existing_files.add(fn)
-
-          changed = False
-          for f in sorted(os.listdir('.')):
-              if not f.endswith('.html') or f in skip or not os.path.isfile(f):
-                  continue
-              m = dup_re.match(f)
-              if m and f'{m.group(1)}.html' in existing_files:
-                  subprocess.run(['git', 'rm', f], check=True)
-                  changed = True
-                  continue
-              low = f.lower()
-              dest = 'MOTION_REELS'
-              for folder, kws in rules:
-                  if any(kw in low for kw in kws):
-                      dest = folder
-                      break
-              os.makedirs(dest, exist_ok=True)
-              subprocess.run(['git', 'mv', f, f'{dest}/{f}'], check=True)
-              existing_files.add(f)
-              changed = True
-
-          for root, dirs, files in os.walk('.'):
-              dirs[:] = [d for d in dirs if d not in skip_dirs]
-              if root == '.':
-                  continue
-              for fn in sorted(files):
-                  if not fn.endswith('.html'):
-                      continue
-                  m = dup_re.match(fn)
-                  if m and f'{m.group(1)}.html' in existing_files:
-                      rel = os.path.relpath(os.path.join(root, fn), '.').replace('\\', '/')
-                      subprocess.run(['git', 'rm', rel], check=True)
-                      preview = f'assets/previews/{rel}.jpg'
-                      if os.path.exists(preview):
-                          subprocess.run(['git', 'rm', preview], check=True)
-                      changed = True
-
-          if changed:
-              subprocess.run(['git', 'config', 'user.name', 'github-actions[bot]'], check=True)
-              subprocess.run(['git', 'config', 'user.email', 'github-actions[bot]@users.noreply.github.com'], check=True)
-              subprocess.run(['git', 'commit', '-m', 'Auto-sort root HTML uploads into domain folders'], check=True)
-              subprocess.run(['git', 'pull', '--rebase', 'origin', 'main'], check=True)
-              subprocess.run(['git', 'push'], check=True)
-          EOF
+      - name: Trigger previews and README update
+        if: steps.sort.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run generate-previews.yml --ref main
